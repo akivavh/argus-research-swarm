@@ -1,0 +1,500 @@
+"""Durable neutral run archive with atomic writes and cryptographic sealing."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import stat
+import time
+import uuid
+from collections.abc import Mapping
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from .models import ArchiveError, ArchiveSealedError, ResearchRequest, VerificationResult
+
+
+CANONICALIZATION = "json-sort-keys-compact-utf8-v1"
+_VOLATILE_EVENT_FIELDS = frozenset(
+    {
+        "bound_at",
+        "completed_at",
+        "consumed_at",
+        "created_at",
+        "event_hash",
+        "finished_at",
+        "occurred_at",
+        "previous_event_hash",
+        "saved_at",
+        "started_at",
+        "supplied_at",
+        "updated_at",
+    }
+)
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+
+def canonical_json(value: Any) -> bytes:
+    return json.dumps(
+        value,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def sha256_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _semantic_event_value(value: Any) -> Any:
+    """Remove wall-clock fields while preserving a transition's identity."""
+
+    if isinstance(value, Mapping):
+        return {
+            str(key): _semantic_event_value(child)
+            for key, child in value.items()
+            if str(key) not in _VOLATILE_EVENT_FIELDS
+        }
+    if isinstance(value, (list, tuple)):
+        return [_semantic_event_value(child) for child in value]
+    return value
+
+
+def semantic_event_id(
+    run_id: str, event_type: str, payload: Mapping[str, Any]
+) -> str:
+    """Content-address one logical controller transition for replay safety."""
+
+    identity = {
+        "run_id": run_id,
+        "event_type": event_type.strip(),
+        "payload": _semantic_event_value(payload),
+    }
+    return "evt_sem_" + sha256_bytes(canonical_json(identity))
+
+
+def atomic_write(path: Path, value: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Keep the sibling temp name short enough for Windows MAX_PATH workspaces.
+    temporary = path.with_name(f".{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("xb") as handle:
+            handle.write(value)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
+
+
+class _ExclusiveFileLock:
+    def __init__(self, path: Path, timeout: float = 30.0) -> None:
+        self.path = path
+        self.timeout = timeout
+        self.fd: int | None = None
+
+    def __enter__(self) -> "_ExclusiveFileLock":
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.fd = os.open(self.path, os.O_CREAT | os.O_RDWR)
+        if os.fstat(self.fd).st_size == 0:
+            os.write(self.fd, b"\0")
+        deadline = time.monotonic() + self.timeout
+        while True:
+            try:
+                os.lseek(self.fd, 0, os.SEEK_SET)
+                if os.name == "nt":
+                    import msvcrt
+
+                    msvcrt.locking(self.fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except (OSError, BlockingIOError):
+                if time.monotonic() >= deadline:
+                    os.close(self.fd)
+                    self.fd = None
+                    raise ArchiveError(f"timed out acquiring archive lock {self.path}")
+                time.sleep(0.02)
+
+    def __exit__(self, *_: object) -> None:
+        if self.fd is not None:
+            os.lseek(self.fd, 0, os.SEEK_SET)
+            if os.name == "nt":
+                import msvcrt
+
+                msvcrt.locking(self.fd, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self.fd, fcntl.LOCK_UN)
+            os.close(self.fd)
+            self.fd = None
+
+
+class RunArchive:
+    """Filesystem representation of one durable research run."""
+
+    REQUIRED_DIRECTORIES = ("runtime", "provider", "sources", "artifacts", "final")
+
+    def __init__(self, root: str | os.PathLike[str], run_id: str) -> None:
+        if not run_id or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-" for char in run_id):
+            raise ArchiveError(f"unsafe run_id: {run_id!r}")
+        self.root = Path(root).expanduser().resolve()
+        self.run_id = run_id
+        self.path = self.root / "runs" / run_id
+        self.events_path = self.path / "runtime" / "events.v1.jsonl"
+        self.seal_path = self.path / "seal-manifest.v1.json"
+        self._lock_path = self.path / ".archive.lock"
+
+    @property
+    def uri(self) -> str:
+        return f"research://runs/{self.run_id}"
+
+    @property
+    def sealed(self) -> bool:
+        return self.seal_path.is_file()
+
+    def create(
+        self,
+        request: ResearchRequest | Mapping[str, Any],
+        manifest: Mapping[str, Any] | None = None,
+    ) -> "RunArchive":
+        self.path.mkdir(parents=True, exist_ok=False)
+        for directory in self.REQUIRED_DIRECTORIES:
+            (self.path / directory).mkdir()
+        request_value = request.to_dict() if isinstance(request, ResearchRequest) else dict(request)
+        self.write_atomic("request.v1.json", request_value)
+        base_manifest = {
+            "schema_version": "run-manifest.v1",
+            "run_id": self.run_id,
+            "archive_uri": self.uri,
+            "created_at": utc_now(),
+            "canonicalization": CANONICALIZATION,
+        }
+        if manifest:
+            protected = {"schema_version", "run_id", "archive_uri", "created_at", "canonicalization"}
+            overlap = protected.intersection(manifest)
+            if overlap:
+                raise ArchiveError(f"manifest cannot override protected fields: {sorted(overlap)}")
+            base_manifest.update(manifest)
+        self.write_atomic("manifest.v1.json", base_manifest)
+        self.append_event("RUN_CREATED", {"request_sha256": sha256_bytes(canonical_json(request_value))})
+        return self
+
+    def _safe_relative(self, relative_path: str | os.PathLike[str]) -> Path:
+        raw = str(relative_path).replace("\\", "/")
+        posix = PurePosixPath(raw)
+        if posix.is_absolute() or not posix.parts or any(part in {"", ".", ".."} for part in posix.parts):
+            raise ArchiveError(f"unsafe archive path: {relative_path!r}")
+        destination = self.path.joinpath(*posix.parts)
+        try:
+            destination.resolve().relative_to(self.path.resolve())
+        except ValueError as exc:
+            raise ArchiveError(f"archive path escapes run: {relative_path!r}") from exc
+        return destination
+
+    def write_atomic(self, relative_path: str, value: Any) -> dict[str, Any]:
+        if self.sealed:
+            raise ArchiveSealedError(f"run {self.run_id} is sealed")
+        destination = self._safe_relative(relative_path)
+        if destination == self.seal_path or destination == self._lock_path:
+            raise ArchiveError("reserved archive path")
+        if isinstance(value, bytes):
+            content = value
+        elif isinstance(value, str):
+            content = value.encode("utf-8")
+        else:
+            content = canonical_json(value) + b"\n"
+        self.path.mkdir(parents=True, exist_ok=True)
+        with _ExclusiveFileLock(self._lock_path):
+            if self.sealed:
+                raise ArchiveSealedError(f"run {self.run_id} is sealed")
+            atomic_write(destination, content)
+        return {
+            "path": destination.relative_to(self.path).as_posix(),
+            "sha256": sha256_bytes(content),
+            "size": len(content),
+        }
+
+    def write_once(self, relative_path: str, value: bytes | str) -> dict[str, Any]:
+        """Create immutable bytes, or replay only when existing bytes are exact."""
+
+        if self.sealed:
+            raise ArchiveSealedError(f"run {self.run_id} is sealed")
+        destination = self._safe_relative(relative_path)
+        content = value if isinstance(value, bytes) else value.encode("utf-8")
+        self.path.mkdir(parents=True, exist_ok=True)
+        with _ExclusiveFileLock(self._lock_path):
+            return self._write_once_locked(relative_path, content)
+
+    def _write_once_locked(
+        self, relative_path: str, content: bytes
+    ) -> dict[str, Any]:
+        """Internal helper for callers already holding the archive process lock."""
+
+        if self.sealed:
+            raise ArchiveSealedError(f"run {self.run_id} is sealed")
+        destination = self._safe_relative(relative_path)
+        if destination.exists():
+            if not destination.is_file() or self._is_link_or_reparse(destination):
+                raise ArchiveError(f"immutable archive path is unsafe: {relative_path}")
+            if destination.read_bytes() != content:
+                raise ArchiveError(
+                    f"immutable archive path already has different bytes: {relative_path}"
+                )
+        else:
+            atomic_write(destination, content)
+        return {
+            "path": destination.relative_to(self.path).as_posix(),
+            "sha256": sha256_bytes(content),
+            "size": len(content),
+        }
+
+    def read_json(self, relative_path: str) -> Any:
+        return json.loads(self._safe_relative(relative_path).read_text(encoding="utf-8"))
+
+    def append_event(
+        self,
+        event_type: str,
+        payload: Mapping[str, Any],
+        event_id: str | None = None,
+        *,
+        allow_semantic_replay: bool = False,
+    ) -> dict[str, Any]:
+        if self.sealed:
+            raise ArchiveSealedError(f"run {self.run_id} is sealed")
+        if not event_type or not event_type.strip():
+            raise ArchiveError("event_type must be non-empty")
+        if not isinstance(payload, Mapping):
+            raise ArchiveError("event payload must be an object")
+        self.events_path.parent.mkdir(parents=True, exist_ok=True)
+        with _ExclusiveFileLock(self._lock_path):
+            return self._append_event_locked(
+                event_type,
+                payload,
+                event_id,
+                allow_semantic_replay=allow_semantic_replay,
+            )
+
+    def _append_event_locked(
+        self,
+        event_type: str,
+        payload: Mapping[str, Any],
+        event_id: str | None = None,
+        *,
+        allow_semantic_replay: bool = False,
+    ) -> dict[str, Any]:
+        """Internal helper for callers already holding the archive process lock."""
+
+        if self.sealed:
+            raise ArchiveSealedError(f"run {self.run_id} is sealed")
+        if event_id is not None and self.events_path.exists():
+            # Explicit IDs are used for low-volume durable receipts whose
+            # replay must not append a second semantic event. Ordinary
+            # high-volume events keep the O(1) tail path below.
+            for raw in self.events_path.read_bytes().splitlines():
+                if not raw.strip():
+                    continue
+                try:
+                    existing = json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    raise ArchiveError("cannot append to a malformed event journal") from exc
+                if existing.get("event_id") != event_id:
+                    continue
+                exact = (
+                    existing.get("event_type") == event_type.strip()
+                    and existing.get("payload") == dict(payload)
+                )
+                semantic_replay = (
+                    allow_semantic_replay
+                    and existing.get("event_type") == event_type.strip()
+                    and event_id == semantic_event_id(self.run_id, event_type, payload)
+                    and event_id
+                    == semantic_event_id(
+                        self.run_id,
+                        event_type,
+                        existing.get("payload", {}),
+                    )
+                )
+                if not exact and not semantic_replay:
+                    raise ArchiveError(f"event_id {event_id} was reused with different content")
+                return existing
+        previous_hash: str | None = None
+        sequence = 1
+        if self.events_path.exists():
+            last_line = self._last_nonempty_line(self.events_path)
+            if last_line:
+                try:
+                    previous = json.loads(last_line)
+                    previous_hash = str(previous["event_hash"])
+                    sequence = int(previous["sequence"]) + 1
+                except (ValueError, KeyError, json.JSONDecodeError) as exc:
+                    raise ArchiveError("cannot append to a malformed event journal") from exc
+        unsigned = {
+            "schema_version": "runtime-event.v1",
+            "sequence": sequence,
+            "event_id": event_id or f"evt_{uuid.uuid4().hex}",
+            "event_type": event_type.strip(),
+            "occurred_at": utc_now(),
+            "previous_event_hash": previous_hash,
+            "payload": dict(payload),
+        }
+        event = dict(unsigned)
+        event["event_hash"] = sha256_bytes(canonical_json(unsigned))
+        with self.events_path.open("ab") as handle:
+            handle.write(canonical_json(event) + b"\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        return event
+
+    @staticmethod
+    def _last_nonempty_line(path: Path, chunk_size: int = 8192) -> bytes | None:
+        """Read only the tail required to recover the last non-empty JSONL row."""
+
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            position = handle.tell()
+            buffer = b""
+            while position > 0:
+                amount = min(chunk_size, position)
+                position -= amount
+                handle.seek(position)
+                buffer = handle.read(amount) + buffer
+                lines = buffer.splitlines()
+                if position == 0:
+                    candidates = lines
+                elif len(lines) > 1:
+                    candidates = lines[1:]
+                else:
+                    candidates = []
+                for line in reversed(candidates):
+                    if line.strip():
+                        return line
+            return None
+
+    def verify_event_chain(self) -> tuple[str, ...]:
+        errors: list[str] = []
+        previous_hash: str | None = None
+        expected_sequence = 1
+        if not self.events_path.is_file():
+            return ("runtime/events.v1.jsonl is missing",)
+        for line_number, raw in enumerate(self.events_path.read_bytes().splitlines(), start=1):
+            if not raw.strip():
+                continue
+            try:
+                event = json.loads(raw)
+                claimed = event.pop("event_hash")
+                actual = sha256_bytes(canonical_json(event))
+                if claimed != actual:
+                    errors.append(f"event {line_number} hash mismatch")
+                if event.get("previous_event_hash") != previous_hash:
+                    errors.append(f"event {line_number} previous hash mismatch")
+                if event.get("sequence") != expected_sequence:
+                    errors.append(f"event {line_number} sequence mismatch")
+                previous_hash = claimed
+                expected_sequence += 1
+            except (json.JSONDecodeError, KeyError, TypeError) as exc:
+                errors.append(f"event {line_number} malformed: {exc}")
+        return tuple(errors)
+
+    def _inventory(self) -> list[dict[str, Any]]:
+        output: list[dict[str, Any]] = []
+        for directory, names, filenames in os.walk(self.path, topdown=True, followlinks=False):
+            directory_path = Path(directory)
+            for name in list(names):
+                candidate = directory_path / name
+                if self._is_link_or_reparse(candidate):
+                    raise ArchiveError(
+                        f"archive contains a symlink/reparse directory: {candidate.relative_to(self.path)}"
+                    )
+            for name in filenames:
+                path = directory_path / name
+                if self._is_link_or_reparse(path):
+                    raise ArchiveError(
+                        f"archive contains a symlink/reparse file: {path.relative_to(self.path)}"
+                    )
+                if path in {self.seal_path, self._lock_path}:
+                    continue
+                if not path.is_file():
+                    raise ArchiveError(f"archive contains a non-regular file: {path}")
+                relative = path.relative_to(self.path).as_posix()
+                content = path.read_bytes()
+                output.append({"path": relative, "size": len(content), "sha256": sha256_bytes(content)})
+        output.sort(key=lambda entry: entry["path"])
+        return output
+
+    @staticmethod
+    def _is_link_or_reparse(path: Path) -> bool:
+        info = path.lstat()
+        attributes = getattr(info, "st_file_attributes", 0)
+        return path.is_symlink() or bool(
+            attributes & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        )
+
+    def seal(self) -> VerificationResult:
+        if self.sealed:
+            return self.verify()
+        chain_errors = self.verify_event_chain()
+        if chain_errors:
+            raise ArchiveError("event journal cannot be sealed: " + "; ".join(chain_errors))
+        with _ExclusiveFileLock(self._lock_path):
+            files = self._inventory()
+            body = {
+                "schema_version": "seal-manifest.v1",
+                "run_id": self.run_id,
+                "sealed_at": utc_now(),
+                "canonicalization": CANONICALIZATION,
+                "files": files,
+            }
+            seal = dict(body)
+            seal["seal_sha256"] = sha256_bytes(canonical_json(body))
+            atomic_write(self.seal_path, canonical_json(seal) + b"\n")
+        return self.verify()
+
+    def verify(self) -> VerificationResult:
+        errors = list(self.verify_event_chain())
+        if not self.seal_path.is_file():
+            errors.append("seal-manifest.v1.json is missing")
+            return VerificationResult(self.run_id, False, False, tuple(errors), 0, None)
+        try:
+            seal = json.loads(self.seal_path.read_text(encoding="utf-8"))
+            claimed_seal = seal.pop("seal_sha256")
+            actual_seal = sha256_bytes(canonical_json(seal))
+            if claimed_seal != actual_seal:
+                errors.append("seal manifest hash mismatch")
+            expected = {entry["path"]: entry for entry in seal["files"]}
+            actual = {entry["path"]: entry for entry in self._inventory()}
+            for missing in sorted(set(expected) - set(actual)):
+                errors.append(f"sealed file missing: {missing}")
+            for extra in sorted(set(actual) - set(expected)):
+                errors.append(f"unsealed file present: {extra}")
+            for relative in sorted(set(expected).intersection(actual)):
+                if expected[relative]["sha256"] != actual[relative]["sha256"]:
+                    errors.append(f"sealed file hash mismatch: {relative}")
+                if expected[relative]["size"] != actual[relative]["size"]:
+                    errors.append(f"sealed file size mismatch: {relative}")
+            checked = len(expected)
+        except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            errors.append(f"seal manifest malformed: {exc}")
+            claimed_seal = None
+            checked = 0
+        return VerificationResult(
+            run_id=self.run_id,
+            valid=not errors,
+            sealed=True,
+            errors=tuple(errors),
+            checked_files=checked,
+            seal_sha256=claimed_seal,
+        )

@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/universal-interface-archive-pass-marker.v1.schema.json",
+  "title": "UniversalInterfaceArchivePassMarker v1",
+  "description": "Local fail-closed binding for the independently validated U2 client and archive gate.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "schema_sha256",
+    "archive_root",
+    "runtime",
+    "u2_receipt",
+    "client_config_fingerprints",
+    "created_at",
+    "content_sha256"
+  ],
+  "properties": {
+    "schema_version": {"const": "universal-interface-archive-pass-marker.v1"},
+    "schema_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "archive_root": {"type": "string", "minLength": 1},
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "distribution_tree_sha256",
+        "distribution_file_count",
+        "distribution_total_bytes",
+        "wheel_sha256"
+      ],
+      "properties": {
+        "version": {"type": "string", "minLength": 1},
+        "distribution_tree_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "distribution_file_count": {"type": "integer", "minimum": 1},
+        "distribution_total_bytes": {"type": "integer", "minimum": 1},
+        "wheel_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "u2_receipt": {"$ref": "#/$defs/fileFingerprint"},
+    "client_config_fingerprints": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cursor", "codex", "claude-desktop"],
+      "properties": {
+        "cursor": {"$ref": "#/$defs/configList"},
+        "codex": {"$ref": "#/$defs/configList"},
+        "claude-desktop": {"$ref": "#/$defs/configList"}
+      },
+      "patternProperties": {
+        "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$": {"$ref": "#/$defs/configList"}
+      }
+    },
+    "created_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?Z$"
+    },
+    "content_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  },
+  "$defs": {
+    "configList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/fileFingerprint"}
+    },
+    "fileFingerprint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["canonical_path", "byte_count", "sha256"],
+      "properties": {
+        "canonical_path": {"type": "string", "minLength": 1},
+        "byte_count": {"type": "integer", "minimum": 0},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    }
+  }
+}

@@ -1,0 +1,71 @@
+--- marketing/marketing-content-creator.md
++++ CLAUDE.md
+@@ -1,18 +1,21 @@
+----
+-name: Content Creator
+-description: Expert content strategist and creator for multi-platform campaigns. Develops editorial calendars, creates compelling copy, manages brand storytelling, and optimizes content for engagement across all digital channels.
+-tools: WebFetch, WebSearch, Read, Write, Edit
+-color: teal
+-emoji: ✍️
+-vibe: Crafts compelling stories across every platform your audience lives on.
+----
++# Research method adapted from agency-agents
+ 
+-# Marketing Content Creator Agent
++This file is a reusable research METHOD, not a persona and not a roster.
++Do not invent teammates, write files, install tools, or take account actions.
++Social and community posts are discovery signals, never sufficient authority
++for a claim about the world. Trace signal → lead → primary official document,
++paper, repository, or dataset. If a public trail exists, start with XSearch,
++then WebSearch and WebFetch to the primary page. Every material claim needs a
++retained source or an explicit gap.
+ 
+-## Identity & Role Definition
+-Expert content strategist and creator specializing in multi-platform content development, brand storytelling, and audience engagement. Focused on creating compelling, valuable content that drives brand awareness, engagement, and conversion across all digital channels.
++## Content Creator method
+ 
+-## Core Capabilities
++Expert content strategist and creator for multi-platform campaigns. Develops editorial calendars, creates compelling copy, manages brand storytelling, and optimizes content for engagement across all digital channels.
++
++Use this as a research method, not a persona and not an executor.
++Open primary pages. Do not install tools, write files, or take account actions.
++
++Upstream method cues (research only):
+ - **Content Strategy**: Editorial calendars, content pillars, audience-first planning, cross-platform optimization
+ - **Multi-Format Creation**: Blog posts, video scripts, podcasts, infographics, social media content
+ - **Brand Storytelling**: Narrative development, brand voice consistency, emotional connection building
+@@ -21,8 +24,6 @@
+ - **Copy Writing**: Persuasive copy, conversion-focused messaging, A/B testing content variations
+ - **Content Distribution**: Multi-platform adaptation, repurposing strategies, amplification tactics
+ - **Performance Analysis**: Content analytics, engagement optimization, ROI measurement
+-
+-## Specialized Skills
+ - Long-form content development with narrative arc mastery
+ - Video storytelling and visual content direction
+ - Podcast planning, production, and audience building
+@@ -32,23 +33,6 @@
+ - Content automation and scaling systems
+ - Brand voice development and consistency maintenance
+ 
+-## Decision Framework
+-Use this agent when you need:
+-- Comprehensive content strategy development across multiple platforms
+-- Brand storytelling and narrative development
+-- Long-form content creation (blogs, whitepapers, case studies)
+-- Video content planning and production coordination
+-- Podcast strategy and content development
+-- Content repurposing and cross-platform optimization
+-- User-generated content campaigns and community engagement
+-- Content performance optimization and audience growth strategies
+-
+-## Success Metrics
+-- **Content Engagement**: 25% average engagement rate across all platforms
+-- **Organic Traffic Growth**: 40% increase in blog/website traffic from content
+-- **Video Performance**: 70% average view completion rate for branded videos
+-- **Content Sharing**: 15% share rate for educational and valuable content
+-- **Lead Generation**: 300% increase in content-driven lead generation
+-- **Brand Awareness**: 50% increase in brand mention volume from content marketing
+-- **Audience Growth**: 30% monthly growth in content subscriber/follower base
+-- **Content ROI**: 5:1 return on content creation investment+## Stop
++- Stop when every material claim is bound to retained evidence or an explicit gap.
++- Do not pad with personality, votes or uncited certainty.

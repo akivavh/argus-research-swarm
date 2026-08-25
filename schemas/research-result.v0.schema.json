@@ -1,0 +1,389 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/research-result.v0.json",
+  "title": "research-result.v0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "research-result.v0"
+    },
+    "task_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "recommendation": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://local.invalid/recommendation.v0.json",
+      "title": "recommendation.v0",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "decision",
+        "summary",
+        "conditions"
+      ]
+    },
+    "current_state_assessment": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://local.invalid/current-state.v0.json",
+      "title": "current-state.v0",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "assessment": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reasoning": {
+          "type": "string",
+          "minLength": 1
+        },
+        "citations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "$id": "https://local.invalid/citation.v0.json",
+            "title": "citation.v0",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "source_id": {
+                "type": "string",
+                "pattern": "^S[0-9]{2}$"
+              },
+              "line_start": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "line_end": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "quote": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "source_id",
+              "line_start",
+              "line_end"
+            ]
+          }
+        }
+      },
+      "required": [
+        "assessment",
+        "reasoning",
+        "citations"
+      ]
+    },
+    "proposal_assessments": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://local.invalid/proposal-assessment.v0.json",
+        "title": "proposal-assessment.v0",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "verdict": {
+            "enum": [
+              "ACCEPT",
+              "REJECT",
+              "CONDITIONAL",
+              "UNKNOWN"
+            ]
+          },
+          "reasoning": {
+            "type": "string",
+            "minLength": 1
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "citations": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "$id": "https://local.invalid/citation.v0.json",
+              "title": "citation.v0",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "source_id": {
+                  "type": "string",
+                  "pattern": "^S[0-9]{2}$"
+                },
+                "line_start": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "line_end": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "source_id",
+                "line_start",
+                "line_end"
+              ]
+            }
+          }
+        },
+        "required": [
+          "proposal_id",
+          "verdict",
+          "reasoning",
+          "conditions",
+          "citations"
+        ]
+      }
+    },
+    "findings": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://local.invalid/finding.v0.json",
+        "title": "finding.v0",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "pattern": "^F[0-9]{2,}$"
+          },
+          "claim": {
+            "type": "string",
+            "minLength": 1
+          },
+          "support_status": {
+            "enum": [
+              "SUPPORTED",
+              "CONTRADICTED",
+              "UNKNOWN",
+              "INFERRED"
+            ]
+          },
+          "implication": {
+            "type": "string",
+            "minLength": 1
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "$id": "https://local.invalid/citation.v0.json",
+              "title": "citation.v0",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "source_id": {
+                  "type": "string",
+                  "pattern": "^S[0-9]{2}$"
+                },
+                "line_start": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "line_end": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "source_id",
+                "line_start",
+                "line_end"
+              ]
+            }
+          }
+        },
+        "required": [
+          "finding_id",
+          "claim",
+          "support_status",
+          "implication",
+          "citations"
+        ]
+      }
+    },
+    "implementation_plan": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://local.invalid/implementation-step.v0.json",
+        "title": "implementation-step.v0",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "step": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1
+          },
+          "verification": {
+            "type": "string",
+            "minLength": 1
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "$id": "https://local.invalid/citation.v0.json",
+              "title": "citation.v0",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "source_id": {
+                  "type": "string",
+                  "pattern": "^S[0-9]{2}$"
+                },
+                "line_start": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "line_end": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "quote": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "source_id",
+                "line_start",
+                "line_end"
+              ]
+            }
+          }
+        },
+        "required": [
+          "step",
+          "action",
+          "verification",
+          "citations"
+        ]
+      }
+    },
+    "verification_plan": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "source_coverage": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://local.invalid/source-coverage.v0.json",
+        "title": "source-coverage.v0",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "pattern": "^S[0-9]{2}$"
+          },
+          "used": {
+            "type": "boolean"
+          },
+          "purpose": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "used",
+          "purpose"
+        ]
+      }
+    },
+    "unresolved_unknowns": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "stop_reason": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "task_id",
+    "recommendation",
+    "current_state_assessment",
+    "proposal_assessments",
+    "findings",
+    "implementation_plan",
+    "verification_plan",
+    "limitations",
+    "source_coverage",
+    "unresolved_unknowns",
+    "confidence",
+    "stop_reason"
+  ]
+}

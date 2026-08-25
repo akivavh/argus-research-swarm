@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/evidence-packet.v0.json",
+  "title": "evidence-packet.v0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "claim_id": {
+      "type": "string",
+      "pattern": "^C[0-9]{2,}$"
+    },
+    "claim": {
+      "type": "string",
+      "minLength": 1
+    },
+    "support_status": {
+      "enum": [
+        "SUPPORTED",
+        "CONTRADICTED",
+        "UNKNOWN",
+        "INFERRED"
+      ]
+    },
+    "citations": {
+      "type": "array",
+      "items": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://local.invalid/citation.v0.json",
+        "title": "citation.v0",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "pattern": "^S[0-9]{2}$"
+          },
+          "line_start": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "line_end": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "source_id",
+          "line_start",
+          "line_end"
+        ]
+      }
+    },
+    "counterevidence": {
+      "type": "array",
+      "items": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://local.invalid/citation.v0.json",
+        "title": "citation.v0",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "pattern": "^S[0-9]{2}$"
+          },
+          "line_start": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "line_end": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "quote": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "source_id",
+          "line_start",
+          "line_end"
+        ]
+      }
+    },
+    "notes": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "claim_id",
+    "claim",
+    "support_status",
+    "citations",
+    "counterevidence",
+    "notes"
+  ]
+}

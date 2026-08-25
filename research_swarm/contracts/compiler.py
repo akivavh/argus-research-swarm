@@ -1,0 +1,792 @@
+"""Compile a completed dynamic run into frozen SharedResearchContract v1.0.0."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Collection, Mapping
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from ..controller import ControllerResult, resolve_registered_source_id
+from .shared_v1 import (
+    CONTRACT_VERSION,
+    SharedResearchContract,
+    ledger_event_hash,
+    run_lane_v2_adapter,
+)
+
+
+class CompilationError(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(f"{code}: {message}")
+
+
+def client_selected_representable_result(
+    controller_result: ControllerResult,
+) -> tuple[ControllerResult | None, list[str]]:
+    """Build a compile copy that drops packets the frozen contract cannot stamp.
+
+    Inventing a source_id is lying. The original ledger stays intact; this copy
+    omits unbound packets, their whole claim, that claim's ledger events, and
+    follow-ups whose claim was omitted. COMPLETED attempts with no source
+    packet are excluded from the copy the same way — one empty attempt must
+    not abort the stamp for siblings that did retrieve. parent_claim_id that
+    pointed at an omitted claim is cleared, not invented. If nothing remainable
+    is contract-ready, return None and keep the ADR-0036 fallback.
+    """
+
+    payload = deepcopy(controller_result.to_dict())
+    evidence = [
+        dict(item)
+        for item in payload.get("evidence") or []
+        if isinstance(item, Mapping)
+    ]
+    packets_by_claim: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for packet in evidence:
+        claim_id = packet.get("claim_id")
+        if isinstance(claim_id, str):
+            packets_by_claim[claim_id].append(packet)
+    drop_claims: set[str] = set()
+    for claim_id, packets in packets_by_claim.items():
+        if any(packet.get("source_id") is None for packet in packets):
+            drop_claims.add(claim_id)
+    latest_by_claim: dict[str, dict[str, Any]] = {}
+    for event in payload.get("ledger_revisions") or []:
+        if not isinstance(event, Mapping):
+            continue
+        claim_id = event.get("claim_id")
+        if isinstance(claim_id, str):
+            latest_by_claim[claim_id] = dict(event)
+    followup_ids = {
+        str(item.get("claim_id"))
+        for item in payload.get("followups") or []
+        if isinstance(item, Mapping) and item.get("claim_id")
+    }
+    for claim_id, event in latest_by_claim.items():
+        if event.get("disposition") == "followup_required" and claim_id not in followup_ids:
+            drop_claims.add(claim_id)
+    remaining_claims = [
+        dict(claim)
+        for claim in payload.get("claims") or []
+        if isinstance(claim, Mapping) and claim.get("claim_id") not in drop_claims
+    ]
+    remaining_ids = {str(claim.get("claim_id")) for claim in remaining_claims}
+    remaining_evidence = [
+        packet
+        for packet in evidence
+        if packet.get("claim_id") in remaining_ids and packet.get("source_id") is not None
+    ]
+    evidence_claim_ids = {str(packet.get("claim_id")) for packet in remaining_evidence}
+    remaining_claims = [
+        claim for claim in remaining_claims if claim.get("claim_id") in evidence_claim_ids
+    ]
+    remaining_ids = {str(claim.get("claim_id")) for claim in remaining_claims}
+    remaining_ledger = [
+        dict(event)
+        for event in payload.get("ledger_revisions") or []
+        if isinstance(event, Mapping) and event.get("claim_id") in remaining_ids
+    ]
+    claims_with_ledger = {str(event.get("claim_id")) for event in remaining_ledger}
+    remaining_claims = [
+        claim for claim in remaining_claims if claim.get("claim_id") in claims_with_ledger
+    ]
+    remaining_ids = {str(claim.get("claim_id")) for claim in remaining_claims}
+    remaining_evidence = [
+        packet for packet in remaining_evidence if packet.get("claim_id") in remaining_ids
+    ]
+    remaining_followups = [
+        dict(item)
+        for item in payload.get("followups") or []
+        if isinstance(item, Mapping) and item.get("claim_id") in remaining_ids
+    ]
+    for claim in remaining_claims:
+        parent = claim.get("parent_claim_id")
+        if isinstance(parent, str) and parent not in remaining_ids:
+            claim["parent_claim_id"] = None
+    payload["claims"] = remaining_claims
+    payload["evidence"] = remaining_evidence
+    payload["ledger_revisions"] = remaining_ledger
+    payload["followups"] = remaining_followups
+    outputs = payload.get("attempt_outputs")
+    if not isinstance(outputs, dict):
+        outputs = {}
+    drop_attempt_ids: set[str] = set()
+    source_ids = {
+        str(item.get("source_id"))
+        for item in payload.get("sources") or []
+        if isinstance(item, Mapping) and item.get("source_id")
+    }
+    aliases = payload.get("source_aliases")
+    if not isinstance(aliases, Mapping):
+        aliases = {}
+    for attempt in payload.get("attempts") or []:
+        if not isinstance(attempt, dict):
+            continue
+        attempt_id = attempt.get("attempt_id")
+        if not isinstance(attempt_id, str):
+            continue
+        output = outputs.get(attempt_id) or {}
+        if attempt.get("status") != "COMPLETED":
+            continue
+        emitted = output.get("sources") if isinstance(output, Mapping) else None
+        if not emitted:
+            drop_attempt_ids.add(attempt_id)
+            continue
+        bound = False
+        for item in emitted:
+            if not isinstance(item, Mapping):
+                continue
+            emitted_id = item.get("source_id")
+            if not isinstance(emitted_id, str):
+                continue
+            aliased = aliases.get(emitted_id)
+            if emitted_id in source_ids or (
+                isinstance(aliased, str) and aliased in source_ids
+            ):
+                bound = True
+                break
+        if not bound:
+            drop_attempt_ids.add(attempt_id)
+    payload["attempts"] = [
+        attempt
+        for attempt in payload.get("attempts") or []
+        if not isinstance(attempt, dict)
+        or attempt.get("attempt_id") not in drop_attempt_ids
+    ]
+    for attempt_id in drop_attempt_ids:
+        outputs.pop(attempt_id, None)
+        staged = payload.get("staged_results")
+        if isinstance(staged, dict):
+            staged.pop(attempt_id, None)
+    payload["attempt_outputs"] = outputs
+    payload["profile_selections"] = [
+        dict(row)
+        for row in payload.get("profile_selections") or []
+        if isinstance(row, Mapping) and row.get("attempt_id") not in drop_attempt_ids
+    ]
+    omitted = sorted(drop_claims)
+    try:
+        subset = ControllerResult.from_sealed_payload(payload)
+    except (TypeError, ValueError, KeyError):
+        return None, omitted
+    if not subset.contract_ready:
+        return None, omitted
+    return subset, omitted
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _frozen_mode(mode: str) -> str:
+    return {
+        "SINGLE": "SINGLE",
+        "BATCH": "HOMOGENEOUS_BATCHES",
+        "BATCHES": "HOMOGENEOUS_BATCHES",
+        "PANEL": "ADAPTIVE_PROFESSIONAL_PANEL",
+    }[mode]
+
+
+def _composition_kind(mode: str, *, principal: bool, professional: bool = False) -> str:
+    if principal:
+        return "principal"
+    if mode in {"BATCH", "BATCHES"}:
+        return "batch"
+    if mode == "PANEL" and professional:
+        return "professional"
+    if mode == "PANEL":
+        # The frozen contract predates qualified profile provenance. ``scout``
+        # is its only honest non-professional PANEL lane kind.
+        return "scout"
+    # SINGLE can pursue several logical branches sequentially in the same
+    # physical Grok session.  Those branches are scouts, not professional
+    # identities merely because the frozen contract needs a composition row.
+    return "scout"
+
+
+def _lane_adapter_audits(result: ControllerResult) -> list[dict[str, Any]]:
+    """Normalize every completed worker attempt across the pinned adapter."""
+
+    audits: list[dict[str, Any]] = []
+    attempt_index = {attempt.attempt_id: attempt for attempt in result.attempts}
+    source_index = {source["source_id"]: source for source in result.sources}
+    claim_index = {claim["claim_id"]: claim for claim in result.claims}
+    evidence_index = {
+        (item["claim_id"], item.get("source_id")): item for item in result.evidence
+    }
+    for attempt_id, output in result.attempt_outputs.items():
+        attempt = attempt_index.get(attempt_id)
+        if attempt is None or attempt.status != "COMPLETED":
+            continue
+        if not output.get("sources"):
+            raise CompilationError(
+                "LANE_ADAPTER_ATTEMPT_EMPTY",
+                f"completed attempt {attempt_id} has no source packet representable by the frozen adapter",
+            )
+        packets = []
+        for emitted in output["sources"]:
+            emitted_source_id = emitted["source_id"]
+            canonical_source_id = result.source_aliases.get(
+                emitted_source_id, emitted_source_id
+            )
+            source = source_index.get(canonical_source_id)
+            if source is None:
+                continue
+            related_claim = next(
+                (
+                    claim
+                    for claim in output.get("claims", [])
+                    if claim.get("source_id") == emitted_source_id
+                ),
+                None,
+            )
+            claim = claim_index.get(related_claim["claim_id"]) if related_claim else None
+            evidence = (
+                evidence_index.get((claim["claim_id"], canonical_source_id))
+                if claim
+                else None
+            )
+            packets.append(_lane_packet(source, claim, evidence))
+        if not packets:
+            raise CompilationError(
+                "LANE_ADAPTER_ATTEMPT_UNBOUND",
+                f"completed attempt {attempt_id} sources cannot be bound to the controller graph",
+            )
+        payload = {
+            "run_id": result.run_id,
+            "board_id": f"dynamic:{result.run_id}",
+            "task_id": f"adapter-task:{attempt_id}",
+            "parent_task_id": f"task:{result.run_id}",
+            "agent_id": attempt.worker_id or "dynamic-controller",
+            "surface": "source-first-dynamic",
+            "quota_requested": len(packets),
+            "source_packets": packets,
+            "patterns": [],
+            "warnings": [],
+            "recommended_next_queries": [],
+            "coverage_assessment": {
+                "met_quota": True,
+                "coverage_notes": "All sources emitted by this completed attempt crossed the pinned adapter.",
+                "best_sources": [packet["source_id"] for packet in packets],
+            },
+        }
+        audit = run_lane_v2_adapter(payload)["audit"]
+        audits.append(audit)
+    if not audits:
+        raise CompilationError(
+            "LANE_ADAPTER_AUDIT_MISSING",
+            "no completed attempt with sources can cross the frozen lane adapter",
+        )
+    return audits
+
+
+def _lane_packet(
+    source: Mapping[str, Any],
+    claim: Mapping[str, Any] | None,
+    evidence: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    source_type = "other"
+    url = source.get("url") or ""
+    if "x.com/" in url or "twitter.com/" in url:
+        source_type = "x"
+    elif "reddit.com/" in url:
+        source_type = "reddit"
+    elif "youtube.com/" in url:
+        source_type = "youtube"
+    elif source["kind"] == "material":
+        source_type = "docs"
+    return {
+                "source_id": source["source_id"],
+                "title": source.get("title") or source["source_id"],
+                "url": source.get("url"),
+                "source_type": source_type,
+                "author_or_org": source.get("publisher", ""),
+                "date_or_version": source.get("observed_at", "unknown"),
+                "claim": claim["text"] if claim else (source.get("title") or source["source_id"]),
+                "evidence_quote_or_observation": (
+                    ((evidence or {}).get("citation") or {}).get("quote")
+                    or (evidence or {}).get("exact_gap")
+                    or "Dynamic source observation."
+                ),
+                "why_it_matters": "This observation is part of the dynamic source lineage.",
+                "implementation_idea": "Adjudicate only after host retention and citation validation.",
+                "license_or_safety_notes": "Clean-room dynamic runtime output.",
+                "confidence": "high" if (evidence or {}).get("citation") else "low",
+                "verification_status": "verified" if (evidence or {}).get("citation") else "needs_manual_check",
+                "primary_confirmation_url": None,
+                "primary_confirmation_source_type": None,
+                "primary_confirmation_observation": None,
+                "primary_confirmation_quote_proposal": None,
+                "primary_confirmation_locator": None,
+                "claim_scope": (
+                    "about_the_post" if source["scope"] == "about_the_post" else "about_the_world"
+                ),
+                "claim_scope_reason": "Scope is preserved from the host-validated source graph.",
+                "actionability_status": (
+                    "actionable_with_primary_confirmation"
+                    if (evidence or {}).get("citation")
+                    else "signal_only_needs_primary_confirmation"
+                ),
+    }
+
+
+def _contract_parent_source_id(
+    source: Mapping[str, Any],
+    source_ids: Collection[str],
+    source_aliases: Mapping[str, str],
+) -> str | None:
+    """Keep a dangling parent only when no same-run registered alias exists."""
+
+    parent = source.get("parent_source_id")
+    if not parent:
+        return None
+    resolved = resolve_registered_source_id(source_ids, source_aliases, parent)
+    return resolved if resolved is not None else parent
+
+
+def compile_shared_contract(
+    result: ControllerResult | Mapping[str, Any],
+    *,
+    artifact_root: Path,
+    verify_artifacts: bool = True,
+) -> SharedResearchContract:
+    """Compile and validate; blocked, empty or lossy runs fail closed."""
+
+    if not isinstance(result, ControllerResult):
+        result = ControllerResult.from_sealed_payload(result)
+    if not result.contract_ready:
+        raise CompilationError(
+            "RUN_NOT_CONTRACT_READY",
+            "only completed runs with branches, sources, claims and evidence can be compiled",
+        )
+    if any(item.get("source_id") is None for item in result.evidence):
+        raise CompilationError(
+            "UNBOUND_CLAIM_NOT_REPRESENTABLE",
+            "the frozen contract requires every evidence packet to bind a source",
+        )
+
+    branch_ids = {branch.branch_id for branch in result.branches}
+    source_ids = {source["source_id"] for source in result.sources}
+    claim_ids = {claim["claim_id"] for claim in result.claims}
+    evidence_ids = {item["evidence_id"] for item in result.evidence}
+    if len(branch_ids) != len(result.branches):
+        raise CompilationError("DUPLICATE_BRANCH_ID", "branch IDs must be unique")
+    if len(source_ids) != len(result.sources):
+        raise CompilationError("DUPLICATE_SOURCE_ID", "source IDs must be unique")
+    if len(claim_ids) != len(result.claims):
+        raise CompilationError("DUPLICATE_CLAIM_ID", "claim IDs must be unique")
+    if len(evidence_ids) != len(result.evidence):
+        raise CompilationError("DUPLICATE_EVIDENCE_ID", "evidence IDs must be unique")
+
+    attempt_count = len(result.attempts)
+    root_task_id = f"task:{result.run_id}"
+    lane_by_branch = {branch.branch_id: branch.branch_id for branch in result.branches}
+    frozen_mode = _frozen_mode(result.route_mode)
+    composition: list[dict[str, Any]] = []
+    lanes: list[dict[str, Any]] = []
+    claims_by_branch: dict[str, list[str]] = defaultdict(list)
+    sources_by_branch: dict[str, list[str]] = defaultdict(list)
+    for claim in result.claims:
+        claims_by_branch[claim["owner_branch_id"]].append(claim["claim_id"])
+    for source in result.sources:
+        sources_by_branch[source["branch_id"]].append(source["source_id"])
+
+    for position, branch in enumerate(result.branches):
+        lane_id = lane_by_branch[branch.branch_id]
+        # Runtime branches retain their full recursive lineage in the journal.
+        # The frozen contract forbids scout→scout ownership, so its composition
+        # projection keeps logical scouts as siblings of the principal instead
+        # of falsely promoting them to professional lanes.
+        parent_lane_id = (
+            None
+            if position == 0
+            else lane_by_branch[result.branches[0].branch_id]
+        )
+        branch_attempts = [
+            attempt for attempt in result.attempts if attempt.branch_id == branch.branch_id
+        ]
+        professional = any(attempt.role == "professional" for attempt in branch_attempts)
+        kind = _composition_kind(
+            result.route_mode,
+            principal=position == 0,
+            professional=professional,
+        )
+        composition.append(
+            {
+                "lane_id": lane_id,
+                "kind": kind,
+                "capability": branch.capability,
+                "mission": branch.objective,
+                "parent_lane_id": parent_lane_id,
+            }
+        )
+        used = sum(attempt.branch_id == branch.branch_id for attempt in result.attempts)
+        owned_sources = sources_by_branch[branch.branch_id] or [
+            source_id for source_id in branch.source_ids if source_id in source_ids
+        ]
+        owned_claims = claims_by_branch[branch.branch_id] or [
+            claim["claim_id"] for claim in result.claims
+        ]
+        best_sources = [
+            source_id
+            for source_id in owned_sources
+            if next(item for item in result.sources if item["source_id"] == source_id)["kind"]
+            in {"material", "corroborating", "contradictory"}
+        ]
+        lanes.append(
+            {
+                "lane_id": lane_id,
+                "task_id": f"lane-task:{position + 1}:{result.run_id}",
+                "parent_task_id": root_task_id,
+                "owner_lane_id": lane_id,
+                "exchange_kind": "scout" if kind == "scout" else "lane",
+                "parent_lane_id": parent_lane_id,
+                "capability": branch.capability,
+                "mission": branch.objective,
+                "budget": {
+                    "unit": "provider_attempts",
+                    "proposed": used,
+                    "authorized": used,
+                    "used": used,
+                },
+                "request": {
+                    "claim_ids": owned_claims,
+                    "source_leads": [
+                        source_id for source_id in branch.source_ids if source_id in source_ids
+                    ],
+                },
+                "response": {
+                    "source_ids": owned_sources,
+                    "warnings": (
+                        [
+                            "Generic PANEL lane: no compatible QUALIFIED/PREFERRED specialist profile was selected."
+                        ]
+                        if result.route_mode == "PANEL"
+                        and position != 0
+                        and not professional
+                        else []
+                    ),
+                    "recommended_next_queries": [
+                        item["exact_action"]
+                        for item in result.followups
+                        if item["owner_branch_id"] == branch.branch_id
+                    ],
+                    "coverage": {
+                        "met": branch.status in {"MERGED", "STOPPED"},
+                        "notes": branch.rationale or "Host-promoted dynamic branch.",
+                        "best_source_ids": best_sources,
+                    },
+                    "expansion_request": (
+                        {
+                            "reason": branch.why_non_substitutable,
+                            "proposed_mission": branch.objective,
+                        }
+                        if branch.why_non_substitutable
+                        else None
+                    ),
+                },
+            }
+        )
+
+    contract_claims = [
+        {
+            "claim_id": claim["claim_id"],
+            "parent_claim_id": claim["parent_claim_id"],
+            "text": claim["text"],
+            "claim_type": claim["claim_type"],
+            "is_atomic": True,
+            "temporal_scope": claim["temporal_scope"],
+            "owner_lane_id": lane_by_branch[claim["owner_branch_id"]],
+        }
+        for claim in result.claims
+    ]
+    contract_sources = [
+        {
+            "source_id": source["source_id"],
+            "parent_source_id": _contract_parent_source_id(
+                source, source_ids, result.source_aliases
+            ),
+            "kind": source["kind"],
+            "url": source["url"],
+            "locator": None,
+            "access_state": source["access_state"],
+            "artifact_ref": deepcopy(source["artifact_ref"]),
+            "publisher": source["publisher"],
+            "authority": source["authority"],
+            "scope": source["scope"],
+            "observed_at": source["observed_at"],
+            "exact_gap": source["exact_gap"],
+        }
+        for source in result.sources
+    ]
+    contract_evidence = [
+        {
+            key: deepcopy(evidence[key])
+            for key in (
+                "evidence_id",
+                "claim_id",
+                "source_id",
+                "evidence_relation",
+                "authority",
+                "scope",
+                "temporal_state",
+                "retrieved",
+                "source_says",
+                "evidence_supports",
+                "citation",
+                "counterevidence_source_ids",
+                "exact_gap",
+                "source_contract",
+            )
+        }
+        for evidence in result.evidence
+    ]
+    followups = [
+        {
+            "followup_id": item["followup_id"],
+            "claim_id": item["claim_id"],
+            "gap": item["gap"],
+            "exact_action": item["exact_action"],
+            "decision_change": item["decision_change"],
+            "owner_lane_id": lane_by_branch[item["owner_branch_id"]],
+            "budget": {
+                "unit": "provider_attempts",
+                "proposed": 1,
+                "authorized": 1,
+                "used": 0,
+            },
+            "state": item["state"],
+            "evidence_ids": [value for value in item["evidence_ids"] if value in evidence_ids],
+            "source_ids": [value for value in item["source_ids"] if value in source_ids],
+        }
+        for item in result.followups
+    ]
+
+    evidence_by_claim: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in result.evidence:
+        evidence_by_claim[item["claim_id"]].append(item)
+    if not result.ledger_revisions:
+        raise CompilationError(
+            "RUNTIME_LEDGER_MISSING",
+            "compiler cannot fabricate ledger history after execution",
+        )
+    ledger: list[dict[str, Any]] = deepcopy(result.ledger_revisions)
+    synthesis_claims: list[dict[str, Any]] = []
+    latest_by_claim: dict[str, dict[str, Any]] = {}
+    for event in ledger:
+        latest_by_claim[event["claim_id"]] = event
+    for claim in result.claims:
+        packets = evidence_by_claim[claim["claim_id"]]
+        if not packets:
+            raise CompilationError("CLAIM_WITHOUT_EVIDENCE", claim["claim_id"])
+        event = latest_by_claim.get(claim["claim_id"])
+        if event is None:
+            raise CompilationError("CLAIM_LEDGER_MISSING", claim["claim_id"])
+        synthesis_claims.append(
+            {
+                "claim_id": claim["claim_id"],
+                "disposition": event["disposition"],
+                "evidence_ids": event["evidence_ids"],
+                "statement": claim["text"],
+            }
+        )
+
+    input_artifacts = []
+    observed_artifacts: set[tuple[str, str]] = set()
+    for source in contract_sources:
+        artifact = source["artifact_ref"]
+        if artifact is None:
+            continue
+        identity = (artifact["path"], artifact["sha256"])
+        if identity not in observed_artifacts:
+            input_artifacts.append(deepcopy(artifact))
+            observed_artifacts.add(identity)
+    for selection in result.profile_selections:
+        for field_name in ("snapshot_artifact", "selection_artifact"):
+            artifact = selection.get(field_name)
+            if not isinstance(artifact, Mapping):
+                raise CompilationError(
+                    "PROFILE_AUDIT_ARTIFACT_MISSING",
+                    f"{selection.get('attempt_id', 'unknown')} has no {field_name}",
+                )
+            path = artifact.get("relative_path", artifact.get("path"))
+            digest = artifact.get("sha256")
+            if not isinstance(path, str) or not isinstance(digest, str):
+                raise CompilationError(
+                    "PROFILE_AUDIT_ARTIFACT_INVALID",
+                    f"{selection.get('attempt_id', 'unknown')} {field_name} is not stable",
+                )
+            identity = (path, digest)
+            if identity not in observed_artifacts:
+                input_artifacts.append({"path": path, "sha256": digest})
+                observed_artifacts.add(identity)
+
+    chosen = frozen_mode
+    alternatives = []
+    for mode in ("SINGLE", "HOMOGENEOUS_BATCHES", "ADAPTIVE_PROFESSIONAL_PANEL"):
+        if mode != chosen:
+            alternatives.append(
+                {
+                    "mode": mode,
+                    "reason": f"Host routing selected {chosen}; {mode} did not satisfy the active topology invariants.",
+                }
+            )
+    visibility = result.request["visibility"]
+    override_applied = result.request["mode"] != "AUTO"
+    human_override = {
+        "applied": override_applied,
+        "reason": "Owner pinned the requested topology." if override_applied else None,
+        "pinned_mode": chosen if override_applied else None,
+    }
+    open_followups = [item["followup_id"] for item in followups if item["state"] == "requested"]
+    decisive = sum(item["disposition"] in {"adopt", "reject"} for item in synthesis_claims)
+    confidence = decisive / len(synthesis_claims)
+    document = {
+        "schema_version": CONTRACT_VERSION,
+        "contract_id": f"contract:{result.run_id}",
+        "run_id": result.run_id,
+        "root_task_id": root_task_id,
+        "contract_revision": 1,
+        "intake": {
+            "task_id": root_task_id,
+            "question": result.request["question"],
+            "decision_required": result.request["deliverable"],
+            "constraints": list(result.request.get("constraints", [])),
+            "unknowns": [item["gap"] for item in followups],
+            "proposals": [
+                {
+                    "proposal_id": f"proposal:synthesis:{result.run_id}",
+                    "description": "Produce an evidence-ledger-derived answer without host-invented claims.",
+                }
+            ],
+            "context_refs": [
+                value
+                for value in (
+                    result.request.get("social_scope"),
+                    result.request.get("time_window"),
+                )
+                if isinstance(value, str) and value
+            ],
+            "allowed_source_ids": sorted(source_ids),
+            "source_contract": "dynamic-worker-output.v1 compiled to shared-research-contract.v1.0.0",
+            "human_override": deepcopy(human_override),
+        },
+        "router_decision": {
+            "mode": chosen,
+            "composition": composition,
+            "why_selected": result.route_reason,
+            "discarded_alternatives": alternatives,
+            "budget": {
+                "unit": "provider_attempts",
+                "proposed": attempt_count,
+                "authorized": attempt_count,
+                "used": attempt_count,
+            },
+            "human_override": deepcopy(human_override),
+            "review_gate": {
+                "status": "required" if open_followups else "not_required",
+                "reason": (
+                    "Actionable evidence gaps remain open." if open_followups else None
+                ),
+            },
+        },
+        "lane_exchanges": lanes,
+        "claims": contract_claims,
+        "source_graph": contract_sources,
+        "evidence_packets": contract_evidence,
+        "followups": followups,
+        "ledger_events": ledger,
+        "synthesis": {
+            "ledger_event_ids": [
+                latest_by_claim[claim["claim_id"]]["event_id"] for claim in result.claims
+            ],
+            "claims": synthesis_claims,
+            "recommendation": {
+                "decision": "EVIDENCE_LEDGER_RESULT",
+                "summary": _synthesis_summary(synthesis_claims),
+                "conditions": [item["exact_action"] for item in followups if item["state"] == "requested"],
+            },
+            "limitations": [
+                "Social/community nodes are discovery lineage and cannot alone decide world claims.",
+                *(result.warnings or []),
+            ],
+            "open_followup_ids": open_followups,
+            "confidence": confidence,
+            "implementation_actions": [],
+            "verification_plan": [item["exact_action"] for item in followups],
+            "stop_reason": result.stop_reason or "The dynamic controller completed.",
+        },
+        "audit": {
+            "producer": "research-swarm-dynamic-controller-v1",
+            "created_at": result.completed_at or _utc_now(),
+            "canonicalization": "RFC8785-like-json-sort-keys-utf8-v1",
+            "input_artifacts": input_artifacts,
+            "adapters": _lane_adapter_audits(result),
+            "warnings": [
+                f"visibility={visibility} is mutable catalog policy outside this sealed contract.",
+                "The dynamic compiler reuses the pinned P8 lane adapter audit and frozen validator; it does not modify either boundary.",
+                *(
+                    [
+                        "The frozen top-level PANEL label is legacy; generic scout lanes without profile_ref are not represented as qualified professionals."
+                    ]
+                    if result.route_mode == "PANEL"
+                    and any(
+                        position != 0
+                        and not any(
+                            attempt.branch_id == branch.branch_id
+                            and attempt.role == "professional"
+                            for attempt in result.attempts
+                        )
+                        for position, branch in enumerate(result.branches)
+                    )
+                    else []
+                ),
+            ],
+            "budget": {
+                "unit": "provider_attempts",
+                "proposed": attempt_count,
+                "authorized": attempt_count,
+                "used": attempt_count,
+            },
+            "review_events": [],
+        },
+    }
+    return SharedResearchContract.validate(
+        document,
+        artifact_root=artifact_root,
+        verify_artifacts=verify_artifacts,
+    )
+
+
+def _ledger_reason(disposition: str, packets: list[dict[str, Any]]) -> str:
+    if disposition == "adopt":
+        return "At least one retained, exactly cited material source supports the atomic claim."
+    if disposition == "reject":
+        return "At least one retained, exactly cited material source contradicts the atomic claim."
+    if disposition == "followup_required":
+        return "A concrete action could resolve the remaining evidence gap."
+    if any(item["disposition"] == "adopt" for item in packets) and any(
+        item["disposition"] == "reject" for item in packets
+    ):
+        return "Retained material conflicts and no justified adjudication resolves the contradiction."
+    return "Available material is insufficient for adopt or reject."
+
+
+def _synthesis_summary(claims: list[dict[str, Any]]) -> str:
+    counts: dict[str, int] = defaultdict(int)
+    for claim in claims:
+        counts[claim["disposition"]] += 1
+    return (
+        f"Evidence ledger: {counts['adopt']} adopted, {counts['reject']} rejected, "
+        f"{counts['followup_required']} follow-up required, {counts['unknown']} unknown."
+    )
+
+
+__all__ = [
+    "CompilationError",
+    "client_selected_representable_result",
+    "compile_shared_contract",
+]

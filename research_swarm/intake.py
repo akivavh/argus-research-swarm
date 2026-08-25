@@ -1,0 +1,242 @@
+"""Strict public intake validation.
+
+The runtime accepts only owner intent and optional discovery scope.  Execution
+plans, evidence, routes, and conclusions must be discovered after the run is
+created; accepting any of them here would invalidate an adaptive evaluation.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
+from typing import Any
+from urllib.parse import urlsplit
+import ipaddress
+
+from .contracts.policy import (
+    OWNER_CONTEXT_PROVENANCE,
+    PREFILLED_FIELDS,
+    PolicyViolation,
+    reject_untyped_owner_provenance,
+)
+from .models import IntakeError, ResearchMode, ResearchRequest, Visibility
+
+
+ALLOWED_FIELDS = frozenset(
+    {
+        "schema_version",
+        "question",
+        "deliverable",
+        "constraints",
+        "social_scope",
+        "time_window",
+        "seed_urls",
+        "owner_context",
+        "mode",
+        "visibility",
+    }
+)
+
+# Backward-compatible public name; the actual vocabulary is owned by the
+# controller policy so all entrypoints enforce the same fail-closed set.
+FORBIDDEN_PREFILL_FIELDS = PREFILLED_FIELDS
+
+
+def _normalized_key(value: object) -> str:
+    return str(value).strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def _find_prefill(value: Any, path: str = "$") -> list[str]:
+    found: list[str] = []
+    if isinstance(value, Mapping):
+        for key, child in value.items():
+            normalized = _normalized_key(key)
+            child_path = f"{path}.{key}"
+            if normalized in FORBIDDEN_PREFILL_FIELDS:
+                found.append(child_path)
+            found.extend(_find_prefill(child, child_path))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            found.extend(_find_prefill(child, f"{path}[{index}]"))
+    return found
+
+
+def _text(value: Any, field: str, *, maximum: int = 50_000) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise IntakeError(f"{field} must be a non-empty string")
+    result = value.strip()
+    if len(result) > maximum:
+        raise IntakeError(f"{field} exceeds {maximum} characters")
+    return result
+
+
+def _string_tuple(value: Any, field: str) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        values: Sequence[Any] = [value]
+    elif isinstance(value, list):
+        values = value
+    else:
+        raise IntakeError(f"{field} must be a string or an array of strings")
+    output: list[str] = []
+    seen: set[str] = set()
+    for index, item in enumerate(values):
+        text = _text(item, f"{field}[{index}]", maximum=2_000)
+        if text not in seen:
+            seen.add(text)
+            output.append(text)
+    return tuple(output)
+
+
+def _parse_temporal(value: str, field: str) -> datetime | date:
+    try:
+        if "T" not in value:
+            return date.fromisoformat(value)
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            raise IntakeError(f"{field} date-time must include a timezone")
+        return parsed
+    except (ValueError, TypeError) as exc:
+        raise IntakeError(f"{field} must be an ISO-8601 date or date-time") from exc
+
+
+def _time_window(value: Any) -> Mapping[str, str] | None:
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise IntakeError("time_window must be an object with start/end")
+    unknown = set(value) - {"start", "end"}
+    if unknown:
+        raise IntakeError(f"time_window contains unsupported fields: {sorted(unknown)}")
+    if not value or ("start" not in value and "end" not in value):
+        raise IntakeError("time_window must contain start, end, or both")
+    normalized: dict[str, str] = {}
+    parsed: dict[str, datetime | date] = {}
+    for name in ("start", "end"):
+        if name in value:
+            normalized[name] = _text(value[name], f"time_window.{name}", maximum=64)
+            parsed[name] = _parse_temporal(normalized[name], f"time_window.{name}")
+    if "start" in parsed and "end" in parsed:
+        try:
+            if parsed["start"] > parsed["end"]:
+                raise IntakeError("time_window.start must not be after time_window.end")
+        except TypeError as exc:
+            raise IntakeError("time_window start and end must use the same temporal precision") from exc
+    return normalized
+
+
+def _owner_context(value: Any) -> tuple[Mapping[str, str], ...]:
+    """Normalize who-the-research-is-for, with who said each line.
+
+    Inference is allowed; passing inference off as the owner's own words is
+    not. The tag is mandatory so the run record can always answer "who claimed
+    this?" without anyone having to remember.
+    """
+
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise IntakeError("owner_context must be an array of objects")
+    output: list[Mapping[str, str]] = []
+    for index, item in enumerate(value):
+        label = f"owner_context[{index}]"
+        if not isinstance(item, Mapping):
+            raise IntakeError(f"{label} must be an object")
+        unknown = set(item) - {"statement", "provenance", "source_ref"}
+        if unknown:
+            raise IntakeError(f"{label} contains unsupported fields: {sorted(unknown)}")
+        statement = _text(item.get("statement"), f"{label}.statement", maximum=2_000)
+        provenance = str(item.get("provenance", "")).strip()
+        if provenance not in OWNER_CONTEXT_PROVENANCE:
+            raise IntakeError(
+                f"{label}.provenance must be one of "
+                f"{sorted(OWNER_CONTEXT_PROVENANCE)}; an untagged owner profile "
+                "cannot be told apart from an invented one"
+            )
+        row: dict[str, str] = {"statement": statement, "provenance": provenance}
+        if provenance == "derived_from_session":
+            row["source_ref"] = _text(
+                item.get("source_ref"), f"{label}.source_ref", maximum=500
+            )
+        elif item.get("source_ref") is not None:
+            row["source_ref"] = _text(
+                item.get("source_ref"), f"{label}.source_ref", maximum=500
+            )
+        output.append(row)
+    return tuple(output)
+
+
+def _seed_urls(value: Any) -> tuple[str, ...]:
+    values = _string_tuple(value, "seed_urls")
+    output: list[str] = []
+    for url in values:
+        parsed = urlsplit(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise IntakeError(f"seed_urls contains a non-public HTTP(S) locator: {url!r}")
+        if parsed.username is not None or parsed.password is not None:
+            raise IntakeError("seed_urls must not contain embedded credentials")
+        host = parsed.hostname.casefold()
+        if host in {"localhost", "localhost.localdomain"} or host.endswith(".localhost"):
+            raise IntakeError("seed_urls must not target the local machine")
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            address = None
+        if address is not None and not address.is_global:
+            raise IntakeError("seed_urls must not contain private or special-use IP addresses")
+        output.append(url)
+    return tuple(output)
+
+
+def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> ResearchRequest:
+    """Validate and normalize an owner-authored request.
+
+    Unknown fields fail closed.  Forbidden execution/evidence fields are
+    reported explicitly before the generic unknown-field error.
+    """
+
+    if isinstance(value, ResearchRequest):
+        return value
+    if not isinstance(value, Mapping):
+        raise IntakeError("research request must be a JSON object")
+
+    prefilled = _find_prefill(value)
+    if prefilled:
+        raise IntakeError(
+            "adaptive intake rejects prefilled execution or evidence fields: "
+            + ", ".join(prefilled)
+        )
+    unknown = set(value) - ALLOWED_FIELDS
+    if unknown:
+        raise IntakeError(f"research request contains unsupported fields: {sorted(unknown)}")
+    try:
+        reject_untyped_owner_provenance(value)
+    except PolicyViolation as exc:
+        raise IntakeError(str(exc), code=exc.code) from exc
+
+    schema_version = value.get("schema_version", "research-request.v1")
+    if schema_version != "research-request.v1":
+        raise IntakeError("schema_version must be research-request.v1")
+
+    try:
+        mode = ResearchMode(str(value.get("mode", ResearchMode.AUTO.value)).upper())
+    except ValueError as exc:
+        raise IntakeError("mode must be AUTO, SINGLE, BATCH, BATCHES, or PANEL") from exc
+    try:
+        visibility = Visibility(str(value.get("visibility", Visibility.SHARED.value)).lower())
+    except ValueError as exc:
+        raise IntakeError("visibility must be shared or private") from exc
+
+    return ResearchRequest(
+        question=_text(value.get("question"), "question"),
+        deliverable=_text(value.get("deliverable"), "deliverable", maximum=10_000),
+        constraints=_string_tuple(value.get("constraints"), "constraints"),
+        social_scope=_string_tuple(value.get("social_scope"), "social_scope"),
+        time_window=_time_window(value.get("time_window")),
+        seed_urls=_seed_urls(value.get("seed_urls")),
+        owner_context=_owner_context(value.get("owner_context")),
+        mode=mode,
+        visibility=visibility,
+        schema_version=schema_version,
+    )

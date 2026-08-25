@@ -1,0 +1,3643 @@
+"""Central adaptive topology controller.
+
+Legacy/dynamic runs may start with one principal worker and promote branches
+from validated provider proposals.  ``CLIENT_SELECTED`` runs materialize an
+exact client roster instead: a synthetic logical root with no provider call and
+one physical session per roster member.  Independent roster members share one
+invoke wave; they do not wait on calibrated capacity.  Workers cannot add,
+remove or replace roster members.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+from collections import deque
+from collections.abc import Callable, Collection, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .archive import semantic_event_id
+from .contracts.policy import (
+    CAPABILITIES,
+    PolicyViolation,
+    bounded_absence_claims,
+    canonical_url,
+    disposition_for,
+    is_social_url,
+    unresolved_claim_search_breadth,
+    validate_request_mapping,
+)
+from .contracts.shared_v1 import ledger_event_hash
+from .provider import (
+    Provider,
+    ProviderArtifact,
+    ProviderError,
+    ProviderInvocation,
+    ProviderReceipt,
+    ProviderResult,
+    REQUESTED_MODEL,
+    TOOL_CONTRACT_NONE,
+    WEB_TOOLS,
+    WorkerOutput,
+)
+from .retention import RetainedArtifact, RetentionError, RetentionStore
+from .models import (
+    CatalogError,
+    EvidenceBranch,
+    InputLifecycleState,
+    InputRequestKind,
+    PendingInputRequest,
+    ResearchInputBinding,
+    ResearchMode,
+    validate_branch_attempt,
+    validate_evidence_branch,
+    validate_pending_input_request,
+    validate_profile_ref,
+    validate_research_input_binding,
+    validate_specialist_profile_snapshot,
+    is_batch_mode,
+)
+from .roster import validate_roster
+from .routing import choose_route
+
+
+TERMINAL_STATES = frozenset({"COMPLETED", "BLOCKED", "FAILED", "CANCELLED"})
+ROSTER_ROOT_BRANCH_ID = "branch:roster-root"
+INITIAL_PHASE_EMPTY_STOP_REASONS = frozenset({"in_progress", "tooling"})
+
+
+def _dataclass_init_kwargs(cls: type, row: Mapping[str, Any]) -> dict[str, Any]:
+    allowed = {item.name for item in fields(cls)}
+    return {key: value for key, value in dict(row).items() if key in allowed}
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _receipt_tool_count(receipt: Any) -> int:
+    if receipt is None:
+        return 0
+    if isinstance(receipt, Mapping):
+        receipts = receipt.get("tool_receipts") or ()
+        names = receipt.get("tool_names") or ()
+        return max(len(receipts), len(names))
+    return max(
+        len(getattr(receipt, "tool_receipts", ()) or ()),
+        len(getattr(receipt, "tool_names", ()) or ()),
+    )
+
+
+def _serialise(value: Any) -> Any:
+    if is_dataclass(value):
+        return {key: _serialise(child) for key, child in asdict(value).items()}
+    if hasattr(value, "to_dict"):
+        return value.to_dict()
+    if isinstance(value, Mapping):
+        return {str(key): _serialise(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_serialise(child) for child in value]
+    if isinstance(value, Path):
+        return str(value)
+    return value
+
+
+def _request_mapping(request: Any) -> dict[str, Any]:
+    if hasattr(request, "to_dict"):
+        payload = request.to_dict()
+    elif is_dataclass(request):
+        payload = asdict(request)
+    elif isinstance(request, Mapping):
+        payload = dict(request)
+    else:
+        raise ControllerError("INVALID_RESEARCH_REQUEST", "request must be a mapping")
+    validate_request_mapping(payload)
+    payload["mode"] = str(payload.get("mode", "AUTO")).upper()
+    payload["visibility"] = str(payload.get("visibility", "shared")).casefold()
+    payload.setdefault("constraints", [])
+    payload.setdefault("seed_urls", [])
+    return payload
+
+
+def _safe_id(prefix: str, value: str) -> str:
+    clean = "".join(character if character.isalnum() or character in "._:-" else "-" for character in value)
+    clean = clean.strip("-._:")
+    if not clean:
+        clean = hashlib.sha256(value.encode()).hexdigest()[:16]
+    elif len(clean) > 80:
+        digest = hashlib.sha256(value.encode()).hexdigest()[:16]
+        clean = f"{clean[:63]}-{digest}"
+    return f"{prefix}:{clean}"
+
+
+def resolve_registered_source_id(
+    registered_ids: Collection[str] | Mapping[str, Any],
+    source_aliases: Mapping[str, str],
+    source_id: str | None,
+) -> str | None:
+    """Resolve a source_id onto a node already registered in this run.
+
+    Same-run only. Follows ``source_aliases`` until the target is already in
+    ``registered_ids``. Does not invent ids, does not look at other runs, and
+    does not accept an alias whose target was never observed. A source already
+    in the registry wins even if an alias also exists.
+    """
+
+    if not source_id:
+        return None
+    current = source_id
+    seen: set[str] = set()
+    while current not in registered_ids:
+        if current in seen:
+            return None
+        seen.add(current)
+        aliased = source_aliases.get(current)
+        if not aliased or aliased == current:
+            return None
+        current = aliased
+    return current
+
+
+def is_numbered_seed_id(source_id: str) -> bool:
+    prefix = "source:seed:"
+    return source_id.startswith(prefix) and source_id[len(prefix) :].isdigit()
+
+
+def is_invented_seed_label(source_id: str) -> bool:
+    return source_id.startswith("source:seed:") and not is_numbered_seed_id(source_id)
+
+
+def rewrite_registered_parent_ids(
+    sources: list[dict[str, Any]],
+    source_index: Mapping[str, Any],
+    source_aliases: Mapping[str, str],
+) -> None:
+    """Rewrite dangling parent pointers onto a registered same-run alias target."""
+
+    for source in sources:
+        parent = source.get("parent_source_id")
+        if not parent or parent in source_index:
+            continue
+        resolved = resolve_registered_source_id(source_index, source_aliases, parent)
+        if resolved is not None:
+            source["parent_source_id"] = resolved
+        elif is_invented_seed_label(parent):
+            source["parent_source_id"] = None
+
+
+class ControllerError(RuntimeError):
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(f"{code}: {message}")
+
+
+class ControlledCrash(RuntimeError):
+    """Test-only fault injected at a named durable recovery boundary."""
+
+
+@dataclass
+class DynamicBranch:
+    branch_id: str
+    parent_branch_id: str | None
+    capability: str
+    objective: str
+    status: str = "PENDING"
+    source_ids: tuple[str, ...] = ()
+    rationale: str | None = None
+    why_non_substitutable: str | None = None
+    root_claim_id: str | None = None
+    spawned_from_source_id: str | None = None
+    origin_event_id: str | None = None
+    stop_reason: str | None = None
+    next_possible_step: str | None = None
+    idempotency_key: str = "branch-key:pending"
+    created_at: str = field(default_factory=_utc_now)
+    updated_at: str = field(default_factory=_utc_now)
+    physical_attempts: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        value = asdict(self)
+        value["source_ids"] = list(self.source_ids)
+        value["schema_version"] = "evidence-branch.v1"
+        value.pop("physical_attempts", None)
+        return value
+
+
+@dataclass
+class DynamicAttempt:
+    attempt_id: str
+    branch_id: str
+    session_id: str
+    requested_model: str = REQUESTED_MODEL
+    resolved_model: str | None = None
+    status: str = "PLANNED"
+    receipt: dict[str, Any] | None = None
+    trace: dict[str, Any] | None = None
+    worker_id: str | None = None
+    role: str = "principal"
+    topology_mode: str = "SINGLE"
+    started_at: str | None = None
+    finished_at: str | None = None
+    tool_receipts: tuple[dict[str, Any], ...] = ()
+    outcome: dict[str, Any] | None = None
+    retry_of_attempt_id: str | None = None
+    idempotency_key: str = "attempt-key:pending"
+    profile_ref: dict[str, Any] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        value = asdict(self)
+        value["tool_receipts"] = list(self.tool_receipts)
+        value["schema_version"] = "branch-attempt.v1"
+        return value
+
+
+@dataclass
+class ControllerResult:
+    run_id: str
+    request: dict[str, Any]
+    provider_kind: str = "unresolved"
+    test_mode: bool = False
+    state: str = "RUNNING"
+    route_mode: str = "SINGLE"
+    route_reason: str = "Every run begins with one principal worker."
+    selection_mode: str = "LEGACY_DYNAMIC"
+    roster_sha256: str | None = None
+    roster_bindings: dict[str, dict[str, Any]] = field(default_factory=dict)
+    branches: list[DynamicBranch] = field(default_factory=list)
+    attempts: list[DynamicAttempt] = field(default_factory=list)
+    sources: list[dict[str, Any]] = field(default_factory=list)
+    claims: list[dict[str, Any]] = field(default_factory=list)
+    evidence: list[dict[str, Any]] = field(default_factory=list)
+    followups: list[dict[str, Any]] = field(default_factory=list)
+    pending_input_requests: list[PendingInputRequest] = field(default_factory=list)
+    input_bindings: list[ResearchInputBinding] = field(default_factory=list)
+    coverage: list[dict[str, Any]] = field(default_factory=list)
+    retained_artifacts: list[dict[str, Any]] = field(default_factory=list)
+    source_aliases: dict[str, str] = field(default_factory=dict)
+    staged_results: dict[str, dict[str, Any]] = field(default_factory=dict)
+    attempt_outputs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    provider_receipts: list[dict[str, Any]] = field(default_factory=list)
+    profile_selections: list[dict[str, Any]] = field(default_factory=list)
+    ledger_revisions: list[dict[str, Any]] = field(default_factory=list)
+    journal_events: list[dict[str, Any]] = field(default_factory=list)
+    route_decisions: list[dict[str, Any]] = field(default_factory=list)
+    executed_topology: str = "SINGLE"
+    failed_branches: list[dict[str, Any]] = field(default_factory=list)
+    branch_genealogy: list[dict[str, Any]] = field(default_factory=list)
+    coverage_manifest: dict[str, Any] = field(default_factory=dict)
+    telemetry: dict[str, Any] = field(default_factory=dict)
+    summaries: list[dict[str, str]] = field(default_factory=list)
+    absence_ledger: list[dict[str, Any]] = field(default_factory=list)
+    search_breadth_challenges: list[dict[str, Any]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    stop_reason: str | None = None
+    error: dict[str, str] | None = None
+    created_at: str = field(default_factory=_utc_now)
+    completed_at: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "request": deepcopy(self.request),
+            "provider_kind": self.provider_kind,
+            "test_mode": self.test_mode,
+            "state": self.state,
+            "route_mode": self.route_mode,
+            "route_reason": self.route_reason,
+            "selection_mode": self.selection_mode,
+            "roster_sha256": self.roster_sha256,
+            "roster_bindings": deepcopy(self.roster_bindings),
+            "branches": [branch.to_dict() for branch in self.branches],
+            "attempts": [attempt.to_dict() for attempt in self.attempts],
+            "sources": deepcopy(self.sources),
+            "claims": deepcopy(self.claims),
+            "evidence": deepcopy(self.evidence),
+            "followups": deepcopy(self.followups),
+            "pending_input_requests": [
+                request.to_dict() for request in self.pending_input_requests
+            ],
+            "input_bindings": [binding.to_dict() for binding in self.input_bindings],
+            "coverage": deepcopy(self.coverage),
+            "retained_artifacts": deepcopy(self.retained_artifacts),
+            "source_aliases": deepcopy(self.source_aliases),
+            "staged_results": deepcopy(self.staged_results),
+            "attempt_outputs": deepcopy(self.attempt_outputs),
+            "provider_receipts": deepcopy(self.provider_receipts),
+            "profile_selections": deepcopy(self.profile_selections),
+            "ledger_revisions": deepcopy(self.ledger_revisions),
+            "journal_events": deepcopy(self.journal_events),
+            "route_decisions": deepcopy(self.route_decisions),
+            "executed_topology": self.executed_topology,
+            "failed_branches": deepcopy(self.failed_branches),
+            "branch_genealogy": deepcopy(self.branch_genealogy),
+            "coverage_manifest": deepcopy(self.coverage_manifest),
+            "telemetry": deepcopy(self.telemetry),
+            "summaries": deepcopy(self.summaries),
+            "absence_ledger": deepcopy(self.absence_ledger),
+            "search_breadth_challenges": deepcopy(self.search_breadth_challenges),
+            "warnings": list(self.warnings),
+            "stop_reason": self.stop_reason,
+            "error": deepcopy(self.error),
+            "created_at": self.created_at,
+            "completed_at": self.completed_at,
+        }
+
+    def checkpoint(self) -> dict[str, Any]:
+        return self.to_dict()
+
+    @classmethod
+    def from_checkpoint(cls, value: Mapping[str, Any]) -> "ControllerResult":
+        payload = deepcopy(dict(value))
+        payload.setdefault("selection_mode", "LEGACY_DYNAMIC")
+        payload.setdefault("roster_sha256", None)
+        payload.setdefault("roster_bindings", {})
+        branches = []
+        for row in payload.get("branches", []):
+            item = dict(row)
+            item.pop("schema_version", None)
+            branches.append(DynamicBranch(**item))
+        attempts = []
+        for row in payload.get("attempts", []):
+            item = dict(row)
+            item.pop("schema_version", None)
+            item["tool_receipts"] = tuple(item.get("tool_receipts", []))
+            attempts.append(DynamicAttempt(**item))
+        input_requests = [
+            validate_pending_input_request(row)
+            for row in payload.get("pending_input_requests", [])
+        ]
+        input_bindings = [
+            validate_research_input_binding(row)
+            for row in payload.get("input_bindings", [])
+        ]
+        payload["branches"] = branches
+        payload["attempts"] = attempts
+        payload["pending_input_requests"] = input_requests
+        payload["input_bindings"] = input_bindings
+        return cls(**payload)
+
+    @classmethod
+    def from_sealed_payload(cls, value: Mapping[str, Any]) -> "ControllerResult":
+        """Rebuild a ControllerResult from a sealed JSON payload.
+
+        Sealed files may carry extra keys (``schema_version``, the stamped
+        contract, the report) that ``from_checkpoint`` rejects. Unknown nested
+        keys on branches and attempts are dropped the same way.
+        """
+
+        payload = deepcopy(dict(value))
+        payload.setdefault("selection_mode", "LEGACY_DYNAMIC")
+        payload.setdefault("roster_sha256", None)
+        payload.setdefault("roster_bindings", {})
+        branches = []
+        for row in payload.get("branches") or []:
+            item = _dataclass_init_kwargs(DynamicBranch, row)
+            if isinstance(item.get("source_ids"), list):
+                item["source_ids"] = tuple(item["source_ids"])
+            branches.append(DynamicBranch(**item))
+        attempts = []
+        for row in payload.get("attempts") or []:
+            item = _dataclass_init_kwargs(DynamicAttempt, row)
+            item["tool_receipts"] = tuple(item.get("tool_receipts") or [])
+            attempts.append(DynamicAttempt(**item))
+        input_requests = [
+            validate_pending_input_request(row)
+            for row in payload.get("pending_input_requests") or []
+        ]
+        input_bindings = [
+            validate_research_input_binding(row)
+            for row in payload.get("input_bindings") or []
+        ]
+        payload["branches"] = branches
+        payload["attempts"] = attempts
+        payload["pending_input_requests"] = input_requests
+        payload["input_bindings"] = input_bindings
+        allowed = {item.name for item in fields(cls)}
+        payload = {key: value for key, value in payload.items() if key in allowed}
+        return cls(**payload)
+
+    @property
+    def contract_ready(self) -> bool:
+        return bool(
+            self.state == "COMPLETED"
+            and self.branches
+            and self.claims
+            and self.sources
+            and self.evidence
+        )
+
+
+class ResearchController:
+    def __init__(
+        self,
+        provider: Provider,
+        retention: RetentionStore | None = None,
+        *,
+        event_sink: Callable[..., Any] | None = None,
+        checkpoint_sink: Callable[[Mapping[str, Any]], None] | None = None,
+        capacity_profile: Mapping[str, Any] | None = None,
+        fault_injector: Callable[[str, Mapping[str, Any]], None] | None = None,
+        profile_registry: Any | None = None,
+        profile_selection_sink: Callable[..., Mapping[str, Any]] | None = None,
+        profile_lookup: Callable[[str, str, str], Mapping[str, Any]] | None = None,
+        provider_kind: str | None = None,
+        test_mode: bool | None = None,
+    ) -> None:
+        self.provider = provider
+        self.retention = retention
+        self.event_sink = event_sink
+        self.checkpoint_sink = checkpoint_sink
+        self.max_concurrent_workers = self._capacity(capacity_profile)
+        self.fault_injector = fault_injector
+        self.profile_registry = profile_registry
+        self.profile_selection_sink = profile_selection_sink
+        self.profile_lookup = profile_lookup
+        inferred_kind, inferred_test_mode = self._provider_context(provider)
+        self.provider_kind = provider_kind or inferred_kind
+        self.test_mode = inferred_test_mode if test_mode is None else bool(test_mode)
+        self._active_result: ControllerResult | None = None
+
+    def execute(
+        self,
+        request: Any,
+        run_id: str,
+        *,
+        checkpoint: Mapping[str, Any] | None = None,
+        input_bindings: tuple[Mapping[str, Any], ...] = (),
+        roster: Mapping[str, Any] | None = None,
+    ) -> ControllerResult:
+        payload = _request_mapping(request)
+        result = (
+            ControllerResult.from_checkpoint(checkpoint)
+            if checkpoint is not None
+            else self._new_result(payload, run_id, roster=roster)
+        )
+        if result.run_id != run_id or result.request != payload:
+            raise ControllerError("CHECKPOINT_IDENTITY_MISMATCH", run_id)
+        if roster is not None and result.selection_mode == "CLIENT_SELECTED":
+            validated = validate_roster(roster)
+            if (
+                result.roster_sha256 is not None
+                and result.roster_sha256 != validated["roster_sha256"]
+            ):
+                raise ControllerError(
+                    "ROSTER_CHECKPOINT_MISMATCH",
+                    "checkpoint roster_sha256 does not match the supplied roster",
+                )
+        self._active_result = result
+        if result.state in TERMINAL_STATES:
+            self._active_result = None
+            return result
+        result.state = "RUNNING"
+        self._apply_research_inputs(result, input_bindings)
+        branch_index = {branch.branch_id: branch for branch in result.branches}
+        source_index = {source["source_id"]: source for source in result.sources}
+        claim_index = {claim["claim_id"]: claim for claim in result.claims}
+        retained_index = {
+            artifact["source_id"]: artifact for artifact in result.retained_artifacts
+        }
+
+        try:
+            self._recover_checkpoint(result, branch_index)
+            if result.state == "BLOCKED":
+                self._checkpoint(result)
+                return result
+            self._merge_staged_results(
+                result,
+                branch_index,
+                source_index,
+                claim_index,
+                retained_index,
+            )
+            self._update_route(result)
+            queue = deque(
+                branch.branch_id
+                for branch in result.branches
+                if self._branch_is_runnable(result, branch)
+            )
+            while queue:
+                pending_ids = [
+                    branch_id
+                    for branch_id in queue
+                    if self._branch_is_runnable(result, branch_index[branch_id])
+                ]
+                queue.clear()
+                if not pending_ids:
+                    continue
+                if result.selection_mode == "CLIENT_SELECTED":
+                    # Roster members are independent. Capacity 1/2/4/8 gates
+                    # adaptive fan-out, not a client-owned panel.
+                    wave_width = len(pending_ids)
+                elif is_batch_mode(result.route_mode) or result.route_mode == "PANEL":
+                    wave_width = self.max_concurrent_workers
+                else:
+                    wave_width = 1
+                wave_ids = pending_ids[:wave_width]
+                queue.extend(pending_ids[wave_width:])
+                wave: list[tuple[DynamicBranch, DynamicAttempt, ProviderInvocation]] = []
+                for branch_id in wave_ids:
+                    branch = branch_index[branch_id]
+                    attempt = self._planned_attempt(result, branch)
+                    self._consume_branch_inputs(result, branch, attempt)
+                    profile_selection = self._profile_selection_for_attempt(result, attempt)
+                    invocation = ProviderInvocation(
+                        run_id=run_id,
+                        attempt_id=attempt.attempt_id,
+                        session_id=attempt.session_id,
+                        branch=branch.to_dict(),
+                        request=payload,
+                        known_sources=tuple(result.sources),
+                        known_claims=tuple(result.claims),
+                        current_dispositions=tuple(self._latest_dispositions(result)),
+                        research_inputs=tuple(
+                            binding.to_dict()
+                            for binding in result.input_bindings
+                            if binding.consumed_by_attempt_id == attempt.attempt_id
+                        ),
+                        specialist_method=(
+                            profile_selection["specialist_method"]
+                            if profile_selection is not None
+                            else None
+                        ),
+                        specialist_method_sha256=(
+                            profile_selection["profile_ref"]["content_sha256"]
+                            if profile_selection is not None
+                            else None
+                        ),
+                        trace_dir=self._trace_dir(),
+                        resume=any(
+                            previous.session_id == attempt.session_id
+                            and previous.attempt_id != attempt.attempt_id
+                            for previous in result.attempts
+                        ),
+                        incomplete_retry=bool(attempt.retry_of_attempt_id),
+                    )
+                    wave.append((branch, attempt, invocation))
+                    self._emit("attempt_planned", attempt.to_dict())
+                # The PLANNED checkpoint proves the provider was not invoked;
+                # resuming this state is therefore safe.
+                self._checkpoint(result)
+                self._fault(
+                    "after_attempt_planned_before_invoke",
+                    {"attempt_ids": [attempt.attempt_id for _, attempt, _ in wave]},
+                )
+                for branch, attempt, _ in wave:
+                    branch.status = "RUNNING"
+                    branch.updated_at = _utc_now()
+                    attempt.status = "RUNNING"
+                    attempt.started_at = _utc_now()
+                    self._emit("attempt_started", attempt.to_dict())
+                # A crash after this checkpoint is ambiguous and must reconcile
+                # the trace rather than blindly repeat the call.
+                self._checkpoint(result)
+                outcomes = self._invoke_wave(wave)
+                provider_failures = False
+                for branch, attempt, _ in wave:
+                    outcome = outcomes[attempt.attempt_id]
+                    try:
+                        if isinstance(outcome, ProviderError):
+                            self._block_provider_failure(
+                                result, branch, attempt, outcome
+                            )
+                            provider_failures = True
+                            continue
+                        self._stage_provider_result(
+                            result,
+                            branch,
+                            attempt,
+                            outcome,
+                            retained_index,
+                        )
+                        self._checkpoint(result)
+                        self._fault(
+                            "after_retrieval_before_merge",
+                            {
+                                "attempt_id": attempt.attempt_id,
+                                "branch_id": branch.branch_id,
+                            },
+                        )
+                    except CatalogError as exc:
+                        if result.selection_mode != "CLIENT_SELECTED":
+                            raise
+                        self._block_member_checkpoint_failure(
+                            result, branch, attempt, exc
+                        )
+                        provider_failures = True
+                self._merge_staged_results(
+                    result,
+                    branch_index,
+                    source_index,
+                    claim_index,
+                    retained_index,
+                )
+                for branch in result.branches:
+                    if (
+                        self._branch_is_runnable(result, branch)
+                        and branch.branch_id not in queue
+                    ):
+                        queue.append(branch.branch_id)
+                self._update_route(result)
+                self._checkpoint(result)
+                if provider_failures:
+                    if result.selection_mode == "CLIENT_SELECTED":
+                        # Roster members are independent; keep draining runnable
+                        # siblings so one bad lane cannot abort the panel.
+                        self._checkpoint(result)
+                    else:
+                        result.state = "BLOCKED"
+                        result.stop_reason = (
+                            "One or more provider branches failed; "
+                            "successful siblings were preserved."
+                        )
+                        self._stop_client_selected_root(result)
+                        self._emit(
+                            "run_blocked", {"failed_branches": result.failed_branches}
+                        )
+                        self._checkpoint(result)
+                        break
+
+            if result.state == "RUNNING":
+                open_inputs = [
+                    item
+                    for item in result.pending_input_requests
+                    if str(item.state) == "OPEN"
+                ]
+                if open_inputs and not self._roster_panel_finishes_with_notes(result):
+                    result.state = "WAITING_FOR_INPUT"
+                    result.stop_reason = (
+                        "Provider-declared actionable gaps require bounded owner input."
+                    )
+                    self._stop_client_selected_root(result)
+                    self._emit(
+                        "run_waiting_for_input",
+                        {
+                            "run_id": result.run_id,
+                            "request_ids": [item.request_id for item in open_inputs],
+                        },
+                    )
+                    self._checkpoint(result)
+                else:
+                    requested_mode = str(result.request.get("mode", "AUTO")).upper()
+                    if (
+                        result.selection_mode != "CLIENT_SELECTED"
+                        and requested_mode in {"BATCH", "BATCHES", "PANEL"}
+                        and result.executed_topology != requested_mode
+                    ):
+                        raise ControllerError(
+                            "EXPLICIT_ROUTE_UNSATISFIED",
+                            f"{requested_mode} was requested but no compatible two-branch frontier materialized",
+                        )
+                    self._stop_client_selected_root(result)
+                    if (
+                        result.selection_mode == "CLIENT_SELECTED"
+                        and result.failed_branches
+                        and not any(
+                            attempt.status == "COMPLETED" for attempt in result.attempts
+                        )
+                    ):
+                        result.state = "BLOCKED"
+                        result.stop_reason = (
+                            "All CLIENT_SELECTED member attempts failed; "
+                            "no successful sibling was preserved."
+                        )
+                        self._emit(
+                            "run_blocked", {"failed_branches": result.failed_branches}
+                        )
+                    else:
+                        result.state = "COMPLETED"
+                        result.stop_reason = self._derive_stop_reason(result)
+                        if result.failed_branches and result.selection_mode == "CLIENT_SELECTED":
+                            result.warnings.append(
+                                f"{len(result.failed_branches)} CLIENT_SELECTED member(s) "
+                                "failed; successful siblings were preserved."
+                            )
+                        requested_notes = sum(
+                            1
+                            for item in result.followups
+                            if item.get("state") == "requested"
+                        )
+                        if (
+                            requested_notes
+                            and self._roster_panel_finishes_with_notes(result)
+                        ):
+                            result.warnings.append(
+                                f"{requested_notes} follow-up note(s) preserved at the "
+                                f"end; the {result.executed_topology} run did not wait "
+                                "for owner input."
+                            )
+                        self._emit(
+                            "run_completed",
+                            {"run_id": result.run_id, "stop_reason": result.stop_reason},
+                        )
+                    result.completed_at = _utc_now()
+                    self._finalize_coverage(result)
+                    self._finalize_branch_genealogy(result)
+                    self._aggregate_telemetry(result)
+                    self._checkpoint(result)
+        except (PolicyViolation, RetentionError, ControllerError) as exc:
+            result.state = "FAILED"
+            result.error = {
+                "code": getattr(exc, "code", type(exc).__name__),
+                "message": str(exc),
+            }
+            result.stop_reason = "Host validation failed closed."
+            result.completed_at = _utc_now()
+            self._stop_client_selected_root(result)
+            for branch in result.branches:
+                if branch.status in {"LEASED", "RUNNING"}:
+                    branch.status = "BLOCKED"
+                    branch.stop_reason = str(exc)
+                    branch.updated_at = result.completed_at
+            # Staging may mark COMPLETED before outcome is written; never
+            # checkpoint a terminal attempt missing finished_at/outcome.
+            self._terminalize_incomplete_attempts(
+                result,
+                code=str(getattr(exc, "code", type(exc).__name__)),
+                message=str(exc),
+            )
+            self._emit("run_failed", result.error)
+            self._checkpoint(result)
+        finally:
+            if result.state in TERMINAL_STATES:
+                result.completed_at = result.completed_at or _utc_now()
+                self._finalize_coverage(result)
+                self._finalize_branch_genealogy(result)
+                self._aggregate_telemetry(result)
+                self._checkpoint(result)
+            self._active_result = None
+        return result
+
+    run = execute
+
+    def _apply_research_inputs(
+        self,
+        result: ControllerResult,
+        incoming: tuple[Mapping[str, Any], ...],
+    ) -> None:
+        """Merge catalog bindings without allowing a replay to consume twice."""
+
+        requests = {item.request_id: item for item in result.pending_input_requests}
+        existing = {item.input_id: item for item in result.input_bindings}
+        by_request = {item.request_id: item for item in result.input_bindings}
+        for raw in incoming:
+            try:
+                binding = validate_research_input_binding(raw)
+            except Exception as exc:
+                raise ControllerError("RESEARCH_INPUT_BINDING_INVALID", str(exc)) from exc
+            current = existing.get(binding.input_id)
+            if current is not None:
+                if (
+                    current.request_id != binding.request_id
+                    or str(current.kind) != str(binding.kind)
+                    or dict(current.response) != dict(binding.response)
+                ):
+                    raise ControllerError(
+                        "RESEARCH_INPUT_BINDING_CONFLICT", binding.input_id
+                    )
+                # The reconstructible checkpoint is authoritative when SQLite
+                # is one monotonic lifecycle update behind it after a crash.
+                if str(current.state) == "CONSUMED" and str(binding.state) == "BOUND":
+                    continue
+                if current != binding:
+                    raise ControllerError(
+                        "RESEARCH_INPUT_BINDING_CONFLICT", binding.input_id
+                    )
+                continue
+            other = by_request.get(binding.request_id)
+            if other is not None and other.input_id != binding.input_id:
+                raise ControllerError(
+                    "RESEARCH_INPUT_REQUEST_ALREADY_BOUND", binding.request_id
+                )
+            request = requests.get(binding.request_id)
+            if request is None:
+                raise ControllerError(
+                    "RESEARCH_INPUT_REQUEST_UNKNOWN", binding.request_id
+                )
+            if str(request.kind) != str(binding.kind):
+                raise ControllerError(
+                    "RESEARCH_INPUT_KIND_MISMATCH", binding.request_id
+                )
+            if str(binding.state) != "BOUND":
+                raise ControllerError(
+                    "RESEARCH_INPUT_CHECKPOINT_MISSING",
+                    "a consumed database binding must already exist in the checkpoint",
+                )
+            updated_request = replace(
+                request,
+                state=InputLifecycleState.BOUND,
+                bound_input_id=binding.input_id,
+                bound_at=binding.supplied_at,
+            )
+            result.pending_input_requests[
+                result.pending_input_requests.index(request)
+            ] = validate_pending_input_request(updated_request)
+            requests[binding.request_id] = updated_request
+            result.input_bindings.append(binding)
+            existing[binding.input_id] = binding
+            by_request[binding.request_id] = binding
+            branch = next(
+                (item for item in result.branches if item.branch_id == request.branch_id),
+                None,
+            )
+            # Multiple OPEN followups may target the same branch; the first binding
+            # flips WAITING_FOR_INPUT -> PENDING so siblings must still apply.
+            if branch is None or branch.status not in {"WAITING_FOR_INPUT", "PENDING"}:
+                raise ControllerError(
+                    "RESEARCH_INPUT_BRANCH_STATE_INVALID", request.branch_id
+                )
+            if branch.status == "WAITING_FOR_INPUT":
+                branch.status = "PENDING"
+                branch.stop_reason = None
+                branch.next_possible_step = None
+                branch.updated_at = _utc_now()
+            self._emit(
+                "research_input_bound",
+                {
+                    "request_id": request.request_id,
+                    "input_id": binding.input_id,
+                    "branch_id": branch.branch_id,
+                },
+            )
+
+    def _consume_branch_inputs(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+    ) -> tuple[dict[str, Any], ...]:
+        now = _utc_now()
+        request_indexes = {
+            request.request_id: index
+            for index, request in enumerate(result.pending_input_requests)
+            if request.branch_id == branch.branch_id and str(request.state) == "BOUND"
+        }
+        consumed: list[dict[str, Any]] = []
+        for index, binding in enumerate(list(result.input_bindings)):
+            if binding.request_id not in request_indexes or str(binding.state) != "BOUND":
+                continue
+            updated_binding = validate_research_input_binding(
+                replace(
+                    binding,
+                    state=InputLifecycleState.CONSUMED,
+                    consumed_at=now,
+                    consumed_by_attempt_id=attempt.attempt_id,
+                )
+            )
+            result.input_bindings[index] = updated_binding
+            request_index = request_indexes[binding.request_id]
+            request = result.pending_input_requests[request_index]
+            result.pending_input_requests[request_index] = validate_pending_input_request(
+                replace(
+                    request,
+                    state=InputLifecycleState.CONSUMED,
+                    consumed_at=now,
+                    consumed_by_attempt_id=attempt.attempt_id,
+                )
+            )
+            for followup in result.followups:
+                if followup.get("followup_id") == request.followup_id:
+                    followup["state"] = "resolved"
+            attempt.retry_of_attempt_id = attempt.retry_of_attempt_id or request.attempt_id
+            consumed.append(updated_binding.to_dict())
+            self._emit(
+                "research_input_consumed",
+                {
+                    "request_id": request.request_id,
+                    "input_id": binding.input_id,
+                    "attempt_id": attempt.attempt_id,
+                    "branch_id": branch.branch_id,
+                },
+            )
+        return tuple(consumed)
+
+    @staticmethod
+    def _capacity(profile: Mapping[str, Any] | None) -> int:
+        if profile is None:
+            return 1
+        status = str(profile.get("status", "uncalibrated"))
+        if status.casefold() == "uncalibrated":
+            return 1
+        if status != "CALIBRATED":
+            raise ControllerError(
+                "CAPACITY_PROFILE_INVALID", "parallelism requires a CALIBRATED profile"
+            )
+        value = profile.get("chosen_max_concurrency", profile.get("max_concurrent_workers"))
+        if value not in {1, 2, 4, 8}:
+            raise ControllerError(
+                "CAPACITY_PROFILE_INVALID", "max_concurrent_workers must be 1, 2, 4, or 8"
+            )
+        return int(value)
+
+    def _recover_checkpoint(
+        self,
+        result: ControllerResult,
+        branch_index: Mapping[str, DynamicBranch],
+    ) -> None:
+        for attempt in result.attempts:
+            branch = branch_index[attempt.branch_id]
+            if attempt.status == "COMPLETED" and attempt.attempt_id in result.staged_results:
+                branch.status = "RUNNING"
+            elif attempt.status == "PLANNED":
+                if branch.status != "RUNNING":
+                    branch.status = "LEASED"
+            elif attempt.status == "RUNNING":
+                receipt = self.provider.reconcile(
+                    attempt.session_id, trace_dir=self._trace_dir()
+                )
+                if receipt is not None:
+                    attempt.resolved_model = receipt.resolved_model
+                    attempt.receipt = receipt.to_dict()
+                    attempt.status = "AMBIGUOUS"
+                    result.provider_receipts.append(receipt.to_dict())
+                else:
+                    attempt.status = "AMBIGUOUS"
+                attempt.finished_at = _utc_now()
+                attempt.outcome = {
+                    "code": "AMBIGUOUS_PROVIDER_ATTEMPT",
+                    "message": "Trace reconciliation did not yield a durable structured result.",
+                }
+                branch.status = "BLOCKED"
+                branch.stop_reason = "Ambiguous provider work requires explicit follow-up."
+                branch.next_possible_step = (
+                    "Inspect the preassigned provider session and explicitly resume after reconciliation."
+                )
+                branch.updated_at = attempt.finished_at
+                result.state = "BLOCKED"
+                result.error = {
+                    "code": "AMBIGUOUS_PROVIDER_ATTEMPT",
+                    "message": (
+                        "A RUNNING provider attempt lacks a durable structured output; "
+                        "automatic retry is forbidden even when a trace can be reconciled."
+                    ),
+                }
+                result.stop_reason = branch.stop_reason
+                self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
+                self._emit("run_blocked", result.error)
+                return
+
+    def _planned_attempt(
+        self, result: ControllerResult, branch: DynamicBranch
+    ) -> DynamicAttempt:
+        existing = next(
+            (
+                attempt
+                for attempt in result.attempts
+                if attempt.branch_id == branch.branch_id and attempt.status == "PLANNED"
+            ),
+            None,
+        )
+        return existing or self._new_attempt(result, branch)
+
+    def _invoke_wave(
+        self,
+        wave: list[tuple[DynamicBranch, DynamicAttempt, ProviderInvocation]],
+    ) -> dict[str, ProviderResult | ProviderError]:
+        if len(wave) == 1:
+            _, attempt, invocation = wave[0]
+            try:
+                return {attempt.attempt_id: self.provider.invoke(invocation)}
+            except ProviderError as exc:
+                return {attempt.attempt_id: exc}
+        outcomes: dict[str, ProviderResult | ProviderError] = {}
+        with ThreadPoolExecutor(max_workers=len(wave), thread_name_prefix="research-wave") as pool:
+            futures: dict[Future[ProviderResult], DynamicAttempt] = {
+                pool.submit(self.provider.invoke, invocation): attempt
+                for _, attempt, invocation in wave
+            }
+            # Iterate in submitted branch order so the durable merge/journal is
+            # deterministic even when physical workers finish out of order.
+            by_attempt = {attempt.attempt_id: future for future, attempt in futures.items()}
+            for _, attempt, _ in wave:
+                try:
+                    outcomes[attempt.attempt_id] = by_attempt[attempt.attempt_id].result()
+                except ProviderError as exc:
+                    outcomes[attempt.attempt_id] = exc
+                except Exception as exc:
+                    outcomes[attempt.attempt_id] = ProviderError(
+                        "PROVIDER_INVOCATION_FAILED", str(exc), ambiguous=True
+                    )
+        return outcomes
+
+    def _block_provider_failure(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        exc: ProviderError,
+    ) -> None:
+        if exc.ambiguous:
+            reconciled = self.provider.reconcile(
+                attempt.session_id, trace_dir=self._trace_dir()
+            )
+            if reconciled is not None:
+                attempt.status = "AMBIGUOUS"
+                attempt.resolved_model = reconciled.resolved_model
+                attempt.receipt = reconciled.to_dict()
+                result.provider_receipts.append(reconciled.to_dict())
+            else:
+                attempt.status = "AMBIGUOUS"
+        else:
+            attempt.status = (
+                "BLOCKED_MODEL_OR_TRACE"
+                if exc.code == "BLOCKED_MODEL_OR_TRACE"
+                else "FAILED"
+            )
+        attempt.finished_at = _utc_now()
+        attempt.outcome = {
+            "code": exc.code,
+            "message": str(exc),
+            "ambiguous": exc.ambiguous,
+        }
+        branch.status = "BLOCKED"
+        branch.stop_reason = (
+            "Provider execution could not be safely reconciled; retry would risk "
+            "duplicating external work."
+        )
+        branch.next_possible_step = (
+            "Provide explicit authorization to inspect/reconcile the provider session."
+            if exc.ambiguous
+            else "Resolve the provider/model/access failure, then explicitly resume this run."
+        )
+        failure = {
+            "branch_id": branch.branch_id,
+            "attempt_id": attempt.attempt_id,
+            "code": exc.code,
+            "message": str(exc),
+        }
+        result.failed_branches.append(failure)
+        result.error = {"code": "PARTIAL_PROVIDER_FAILURE", "message": str(exc)}
+        self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
+        self._checkpoint(result)
+
+    @staticmethod
+    def _attempt_is_incomplete(output: Mapping[str, Any], receipt: ProviderReceipt) -> bool:
+        """True when the lens did not finish a retrieval title.
+
+        Frozen NONE never retries: that path has no tools by contract.
+        Scripted fixtures that omit num_turns stay COMPLETED. Grok-cli
+        with zero tools is incomplete even if stop_reason looks finished.
+        Tools used with empty sources is a genuine empty search, not this.
+        """
+
+        if receipt.tool_contract == TOOL_CONTRACT_NONE:
+            return False
+        tools = _receipt_tool_count(receipt)
+        stop = str(output.get("stop_reason") or "").strip()
+        num_turns = receipt.num_turns
+        if tools == 0 and num_turns is not None and num_turns <= 1:
+            return True
+        if tools == 0 and receipt.provider == "grok-cli":
+            return True
+        if stop in INITIAL_PHASE_EMPTY_STOP_REASONS and tools == 0:
+            return True
+        return False
+
+    @staticmethod
+    def _empty_retry_applies(
+        result: ControllerResult, branch: DynamicBranch
+    ) -> bool:
+        """True when this branch may retry an INITIAL_PHASE_EMPTY attempt.
+
+        CLIENT_SELECTED retries every roster member. LEGACY_DYNAMIC retries
+        the branches the controller grew itself: a branch born mid-run from a
+        worker proposal (AUTO) is exactly as entitled to a second turn as a
+        roster lens, and its first empty turn is a stumble, not a verdict.
+        The principal keeps its fail-closed behaviour.
+        """
+
+        if result.selection_mode == "CLIENT_SELECTED":
+            return True
+        return branch.parent_branch_id is not None
+
+    def _branch_is_runnable(
+        self, result: ControllerResult, branch: DynamicBranch
+    ) -> bool:
+        """True when this branch may enter the next provider wave.
+
+        PENDING/LEASED are the normal queue. A RUNNING branch is requeued only
+        when its last attempt failed INITIAL_PHASE_EMPTY once and the mode
+        allows that retry: the catalog already recorded RUNNING, so the retry
+        must not write PENDING. Do not requeue a RUNNING attempt still in
+        flight, or a RUNNING branch whose last attempt already COMPLETED
+        (those wait for merge).
+        """
+
+        if branch.branch_id == ROSTER_ROOT_BRANCH_ID:
+            return False
+        if branch.status in {"PENDING", "LEASED"}:
+            return True
+        if branch.status != "RUNNING" or not self._empty_retry_applies(result, branch):
+            return False
+        attempts = [
+            attempt
+            for attempt in result.attempts
+            if attempt.branch_id == branch.branch_id
+        ]
+        if any(attempt.status == "RUNNING" for attempt in attempts):
+            return False
+        if any(attempt.status == "PLANNED" for attempt in attempts):
+            return True
+        if not attempts:
+            return False
+        last = attempts[-1]
+        if last.status != "FAILED":
+            return False
+        if (last.outcome or {}).get("code") != "INITIAL_PHASE_EMPTY":
+            return False
+        empty_failures = sum(
+            1
+            for attempt in attempts
+            if attempt.status == "FAILED"
+            and (attempt.outcome or {}).get("code") == "INITIAL_PHASE_EMPTY"
+        )
+        return empty_failures < 2
+
+    def _fail_initial_phase_empty(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        output: Mapping[str, Any],
+        receipt: ProviderReceipt,
+    ) -> None:
+        stop_reason = str(output.get("stop_reason") or "")
+        attempt.status = "FAILED"
+        attempt.resolved_model = receipt.resolved_model
+        attempt.receipt = receipt.to_dict()
+        attempt.finished_at = _utc_now()
+        attempt.trace = {
+            "sha256": receipt.trace_sha256,
+            "path": receipt.trace_path,
+            "tool_names": list(receipt.tool_names),
+        }
+        attempt.tool_receipts = tuple(deepcopy(receipt.tool_receipts))
+        if not any(
+            item.get("attempt_id") == receipt.attempt_id
+            for item in result.provider_receipts
+        ):
+            result.provider_receipts.append(receipt.to_dict())
+        result.attempt_outputs.setdefault(attempt.attempt_id, deepcopy(dict(output)))
+        message = "Lens stopped without using tools; this is not a finished title."
+        attempt.outcome = {
+            "staged": False,
+            "summary": output.get("summary"),
+            "stop_reason": stop_reason,
+            "code": "INITIAL_PHASE_EMPTY",
+            "message": message,
+        }
+        empty_failures = 1 + sum(
+            1
+            for existing in result.attempts
+            if existing.branch_id == branch.branch_id
+            and existing.attempt_id != attempt.attempt_id
+            and existing.status == "FAILED"
+            and (existing.outcome or {}).get("code") == "INITIAL_PHASE_EMPTY"
+        )
+        retryable = self._empty_retry_applies(result, branch) and empty_failures < 2
+        branch.updated_at = _utc_now()
+        if retryable:
+            # The catalog already recorded RUNNING at wave start. PENDING is
+            # not a legal successor; the retry queue accepts this RUNNING
+            # branch while its last attempt is INITIAL_PHASE_EMPTY.
+            branch.stop_reason = None
+            branch.next_possible_step = "Use tools before returning JSON."
+            self._checkpoint(result)
+            return
+        branch.status = "BLOCKED"
+        branch.stop_reason = (
+            f"Initial-phase empty output (stop_reason={stop_reason!r}); "
+            "this is not a finished title."
+        )
+        branch.next_possible_step = (
+            "Resume this lens so it retrieves sources before stopping."
+        )
+        result.failed_branches.append(
+            {
+                "branch_id": branch.branch_id,
+                "attempt_id": attempt.attempt_id,
+                "code": "INITIAL_PHASE_EMPTY",
+                "message": branch.stop_reason,
+            }
+        )
+        result.error = {
+            "code": "PARTIAL_PROVIDER_FAILURE",
+            "message": branch.stop_reason,
+        }
+        self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
+        self._checkpoint(result)
+
+    def _block_member_merge_failure(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        exc: ControllerError,
+    ) -> None:
+        """Keep sibling lanes when one member's ledger cannot be merged.
+
+        Grok already finished this attempt. Failing the whole CLIENT_SELECTED
+        panel — or an AUTO wave on AMBIGUOUS_ROOT_CLAIM_ADJUDICATION —
+        would throw away the other members' titles.
+        """
+
+        branch.status = "BLOCKED"
+        branch.stop_reason = (
+            "Member output could not be merged into the shared ledger; "
+            "siblings were preserved."
+        )
+        branch.next_possible_step = (
+            "Inspect the named missing parent or collision, then rerun this lens."
+        )
+        branch.updated_at = _utc_now()
+        prior = attempt.outcome or {}
+        attempt.outcome = {
+            "staged": False,
+            "summary": prior.get("summary"),
+            "stop_reason": prior.get("stop_reason"),
+            "branch_status": branch.status,
+            "merge_error": {"code": exc.code, "message": str(exc)},
+        }
+        result.failed_branches.append(
+            {
+                "branch_id": branch.branch_id,
+                "attempt_id": attempt.attempt_id,
+                "code": exc.code,
+                "message": str(exc),
+            }
+        )
+        result.error = {"code": "PARTIAL_MEMBER_FAILURE", "message": str(exc)}
+        result.staged_results.pop(attempt.attempt_id, None)
+        self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
+        self._checkpoint(result)
+
+    def _block_member_checkpoint_failure(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        exc: Exception,
+    ) -> None:
+        """Keep sibling lanes when one member's catalog write cannot persist.
+
+        CatalogError is not a ControllerError, so execute() used to leak it
+        into supervise() and seal the whole panel. RUNNING → BLOCKED is a
+        legal catalog transition; do not write PENDING to paper over it.
+        """
+
+        branch.status = "BLOCKED"
+        branch.stop_reason = (
+            "Member checkpoint could not be persisted; siblings were preserved."
+        )
+        branch.next_possible_step = (
+            "Inspect the catalog lifecycle error, then rerun this lens."
+        )
+        branch.updated_at = _utc_now()
+        if attempt.status == "RUNNING":
+            attempt.status = "FAILED"
+            attempt.finished_at = branch.updated_at
+        prior = attempt.outcome or {}
+        attempt.outcome = {
+            **prior,
+            "staged": False,
+            "branch_status": branch.status,
+            "checkpoint_error": {
+                "code": getattr(exc, "code", "CATALOG_CHECKPOINT_FAILED"),
+                "message": str(exc),
+            },
+        }
+        if not any(
+            item.get("attempt_id") == attempt.attempt_id
+            for item in result.failed_branches
+        ):
+            result.failed_branches.append(
+                {
+                    "branch_id": branch.branch_id,
+                    "attempt_id": attempt.attempt_id,
+                    "code": "CATALOG_CHECKPOINT_FAILED",
+                    "message": str(exc),
+                }
+            )
+        result.error = {
+            "code": "PARTIAL_MEMBER_FAILURE",
+            "message": str(exc),
+        }
+        result.staged_results.pop(attempt.attempt_id, None)
+        self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
+        self._checkpoint(result)
+
+    def _stage_provider_result(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        provider_result: ProviderResult,
+        retained_index: dict[str, dict[str, Any]],
+    ) -> None:
+        receipt = provider_result.receipt
+        try:
+            output, artifacts = self._namespace_provider_result(
+                result, branch, attempt, provider_result
+            )
+        except ControllerError as exc:
+            if exc.code != "AMBIGUOUS_ROOT_CLAIM_ADJUDICATION":
+                raise
+            # Isolate the offending branch only. Extra root-level claims stay
+            # an error of this lane; siblings keep their staged results.
+            attempt.status = "COMPLETED"
+            attempt.resolved_model = receipt.resolved_model
+            attempt.receipt = receipt.to_dict()
+            attempt.finished_at = _utc_now()
+            attempt.trace = {
+                "sha256": receipt.trace_sha256,
+                "path": receipt.trace_path,
+                "tool_names": list(receipt.tool_names),
+            }
+            attempt.tool_receipts = tuple(deepcopy(receipt.tool_receipts))
+            if not any(
+                item.get("attempt_id") == receipt.attempt_id
+                for item in result.provider_receipts
+            ):
+                result.provider_receipts.append(receipt.to_dict())
+            attempt.outcome = {
+                "staged": False,
+                "summary": None,
+                "stop_reason": None,
+            }
+            self._block_member_merge_failure(result, branch, attempt, exc)
+            return
+        # Retain bytes before marking the attempt terminal so a RetentionError
+        # cannot leave COMPLETED without finished_at/outcome (checkpoint poison).
+        before = set(retained_index)
+        self._merge_artifacts(artifacts, result, retained_index)
+        for tool_receipt in receipt.tool_receipts:
+            self._emit(
+                "tool_called",
+                {
+                    "attempt_id": attempt.attempt_id,
+                    "session_id": attempt.session_id,
+                    **deepcopy(tool_receipt),
+                    "trace_sha256": receipt.trace_sha256,
+                },
+            )
+        for source_id in sorted(set(retained_index) - before):
+            self._emit(
+                "source_retrieved",
+                {
+                    "attempt_id": attempt.attempt_id,
+                    "source_id": source_id,
+                    "artifact": retained_index[source_id],
+                },
+            )
+        if self._attempt_is_incomplete(output, receipt):
+            self._fail_initial_phase_empty(result, branch, attempt, output, receipt)
+            return
+        attempt.status = "COMPLETED"
+        attempt.resolved_model = receipt.resolved_model
+        attempt.receipt = receipt.to_dict()
+        attempt.finished_at = _utc_now()
+        attempt.trace = {
+            "sha256": receipt.trace_sha256,
+            "path": receipt.trace_path,
+            "tool_names": list(receipt.tool_names),
+        }
+        attempt.tool_receipts = tuple(deepcopy(receipt.tool_receipts))
+        if not any(
+            item.get("attempt_id") == receipt.attempt_id
+            for item in result.provider_receipts
+        ):
+            result.provider_receipts.append(receipt.to_dict())
+        result.staged_results[attempt.attempt_id] = {
+            "branch_id": attempt.branch_id,
+            "output": output,
+        }
+        result.attempt_outputs.setdefault(attempt.attempt_id, deepcopy(output))
+        attempt.outcome = {
+            "staged": True,
+            "summary": output["summary"],
+            "stop_reason": output["stop_reason"],
+        }
+        self._emit(
+            "attempt_retrieved",
+            {"attempt_id": attempt.attempt_id, "branch_id": branch.branch_id},
+        )
+
+    def _terminalize_incomplete_attempts(
+        self,
+        result: ControllerResult,
+        *,
+        code: str,
+        message: str,
+    ) -> None:
+        finished_at = result.completed_at or _utc_now()
+        for attempt in result.attempts:
+            missing_terminal_fields = not attempt.finished_at or attempt.outcome is None
+            if attempt.status == "RUNNING" or (
+                attempt.status
+                in {
+                    "COMPLETED",
+                    "FAILED",
+                    "AMBIGUOUS",
+                    "BLOCKED_MODEL_OR_TRACE",
+                    "CANCELLED",
+                }
+                and missing_terminal_fields
+            ):
+                attempt.status = "FAILED"
+                attempt.finished_at = attempt.finished_at or finished_at
+                attempt.outcome = attempt.outcome or {
+                    "code": code,
+                    "message": message,
+                }
+
+    def _namespace_provider_result(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        provider_result: ProviderResult,
+    ) -> tuple[dict[str, Any], tuple[ProviderArtifact, ...]]:
+        """Turn worker-local IDs into attempt-scoped durable identities.
+
+        Known inputs keep their global identity.  All newly emitted IDs are
+        namespaced before any retention or merge, so two physical workers may
+        safely use common local names such as ``official`` or ``finding``.
+        """
+
+        output = provider_result.output.to_dict()
+        known_sources = {source_id for source_id in branch.source_ids}
+        local_source_map: dict[str, str] = {}
+        for row in output["sources"]:
+            local = str(row["source_id"])
+            local_source_map[local] = _safe_id(
+                "source", f"{attempt.attempt_id}:{local}"
+            )
+        for row in output["sources"]:
+            row["source_id"] = local_source_map[str(row["source_id"])]
+            parent = row.get("parent_source_id")
+            if parent:
+                row["parent_source_id"] = local_source_map.get(
+                    str(parent), self._known_source_ref(result, branch, parent)
+                )
+
+        local_claim_map: dict[str, str] = {}
+        known_claim_ids = {str(claim["claim_id"]) for claim in result.claims}
+        known_claim_text = {
+            str(claim["claim_id"]): claim.get("text") for claim in result.claims
+        }
+        # Root-level claims that turned out to be novel assertions rather than
+        # adjudications: local id -> the root claim they now hang beneath.
+        demoted_from_root: dict[str, str] = {}
+        root_level = [row for row in output["claims"] if row.get("parent_claim_id") is None]
+        if branch.root_claim_id and len(root_level) > 1:
+            raise ControllerError(
+                "AMBIGUOUS_ROOT_CLAIM_ADJUDICATION",
+                "a rooted branch may adjudicate at most one root-level claim; novel claims must name a parent",
+            )
+        for row in output["claims"]:
+            local = str(row["claim_id"])
+            attempt_scoped = _safe_id("claim", f"{attempt.attempt_id}:{local}")
+            rooted = str(branch.root_claim_id) if branch.root_claim_id else None
+            if rooted is None or row.get("parent_claim_id") is not None:
+                local_claim_map[local] = attempt_scoped
+                continue
+            adjudicated = known_claim_text.get(rooted)
+            if adjudicated is None or adjudicated == row.get("text"):
+                # A branch explicitly adjudicating its known root claim
+                # attaches to that claim.
+                local_claim_map[local] = rooted
+                continue
+            # The worker filled the root slot with a different assertion. Its
+            # identity is the root claim's, so aliasing would either overwrite
+            # a merged claim or fail the run on CLAIM_ID_COLLISION. Keep the
+            # finding under this attempt's namespace and hang it beneath the
+            # claim the branch was spawned to investigate.
+            local_claim_map[local] = attempt_scoped
+            demoted_from_root[local] = rooted
+            result.warnings.append(
+                f"{attempt.attempt_id}: root-level claim {local!r} restated "
+                f"neither the text nor the identity of {rooted}; kept as "
+                f"{attempt_scoped} parented to it."
+            )
+            self._emit(
+                "claim_demoted_from_root",
+                {
+                    "attempt_id": attempt.attempt_id,
+                    "branch_id": branch.branch_id,
+                    "claim_id": attempt_scoped,
+                    "parent_claim_id": rooted,
+                    "local_claim_id": local,
+                    "reason": "ROOT_CLAIM_TEXT_DIVERGED",
+                },
+            )
+        for row in output["claims"]:
+            local = str(row["claim_id"])
+            row["claim_id"] = local_claim_map[local]
+            if local in demoted_from_root:
+                row["parent_claim_id"] = demoted_from_root[local]
+            elif row.get("parent_claim_id"):
+                raw_parent = str(row["parent_claim_id"])
+                row["parent_claim_id"] = (
+                    local_claim_map.get(raw_parent)
+                    or (raw_parent if raw_parent in known_claim_ids else None)
+                    or _safe_id("claim", raw_parent)
+                )
+            if row.get("source_id"):
+                row["source_id"] = local_source_map.get(
+                    str(row["source_id"]),
+                    self._known_source_ref(result, branch, row["source_id"]),
+                )
+
+        for row in output["branch_proposals"]:
+            local = str(row["branch_id"])
+            row["branch_id"] = _safe_id("worker-branch", f"{attempt.attempt_id}:{local}")
+            row["source_ids"] = [
+                local_source_map.get(
+                    str(value), self._known_source_ref(result, branch, value)
+                )
+                for value in row["source_ids"]
+            ]
+            if row.get("root_claim_id"):
+                row["root_claim_id"] = local_claim_map.get(
+                    str(row["root_claim_id"]),
+                    _safe_id("claim", str(row["root_claim_id"])),
+                )
+        for row in output["gaps"]:
+            row["gap_id"] = _safe_id(
+                "worker-gap", f"{attempt.attempt_id}:{row['gap_id']}"
+            )
+            if row.get("claim_id"):
+                row["claim_id"] = local_claim_map.get(
+                    str(row["claim_id"]), _safe_id("claim", str(row["claim_id"]))
+                )
+            row["source_ids"] = [
+                local_source_map.get(
+                    str(value), self._known_source_ref(result, branch, value)
+                )
+                for value in row["source_ids"]
+            ]
+        emitted_by_local = {
+            local: next(
+                item for item in output["sources"] if item["source_id"] == canonical
+            )
+            for local, canonical in local_source_map.items()
+        }
+        for row in output["coverage"]:
+            local_item = str(row["item_id"])
+            source_row = emitted_by_local.get(local_item)
+            row["item_id"] = _safe_id(
+                "coverage", f"{attempt.attempt_id}:{local_item}"
+            )
+            row.setdefault(
+                "surface", result.request.get("social_scope") or "provider_visible_web"
+            )
+            row.setdefault(
+                "scope_token",
+                str(
+                    result.request.get("social_scope")
+                    or result.request.get("time_window")
+                    or "run_request"
+                ),
+            )
+            row.setdefault("url", source_row.get("url") if source_row else None)
+            row.setdefault(
+                "observed_at",
+                source_row.get("observed_at") if source_row else _utc_now(),
+            )
+            row.setdefault("origin_source_id", local_source_map.get(local_item))
+            row.setdefault("origin_event_id", None)
+
+        artifacts = tuple(
+            ProviderArtifact(
+                source_id=local_source_map.get(artifact.source_id, artifact.source_id),
+                url=artifact.url,
+                media_type=artifact.media_type,
+                raw_bytes=artifact.raw_bytes,
+                tool_name=artifact.tool_name,
+                trace_verified=artifact.trace_verified,
+                final_url=artifact.final_url,
+                payload_kind=artifact.payload_kind,
+                raw_http_response_verified=artifact.raw_http_response_verified,
+                tool_call_id=artifact.tool_call_id,
+                tool_result_sha256=artifact.tool_result_sha256,
+            )
+            for artifact in provider_result.artifacts
+        )
+        return output, artifacts
+
+    @staticmethod
+    def _known_source_ref(
+        result: ControllerResult, branch: DynamicBranch, raw: object
+    ) -> str:
+        direct = ResearchController._source_ref(result, raw)
+        if direct in {source["source_id"] for source in result.sources}:
+            return direct
+        suffix = f":{raw}"
+        candidates = [
+            source_id for source_id in branch.source_ids if source_id.endswith(suffix)
+        ]
+        if len(candidates) == 1:
+            return candidates[0]
+        return direct
+
+    @staticmethod
+    def _latest_dispositions(result: ControllerResult) -> list[dict[str, Any]]:
+        latest: dict[str, dict[str, Any]] = {}
+        for revision in result.ledger_revisions:
+            latest[revision["claim_id"]] = revision
+        return [latest[key] for key in sorted(latest)]
+
+    def _merge_staged_results(
+        self,
+        result: ControllerResult,
+        branch_index: dict[str, DynamicBranch],
+        source_index: dict[str, dict[str, Any]],
+        claim_index: dict[str, dict[str, Any]],
+        retained_index: dict[str, dict[str, Any]],
+    ) -> None:
+        attempt_index = {attempt.attempt_id: attempt for attempt in result.attempts}
+        for attempt in result.attempts:
+            staged = result.staged_results.get(attempt.attempt_id)
+            if attempt.status != "COMPLETED" or staged is None:
+                continue
+            branch = branch_index[attempt.branch_id]
+            output = staged["output"]
+            try:
+                result.summaries.append(
+                    {"branch_id": branch.branch_id, "summary": str(output["summary"])}
+                )
+                new_sources = self._merge_sources(
+                    tuple(output["sources"]), branch, result, source_index
+                )
+                self._merge_claims(
+                    tuple(output["claims"]),
+                    branch,
+                    result,
+                    claim_index,
+                    source_index,
+                    retained_index,
+                )
+                input_requests = self._merge_gaps(
+                    tuple(output["gaps"]),
+                    branch,
+                    attempt,
+                    result,
+                    claim_index,
+                    source_index,
+                )
+                self._reconcile_actionable_gap_followups(result, branch)
+                self._merge_coverage(tuple(output["coverage"]), result)
+                self._project_absence_ledger(result)
+                self._challenge_thin_searches(result)
+                added = self._merge_branch_proposals(
+                    tuple(output["branch_proposals"]),
+                    branch,
+                    result,
+                    branch_index,
+                    source_index,
+                )
+                branch.status = (
+                    "WAITING_FOR_INPUT"
+                    if input_requests
+                    else self._terminal_branch_status(output, result, branch)
+                )
+                branch.stop_reason = str(output["stop_reason"])
+                branch.next_possible_step = next(
+                    (
+                        gap["exact_action"]
+                        for gap in output["gaps"]
+                        if gap.get("actionable")
+                    ),
+                    None,
+                )
+                branch.updated_at = _utc_now()
+                attempt.outcome = {
+                    "staged": False,
+                    "summary": output["summary"],
+                    "stop_reason": output["stop_reason"],
+                    "branch_status": branch.status,
+                }
+                result.staged_results.pop(attempt.attempt_id, None)
+                self._emit(
+                    "branch_merged",
+                    {
+                        "branch_id": branch.branch_id,
+                        "attempt_id": attempt.attempt_id,
+                        "new_source_ids": [source["source_id"] for source in new_sources],
+                        "new_branch_ids": [child.branch_id for child in added],
+                    },
+                )
+                self._emit(
+                    "branch_stopped",
+                    {
+                        "branch_id": branch.branch_id,
+                        "state": branch.status,
+                        "reason": output["stop_reason"],
+                    },
+                )
+                self._emit("attempt_completed", attempt.to_dict())
+                self._checkpoint(result)
+            except ControllerError as exc:
+                isolate = (
+                    result.selection_mode == "CLIENT_SELECTED"
+                    or exc.code == "AMBIGUOUS_ROOT_CLAIM_ADJUDICATION"
+                )
+                if not isolate:
+                    raise
+                self._block_member_merge_failure(result, branch, attempt, exc)
+
+    def _fault(self, point: str, payload: Mapping[str, Any]) -> None:
+        if self.fault_injector is not None:
+            self.fault_injector(point, deepcopy(dict(payload)))
+
+    def _new_result(
+        self,
+        payload: dict[str, Any],
+        run_id: str,
+        *,
+        roster: Mapping[str, Any] | None = None,
+    ) -> ControllerResult:
+        if roster is not None:
+            return self._new_client_selected_result(payload, run_id, roster)
+        seed_ids = tuple(
+            _safe_id("source", f"seed:{index + 1}")
+            for index, _ in enumerate(payload.get("seed_urls", []))
+        )
+        principal = DynamicBranch(
+            branch_id="branch:principal",
+            parent_branch_id=None,
+            capability="DISCOVERY",
+            objective=payload["question"],
+            source_ids=seed_ids,
+            rationale="Start with the minimum sufficient single source-first worker.",
+            origin_event_id=None,
+            idempotency_key=_safe_id("branch-key", f"{run_id}:principal"),
+        )
+        result = ControllerResult(
+            run_id=run_id,
+            request=payload,
+            provider_kind=self.provider_kind,
+            test_mode=self.test_mode,
+            branches=[principal],
+        )
+        self._active_result = result
+        principal.origin_event_id = self._emit(
+            "run_started", {"run_id": run_id, "request": payload}
+        )
+        for index, url in enumerate(payload.get("seed_urls", [])):
+            result.sources.append(
+                {
+                    "source_id": seed_ids[index],
+                    "parent_source_id": None,
+                    "kind": "signal" if is_social_url(url) else "lead",
+                    "url": canonical_url(url),
+                    "title": "Owner-provided seed",
+                    "publisher": "",
+                    "authority": "social_self_report" if is_social_url(url) else "none",
+                    "scope": "about_the_post" if is_social_url(url) else "about_source_content",
+                    "observed_at": _utc_now(),
+                    "access_state": "observed",
+                    "artifact_ref": None,
+                    "exact_gap": "Seed must be retrieved and retained before it can support a disposition.",
+                    "branch_id": principal.branch_id,
+                    "origin_event_id": None,
+                }
+            )
+            source_event_id = self._emit(
+                "signal_observed" if is_social_url(url) else "lead_extracted",
+                {
+                    "source_id": seed_ids[index],
+                    "parent_source_id": None,
+                    "url": canonical_url(url),
+                    "origin": "owner_seed",
+                },
+            )
+            result.sources[-1]["origin_event_id"] = source_event_id
+        self._checkpoint(result)
+        return result
+
+    def _new_client_selected_result(
+        self,
+        payload: dict[str, Any],
+        run_id: str,
+        roster: Mapping[str, Any],
+    ) -> ControllerResult:
+        """Materialize an exact client roster before any provider call."""
+
+        validated = validate_roster(roster)
+        topology = str(validated["topology"])
+        seed_ids = tuple(
+            _safe_id("source", f"seed:{index + 1}")
+            for index, _ in enumerate(payload.get("seed_urls", []))
+        )
+        root = DynamicBranch(
+            branch_id=ROSTER_ROOT_BRANCH_ID,
+            parent_branch_id=None,
+            capability="DISCOVERY",
+            objective=payload["question"],
+            status="PENDING",
+            source_ids=seed_ids,
+            rationale=(
+                "Synthetic logical root for a CLIENT_SELECTED roster; "
+                "no provider session is scheduled."
+            ),
+            origin_event_id=None,
+            idempotency_key=_safe_id("branch-key", f"{run_id}:roster-root"),
+        )
+        result = ControllerResult(
+            run_id=run_id,
+            request=payload,
+            provider_kind=self.provider_kind,
+            test_mode=self.test_mode,
+            route_mode=topology,
+            route_reason=(
+                f"CLIENT_SELECTED {topology} roster with "
+                f"{len(validated['members'])} pinned member(s)."
+            ),
+            selection_mode="CLIENT_SELECTED",
+            roster_sha256=validated["roster_sha256"],
+            executed_topology=topology,
+            branches=[root],
+        )
+        self._active_result = result
+        root.origin_event_id = self._emit(
+            "run_started",
+            {
+                "run_id": run_id,
+                "request": payload,
+                "selection_mode": "CLIENT_SELECTED",
+                "roster_sha256": validated["roster_sha256"],
+                "topology": topology,
+            },
+        )
+        for index, url in enumerate(payload.get("seed_urls", [])):
+            result.sources.append(
+                {
+                    "source_id": seed_ids[index],
+                    "parent_source_id": None,
+                    "kind": "signal" if is_social_url(url) else "lead",
+                    "url": canonical_url(url),
+                    "title": "Owner-provided seed",
+                    "publisher": "",
+                    "authority": "social_self_report" if is_social_url(url) else "none",
+                    "scope": "about_the_post" if is_social_url(url) else "about_source_content",
+                    "observed_at": _utc_now(),
+                    "access_state": "observed",
+                    "artifact_ref": None,
+                    "exact_gap": "Seed must be retrieved and retained before it can support a disposition.",
+                    "branch_id": root.branch_id,
+                    "origin_event_id": None,
+                }
+            )
+            source_event_id = self._emit(
+                "signal_observed" if is_social_url(url) else "lead_extracted",
+                {
+                    "source_id": seed_ids[index],
+                    "parent_source_id": None,
+                    "url": canonical_url(url),
+                    "origin": "owner_seed",
+                },
+            )
+            result.sources[-1]["origin_event_id"] = source_event_id
+
+        non_sub = validated.get("panel_non_substitutability_reason")
+        for member in validated["members"]:
+            snapshot = self._resolve_roster_snapshot(member)
+            if snapshot["content_sha256"] != member["profile_content_sha256"]:
+                raise ControllerError(
+                    "ROSTER_PROFILE_HASH_MISMATCH",
+                    f"{member['profile_id']}@{member['profile_version']} hash does not match roster pin",
+                )
+            if snapshot["qualification_state"] != member["qualification_state"]:
+                raise ControllerError(
+                    "ROSTER_PROFILE_STATE_MISMATCH",
+                    f"{member['profile_id']}@{member['profile_version']} state does not match roster pin",
+                )
+            capability = str(snapshot["capability"])
+            if capability not in CAPABILITIES:
+                raise ControllerError(
+                    "ROSTER_PROFILE_CAPABILITY_INVALID",
+                    f"{member['profile_id']} capability {capability} is not routable",
+                )
+            branch_id = _safe_id("branch", f"roster:{member['member_id']}")
+            focus = str(member["focus"]).rstrip()
+            terminator = "" if focus.endswith((".", "!", "?")) else "."
+            child = DynamicBranch(
+                branch_id=branch_id,
+                parent_branch_id=root.branch_id,
+                capability=capability,
+                objective=f"{member['mission']} Focus: {focus}{terminator}",
+                status="PENDING",
+                source_ids=seed_ids,
+                rationale=(
+                    f"Client-selected roster member {member['member_id']} "
+                    f"({member['profile_id']}@{member['profile_version']})."
+                ),
+                why_non_substitutable=non_sub if topology == "PANEL" else None,
+                origin_event_id=None,
+                idempotency_key=_safe_id(
+                    "branch-key", f"{run_id}:roster:{member['member_id']}"
+                ),
+            )
+            child.origin_event_id = self._emit(
+                "branch_created",
+                {
+                    **child.to_dict(),
+                    "member_id": member["member_id"],
+                    "roster_sha256": validated["roster_sha256"],
+                },
+            )
+            result.branches.append(child)
+            result.roster_bindings[branch_id] = deepcopy(dict(member))
+
+        result.route_decisions.append(
+            {
+                "sequence": 1,
+                "mode": topology,
+                "branch_ids": [
+                    branch.branch_id
+                    for branch in result.branches
+                    if branch.parent_branch_id == root.branch_id
+                ],
+                "canonical_mode": topology,
+                "reason": result.route_reason,
+                "occurred_at": _utc_now(),
+                "selection_mode": "CLIENT_SELECTED",
+            }
+        )
+        self._emit("route_decided", result.route_decisions[-1])
+        # Keep the synthetic root PENDING until completion so the catalog can
+        # insert it legally; execute never schedules it.
+        self._checkpoint(result)
+        return result
+
+    def _stop_client_selected_root(self, result: ControllerResult) -> None:
+        if result.selection_mode != "CLIENT_SELECTED":
+            return
+        for branch in result.branches:
+            if branch.branch_id != ROSTER_ROOT_BRANCH_ID:
+                continue
+            if branch.status == "PENDING":
+                branch.status = "STOPPED"
+                branch.stop_reason = (
+                    "CLIENT_SELECTED synthetic root; no provider session."
+                )
+                branch.updated_at = _utc_now()
+            return
+
+    def _resolve_roster_snapshot(self, member: Mapping[str, Any]) -> dict[str, Any]:
+        profile_id = str(member["profile_id"])
+        version = str(member["profile_version"])
+        content_sha256 = str(member["profile_content_sha256"])
+        if self.profile_lookup is not None:
+            try:
+                snapshot = self.profile_lookup(profile_id, version, content_sha256)
+            except Exception as exc:
+                raise ControllerError(
+                    "ROSTER_PROFILE_LOOKUP_FAILED",
+                    f"could not resolve {profile_id}@{version}: {exc}",
+                ) from exc
+            return validate_specialist_profile_snapshot(snapshot)
+        if self.profile_registry is not None:
+            try:
+                selected = self.profile_registry.get(profile_id, version)
+                snapshot = validate_specialist_profile_snapshot(selected.snapshot)
+            except Exception as exc:
+                raise ControllerError(
+                    "ROSTER_PROFILE_LOOKUP_FAILED",
+                    f"registry could not resolve {profile_id}@{version}: {exc}",
+                ) from exc
+            if snapshot["content_sha256"] != content_sha256:
+                raise ControllerError(
+                    "ROSTER_PROFILE_HASH_MISMATCH",
+                    f"{profile_id}@{version} registry hash does not match roster pin",
+                )
+            return snapshot
+        raise ControllerError(
+            "ROSTER_PROFILE_LOOKUP_REQUIRED",
+            f"no profile lookup configured for {profile_id}@{version}",
+        )
+
+    def _new_attempt(self, result: ControllerResult, branch: DynamicBranch) -> DynamicAttempt:
+        if branch.branch_id == ROSTER_ROOT_BRANCH_ID:
+            raise ControllerError(
+                "ROSTER_ROOT_NOT_EXECUTABLE",
+                "CLIENT_SELECTED synthetic root must never receive a provider session",
+            )
+        ordinal = 1 + sum(attempt.branch_id == branch.branch_id for attempt in result.attempts)
+        last_on_branch = next(
+            (
+                existing
+                for existing in reversed(result.attempts)
+                if existing.branch_id == branch.branch_id
+            ),
+            None,
+        )
+        # CLIENT_SELECTED uses per-attempt isolation homes; --resume against the
+        # prior session_id routinely fails locally. Carry owner answers via
+        # research_inputs on a fresh session instead.
+        # LEGACY_DYNAMIC SINGLE still resumes the principal session.
+        branch_session = None
+        if (
+            result.selection_mode != "CLIENT_SELECTED"
+            and last_on_branch is not None
+            and last_on_branch.status
+            not in {"FAILED", "AMBIGUOUS", "BLOCKED_MODEL_OR_TRACE", "CANCELLED"}
+        ):
+            branch_session = last_on_branch.session_id
+        principal_session = next(
+            (
+                existing.session_id
+                for existing in result.attempts
+                if existing.branch_id == "branch:principal"
+            ),
+            None,
+        )
+        reuse_legacy_single = (
+            result.selection_mode != "CLIENT_SELECTED"
+            and result.route_mode == "SINGLE"
+            and principal_session is not None
+            and branch_session is None
+            and last_on_branch is None
+        )
+        attempt = DynamicAttempt(
+            attempt_id=_safe_id("attempt", f"{branch.branch_id}:{ordinal}"),
+            branch_id=branch.branch_id,
+            session_id=(
+                branch_session
+                if branch_session is not None
+                else principal_session
+                if reuse_legacy_single
+                else str(
+                    uuid.uuid5(
+                        uuid.NAMESPACE_URL,
+                        f"research-swarm:{result.run_id}:{branch.branch_id}:{ordinal}",
+                    )
+                )
+            ),
+            worker_id=_safe_id("worker", f"{branch.branch_id}:{ordinal}"),
+            role=(
+                "principal"
+                if branch.parent_branch_id is None
+                else "batch"
+                if is_batch_mode(result.route_mode)
+                else "panel"
+                if result.route_mode == "PANEL"
+                else "principal"
+            ),
+            topology_mode=result.route_mode,
+            retry_of_attempt_id=(
+                last_on_branch.attempt_id
+                if (
+                    last_on_branch is not None
+                    and last_on_branch.status == "FAILED"
+                    and (last_on_branch.outcome or {}).get("code") == "INITIAL_PHASE_EMPTY"
+                )
+                else None
+            ),
+            idempotency_key=_safe_id("attempt-key", f"{result.run_id}:{branch.branch_id}:{ordinal}"),
+        )
+        self._bind_professional_profile(result, branch, attempt)
+        if branch.status != "RUNNING":
+            branch.status = "LEASED"
+        branch.updated_at = _utc_now()
+        branch.physical_attempts += 1
+        result.attempts.append(attempt)
+        return attempt
+
+    def _bind_professional_profile(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+    ) -> None:
+        """Bind an archived method to a physical attempt when required.
+
+        ``CLIENT_SELECTED`` binds the exact roster-pinned snapshot (including
+        acknowledged CANDIDATE profiles).  Legacy PANEL may still auto-select a
+        QUALIFIED/PREFERRED registry match.
+        """
+
+        if result.selection_mode == "CLIENT_SELECTED":
+            self._bind_roster_profile(result, branch, attempt)
+            return
+        if (
+            result.route_mode != "PANEL"
+            or branch.parent_branch_id is None
+            or self.profile_registry is None
+        ):
+            return
+        domain = self._profile_domain(result.request, branch)
+        available_inputs = self._profile_available_inputs(result, branch)
+        try:
+            selected = self.profile_registry.select(
+                branch.capability,
+                domain,
+                required_tools=tuple(sorted(WEB_TOOLS)),
+                required_inputs=available_inputs,
+                allowed_states=("QUALIFIED", "PREFERRED"),
+            )
+        except Exception as exc:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_SELECTION_FAILED",
+                f"registry could not safely select for {branch.branch_id}: {exc}",
+            ) from exc
+        if selected is None:
+            return
+        try:
+            snapshot = validate_specialist_profile_snapshot(selected.snapshot)
+        except Exception as exc:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_INVALID",
+                f"selected profile for {branch.branch_id} is invalid: {exc}",
+            ) from exc
+        if snapshot["qualification_state"] not in {"QUALIFIED", "PREFERRED"}:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_NOT_QUALIFIED",
+                f"{snapshot['profile_id']}@{snapshot['version']} is {snapshot['qualification_state']}",
+            )
+        if snapshot["capability"] != branch.capability:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_CAPABILITY_MISMATCH",
+                f"profile {snapshot['capability']} cannot execute {branch.capability}",
+            )
+        unsupported_tools = set(snapshot["required_tools"]) - set(WEB_TOOLS)
+        if unsupported_tools:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_TOOL_MISMATCH",
+                "profile requires forbidden tools: " + ", ".join(sorted(unsupported_tools)),
+            )
+        unavailable_inputs = set(snapshot["required_inputs"]) - set(available_inputs)
+        if unavailable_inputs:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_INPUT_MISMATCH",
+                "profile requires unavailable inputs: "
+                + ", ".join(sorted(unavailable_inputs)),
+            )
+        if self.profile_selection_sink is None:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_ARCHIVE_REQUIRED",
+                "a selected professional profile must be archived before invocation",
+            )
+        reason = (
+            f"{snapshot['qualification_state']} profile {snapshot['profile_id']}@"
+            f"{snapshot['version']} matches PANEL capability {branch.capability} and the "
+            "provider WebSearch/WebFetch envelope."
+        )
+        try:
+            expected_ref = validate_profile_ref(selected.profile_ref(reason))
+            archived = self.profile_selection_sink(
+                result.run_id,
+                branch.branch_id,
+                attempt.attempt_id,
+                snapshot,
+                reason,
+            )
+        except Exception as exc:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_ARCHIVE_FAILED",
+                f"profile selection could not be sealed for {attempt.attempt_id}: {exc}",
+            ) from exc
+        self._commit_profile_binding(
+            result,
+            branch,
+            attempt,
+            snapshot=snapshot,
+            expected_ref=expected_ref,
+            archived=archived,
+        )
+
+    def _bind_roster_profile(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+    ) -> None:
+        member = result.roster_bindings.get(branch.branch_id)
+        if member is None:
+            raise ControllerError(
+                "ROSTER_BINDING_MISSING",
+                f"no CLIENT_SELECTED binding for {branch.branch_id}",
+            )
+        snapshot = self._resolve_roster_snapshot(member)
+        if snapshot["content_sha256"] != member["profile_content_sha256"]:
+            raise ControllerError(
+                "ROSTER_PROFILE_HASH_MISMATCH",
+                f"{member['profile_id']}@{member['profile_version']} hash does not match roster pin",
+            )
+        if snapshot["qualification_state"] != member["qualification_state"]:
+            raise ControllerError(
+                "ROSTER_PROFILE_STATE_MISMATCH",
+                f"{member['profile_id']}@{member['profile_version']} state does not match roster pin",
+            )
+        if snapshot["capability"] != branch.capability:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_CAPABILITY_MISMATCH",
+                f"profile {snapshot['capability']} cannot execute {branch.capability}",
+            )
+        unsupported_tools = set(snapshot["required_tools"]) - set(WEB_TOOLS)
+        if unsupported_tools:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_TOOL_MISMATCH",
+                "profile requires forbidden tools: " + ", ".join(sorted(unsupported_tools)),
+            )
+        if self.profile_selection_sink is None:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_ARCHIVE_REQUIRED",
+                "a CLIENT_SELECTED roster profile must be archived before invocation",
+            )
+        reason = (
+            f"CLIENT_SELECTED roster member {member['member_id']} pinned "
+            f"{snapshot['qualification_state']} profile {snapshot['profile_id']}@"
+            f"{snapshot['version']} ({snapshot['content_sha256']})."
+        )
+        expected_ref = validate_profile_ref(
+            {
+                "profile_id": snapshot["profile_id"],
+                "version": snapshot["version"],
+                "content_sha256": snapshot["content_sha256"],
+                "selection_reason": reason,
+                "qualification_state": snapshot["qualification_state"],
+                **(
+                    {"human_review_required": True}
+                    if snapshot.get("human_review_required") is True
+                    else {}
+                ),
+            }
+        )
+        try:
+            archived = self.profile_selection_sink(
+                result.run_id,
+                branch.branch_id,
+                attempt.attempt_id,
+                snapshot,
+                reason,
+            )
+        except Exception as exc:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_ARCHIVE_FAILED",
+                f"roster profile could not be sealed for {attempt.attempt_id}: {exc}",
+            ) from exc
+        self._commit_profile_binding(
+            result,
+            branch,
+            attempt,
+            snapshot=snapshot,
+            expected_ref=expected_ref,
+            archived=archived,
+        )
+
+    def _commit_profile_binding(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        *,
+        snapshot: Mapping[str, Any],
+        expected_ref: Mapping[str, Any],
+        archived: Any,
+    ) -> None:
+        if not isinstance(archived, Mapping):
+            raise ControllerError(
+                "SPECIALIST_PROFILE_ARCHIVE_MISMATCH",
+                "profile selection sink did not return a receipt",
+            )
+        try:
+            profile_ref = validate_profile_ref(archived.get("profile_ref", {}))
+        except Exception as exc:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_ARCHIVE_MISMATCH",
+                f"archived profile_ref is invalid: {exc}",
+            ) from exc
+        if profile_ref != expected_ref:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_ARCHIVE_MISMATCH",
+                "archived profile_ref differs from the selected snapshot",
+            )
+        snapshot_artifact = self._profile_artifact(
+            archived.get("snapshot_artifact"), "snapshot_artifact"
+        )
+        selection_artifact = self._profile_artifact(
+            archived.get("selection_artifact"), "selection_artifact"
+        )
+        method = {
+            key: deepcopy(snapshot[key])
+            for key in (
+                "domain",
+                "capability",
+                "mission",
+                "verifiable_deliverables",
+                "method_checklist",
+                "source_hierarchy",
+                "limits",
+                "contraindications",
+                "stop_rules",
+            )
+        }
+        selection_record = {
+            "attempt_id": attempt.attempt_id,
+            "branch_id": branch.branch_id,
+            "profile_ref": profile_ref,
+            "specialist_method": method,
+            "snapshot_artifact": snapshot_artifact,
+            "selection_artifact": selection_artifact,
+        }
+        if any(
+            current.get("attempt_id") == attempt.attempt_id
+            and current != selection_record
+            for current in result.profile_selections
+        ):
+            raise ControllerError(
+                "SPECIALIST_PROFILE_SELECTION_DRIFT",
+                f"profile binding changed for {attempt.attempt_id}",
+            )
+        if not any(
+            current.get("attempt_id") == attempt.attempt_id
+            for current in result.profile_selections
+        ):
+            result.profile_selections.append(selection_record)
+        attempt.role = "professional"
+        attempt.profile_ref = dict(profile_ref)
+        self._emit(
+            "profile_bound",
+            {
+                "branch_id": branch.branch_id,
+                "attempt_id": attempt.attempt_id,
+                "profile_ref": profile_ref,
+                "snapshot_artifact_id": snapshot_artifact.get("artifact_id"),
+                "selection_artifact_id": selection_artifact.get("artifact_id"),
+            },
+        )
+
+    @staticmethod
+    def _profile_domain(request: Mapping[str, Any], branch: DynamicBranch) -> str:
+        parts = [
+            str(request.get("question", "")).strip(),
+            str(request.get("deliverable", "")).strip(),
+            branch.objective.strip(),
+        ]
+        return "\n".join(part for part in parts if part) or "*"
+
+    @staticmethod
+    def _profile_available_inputs(
+        result: ControllerResult,
+        branch: DynamicBranch,
+    ) -> tuple[str, ...]:
+        """Return only stable input contracts proven present for this branch."""
+
+        if branch.root_claim_id is None:
+            return ()
+        if not any(
+            str(claim.get("claim_id")) == branch.root_claim_id
+            for claim in result.claims
+        ):
+            raise ControllerError(
+                "SPECIALIST_PROFILE_INPUT_INVALID",
+                f"branch {branch.branch_id} references missing root claim {branch.root_claim_id}",
+            )
+        return ("root claim",)
+
+    @staticmethod
+    def _provider_context(provider: Provider) -> tuple[str, bool]:
+        name = type(provider).__name__
+        if name == "GrokCLIProvider":
+            return "grok_cli_live", False
+        if name == "ScriptedProvider":
+            return "scripted_fixture", True
+        # An injected implementation is never represented as the live Grok
+        # provider without an explicit controller binding from the service.
+        return "injected_controlled", True
+
+    @staticmethod
+    def _profile_artifact(value: Any, field_name: str) -> dict[str, Any]:
+        if not isinstance(value, Mapping):
+            raise ControllerError(
+                "SPECIALIST_PROFILE_ARCHIVE_MISMATCH",
+                f"{field_name} is missing from the archive receipt",
+            )
+        artifact = deepcopy(dict(value))
+        path = artifact.get("relative_path", artifact.get("path"))
+        digest = artifact.get("sha256")
+        if not isinstance(path, str) or not path.strip():
+            raise ControllerError(
+                "SPECIALIST_PROFILE_ARCHIVE_MISMATCH",
+                f"{field_name} has no stable path",
+            )
+        if not isinstance(digest, str) or len(digest) != 64 or any(
+            character not in "0123456789abcdef" for character in digest
+        ):
+            raise ControllerError(
+                "SPECIALIST_PROFILE_ARCHIVE_MISMATCH",
+                f"{field_name} has no valid SHA-256",
+            )
+        return artifact
+
+    @staticmethod
+    def _profile_selection_for_attempt(
+        result: ControllerResult, attempt: DynamicAttempt
+    ) -> dict[str, Any] | None:
+        selected = [
+            item
+            for item in result.profile_selections
+            if item.get("attempt_id") == attempt.attempt_id
+        ]
+        if len(selected) > 1:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_SELECTION_DRIFT",
+                f"multiple profile bindings exist for {attempt.attempt_id}",
+            )
+        if attempt.role == "professional" and not selected:
+            raise ControllerError(
+                "SPECIALIST_PROFILE_BINDING_MISSING",
+                f"professional attempt {attempt.attempt_id} lacks its archived method",
+            )
+        if selected and attempt.profile_ref != selected[0].get("profile_ref"):
+            raise ControllerError(
+                "SPECIALIST_PROFILE_BINDING_MISMATCH",
+                f"attempt {attempt.attempt_id} profile_ref differs from its selection receipt",
+            )
+        return selected[0] if selected else None
+
+    @staticmethod
+    def _roster_panel_finishes_with_notes(result: ControllerResult) -> bool:
+        """A client-chosen poster mode must not freeze the run to ask the owner.
+
+        SINGLE, BATCHES, and PANEL all deliver the report. Unknowns belong at
+        the end as notes. Adaptive LEGACY_DYNAMIC still waits: that remains
+        the access-gate for runs without a client roster.
+        """
+
+        return result.selection_mode == "CLIENT_SELECTED"
+
+    @staticmethod
+    def _terminal_branch_status(
+        output: Mapping[str, Any],
+        result: ControllerResult,
+        branch: DynamicBranch,
+    ) -> str:
+        has_material = any(
+            source.get("branch_id") == branch.branch_id
+            and source.get("kind") in {"material", "corroborating", "contradictory"}
+            and source.get("access_state") == "retrieved"
+            for source in result.sources
+        )
+        has_claim = any(claim.get("owner_branch_id") == branch.branch_id for claim in result.claims)
+        blocked_only = bool(output.get("sources")) and all(
+            source.get("access_state") == "inaccessible" for source in output["sources"]
+        )
+        failed_only = bool(output.get("coverage")) and all(
+            item.get("state") in {"inaccessible", "failed", "excluded", "duplicate"}
+            for item in output["coverage"]
+        )
+        if not has_material and not has_claim and (blocked_only or failed_only or not output.get("branch_proposals")):
+            return "STOPPED"
+        return "MERGED"
+
+    def _trace_dir(self) -> Path | None:
+        if self.retention is None:
+            return None
+        path = self.retention.root / "provider"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def _merge_artifacts(
+        self,
+        artifacts: tuple[Any, ...],
+        result: ControllerResult,
+        retained_index: dict[str, dict[str, Any]],
+    ) -> None:
+        if not artifacts:
+            return
+        if self.retention is None:
+            result.warnings.append("Provider returned source bytes but no retention store was configured.")
+            return
+        for artifact in artifacts:
+            try:
+                retained = self.retention.retain(artifact)
+            except RetentionError as exc:
+                # One non-UTF-8 HTML page must not abort a multi-specialist panel;
+                # claims that needed those bytes stay without retained support.
+                if getattr(exc, "code", None) in {
+                    "UNSUPPORTED_ENCODING",
+                    "CANONICAL_TEXT_EMPTY",
+                    "UNSUPPORTED_MEDIA_TYPE",
+                    "PDF_EXTRACTION_FAILED",
+                }:
+                    result.warnings.append(
+                        f"Skipped unretainable artifact {artifact.source_id}: {exc}"
+                    )
+                    continue
+                raise
+            current = retained_index.get(retained.source_id)
+            value = retained.to_dict()
+            if current is not None and current != value:
+                raise ControllerError(
+                    "SOURCE_ID_COLLISION", f"artifact drift for {retained.source_id}"
+                )
+            if current is None:
+                retained_index[retained.source_id] = value
+                result.retained_artifacts.append(value)
+
+    def _merge_sources(
+        self,
+        sources: tuple[dict[str, Any], ...],
+        branch: DynamicBranch,
+        result: ControllerResult,
+        source_index: dict[str, dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        added: list[dict[str, Any]] = []
+        batch_ids = {str(item["source_id"]) for item in sources}
+        for proposed in sources:
+            source_id = str(proposed["source_id"])
+            parent = proposed.get("parent_source_id")
+            parent_id = self._source_ref(result, parent) if parent else None
+            # Worker outputs may list a child before its parent in the same
+            # attempt; graph validation still runs after the full batch merge.
+            # A parent already aliased onto a registered same-run source is
+            # legitimate cross-branch lineage, not a missing node.
+            if (
+                parent_id is not None
+                and parent_id not in source_index
+                and parent_id not in batch_ids
+            ):
+                resolved = resolve_registered_source_id(
+                    source_index, result.source_aliases, parent_id
+                )
+                if resolved is None:
+                    if is_invented_seed_label(parent_id):
+                        parent_id = None
+                    else:
+                        raise ControllerError(
+                            "SOURCE_PARENT_MISSING",
+                            f"{source_id} references {parent_id}",
+                        )
+                else:
+                    parent_id = resolved
+            url = canonical_url(proposed["url"]) if proposed.get("url") else None
+            retained = next(
+                (
+                    item
+                    for item in result.retained_artifacts
+                    if item["source_id"] == proposed["source_id"]
+                ),
+                None,
+            )
+            duplicate = next(
+                (
+                    existing
+                    for existing in source_index.values()
+                    if url is not None and existing.get("url") == url
+                ),
+                None,
+            )
+            version_of_source_id: str | None = None
+            content_duplicate = None
+            if retained is not None:
+                content_duplicate = next(
+                    (
+                        existing
+                        for existing in source_index.values()
+                        if existing.get("artifact_ref")
+                        and existing["artifact_ref"].get("sha256")
+                        == retained["canonical_sha256"]
+                    ),
+                    None,
+                )
+            if (
+                duplicate is not None
+                and retained is not None
+                and duplicate.get("artifact_ref")
+                and duplicate["artifact_ref"].get("sha256")
+                != retained["canonical_sha256"]
+            ):
+                version_of_source_id = duplicate["source_id"]
+                result.warnings.append(
+                    f"Canonical URL {url} returned changed retained content; preserved as a new version."
+                )
+                duplicate = content_duplicate
+            elif duplicate is not None and content_duplicate is not None:
+                duplicate = content_duplicate
+            else:
+                duplicate = duplicate or content_duplicate
+            if duplicate is not None:
+                result.source_aliases[source_id] = duplicate["source_id"]
+                if (
+                    retained is not None
+                    and proposed["kind"] in {"material", "corroborating", "contradictory"}
+                ):
+                    duplicate.update(
+                        {
+                            "kind": proposed["kind"],
+                            "access_state": "retrieved",
+                            "title": proposed["title"],
+                            "publisher": proposed["publisher"],
+                            "authority": proposed["authority"],
+                            "scope": proposed["scope"],
+                            "observed_at": proposed["observed_at"],
+                            "exact_gap": proposed.get("exact_gap"),
+                            "artifact_ref": {
+                                "path": retained["canonical_path"],
+                                "sha256": retained["canonical_sha256"],
+                            },
+                            "origin_bytes_verified": bool(
+                                retained.get("raw_http_response_verified")
+                            ),
+                            "payload_kind": retained.get("payload_kind"),
+                            "observed_urls": sorted(
+                                set(duplicate.get("observed_urls", [duplicate.get("url")]))
+                                | {url}
+                            ),
+                        }
+                    )
+                    for packet in result.evidence:
+                        if packet.get("source_id") == duplicate["source_id"]:
+                            packet["authority"] = duplicate["authority"]
+                            packet["scope"] = duplicate["scope"]
+                            packet["retrieved"] = True
+                    self._emit(
+                        "source_retrieved",
+                        {
+                            "source_id": duplicate["source_id"],
+                            "provider_source_id": proposed["source_id"],
+                            "artifact": duplicate["artifact_ref"],
+                            "promotion": "canonical_url_alias_upgrade",
+                        },
+                    )
+                    added.append(duplicate)
+                    if content_duplicate is not None and content_duplicate is not duplicate:
+                        raise ControllerError("CONTENT_DEDUPE_INVARIANT", source_id)
+                    if content_duplicate is not None:
+                        # A mirror with identical retained content aliases the
+                        # first material node; preserve the observed URL while
+                        # avoiding a second semantic source.
+                        prior_url_node = next(
+                            (
+                                item
+                                for item in result.sources
+                                if item is not duplicate and item.get("url") == url
+                            ),
+                            None,
+                        )
+                        if prior_url_node is not None:
+                            result.sources.remove(prior_url_node)
+                            source_index.pop(prior_url_node["source_id"], None)
+                            result.source_aliases[prior_url_node["source_id"]] = duplicate["source_id"]
+                    continue
+                if not any(
+                    row.get("item_id") == proposed["source_id"]
+                    and row.get("state") == "duplicate"
+                    for row in result.coverage
+                ):
+                    result.coverage.append(
+                        {
+                            "item_id": str(proposed["source_id"]),
+                            "state": "duplicate",
+                            "reason": f"Canonical URL already represented by {duplicate['source_id']}.",
+                        }
+                    )
+                continue
+            kind = proposed["kind"]
+            access_state = proposed["access_state"]
+            if kind in {"material", "corroborating", "contradictory"}:
+                if retained is None:
+                    kind = "lead"
+                    access_state = "proposed"
+                else:
+                    access_state = "retrieved"
+            source = {
+                **deepcopy(proposed),
+                "source_id": source_id,
+                "parent_source_id": parent_id,
+                "url": url,
+                "kind": kind,
+                "access_state": access_state,
+                "artifact_ref": (
+                    {
+                        "path": retained["canonical_path"],
+                        "sha256": retained["canonical_sha256"],
+                    }
+                    if retained is not None
+                    else None
+                ),
+                "origin_bytes_verified": bool(
+                    retained and retained.get("raw_http_response_verified")
+                ),
+                "payload_kind": retained.get("payload_kind") if retained else None,
+                "branch_id": branch.branch_id,
+                "origin_event_id": None,
+                "observed_urls": [url] if url else [],
+                "version_of_source_id": version_of_source_id,
+            }
+            if source["kind"] in {"signal", "lead", "echo"} and not source.get("exact_gap"):
+                source["exact_gap"] = "Source is discovery lineage, not retained decision material."
+            source_index[source_id] = source
+            result.sources.append(source)
+            added.append(source)
+            event_type = {
+                "signal": "signal_observed",
+                "lead": "lead_extracted",
+                "material": "source_retrieved",
+                "corroborating": "source_retrieved",
+                "contradictory": "source_retrieved",
+                "echo": "signal_observed",
+            }[source["kind"]]
+            source["origin_event_id"] = self._emit(
+                event_type,
+                {
+                    "source_id": source_id,
+                    "parent_source_id": parent_id,
+                    "url": url,
+                    "branch_id": branch.branch_id,
+                },
+            )
+        rewrite_registered_parent_ids(
+            result.sources, source_index, result.source_aliases
+        )
+        self._validate_source_graph(source_index, result.source_aliases)
+        return added
+
+    @staticmethod
+    def _source_ref(result: ControllerResult, raw_source_id: object) -> str:
+        raw = str(raw_source_id)
+        normalised = raw if raw.startswith("source:") else _safe_id("source", raw)
+        return result.source_aliases.get(normalised, normalised)
+
+    def _merge_claims(
+        self,
+        claims: tuple[dict[str, Any], ...],
+        branch: DynamicBranch,
+        result: ControllerResult,
+        claim_index: dict[str, dict[str, Any]],
+        source_index: dict[str, dict[str, Any]],
+        retained_index: dict[str, dict[str, Any]],
+    ) -> None:
+        for proposed in claims:
+            raw_claim_id = str(proposed["claim_id"])
+            claim_id = (
+                raw_claim_id
+                if raw_claim_id.startswith("claim:")
+                else _safe_id("claim", raw_claim_id)
+            )
+            if claim_id in claim_index:
+                if claim_index[claim_id]["text"] != proposed["text"]:
+                    raise ControllerError("CLAIM_ID_COLLISION", claim_id)
+            else:
+                parent = proposed.get("parent_claim_id")
+                parent_id = (
+                    str(parent)
+                    if parent and str(parent).startswith("claim:")
+                    else _safe_id("claim", str(parent)) if parent else None
+                )
+                if parent_id is not None and parent_id not in claim_index:
+                    raise ControllerError("CLAIM_PARENT_MISSING", parent_id)
+                claim = {
+                    "claim_id": claim_id,
+                    "parent_claim_id": parent_id,
+                    "text": proposed["text"],
+                    "claim_type": proposed["claim_type"],
+                    "is_atomic": True,
+                    "temporal_scope": proposed["temporal_state"],
+                    "owner_branch_id": branch.branch_id,
+                }
+                claim_index[claim_id] = claim
+                result.claims.append(claim)
+            raw_source_id = proposed.get("source_id")
+            source_id = self._source_ref(result, raw_source_id) if raw_source_id else None
+            source = source_index.get(source_id) if source_id else None
+            if source is None:
+                packet = self._insufficient_evidence(claim_id, source_id, proposed)
+                if not any(row["evidence_id"] == packet["evidence_id"] for row in result.evidence):
+                    result.evidence.append(packet)
+                    self._append_ledger_revision(result, claim_id)
+                continue
+            citation = None
+            exact = False
+            retained_dict = retained_index.get(str(raw_source_id))
+            if (
+                self.retention is not None
+                and retained_dict is not None
+                and isinstance(proposed.get("quote"), str)
+                and proposed["quote"]
+            ):
+                retained = RetainedArtifact(**retained_dict)
+                try:
+                    citation = self.retention.verify_citation(
+                        retained,
+                        quote=proposed["quote"],
+                        locator=proposed.get("locator"),
+                    )
+                    citation["source_id"] = source_id
+                    exact = True
+                except RetentionError:
+                    citation = None
+            disposition = disposition_for(
+                proposed["relation"],
+                source=source,
+                citation_exact=bool(
+                    exact
+                    and proposed.get("source_says") is True
+                    and proposed.get("evidence_supports") is True
+                ),
+                actionable_gap=bool(proposed.get("actionable_gap")),
+            )
+            evidence_identity = json.dumps(
+                {
+                    "claim": claim_id,
+                    "source": source_id,
+                    "relation": proposed["relation"],
+                    "quote": proposed.get("quote"),
+                    "branch": branch.branch_id,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            evidence_id = _safe_id(
+                "evidence", hashlib.sha256(evidence_identity.encode()).hexdigest()[:24]
+            )
+            packet = {
+                    "evidence_id": evidence_id,
+                    "claim_id": claim_id,
+                    "source_id": source_id,
+                    "evidence_relation": proposed["relation"],
+                    "authority": source["authority"],
+                    "scope": source["scope"],
+                    "temporal_state": proposed["temporal_state"],
+                    "retrieved": source["access_state"] == "retrieved",
+                    "source_says": True if exact and proposed.get("source_says") is True else None,
+                    "evidence_supports": (
+                        proposed.get("evidence_supports") if exact else None
+                    ),
+                    "citation": citation,
+                    "counterevidence_source_ids": [],
+                    "exact_gap": None if disposition in {"adopt", "reject"} else (
+                        proposed.get("exact_gap")
+                        or "The proposed evidence was not exactly verified against retained material."
+                    ),
+                    "source_contract": "dynamic-worker-output.v1",
+                    "disposition": disposition,
+                    "owner_branch_id": branch.branch_id,
+                    "semantic_rationale": proposed.get("semantic_rationale"),
+                    "limitation_scope": proposed.get("limitation_scope"),
+                }
+            if not any(row["evidence_id"] == evidence_id for row in result.evidence):
+                result.evidence.append(packet)
+                self._link_counterevidence(result, packet)
+                self._append_ledger_revision(result, claim_id)
+
+    def _insufficient_evidence(
+        self,
+        claim_id: str,
+        source_id: str | None,
+        proposed: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        return {
+            "evidence_id": _safe_id(
+                "evidence",
+                hashlib.sha256(
+                    f"{claim_id}|{source_id}|not_observed".encode()
+                ).hexdigest()[:24],
+            ),
+            "claim_id": claim_id,
+            "source_id": source_id,
+            "evidence_relation": "not_observed",
+            "authority": "none",
+            "scope": "about_the_world",
+            "temporal_state": proposed["temporal_state"],
+            "retrieved": False,
+            "source_says": None,
+            "evidence_supports": None,
+            "citation": None,
+            "counterevidence_source_ids": [],
+            "exact_gap": proposed.get("exact_gap") or "No retained source is bound to this claim.",
+            "source_contract": "dynamic-worker-output.v1",
+            "disposition": "followup_required" if proposed.get("actionable_gap") else "unknown",
+        }
+
+    @staticmethod
+    def _link_counterevidence(
+        result: ControllerResult, packet: dict[str, Any]
+    ) -> None:
+        opposite = {
+            "supports": "contradicts",
+            "contradicts": "supports",
+        }.get(packet["evidence_relation"])
+        if opposite is None:
+            return
+        for existing in result.evidence:
+            if (
+                existing["claim_id"] == packet["claim_id"]
+                and existing["evidence_relation"] == opposite
+            ):
+                packet["counterevidence_source_ids"] = sorted(
+                    set(packet["counterevidence_source_ids"])
+                    | {existing["source_id"]}
+                )
+                existing["counterevidence_source_ids"] = sorted(
+                    set(existing["counterevidence_source_ids"])
+                    | {packet["source_id"]}
+                )
+
+    def _append_ledger_revision(self, result: ControllerResult, claim_id: str) -> None:
+        packets = [row for row in result.evidence if row["claim_id"] == claim_id]
+        decisive = {row["disposition"] for row in packets}
+        if "adopt" in decisive and "reject" in decisive:
+            disposition = "followup_required" if any(
+                row["claim_id"] == claim_id and row.get("state") == "requested"
+                for row in result.followups
+            ) else "unknown"
+        elif "reject" in decisive:
+            disposition = "reject"
+        elif "adopt" in decisive:
+            disposition = "adopt"
+        elif "followup_required" in decisive:
+            disposition = "followup_required"
+        else:
+            disposition = "unknown"
+        previous = next(
+            (
+                row
+                for row in reversed(result.ledger_revisions)
+                if row["claim_id"] == claim_id
+            ),
+            None,
+        )
+        evidence_ids = sorted(row["evidence_id"] for row in packets)
+        if previous and previous["evidence_ids"] == evidence_ids and previous["disposition"] == disposition:
+            return
+        ordinal = 1 + sum(row["claim_id"] == claim_id for row in result.ledger_revisions)
+        event = {
+            "event_id": _safe_id("ledger", f"{result.run_id}:{claim_id}:{ordinal}"),
+            "event_type": "append" if previous is None else "revision",
+            "occurred_at": _utc_now(),
+            "claim_id": claim_id,
+            "disposition": disposition,
+            "evidence_ids": evidence_ids,
+            "actor": "research-swarm-controller-v1",
+            "rule_id": "SOURCE-FIRST-EXACT-CITATION-SEMANTIC-V1",
+            "previous_event_id": previous["event_id"] if previous else None,
+            "previous_event_hash": previous["event_hash"] if previous else None,
+            "event_hash": "0" * 64,
+            "reason": (
+                "Conflicting decisive material remains unresolved."
+                if "adopt" in decisive and "reject" in decisive
+                else "Disposition recomputed from all host-validated evidence packets."
+            ),
+        }
+        event["event_hash"] = ledger_event_hash(event)
+        result.ledger_revisions.append(event)
+        self._emit("ledger_revised", event)
+
+    def _project_absence_ledger(self, result: ControllerResult) -> None:
+        """Republish each absence with the sources it was actually bounded to.
+
+        Recomputed rather than appended: an absence's bound widens as more
+        sources are read, so the projection must follow the ledger instead of
+        freezing the first reading.
+        """
+
+        ledger = bounded_absence_claims(
+            claims=result.claims,
+            evidence=result.evidence,
+            sources=result.sources,
+        )
+        if result.selection_mode == "CLIENT_SELECTED":
+            existing = {row.get("claim_id") for row in ledger}
+            for row in self._genuine_empty_absence_rows(result):
+                if row["claim_id"] not in existing:
+                    ledger.append(row)
+                    existing.add(row["claim_id"])
+        result.absence_ledger = ledger
+
+    def _genuine_empty_absence_rows(self, result: ControllerResult) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for attempt in result.attempts:
+            if attempt.status != "COMPLETED":
+                continue
+            output = result.attempt_outputs.get(attempt.attempt_id) or {}
+            if output.get("sources") or output.get("claims"):
+                continue
+            if _receipt_tool_count(attempt.receipt) <= 0:
+                continue
+            rows.append(
+                {
+                    "claim_id": _safe_id("absence", f"genuine-empty:{attempt.branch_id}"),
+                    "claim_text": "This lens used tools and found no sources.",
+                    "dispositions": ["not_observed"],
+                    "checked_sources": [],
+                    "bound": (
+                        "This absence is bounded to the 0 source(s) listed here; "
+                        "it is not a global negative."
+                    ),
+                }
+            )
+        return rows
+
+    def _challenge_thin_searches(self, result: ControllerResult) -> None:
+        """Name unresolved claims that only ever asked one publisher.
+
+        Never blocks and never changes a disposition: it separates "nobody
+        documented this" from "we only read one party's pages", which the
+        run's own prose cannot be trusted to distinguish.
+        """
+
+        known = {row["claim_id"] for row in result.search_breadth_challenges}
+        for challenge in unresolved_claim_search_breadth(
+            claims=result.claims,
+            evidence=result.evidence,
+            sources=result.sources,
+        ):
+            if challenge["claim_id"] in known:
+                continue
+            result.search_breadth_challenges.append(challenge)
+            known.add(challenge["claim_id"])
+            self._emit("search_breadth_challenged", challenge)
+
+    def _merge_gaps(
+        self,
+        gaps: tuple[dict[str, Any], ...],
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        result: ControllerResult,
+        claim_index: dict[str, dict[str, Any]],
+        source_index: dict[str, dict[str, Any]],
+    ) -> list[PendingInputRequest]:
+        existing = {item["followup_id"] for item in result.followups}
+        existing_requests = {
+            item.followup_id for item in result.pending_input_requests
+        }
+        created: list[PendingInputRequest] = []
+        for proposed in gaps:
+            followup_id = _safe_id("followup", str(proposed["gap_id"]))
+            if followup_id in existing or not proposed["actionable"]:
+                continue
+            claim_id = proposed.get("claim_id")
+            normalised_claim = (
+                str(claim_id)
+                if claim_id and str(claim_id).startswith("claim:")
+                else _safe_id("claim", str(claim_id)) if claim_id else None
+            )
+            if normalised_claim is not None and normalised_claim not in claim_index:
+                continue
+            source_ids = [
+                source_id
+                for raw in proposed["source_ids"]
+                if (source_id := self._source_ref(result, raw)) in source_index
+            ]
+            evidence_ids = [
+                item["evidence_id"]
+                for item in result.evidence
+                if normalised_claim is not None and item["claim_id"] == normalised_claim
+            ]
+            result.followups.append(
+                {
+                    "followup_id": followup_id,
+                    "claim_id": normalised_claim,
+                    "gap": proposed["cause"],
+                    "exact_action": proposed["exact_action"],
+                    "decision_change": proposed["decision_change"],
+                    "owner_branch_id": branch.branch_id,
+                    "state": "requested",
+                    "evidence_ids": evidence_ids,
+                    "source_ids": source_ids,
+                }
+            )
+            existing.add(followup_id)
+            if (
+                followup_id not in existing_requests
+                and not self._roster_panel_finishes_with_notes(result)
+            ):
+                request = validate_pending_input_request(
+                    PendingInputRequest(
+                        request_id=_safe_id("input-request", followup_id),
+                        kind=InputRequestKind.FOLLOWUP_RESPONSE,
+                        state=InputLifecycleState.OPEN,
+                        branch_id=branch.branch_id,
+                        attempt_id=attempt.attempt_id,
+                        followup_id=followup_id,
+                        prompt=str(proposed["exact_action"]),
+                    )
+                )
+                result.pending_input_requests.append(request)
+                created.append(request)
+                existing_requests.add(followup_id)
+                self._emit("research_input_requested", request.to_dict())
+            # A run-level access/capability gap may legitimately exist before
+            # any atomic claim can be established.  Preserve it as an
+            # auditable FOLLOWUP_REQUIRED item, but do not fabricate a claim or
+            # ledger event merely to satisfy the frozen final contract.
+            if normalised_claim is not None:
+                self._append_ledger_revision(result, normalised_claim)
+        return created
+
+    def _reconcile_actionable_gap_followups(
+        self, result: ControllerResult, branch: DynamicBranch
+    ) -> None:
+        """Give every ``followup_required`` claim the follow-up it promises.
+
+        A worker sets ``actionable_gap`` on a claim, which makes its evidence
+        packet ``followup_required`` (`_insufficient_evidence`), but the
+        follow-up object is only born from a separate ``gaps`` row marked
+        ``actionable``. Those two worker fields can disagree, and when they do
+        the run finishes with a ledger event the frozen contract refuses:
+        ``followup_required needs an explicit follow-up object``.
+
+        The claim said the gap is actionable, so the honest repair is to record
+        the follow-up from the claim's own gap text rather than to soften the
+        disposition and lose the signal.
+        """
+
+        covered = {item["claim_id"] for item in result.followups}
+        for packet in result.evidence:
+            claim_id = packet["claim_id"]
+            if packet.get("disposition") != "followup_required" or claim_id in covered:
+                continue
+            followup_id = _safe_id("followup", f"claim-gap:{claim_id}")
+            gap = str(
+                packet.get("exact_gap")
+                or "The claim names an actionable gap without naming the action."
+            )
+            result.followups.append(
+                {
+                    "followup_id": followup_id,
+                    "claim_id": claim_id,
+                    "gap": gap,
+                    "exact_action": gap,
+                    "decision_change": (
+                        "Closing this gap can change the disposition of this claim."
+                    ),
+                    "owner_branch_id": branch.branch_id,
+                    "state": "requested",
+                    "evidence_ids": [
+                        row["evidence_id"]
+                        for row in result.evidence
+                        if row["claim_id"] == claim_id
+                    ],
+                    "source_ids": [],
+                }
+            )
+            covered.add(claim_id)
+            result.warnings.append(
+                f"{claim_id}: claim declared an actionable gap without an actionable "
+                f"gaps row; follow-up {followup_id} recorded from the claim's own gap."
+            )
+            self._append_ledger_revision(result, claim_id)
+
+    def _merge_coverage(
+        self, coverage: tuple[dict[str, Any], ...], result: ControllerResult
+    ) -> None:
+        by_id = {item["item_id"]: item for item in result.coverage}
+        for item in coverage:
+            current = by_id.get(item["item_id"])
+            if current is None:
+                value = deepcopy(item)
+                result.coverage.append(value)
+                by_id[item["item_id"]] = value
+            elif current != item:
+                raise ControllerError("COVERAGE_STATE_CONFLICT", item["item_id"])
+
+    @staticmethod
+    def _finalize_branch_genealogy(result: ControllerResult) -> None:
+        """Record which branch spawned which and which new sources it added."""
+
+        sources_by_branch: dict[str, list[dict[str, Any]]] = {}
+        for source in result.sources:
+            branch_id = source.get("branch_id")
+            if isinstance(branch_id, str) and branch_id:
+                sources_by_branch.setdefault(branch_id, []).append(source)
+        result.branch_genealogy = [
+            {
+                "branch_id": branch.branch_id,
+                "parent_branch_id": branch.parent_branch_id,
+                "spawned_from_source_id": branch.spawned_from_source_id,
+                "new_source_ids": [
+                    str(item["source_id"])
+                    for item in sources_by_branch.get(branch.branch_id, [])
+                    if item.get("source_id")
+                ],
+                "new_source_urls": [
+                    str(item["url"])
+                    for item in sources_by_branch.get(branch.branch_id, [])
+                    if item.get("url")
+                ],
+            }
+            for branch in result.branches
+        ]
+
+    @staticmethod
+    def _finalize_coverage(result: ControllerResult) -> None:
+        terminal = {"processed", "duplicate", "inaccessible", "excluded", "failed"}
+        counts = {state: 0 for state in sorted(terminal)}
+        seen: set[str] = set()
+        for row in result.coverage:
+            if row["item_id"] in seen:
+                raise ControllerError("COVERAGE_ITEM_DUPLICATE", row["item_id"])
+            seen.add(row["item_id"])
+            if row["state"] not in terminal:
+                raise ControllerError("COVERAGE_STATE_NON_TERMINAL", row["item_id"])
+            counts[row["state"]] += 1
+        result.coverage_manifest = {
+            "bounded_to": "provider_visible_result_set",
+            "completeness_claim": False,
+            "item_count": len(result.coverage),
+            "counts": counts,
+            "social_scope": result.request.get("social_scope"),
+            "time_window": result.request.get("time_window"),
+        }
+
+    @staticmethod
+    def _aggregate_telemetry(result: ControllerResult) -> None:
+        receipts = result.provider_receipts
+        result.telemetry = {
+            "provider_calls": sum(int(row.get("provider_call_count", 1)) for row in receipts),
+            "tool_calls": sum(len(row.get("tool_receipts", [])) for row in receipts),
+            "input_tokens": (
+                sum(row["input_tokens"] for row in receipts)
+                if receipts and all(row.get("input_tokens") is not None for row in receipts)
+                else None
+            ),
+            "output_tokens": (
+                sum(row["output_tokens"] for row in receipts)
+                if receipts and all(row.get("output_tokens") is not None for row in receipts)
+                else None
+            ),
+            "total_tokens": (
+                sum(row["total_tokens"] for row in receipts)
+                if receipts and all(row.get("total_tokens") is not None for row in receipts)
+                else None
+            ),
+            "cost": (
+                sum(float(row["cost"]) for row in receipts)
+                if receipts and all(row.get("cost") is not None for row in receipts)
+                else None
+            ),
+            "latency_ms": sum(int(row.get("duration_ms") or 0) for row in receipts),
+        }
+
+    def _merge_branch_proposals(
+        self,
+        proposals: tuple[dict[str, Any], ...],
+        parent: DynamicBranch,
+        result: ControllerResult,
+        branch_index: dict[str, DynamicBranch],
+        source_index: dict[str, dict[str, Any]],
+    ) -> list[DynamicBranch]:
+        if result.selection_mode == "CLIENT_SELECTED":
+            if proposals:
+                warning = (
+                    "CLIENT_SELECTED roster ignored worker branch_proposals; "
+                    "topology is client-owned."
+                )
+                if warning not in result.warnings:
+                    result.warnings.append(warning)
+            return []
+        parent_ledger_sources = [
+            source
+            for source in result.sources
+            if source.get("branch_id") == parent.branch_id
+        ]
+        if not parent_ledger_sources and proposals:
+            for proposed in proposals:
+                result.coverage.append(
+                    {
+                        "item_id": str(proposed["branch_id"]),
+                        "state": "excluded",
+                        "reason": (
+                            "Parent closed with 0 new ledger sources; "
+                            "daughters were not spawned."
+                        ),
+                    }
+                )
+            return []
+        added: list[DynamicBranch] = []
+        signatures = {
+            self._branch_signature(branch.capability, branch.objective, branch.source_ids)
+            for branch in result.branches
+        }
+        for proposed in proposals:
+            raw_source_ids = proposed["source_ids"]
+            source_ids = tuple(
+                source_id
+                for raw in raw_source_ids
+                if (source_id := self._source_ref(result, raw)) in source_index
+            )
+            if raw_source_ids and len(source_ids) != len(raw_source_ids):
+                result.warnings.append(
+                    f"Branch proposal {proposed['branch_id']} referenced unknown source IDs and was rejected."
+                )
+                continue
+            capability = proposed["capability"]
+            proposed_root_claim = proposed.get("root_claim_id") or parent.root_claim_id
+            if proposed_root_claim and not any(
+                claim["claim_id"] == proposed_root_claim for claim in result.claims
+            ):
+                result.warnings.append(
+                    f"Branch proposal {proposed['branch_id']} referenced an unknown root claim and was rejected."
+                )
+                continue
+            signature = self._branch_signature(capability, proposed["objective"], source_ids)
+            if signature in signatures:
+                result.coverage.append(
+                    {
+                        "item_id": str(proposed["branch_id"]),
+                        "state": "duplicate",
+                        "reason": "No-gain branch proposal duplicated an existing objective/capability/source set.",
+                    }
+                )
+                continue
+            # Materiality: a child either follows a known lead or applies a new
+            # non-substitutable capability.  Restating the principal task alone
+            # never creates another worker.
+            different_capability = capability != parent.capability
+            if not source_ids and not (
+                different_capability and proposed.get("why_non_substitutable")
+            ):
+                result.coverage.append(
+                    {
+                        "item_id": str(proposed["branch_id"]),
+                        "state": "excluded",
+                        "reason": "Proposal had no material source lead or non-substitutable capability.",
+                    }
+                )
+                continue
+            branch_id = _safe_id("branch", str(proposed["branch_id"]))
+            if branch_id in branch_index:
+                raise ControllerError("BRANCH_ID_COLLISION", branch_id)
+            spawned_from = source_ids[0] if source_ids else None
+            causal_event_id = (
+                source_index[spawned_from].get("origin_event_id")
+                if spawned_from
+                else self._emit(
+                    "expansion_requested",
+                    {
+                        "parent_branch_id": parent.branch_id,
+                        "capability": capability,
+                        "objective": proposed["objective"],
+                    },
+                )
+            )
+            if not causal_event_id:
+                raise ControllerError(
+                    "BRANCH_CAUSAL_ORIGIN_MISSING", str(proposed["branch_id"])
+                )
+            child = DynamicBranch(
+                branch_id=branch_id,
+                parent_branch_id=parent.branch_id,
+                capability=capability,
+                objective=proposed["objective"],
+                source_ids=source_ids,
+                rationale=proposed["rationale"],
+                why_non_substitutable=proposed.get("why_non_substitutable"),
+                root_claim_id=proposed.get("root_claim_id") or parent.root_claim_id,
+                spawned_from_source_id=spawned_from,
+                origin_event_id=str(causal_event_id),
+                idempotency_key=_safe_id("branch-key", f"{result.run_id}:{branch_id}"),
+            )
+            result.branches.append(child)
+            branch_index[branch_id] = child
+            added.append(child)
+            signatures.add(signature)
+            self._emit(
+                "branch_promoted",
+                {
+                    **child.to_dict(),
+                    "proposal_parent_branch_id": parent.branch_id,
+                },
+            )
+            self._emit("branch_created", child.to_dict())
+        return added
+
+    @staticmethod
+    def _branch_signature(capability: str, objective: str, source_ids: tuple[str, ...]) -> str:
+        # A worker cannot evade no-gain dedupe by paraphrasing an objective.
+        # The materially relevant identity is the capability plus novel leads;
+        # a no-lead specialist gets at most one branch per capability.
+        value = {
+            "capability": capability,
+            "source_ids": sorted(source_ids),
+        }
+        return hashlib.sha256(
+            json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+
+    def _update_route(self, result: ControllerResult) -> None:
+        frontier = [
+            branch
+            for branch in result.branches
+            if branch.status in {"PENDING", "LEASED", "RUNNING"}
+        ]
+        if result.selection_mode == "CLIENT_SELECTED":
+            if not frontier:
+                result.route_reason = "No active CLIENT_SELECTED roster member remains."
+            else:
+                result.route_mode = result.executed_topology
+                result.route_reason = (
+                    f"CLIENT_SELECTED {result.executed_topology} roster; "
+                    f"{len(frontier)} active member branch(es)."
+                )
+            return
+        if not frontier:
+            # Preserve the topology that actually executed; the canonical
+            # router intentionally sees an empty terminal frontier as SINGLE.
+            if result.route_mode == "SINGLE":
+                result.route_reason = "No active branch remains."
+            return
+        requested = str(result.request.get("mode", "AUTO")).upper()
+        # BATCH/PANEL cannot be justified before the principal has discovered
+        # a frontier. The root invocation is always the mandatory SINGLE.
+        bootstrap = len(frontier) == 1 and frontier[0].parent_branch_id is None
+        serialized_tail = (
+            len(frontier) == 1
+            and requested in {"BATCH", "BATCHES", "PANEL"}
+            and result.executed_topology == requested
+        )
+        canonical_requested = "AUTO" if bootstrap or serialized_tail else requested
+        canonical = [
+            EvidenceBranch(
+                branch_id=branch.branch_id,
+                parent_branch_id=branch.parent_branch_id,
+                capability=branch.capability,
+                objective=branch.objective,
+                status=branch.status,
+                source_ids=branch.source_ids,
+                rationale=branch.rationale,
+                why_non_substitutable=branch.why_non_substitutable,
+                root_claim_id=branch.root_claim_id,
+                spawned_from_source_id=branch.spawned_from_source_id,
+                origin_event_id=branch.origin_event_id,
+                stop_reason=branch.stop_reason,
+                next_possible_step=branch.next_possible_step,
+                idempotency_key=branch.idempotency_key,
+                created_at=branch.created_at,
+                updated_at=branch.updated_at,
+            )
+            for branch in frontier
+        ]
+        try:
+            decision = choose_route(canonical, canonical_requested)
+        except Exception as exc:
+            raise ControllerError("ROUTE_INVARIANT_VIOLATION", str(exc)) from exc
+        selected = decision.mode.value
+        reason = decision.reason
+        if is_batch_mode(selected) and self.max_concurrent_workers < 2:
+            if is_batch_mode(requested) and not bootstrap:
+                raise ControllerError(
+                    "CONTROLLED_CAPACITY_GATE_FAILED",
+                    f"{selected} is valid but no calibrated parallel capacity is available",
+                )
+            selected = "SINGLE"
+            reason = (
+                f"Canonical routing selected {decision.mode.value}, but execution remains SINGLE "
+                "until a calibrated capacity profile authorizes sibling workers."
+            )
+        elif selected == "PANEL" and self.max_concurrent_workers < 2:
+            reason += (
+                " The non-substitutable specialist sessions execute serially because "
+                "parallel capacity has not been calibrated."
+            )
+            warning = (
+                "PANEL executed as separate serial sessions; parallel capacity remains "
+                "uncalibrated."
+            )
+            if warning not in result.warnings:
+                result.warnings.append(warning)
+        record = {
+            "sequence": len(result.route_decisions) + 1,
+            "mode": selected,
+            "branch_ids": list(decision.branch_ids),
+            "canonical_mode": decision.mode.value,
+            "reason": reason,
+            "occurred_at": _utc_now(),
+        }
+        if not result.route_decisions or any(
+            result.route_decisions[-1].get(key) != record.get(key)
+            for key in ("mode", "branch_ids", "reason")
+        ):
+            result.route_decisions.append(record)
+            self._emit("route_decided", record)
+        strength = {"SINGLE": 1, "BATCH": 2, "BATCHES": 2, "PANEL": 3}
+        if strength[selected] > strength[result.executed_topology]:
+            result.executed_topology = selected
+        # Once a physical topology has been used, a one-item tail wave cannot
+        # rewrite run history as SINGLE.
+        result.route_mode = (
+            result.executed_topology
+            if strength[result.executed_topology] > strength[selected]
+            else selected
+        )
+        result.route_reason = reason
+
+    @staticmethod
+    def _validate_source_graph(
+        source_index: Mapping[str, Mapping[str, Any]],
+        source_aliases: Mapping[str, str] | None = None,
+    ) -> None:
+        aliases = source_aliases or {}
+        for source_id in source_index:
+            seen: set[str] = set()
+            current: str | None = source_id
+            while current is not None:
+                if current in seen:
+                    raise ControllerError("SOURCE_GRAPH_CYCLE", source_id)
+                seen.add(current)
+                node = source_index.get(current)
+                if node is None:
+                    resolved = resolve_registered_source_id(
+                        source_index, aliases, current
+                    )
+                    if resolved is None:
+                        raise ControllerError("SOURCE_PARENT_MISSING", current)
+                    current = resolved
+                    continue
+                current = node.get("parent_source_id")
+
+    @staticmethod
+    def _derive_stop_reason(result: ControllerResult) -> str:
+        if any(item.get("state") == "requested" for item in result.followups):
+            return "Novel actionable gaps remain and are preserved as FOLLOWUP_REQUIRED."
+        if any(item["state"] in {"inaccessible", "failed"} for item in result.coverage):
+            return "No currently useful action remains; inaccessible or failed corpus items are preserved."
+        if result.evidence and all(item["disposition"] == "unknown" for item in result.evidence):
+            return "No retained evidence can currently resolve the claims; result is UNKNOWN."
+        return "Every promoted branch reached a terminal state and no novel useful next action remains."
+
+    def _emit(
+        self,
+        event_type: str,
+        payload: Mapping[str, Any],
+        event_id: str | None = None,
+    ) -> str:
+        result = self._active_result
+        run_id = result.run_id if result is not None else str(payload.get("run_id", "bootstrap"))
+        semantic_id = semantic_event_id(run_id, event_type, payload)
+        assigned = event_id or semantic_id
+        if result is not None:
+            for existing in result.journal_events:
+                existing_semantic_id = semantic_event_id(
+                    run_id,
+                    event_type,
+                    existing.get("payload", {}),
+                )
+                same_semantic_event = (
+                    existing.get("event_type") == event_type
+                    and existing_semantic_id == semantic_id
+                )
+                if existing.get("event_id") == assigned or (
+                    event_id is None and same_semantic_event
+                ):
+                    if not same_semantic_event:
+                        raise ControllerError("DUPLICATE_EVENT_ID", assigned)
+                    # This exact transition is already represented by the
+                    # checkpoint. Re-emitting it during recovery is a no-op,
+                    # including for archives that predate semantic IDs.
+                    return str(existing["event_id"])
+        event = {
+            "event_id": assigned,
+            "event_type": event_type,
+            "occurred_at": _utc_now(),
+            "payload": deepcopy(dict(payload)),
+        }
+        if self.event_sink is not None:
+            try:
+                persisted = self.event_sink(event_type, event["payload"], assigned)
+            except TypeError:
+                persisted = self.event_sink(event_type, event["payload"])
+            if isinstance(persisted, Mapping) and persisted.get("event_id"):
+                assigned = str(persisted["event_id"])
+                event["event_id"] = assigned
+                persisted_payload = persisted.get("payload")
+                if (
+                    persisted.get("event_type") != event_type
+                    or not isinstance(persisted_payload, Mapping)
+                    or semantic_event_id(run_id, event_type, persisted_payload)
+                    != semantic_id
+                ):
+                    raise ControllerError("EVENT_REPLAY_MISMATCH", assigned)
+                # When the journal was one fsync ahead of the checkpoint, its
+                # original wall-clock payload is canonical for reconstruction.
+                event["payload"] = deepcopy(dict(persisted_payload))
+                if persisted.get("occurred_at"):
+                    event["occurred_at"] = str(persisted["occurred_at"])
+        if result is not None:
+            if any(row["event_id"] == assigned for row in result.journal_events):
+                raise ControllerError("DUPLICATE_EVENT_ID", assigned)
+            result.journal_events.append(event)
+        return assigned
+
+    def _checkpoint(self, result: ControllerResult) -> None:
+        if self.checkpoint_sink is not None:
+            self.checkpoint_sink(result.checkpoint())
+
+
+__all__ = [
+    "ControllerError",
+    "ControllerResult",
+    "DynamicAttempt",
+    "DynamicBranch",
+    "ResearchController",
+    "TERMINAL_STATES",
+]

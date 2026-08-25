@@ -1,0 +1,51 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "research-swarm"
+version = "0.1.0"
+description = "A durable, source-first adaptive research runtime for MCP clients and the command line."
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+license = { file = "LICENSE" }
+dependencies = [
+  "jsonschema>=4.25,<5",
+  "mcp==2.0.0",
+  "paper-search-mcp==0.1.4",
+  "pydantic-settings>=2.0,<3",
+  "pypdf>=6.0,<7",
+  "PyYAML>=6.0,<7",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8.4,<10"]
+
+[project.scripts]
+research-swarm = "research_swarm.cli:main"
+research-swarm-paper-search-mcp = "research_swarm.paper_search_mcp_server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["research_swarm"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"scripts/__init__.py" = "scripts/__init__.py"
+"scripts/shared_research_contract.py" = "scripts/shared_research_contract.py"
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/research_swarm",
+  "/scripts/__init__.py",
+  "/scripts/shared_research_contract.py",
+  "/scripts/reprocess_reference_run.py",
+  "/tests",
+  "/README.md",
+  "/LICENSE",
+  "/AGENTS.md",
+  "/catalogs",
+  "/assets",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

@@ -1,0 +1,780 @@
+"""Single command-line entrypoint for the research swarm."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+from . import __version__
+from .catalog import Catalog
+from .profiles import ProfileRegistry, ProfileRegistryError
+from .service import ResearchService, ServiceError, default_archive_root
+from .verification import (
+    VerificationMarkerError,
+    verify_universal_interface_marker,
+    write_universal_interface_marker,
+)
+
+
+MAX_PROFILE_SOURCE_BYTES = 128 * 1024 * 1024
+PROFILE_CAPABILITIES = (
+    "DISCOVERY",
+    "SOURCE_TRACE",
+    "PRIMARY_DOC_ANALYSIS",
+    "SCIENTIFIC_METHOD",
+    "QUANTITATIVE_ANALYSIS",
+    "DOMAIN_ADJUDICATION",
+    "ADVERSARIAL_CHECK",
+)
+PROFILE_STATES = ("CANDIDATE", "QUALIFIED", "PREFERRED", "RETIRED")
+
+
+def _json_value(value: str, *, label: str) -> dict[str, Any]:
+    try:
+        if value == "-":
+            loaded = json.load(sys.stdin)
+        elif value.startswith("@"):
+            loaded = json.loads(Path(value[1:]).read_text(encoding="utf-8"))
+        else:
+            loaded = json.loads(value)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ServiceError("INVALID_JSON", f"invalid {label}: {exc}") from exc
+    if not isinstance(loaded, dict):
+        raise ServiceError("INVALID_JSON", f"{label} must be a JSON object")
+    return loaded
+
+
+def _profile_snapshot(value: str) -> dict[str, Any]:
+    """Load a profile only from an explicit JSON file.
+
+    Administrative profile mutations intentionally reject inline JSON and
+    stdin so the exact reviewed input has a stable local origin.
+    """
+
+    if not value.startswith("@") or len(value) == 1:
+        raise ServiceError(
+            "PROFILE_SNAPSHOT_FILE_REQUIRED",
+            "--snapshot must be an explicit @path to a JSON file",
+        )
+    return _json_value(value, label="specialist profile snapshot")
+
+
+def _promotion_receipt(value: str) -> dict[str, Any]:
+    if not value.startswith("@") or len(value) == 1:
+        raise ServiceError(
+            "PROFILE_RECEIPT_FILE_REQUIRED",
+            "--receipt must be an explicit @path to a sealed-evidence receipt JSON file",
+        )
+    return _json_value(value, label="specialist profile promotion receipt")
+
+
+def _u2_receipt_path(value: str) -> Path:
+    """Resolve an explicitly named U2 receipt without accepting inline input."""
+
+    if not value.startswith("@") or len(value) == 1:
+        raise ServiceError(
+            "INTERFACE_RECEIPT_FILE_REQUIRED",
+            "--receipt must be an explicit @path to a U2 PASS receipt JSON file",
+        )
+    return Path(value[1:])
+
+
+def _trusted_live_owner() -> str:
+    """Read the campaign owner from trusted process configuration, not CLI input."""
+
+    import os
+    import re
+
+    value = os.environ.get("RESEARCH_SWARM_OWNER_ID", "local-owner").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value):
+        raise ServiceError("CONFIGURATION_ERROR", "RESEARCH_SWARM_OWNER_ID is invalid")
+    return value
+
+
+def _client_config_paths(values: Sequence[str]) -> dict[str, list[Path]]:
+    """Parse repeatable ``client_id=path`` administrative bindings."""
+
+    selected: dict[str, list[Path]] = {}
+    for value in values:
+        client_id, separator, raw_path = value.partition("=")
+        if not separator or not client_id or not raw_path:
+            raise ServiceError(
+                "INVALID_CLIENT_CONFIG_BINDING",
+                "--client-config must use client_id=path",
+            )
+        selected.setdefault(client_id, []).append(Path(raw_path))
+    return selected
+
+
+def _profile_source(path: Path) -> tuple[Path, bytes]:
+    candidate = path.expanduser()
+    try:
+        if candidate.is_symlink():
+            raise ServiceError(
+                "PROFILE_SOURCE_INVALID",
+                "--source must name a regular file, not a symlink",
+            )
+        resolved = candidate.resolve(strict=True)
+        if not resolved.is_file():
+            raise ServiceError("PROFILE_SOURCE_INVALID", "--source must name a regular file")
+        stat_before = resolved.stat()
+        if stat_before.st_size > MAX_PROFILE_SOURCE_BYTES:
+            raise ServiceError(
+                "PROFILE_SOURCE_TOO_LARGE",
+                f"--source exceeds {MAX_PROFILE_SOURCE_BYTES} bytes",
+            )
+        content = resolved.read_bytes()
+        stat_after = resolved.stat()
+    except ServiceError:
+        raise
+    except OSError as exc:
+        raise ServiceError("PROFILE_SOURCE_INVALID", f"cannot read --source: {exc}") from exc
+    if (
+        stat_before.st_size != stat_after.st_size
+        or stat_before.st_mtime_ns != stat_after.st_mtime_ns
+        or len(content) != stat_after.st_size
+    ):
+        raise ServiceError(
+            "PROFILE_SOURCE_CHANGED",
+            "--source changed while it was being read; no candidate was imported",
+        )
+    return resolved, content
+
+
+def _request_from_args(args: argparse.Namespace) -> dict[str, Any]:
+    if args.request is not None:
+        return _json_value(args.request, label="request")
+    if not args.question:
+        raise ServiceError("INVALID_REQUEST", "--question or --request is required")
+    request: dict[str, Any] = {
+        "question": args.question,
+        "deliverable": args.deliverable or "Evidence-grounded answer with citations and explicit gaps.",
+        "constraints": args.constraint or [],
+        "mode": args.mode,
+        "visibility": args.visibility,
+    }
+    if args.social_scope:
+        request["social_scope"] = args.social_scope
+    if args.time_window:
+        request["time_window"] = _json_value(args.time_window, label="time window")
+    if args.seed_url:
+        request["seed_urls"] = args.seed_url
+    return request
+
+
+def _add_request_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--request",
+        help="JSON object, @path, or - for stdin; mutually exclusive with request field flags",
+    )
+    parser.add_argument("--question")
+    parser.add_argument("--deliverable")
+    parser.add_argument("--constraint", action="append")
+    parser.add_argument("--social-scope", action="append")
+    parser.add_argument("--time-window", help="JSON object, @path, or - for stdin")
+    parser.add_argument("--seed-url", action="append")
+    parser.add_argument(
+        "--mode",
+        choices=("AUTO", "SINGLE", "BATCH", "BATCHES", "PANEL"),
+        default="AUTO",
+    )
+    parser.add_argument("--visibility", choices=("shared", "private"), default="shared")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="research-swarm")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument(
+        "--root",
+        type=Path,
+        help="archive root; trusted RESEARCH_SWARM_ROOT configuration is preferred",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("capabilities")
+
+    start = sub.add_parser("start")
+    _add_request_arguments(start)
+    start.add_argument("--idempotency-key", required=True)
+    start.add_argument(
+        "--roster",
+        required=True,
+        help="resolved roster.v1 JSON object, @path, or - for stdin",
+    )
+
+    get = sub.add_parser("get")
+    get.add_argument("run_id")
+
+    provide = sub.add_parser("provide-input")
+    provide.add_argument("run_id")
+    provide.add_argument("--response", required=True, help="JSON object, @path, or - for stdin")
+    provide.add_argument("--idempotency-key", required=True)
+
+    resume = sub.add_parser("resume")
+    resume.add_argument("run_id")
+    resume.add_argument("--idempotency-key", required=True)
+
+    continuation = sub.add_parser("continue")
+    continuation.add_argument("run_id")
+    _add_request_arguments(continuation)
+    continuation.add_argument("--idempotency-key", required=True)
+    continuation.add_argument(
+        "--roster",
+        help="replacement roster.v1 JSON; mutually exclusive with --roster-sha256",
+    )
+    continuation.add_argument(
+        "--roster-sha256",
+        help="inherit prior roster by exact sha256; mutually exclusive with --roster",
+    )
+
+    cancel = sub.add_parser("cancel")
+    cancel.add_argument("run_id")
+    cancel.add_argument("--idempotency-key", required=True)
+
+    runs = sub.add_parser("list")
+    runs.add_argument("--limit", type=int, default=20)
+    runs.add_argument("--state")
+
+    search = sub.add_parser("search")
+    search.add_argument("query")
+    search.add_argument("--run-id")
+    search.add_argument("--limit", type=int, default=20)
+
+    artifacts = sub.add_parser("artifacts")
+    artifacts.add_argument("run_id")
+
+    artifact = sub.add_parser("read-artifact")
+    artifact.add_argument("run_id")
+    artifact.add_argument("artifact_id")
+    artifact.add_argument("--offset", type=int, default=0)
+    artifact.add_argument("--length", type=int, default=262144)
+
+    verify = sub.add_parser("verify")
+    verify.add_argument("run_id")
+
+    capacity = sub.add_parser(
+        "benchmark-capacity",
+        help="administrative live calibration; never exposed as an MCP tool",
+    )
+    capacity.add_argument("--benchmark-pack", required=True, type=Path)
+    capacity.add_argument(
+        "--execute-live",
+        action="store_true",
+        help="explicitly authorize provider calls defined by the sealed benchmark pack",
+    )
+
+    live_campaign = sub.add_parser(
+        "live-campaign",
+        help="owner/admin U3 sealed live campaign; never exposed as an MCP tool",
+    )
+    live_sub = live_campaign.add_subparsers(dest="live_campaign_command", required=True)
+    live_prepare = live_sub.add_parser("prepare")
+    live_prepare.add_argument("--campaign", required=True, type=Path)
+    live_prepare.add_argument("--alignment", required=True, type=Path)
+    live_prepare.add_argument(
+        "--validation-receipt",
+        required=True,
+        type=Path,
+        help="sealed U3 controlled-validation receipt that owns the runtime wheel binding",
+    )
+    live_prepare.add_argument(
+        "--wheel-sha256",
+        help="optional operator assertion; authority is derived from --validation-receipt",
+    )
+    live_prepare.add_argument("--idempotency-key", required=True)
+    for command_name in ("status", "verify"):
+        command = live_sub.add_parser(command_name)
+        command.add_argument("campaign_id")
+        command.add_argument("--wheel-sha256")
+    live_preflight = live_sub.add_parser("preflight")
+    live_preflight.add_argument("campaign_id")
+    live_preflight.add_argument("--idempotency-key", required=True)
+    live_preflight.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="verify bindings and report zero calls without invoking the preflight checker",
+    )
+    live_authorize = live_sub.add_parser(
+        "authorize-stage",
+        help="seal owner progression for one later stage; performs no provider call",
+    )
+    live_authorize.add_argument("campaign_id")
+    live_authorize.add_argument(
+        "--stage",
+        required=True,
+        choices=("C1", "CAPACITY", "C2", "PROFILE", "C3"),
+    )
+    live_authorize.add_argument("--idempotency-key", required=True)
+    live_run = live_sub.add_parser("run")
+    live_run.add_argument("campaign_id")
+    live_run.add_argument("--stage", required=True, choices=("C0", "C1", "CAPACITY", "C2", "PROFILE", "C3"))
+    live_run.add_argument("--idempotency-key", required=True)
+    live_mode = live_run.add_mutually_exclusive_group(required=True)
+    live_mode.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="prove stage readiness without issuing a token or provider call",
+    )
+    live_mode.add_argument(
+        "--execute-live",
+        action="store_true",
+        help="explicitly authorize execution through the sealed campaign gate",
+    )
+
+    interface_verification = sub.add_parser(
+        "interface-verification",
+        help="owner/admin U2 interface attestation; never exposed as an MCP tool",
+    )
+    verification_sub = interface_verification.add_subparsers(
+        dest="interface_verification_command",
+        required=True,
+    )
+    verification_sub.add_parser(
+        "status",
+        help="read and verify the current U2 marker without changing archive state",
+    )
+    verification_attest = verification_sub.add_parser(
+        "attest",
+        help="publish a marker bound to a U2 PASS receipt and live client config bytes",
+    )
+    verification_attest.add_argument("--receipt", required=True, metavar="@FILE")
+    verification_attest.add_argument("--wheel-sha256", required=True)
+    verification_attest.add_argument(
+        "--client-config",
+        required=True,
+        action="append",
+        metavar="CLIENT_ID=PATH",
+        help="repeat for every config; one client may bind multiple paths",
+    )
+
+    profiles = sub.add_parser(
+        "profiles",
+        help="owner/admin specialist profile registry; never exposed as an MCP tool",
+    )
+    profile_sub = profiles.add_subparsers(dest="profile_command", required=True)
+
+    profile_list = profile_sub.add_parser("list")
+    profile_list.add_argument("--capability", choices=PROFILE_CAPABILITIES)
+    profile_list.add_argument("--domain")
+    profile_list.add_argument("--state", action="append", choices=PROFILE_STATES)
+
+    profile_get = profile_sub.add_parser("get")
+    profile_get.add_argument("profile_id")
+    profile_get.add_argument("--version")
+
+    profile_register = profile_sub.add_parser("register")
+    profile_register.add_argument("--snapshot", required=True, metavar="@FILE")
+
+    profile_import = profile_sub.add_parser("import-candidate")
+    profile_import.add_argument("--snapshot", required=True, metavar="@FILE")
+    profile_import.add_argument("--source", required=True, type=Path)
+
+    profile_bundle = profile_sub.add_parser("import-candidate-bundle")
+    profile_bundle.add_argument("--bundle", required=True, type=Path)
+    profile_bundle.add_argument("--snapshot", required=True, metavar="@FILE")
+
+    for name in ("adapt", "qualify", "prefer", "retire"):
+        transition = profile_sub.add_parser(name)
+        transition.add_argument("profile_id")
+        transition.add_argument("version", help="immutable source version")
+        transition.add_argument("--snapshot", required=True, metavar="@FILE")
+        if name in {"qualify", "prefer"}:
+            transition.add_argument("--receipt", required=True, metavar="@FILE")
+
+    sub.add_parser("mcp")
+
+    supervise = sub.add_parser("_supervise", help=argparse.SUPPRESS)
+    supervise.add_argument("run_id")
+
+    external = sub.add_parser("_index-external", help=argparse.SUPPRESS)
+    external.add_argument("path", type=Path)
+    external.add_argument("--sensitivity-manifest", required=True)
+    external.add_argument("--idempotency-key", required=True)
+
+    external_verify = sub.add_parser("_verify-external", help=argparse.SUPPRESS)
+    external_verify.add_argument("run_id")
+    return parser
+
+
+def _dispatch_profiles(args: argparse.Namespace) -> dict[str, Any]:
+    root = args.root.expanduser().resolve() if args.root is not None else default_archive_root()
+    command = args.profile_command
+    try:
+        registry = ProfileRegistry(root / "profile-registry")
+        if command == "list":
+            selected = registry.list(
+                capability=args.capability,
+                domain=args.domain,
+                states=args.state,
+            )
+            snapshots = [item.snapshot for item in selected]
+            snapshots.sort(key=lambda item: (item["profile_id"], item["version"]))
+            return {"profiles": snapshots}
+        if command == "get":
+            return {"profile": registry.get(args.profile_id, args.version).snapshot}
+        if command == "register":
+            selected = registry.register(_profile_snapshot(args.snapshot))
+        elif command == "import-candidate":
+            source_path, source_bytes = _profile_source(args.source)
+            selected = registry.import_candidate_bytes(
+                source_bytes,
+                _profile_snapshot(args.snapshot),
+            )
+            return {
+                "operation": command,
+                "profile": selected.snapshot,
+                "source": {
+                    "path": str(source_path),
+                    "sha256": hashlib.sha256(source_bytes).hexdigest(),
+                    "size": len(source_bytes),
+                },
+            }
+        elif command == "import-candidate-bundle":
+            selected = registry.import_candidate_bundle(
+                args.bundle,
+                _profile_snapshot(args.snapshot),
+            )
+            return {
+                "operation": command,
+                "profile": selected.snapshot,
+                "bundle": str(Path(args.bundle).expanduser().resolve()),
+            }
+        else:
+            transition = getattr(registry, command)
+            arguments: list[Any] = [
+                args.profile_id,
+                args.version,
+                _profile_snapshot(args.snapshot),
+            ]
+            if command in {"qualify", "prefer"}:
+                arguments.append(_promotion_receipt(args.receipt))
+            selected = transition(*arguments)
+        return {"operation": command, "profile": selected.snapshot}
+    except ServiceError:
+        raise
+    except ProfileRegistryError as exc:
+        raise ServiceError("PROFILE_OPERATION_FAILED", str(exc)) from exc
+    except Exception as exc:
+        # Model/schema validation errors remain machine-readable at the CLI
+        # boundary without exposing a traceback or partially mutating state.
+        raise ServiceError("PROFILE_VALIDATION_FAILED", str(exc)) from exc
+
+
+def _dispatch_interface_verification(args: argparse.Namespace) -> dict[str, Any]:
+    """Run the local U2 administrative gate without constructing a service."""
+
+    root = args.root.expanduser().resolve() if args.root is not None else default_archive_root()
+    command = args.interface_verification_command
+    try:
+        if command == "status":
+            return verify_universal_interface_marker(
+                root=root,
+                runtime_version=__version__,
+            ).to_dict()
+        if command == "attest":
+            marker = write_universal_interface_marker(
+                root=root,
+                runtime_version=__version__,
+                runtime_wheel_sha256=args.wheel_sha256,
+                u2_receipt_path=_u2_receipt_path(args.receipt),
+                client_config_paths=_client_config_paths(args.client_config),
+            )
+            read_back = verify_universal_interface_marker(
+                root=root,
+                runtime_version=__version__,
+                runtime_wheel_sha256=args.wheel_sha256,
+            )
+            if not read_back.verified:
+                raise VerificationMarkerError(
+                    "published U2 marker failed read-back: " + "; ".join(read_back.reasons)
+                )
+            return {
+                "operation": "attest",
+                "schema_version": marker["schema_version"],
+                "content_sha256": marker["content_sha256"],
+                "verification": read_back.to_dict(),
+            }
+        raise AssertionError(f"unhandled interface verification command: {command}")
+    except ServiceError:
+        raise
+    except VerificationMarkerError as exc:
+        raise ServiceError("INTERFACE_VERIFICATION_FAILED", str(exc)) from exc
+
+
+def _configured_live_preflight_checker() -> Callable[
+    [Mapping[str, Any], Mapping[str, Any]], Mapping[str, Any]
+] | None:
+    """Discover the zero-call checker lazily, after the administrative gate."""
+
+    try:
+        from .live_execution import create_live_preflight_checker  # type: ignore[import-not-found]
+    except ImportError:
+        return None
+    checker = create_live_preflight_checker()
+    return checker if callable(checker) else None
+
+
+def _configured_live_stage_executor(
+    stage_id: str,
+) -> Callable[[Any], Mapping[str, Any]] | None:
+    """Discover a stage executor lazily; importing it cannot grant authority."""
+
+    try:
+        from .live_execution import create_live_stage_executor  # type: ignore[import-not-found]
+    except ImportError:
+        return None
+    executor = create_live_stage_executor(stage_id)
+    return executor if callable(executor) else None
+
+
+def _dispatch_live_campaign(
+    args: argparse.Namespace,
+    *,
+    preflight_checker: Callable[
+        [Mapping[str, Any], Mapping[str, Any]], Mapping[str, Any]
+    ] | None = None,
+    stage_executor: Callable[[Any], Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Dispatch the non-MCP U3 administrative surface."""
+
+    from .live_campaign import LiveCampaignError, LiveCampaignStore
+
+    root = args.root.expanduser().resolve() if args.root is not None else default_archive_root()
+    store = LiveCampaignStore(root)
+    command = args.live_campaign_command
+    try:
+        if command == "prepare":
+            return store.prepare(
+                campaign_path=args.campaign,
+                alignment_path=args.alignment,
+                owner_id=_trusted_live_owner(),
+                runtime_validation_receipt_path=args.validation_receipt,
+                runtime_wheel_sha256=args.wheel_sha256,
+                idempotency_key=args.idempotency_key,
+            )
+        if command in {"status", "verify"}:
+            return store.verify(args.campaign_id, runtime_wheel_sha256=args.wheel_sha256)
+        if command == "preflight":
+            if args.dry_run:
+                verification = store.verify(args.campaign_id)
+                return {
+                    "operation": "preflight-dry-run",
+                    "provider_calls": 0,
+                    "would_execute_checker": True,
+                    "verification": verification,
+                }
+            checker = preflight_checker or _configured_live_preflight_checker()
+            if checker is None:
+                raise ServiceError(
+                    "LIVE_PREFLIGHT_CHECKER_NOT_CONFIGURED",
+                    "no integrated zero-call live preflight checker is installed",
+                )
+            return store.run_preflight(
+                args.campaign_id,
+                idempotency_key=args.idempotency_key,
+                checker=checker,
+            )
+        if command == "authorize-stage":
+            return store.authorize_next_stage(
+                args.campaign_id,
+                args.stage,
+                owner_id=_trusted_live_owner(),
+                idempotency_key=args.idempotency_key,
+            )
+        if command == "run":
+            if args.dry_run:
+                return store.dry_run_stage(args.campaign_id, args.stage)
+            executor = stage_executor or _configured_live_stage_executor(args.stage)
+            if executor is None:
+                raise ServiceError(
+                    "LIVE_STAGE_EXECUTOR_NOT_CONFIGURED",
+                    f"no integrated executor is installed for {args.stage}",
+                )
+            return store.execute_stage(
+                args.campaign_id,
+                args.stage,
+                idempotency_key=args.idempotency_key,
+                executor=executor,
+            )
+        raise AssertionError(f"unhandled live campaign command: {command}")
+    except ServiceError:
+        raise
+    except LiveCampaignError as exc:
+        raise ServiceError(exc.code, exc.message) from exc
+
+
+def _dispatch(args: argparse.Namespace, service: ResearchService) -> dict[str, Any] | None:
+    command = args.command
+    if command == "capabilities":
+        return service.capabilities()
+    if command == "start":
+        return service.start_research(
+            _request_from_args(args),
+            idempotency_key=args.idempotency_key,
+            roster=_json_value(args.roster, label="roster"),
+        )
+    if command == "get":
+        return service.get_research(args.run_id)
+    if command == "provide-input":
+        return service.provide_research_input(
+            args.run_id,
+            _json_value(args.response, label="response"),
+            idempotency_key=args.idempotency_key,
+        )
+    if command == "resume":
+        return service.resume_research(args.run_id, idempotency_key=args.idempotency_key)
+    if command == "continue":
+        roster = (
+            _json_value(args.roster, label="roster") if getattr(args, "roster", None) else None
+        )
+        roster_sha = getattr(args, "roster_sha256", None)
+        if roster is not None and roster_sha:
+            raise ServiceError(
+                "INVALID_ROSTER_ARGS",
+                "pass either --roster or --roster-sha256, not both",
+            )
+        return service.continue_research(
+            args.run_id,
+            _request_from_args(args),
+            idempotency_key=args.idempotency_key,
+            roster=roster,
+            roster_sha256=roster_sha,
+        )
+    if command == "cancel":
+        return service.cancel_research(args.run_id, idempotency_key=args.idempotency_key)
+    if command == "list":
+        return service.list_runs(limit=args.limit, state=args.state)
+    if command == "search":
+        return service.search_evidence(args.query, run_id=args.run_id, limit=args.limit)
+    if command == "artifacts":
+        return service.list_artifacts(args.run_id)
+    if command == "read-artifact":
+        return service.read_artifact(
+            args.run_id,
+            args.artifact_id,
+            offset=args.offset,
+            length=args.length,
+        )
+    if command == "verify":
+        return service.verify_run(args.run_id)
+    if command == "_supervise":
+        service.supervise(args.run_id)
+        return None
+    if command == "_index-external":
+        return service.index_external_archive(
+            args.path,
+            _json_value(args.sensitivity_manifest, label="sensitivity manifest"),
+            idempotency_key=args.idempotency_key,
+        )
+    if command == "_verify-external":
+        return service.verify_external_archive(args.run_id)
+    raise AssertionError(f"unhandled command: {command}")
+
+
+def _configured_capacity_runner(
+    *, root: Path | None = None
+) -> (
+    Callable[[int, Mapping[str, Any]], Mapping[str, Any]] | None
+):
+    """Load the live adapter without performing provider work.
+
+    Construction binds only the trusted archive root. Provider work happens
+    solely when the returned callable is invoked after ``--execute-live``.
+    """
+
+    try:
+        from .capacity_live import create_capacity_runner  # type: ignore[import-not-found]
+    except ImportError:
+        return None
+    runner = create_capacity_runner(root=root)
+    return runner if callable(runner) else None
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    service: ResearchService | None = None,
+    capacity_runner: Callable[[int, Mapping[str, Any]], Mapping[str, Any]] | None = None,
+    capacity_catalog: Catalog | None = None,
+    live_preflight_checker: Callable[
+        [Mapping[str, Any], Mapping[str, Any]], Mapping[str, Any]
+    ] | None = None,
+    live_stage_executor: Callable[[Any], Mapping[str, Any]] | None = None,
+) -> int:
+    """Execute the CLI.  JSON is the only normal stdout format."""
+
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "mcp":
+        from .mcp_server import create_server
+
+        create_server(service=service).run(transport="stdio")
+        return 0
+
+    try:
+        if args.command == "interface-verification":
+            result = _dispatch_interface_verification(args)
+            print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
+            return 0
+        if args.command == "profiles":
+            result = _dispatch_profiles(args)
+            print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
+            return 0
+        if args.command == "live-campaign":
+            result = _dispatch_live_campaign(
+                args,
+                preflight_checker=live_preflight_checker,
+                stage_executor=live_stage_executor,
+            )
+            print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
+            return 0
+        if args.command == "benchmark-capacity":
+            if not args.execute_live:
+                raise ServiceError(
+                    "LIVE_CONFIRMATION_REQUIRED",
+                    "capacity calibration requires the explicit --execute-live flag",
+                )
+            runner = capacity_runner or _configured_capacity_runner(root=args.root)
+            if runner is None:
+                raise ServiceError(
+                    "LIVE_RUNNER_NOT_CONFIGURED",
+                    "no integrated Grok capacity runner is installed; concurrency remains 1",
+                )
+            pack = _json_value(
+                "@" + str(args.benchmark_pack), label="sealed capacity benchmark pack"
+            )
+            catalog = capacity_catalog
+            if catalog is None and service is not None:
+                candidate = getattr(service, "catalog", None)
+                if isinstance(candidate, Catalog):
+                    catalog = candidate
+            catalog = catalog or Catalog(args.root)
+            result = catalog.benchmark_capacity(pack, runner)
+            print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
+            return 0
+        active_service = service or ResearchService.from_environment(root=args.root, client_id="cli")
+        result = _dispatch(args, active_service)
+    except ServiceError as exc:
+        print(json.dumps({"error": exc.to_dict()}, sort_keys=True), file=sys.stdout, flush=True)
+        return 2
+    except Exception as exc:  # fail closed at the public boundary
+        print(
+            json.dumps(
+                {"error": {"code": "INTERNAL_ERROR", "message": str(exc)}},
+                sort_keys=True,
+            ),
+            file=sys.stdout,
+            flush=True,
+        )
+        return 1
+    if result is not None:
+        print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

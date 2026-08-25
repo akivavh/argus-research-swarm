@@ -1,0 +1,504 @@
+"""Owner-scoped shared catalog for profiles, panels and roster resolution.
+
+Read tools never create directories. Create/adapt always write a new immutable
+``CANDIDATE`` version and never promote. Sealed finance panel15 remains visible
+from the workspace catalog without mutating the live registry.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from copy import deepcopy
+from pathlib import Path
+from typing import Any, Mapping
+
+from .archive import canonical_json, sha256_bytes
+from .agency_agents_catalog import (
+    agency_candidate_snapshots,
+    default_agency_catalog_root,
+)
+from .legacy_finance_catalog import (
+    FINANCE_PANEL15_PROFILE_IDS,
+    PANEL_ID,
+    default_catalog_root,
+    profile_authoring_template,
+)
+
+NOT_LIVING_LIBRARY_PROFILE_IDS = frozenset(FINANCE_PANEL15_PROFILE_IDS) | {
+    "x_signal_primary_source_tracer",
+}
+from .models import (
+    RouteValidationError,
+    specialist_profile_content_sha256,
+    validate_specialist_profile_snapshot,
+)
+from .profiles import ProfileRegistry, ProfileRegistryError
+from .roster import build_roster, infer_roster_topology, validate_roster
+
+ROSTER_REQUIRED_GUIDANCE = (
+    "ROSTER_REQUIRED: start_research needs an exact resolved roster.v1 before any "
+    "provider call. Catalog flow: list_profiles / list_panels → get_profile / "
+    "get_panel → create_profile / adapt_profile or create_panel / adapt_panel "
+    "(optional) → resolve_roster → start_research(request, roster, idempotency_key). "
+    "research-request.v1 stays byte-compatible; pass roster separately. Who the "
+    "owner is belongs in request.owner_context, each line tagged owner_stated, "
+    "inferred_by_client, or derived_from_session — never written into question "
+    "as if the owner had said it."
+)
+
+_VERSION_BUMP_RE = re.compile(
+    r"^(?P<pre>.*?)(?P<num>\d+)(?P<suf>[^0-9]*)$"
+)
+
+
+class ClientCatalogError(RuntimeError):
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        self.message = message
+        super().__init__(f"{code}: {message}")
+
+
+def sealed_catalog_root() -> Path | None:
+    configured = os.environ.get("RESEARCH_SWARM_SEALED_CATALOG_ROOT", "").strip()
+    if configured:
+        path = Path(configured).expanduser().resolve()
+        return path if path.is_dir() else None
+    candidate = default_catalog_root()
+    return candidate if (candidate / "sources").is_dir() else None
+
+
+def panel_content_sha256(value: Mapping[str, Any]) -> str:
+    unsigned = dict(value)
+    unsigned.pop("content_sha256", None)
+    return sha256_bytes(canonical_json(unsigned))
+
+
+def validate_panel_template(value: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise ClientCatalogError("INVALID_PANEL", "panel template must be an object")
+    required = {
+        "schema_version",
+        "panel_id",
+        "version",
+        "content_sha256",
+        "topology",
+        "qualification_state",
+        "members",
+        "non_substitutability_reason",
+        "historical_evidence",
+        "shared_prompt_sha256",
+        "source_yaml_sha256",
+    }
+    missing = required - set(value)
+    if missing:
+        raise ClientCatalogError(
+            "INVALID_PANEL", f"panel template missing {sorted(missing)}"
+        )
+    if value["schema_version"] != "panel-template.v1":
+        raise ClientCatalogError("INVALID_PANEL", "schema_version must be panel-template.v1")
+    if value["topology"] != "PANEL":
+        raise ClientCatalogError("INVALID_PANEL", "panel topology must be PANEL")
+    if value["qualification_state"] not in {
+        "CANDIDATE",
+        "QUALIFIED",
+        "PREFERRED",
+        "RETIRED",
+    }:
+        raise ClientCatalogError("INVALID_PANEL", "qualification_state is invalid")
+    members = value["members"]
+    if not isinstance(members, list) or len(members) < 2:
+        raise ClientCatalogError("INVALID_PANEL", "panel members must have at least two entries")
+    digest = panel_content_sha256(value)
+    if value["content_sha256"] != digest:
+        raise ClientCatalogError("INVALID_PANEL", "panel content_sha256 mismatch")
+    return json.loads(canonical_json(value).decode("utf-8"))
+
+
+def _bump_version(version: str) -> str:
+    match = _VERSION_BUMP_RE.match(version.strip())
+    if not match:
+        return f"{version}.1"
+    number = int(match.group("num")) + 1
+    return f"{match.group('pre')}{number}{match.group('suf')}"
+
+
+class ClientCatalog:
+    """Shared profile/panel catalog used by MCP and CLI adapters."""
+
+    def __init__(
+        self,
+        root: str | Path,
+        *,
+        sealed_root: str | Path | None = None,
+    ) -> None:
+        self.root = Path(root).expanduser().resolve()
+        self.profile_registry = ProfileRegistry(
+            self.root / "profile-registry", ensure_dirs=False
+        )
+        self.panels_dir = self.root / "panel-registry" / "panels"
+        if sealed_root is not None:
+            self.sealed_root = Path(sealed_root).expanduser().resolve()
+        else:
+            self.sealed_root = sealed_catalog_root()
+        self.agency_catalog_root = default_agency_catalog_root()
+
+    def _ensure_panel_dirs(self) -> None:
+        self.panels_dir.mkdir(parents=True, exist_ok=True)
+
+    def _sealed_agency_profiles(self) -> list[dict[str, Any]]:
+        root = self.agency_catalog_root
+        if not (root / "sources" / "LICENSE").is_file():
+            return []
+        try:
+            return agency_candidate_snapshots(root)
+        except Exception:
+            return []
+
+    def list_profiles(
+        self,
+        *,
+        capability: str | None = None,
+        domain: str | None = None,
+        states: list[str] | None = None,
+    ) -> dict[str, Any]:
+        live = [
+            item.snapshot
+            for item in self.profile_registry.list(
+                capability=capability,
+                domain=domain,
+                states=states,
+            )
+            if item.snapshot.get("profile_id") not in NOT_LIVING_LIBRARY_PROFILE_IDS
+        ]
+        sealed_rows: list[dict[str, Any]] = []
+        extra_profiles = list(self._sealed_agency_profiles())
+        allowed = set(states) if states is not None else None
+        for snapshot in extra_profiles:
+            if allowed is not None and snapshot["qualification_state"] not in allowed:
+                continue
+            if capability is not None and snapshot["capability"] != capability:
+                continue
+            if domain is not None and domain.casefold() not in snapshot["domain"].casefold():
+                continue
+            sealed_rows.append(snapshot)
+        # Live registry wins on identical identity.
+        by_key = {
+            (row["profile_id"], row["version"]): row for row in sealed_rows + live
+        }
+        profiles = sorted(
+            by_key.values(),
+            key=lambda row: (row["profile_id"], row["version"]),
+        )
+        return {
+            "profiles": profiles,
+            "count": len(profiles),
+            "guidance": (
+                "Select or adapt profiles, then resolve_roster, then start_research "
+                "with the exact roster.v1."
+            ),
+        }
+
+    def get_profile(self, profile_id: str, version: str | None = None) -> dict[str, Any]:
+        if profile_id in NOT_LIVING_LIBRARY_PROFILE_IDS:
+            raise ClientCatalogError(
+                "PROFILE_NOT_FOUND",
+                f"profile not found: {profile_id} (invented local lane, not living library)",
+            )
+        try:
+            selected = self.profile_registry.get(profile_id, version)
+            return {"profile": selected.snapshot, "source": "registry"}
+        except ProfileRegistryError:
+            pass
+        extras = list(self._sealed_agency_profiles())
+        matches = [
+            item
+            for item in extras
+            if item["profile_id"] == profile_id
+            and (version is None or item["version"] == version)
+        ]
+        if matches:
+            matches.sort(key=lambda item: item["version"], reverse=True)
+            return {"profile": matches[0], "source": "agency_agents_catalog"}
+        raise ClientCatalogError("PROFILE_NOT_FOUND", f"profile not found: {profile_id}")
+
+    def get_profile_template(self) -> dict[str, Any]:
+        return profile_authoring_template()
+
+    def create_profile(self, snapshot: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            normalized = validate_specialist_profile_snapshot(dict(snapshot))
+        except RouteValidationError as exc:
+            raise ClientCatalogError("INVALID_PROFILE", str(exc)) from exc
+        if normalized["qualification_state"] != "CANDIDATE":
+            raise ClientCatalogError(
+                "CANDIDATE_ONLY",
+                "create_profile only writes CANDIDATE versions; promotion is separate",
+            )
+        try:
+            selected = self.profile_registry.register(normalized)
+        except ProfileRegistryError as exc:
+            raise ClientCatalogError("PROFILE_STORE_ERROR", str(exc)) from exc
+        return {
+            "profile": selected.snapshot,
+            "created": True,
+            "promoted": False,
+            "guidance": "New candidate only. Resolve a roster before start_research.",
+        }
+
+    def adapt_profile(
+        self,
+        profile_id: str,
+        *,
+        version: str | None = None,
+        adaptations: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        if not isinstance(adaptations, Mapping) or not adaptations:
+            raise ClientCatalogError("INVALID_ADAPTATION", "adaptations must be a non-empty object")
+        current = self.get_profile(profile_id, version)["profile"]
+        forbidden = {
+            "profile_id",
+            "content_sha256",
+            "qualification_state",
+            "qualification",
+            "schema_version",
+        }
+        illegal = forbidden.intersection(adaptations)
+        if illegal:
+            raise ClientCatalogError(
+                "INVALID_ADAPTATION",
+                f"adaptations cannot set {sorted(illegal)}",
+            )
+        adapted = deepcopy(current)
+        for key, value in adaptations.items():
+            adapted[key] = deepcopy(value)
+        adapted["version"] = _bump_version(str(current["version"]))
+        adapted["qualification_state"] = "CANDIDATE"
+        adapted["qualification"] = {
+            "workload_ids": [],
+            "run_ids": [],
+            "metrics": {"adapted_from": current["content_sha256"]},
+            "known_failures": list(current.get("qualification", {}).get("known_failures", [])),
+            "decision_reason": (
+                f"Adapted from {current['profile_id']}@{current['version']} as a new CANDIDATE."
+            ),
+            "qualification_binding": None,
+            "head_to_head_refs": [],
+        }
+        adapted["content_sha256"] = ""
+        adapted["content_sha256"] = specialist_profile_content_sha256(adapted)
+        return self.create_profile(adapted)
+
+    def list_panels(self) -> dict[str, Any]:
+        panels: list[dict[str, Any]] = []
+        if self.panels_dir.is_dir():
+            for path in sorted(self.panels_dir.glob("*.json")):
+                try:
+                    panels.append(validate_panel_template(json.loads(path.read_text(encoding="utf-8"))))
+                except (OSError, json.JSONDecodeError, ClientCatalogError):
+                    continue
+        by_key = {(row["panel_id"], row["version"]): row for row in panels}
+        rows = sorted(by_key.values(), key=lambda row: (row["panel_id"], row["version"]))
+        return {
+            "panels": rows,
+            "count": len(rows),
+            "guidance": (
+                "Use get_panel, optionally adapt_panel, then resolve_roster before start_research."
+            ),
+        }
+
+    def get_panel(self, panel_id: str, version: str | None = None) -> dict[str, Any]:
+        matches: list[tuple[str, dict[str, Any]]] = []
+        if self.panels_dir.is_dir():
+            for path in sorted(self.panels_dir.glob("*.json")):
+                try:
+                    panel = validate_panel_template(
+                        json.loads(path.read_text(encoding="utf-8"))
+                    )
+                except (OSError, json.JSONDecodeError, ClientCatalogError):
+                    continue
+                if panel["panel_id"] != panel_id:
+                    continue
+                if version is not None and panel["version"] != version:
+                    continue
+                matches.append(("registry", panel))
+        if not matches:
+            raise ClientCatalogError("PANEL_NOT_FOUND", f"panel not found: {panel_id}")
+        matches.sort(key=lambda item: item[1]["version"], reverse=True)
+        source, panel = matches[0]
+        return {"panel": panel, "source": source}
+
+    def create_panel(self, panel: Mapping[str, Any]) -> dict[str, Any]:
+        normalized = validate_panel_template(panel)
+        if normalized["qualification_state"] != "CANDIDATE":
+            raise ClientCatalogError(
+                "CANDIDATE_ONLY",
+                "create_panel only writes CANDIDATE panel templates",
+            )
+        self._ensure_panel_dirs()
+        path = self.panels_dir / (
+            f"{normalized['panel_id']}__{normalized['version']}.json".replace("/", "_")
+        )
+        content = canonical_json(normalized) + b"\n"
+        if path.exists():
+            current = validate_panel_template(json.loads(path.read_text(encoding="utf-8")))
+            if current != normalized:
+                raise ClientCatalogError(
+                    "PANEL_COLLISION",
+                    f"immutable panel collision for {normalized['panel_id']}@{normalized['version']}",
+                )
+        else:
+            path.write_bytes(content)
+        return {
+            "panel": normalized,
+            "created": True,
+            "promoted": False,
+            "guidance": "Candidate panel stored. resolve_roster before start_research.",
+        }
+
+    def adapt_panel(
+        self,
+        panel_id: str,
+        *,
+        version: str | None = None,
+        adaptations: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        if not isinstance(adaptations, Mapping) or not adaptations:
+            raise ClientCatalogError("INVALID_ADAPTATION", "adaptations must be a non-empty object")
+        current = self.get_panel(panel_id, version)["panel"]
+        forbidden = {
+            "panel_id",
+            "content_sha256",
+            "qualification_state",
+            "schema_version",
+            "topology",
+        }
+        illegal = forbidden.intersection(adaptations)
+        if illegal:
+            raise ClientCatalogError(
+                "INVALID_ADAPTATION",
+                f"adaptations cannot set {sorted(illegal)}",
+            )
+        adapted = deepcopy(current)
+        for key, value in adaptations.items():
+            adapted[key] = deepcopy(value)
+        adapted["version"] = _bump_version(str(current["version"]))
+        adapted["qualification_state"] = "CANDIDATE"
+        adapted["content_sha256"] = ""
+        adapted["content_sha256"] = panel_content_sha256(adapted)
+        return self.create_panel(adapted)
+
+    def resolve_roster(
+        self,
+        *,
+        selecting_client: Mapping[str, Any],
+        selection_reason: str,
+        panel_id: str | None = None,
+        panel_version: str | None = None,
+        member_ids: list[str] | None = None,
+        members: list[Mapping[str, Any]] | None = None,
+        topology: str | None = None,
+        panel_non_substitutability_reason: str | None = None,
+        candidate_acknowledgement_reason: str | None = None,
+    ) -> dict[str, Any]:
+        if panel_id == PANEL_ID:
+            raise ClientCatalogError(
+                "PANEL_NOT_FOUND",
+                "finance-library-panel15-legacy-v1 is sealed B1 evidence, not the living library",
+            )
+
+        if members is None:
+            if panel_id is None:
+                raise ClientCatalogError(
+                    "ROSTER_INPUT_REQUIRED",
+                    "resolve_roster needs panel_id+member_ids or explicit members",
+                )
+            panel = self.get_panel(panel_id, panel_version)["panel"]
+            wanted = list(member_ids) if member_ids is not None else [
+                item["member_id"] for item in panel["members"]
+            ]
+            resolved_members = []
+            for member_id in wanted:
+                panel_member = next(
+                    (item for item in panel["members"] if item["member_id"] == member_id),
+                    None,
+                )
+                if panel_member is None:
+                    raise ClientCatalogError(
+                        "PANEL_MEMBER_NOT_FOUND",
+                        f"unknown panel member_id: {member_id}",
+                    )
+                profile = self.get_profile(
+                    panel_member["profile_id"], panel_member["profile_version"]
+                )["profile"]
+                if profile["content_sha256"] != panel_member["profile_content_sha256"]:
+                    raise ClientCatalogError(
+                        "PROFILE_HASH_DRIFT",
+                        f"profile hash drift for {member_id}",
+                    )
+                resolved_members.append(
+                    {
+                        "member_id": member_id,
+                        "profile_id": profile["profile_id"],
+                        "profile_version": profile["version"],
+                        "profile_content_sha256": profile["content_sha256"],
+                        "qualification_state": profile["qualification_state"],
+                        "mission": profile["mission"],
+                        "focus": panel_member["default_focus"],
+                        "starter_queries": list(panel_member["starter_queries"]),
+                    }
+                )
+            topo = infer_roster_topology(resolved_members, topology)
+            has_candidate = any(
+                item["qualification_state"] == "CANDIDATE" for item in resolved_members
+            )
+            non_sub = None
+            if topo == "PANEL":
+                non_sub = (
+                    panel_non_substitutability_reason
+                    or panel["non_substitutability_reason"]
+                )
+            ack_reason = None
+            if has_candidate:
+                ack_reason = (
+                    candidate_acknowledgement_reason
+                    or "Pinned CANDIDATE members with experimental acknowledgement."
+                )
+            roster = build_roster(
+                roster_id=f"{panel_id}:{sha256_bytes(''.join(wanted).encode())[:12]}",
+                topology=topo,
+                selecting_client=selecting_client,
+                members=resolved_members,
+                selection_reason=selection_reason,
+                panel_ref={
+                    "panel_id": panel["panel_id"],
+                    "version": panel["version"],
+                    "content_sha256": panel["content_sha256"],
+                }
+                if topo == "PANEL"
+                else None,
+                panel_non_substitutability_reason=non_sub,
+                candidate_experimental_acknowledgement=has_candidate,
+                candidate_acknowledgement_reason=ack_reason,
+            )
+            return {"roster": roster, "source": "panel"}
+
+        explicit = [dict(item) for item in members]
+        has_candidate = any(
+            item.get("qualification_state") == "CANDIDATE" for item in explicit
+        )
+        topo = infer_roster_topology(explicit, topology)
+        roster = build_roster(
+            roster_id=f"explicit:{sha256_bytes(canonical_json(explicit))[:12]}",
+            topology=topo,
+            selecting_client=selecting_client,
+            members=explicit,
+            selection_reason=selection_reason,
+            panel_non_substitutability_reason=panel_non_substitutability_reason,
+            candidate_experimental_acknowledgement=has_candidate,
+            candidate_acknowledgement_reason=candidate_acknowledgement_reason
+            if has_candidate
+            else None,
+        )
+        return {"roster": validate_roster(roster), "source": "explicit"}

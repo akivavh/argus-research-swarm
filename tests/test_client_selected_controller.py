@@ -1,0 +1,2514 @@
+"""Offline CLIENT_SELECTED controller wiring (no live provider calls)."""
+
+from __future__ import annotations
+
+import base64
+import json
+import threading
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from research_swarm.catalog import Catalog
+from research_swarm.contracts.compiler import (
+    CompilationError,
+    client_selected_representable_result,
+    compile_shared_contract,
+)
+from research_swarm.contracts.shared_v1 import ContractValidationError
+from research_swarm.controller import ROSTER_ROOT_BRANCH_ID, ResearchController
+from research_swarm.models import CatalogError
+from research_swarm.provider import ProviderInvocation, ScriptedProvider
+from research_swarm.retention import RetentionStore
+from research_swarm.roster import build_roster
+from research_swarm.service import ResearchService, _ledger_sources_section
+from tests.test_dynamic_controller import (
+    artifact,
+    output,
+    profile_sink,
+    proposal,
+    qualified_profile,
+    request,
+    source,
+    claim,
+)
+from tests.test_specialist_profiles import profile as candidate_profile
+
+
+def _member_from_snapshot(snapshot: dict[str, Any], *, member_id: str) -> dict[str, Any]:
+    return {
+        "member_id": member_id,
+        "profile_id": snapshot["profile_id"],
+        "profile_version": snapshot["version"],
+        "profile_content_sha256": snapshot["content_sha256"],
+        "qualification_state": snapshot["qualification_state"],
+        "mission": snapshot["mission"],
+        "focus": "Pinned offline fixture focus.",
+        "starter_queries": ["offline client-selected query"],
+    }
+
+
+def _lookup(snapshots: dict[tuple[str, str], dict[str, Any]]):
+    def lookup(profile_id: str, version: str, content_sha256: str) -> dict[str, Any]:
+        snapshot = snapshots[(profile_id, version)]
+        assert snapshot["content_sha256"] == content_sha256
+        return snapshot
+
+    return lookup
+
+
+def _script_by_branch(script: dict[str, list[Any]]):
+    remaining = {key: list(value) for key, value in script.items()}
+    lock = threading.Lock()
+
+    def _next(invocation: ProviderInvocation) -> Any:
+        branch_id = invocation.branch["branch_id"]
+        with lock:
+            queue = remaining[branch_id]
+            if not queue:
+                raise AssertionError(f"no scripted output left for {branch_id}")
+            return queue.pop(0)
+
+    return _next
+
+
+def _librarian_envelope(
+    url: str,
+    quote: str,
+    *,
+    source_id: str = "lead",
+    claim_id: str = "policy",
+) -> dict[str, Any]:
+    return {
+        "output": output(
+            sources=[
+                source(
+                    source_id,
+                    url,
+                    kind="material",
+                    authority="primary_publisher",
+                    scope="about_the_world",
+                    access_state="retrieved",
+                )
+            ],
+            claims=[claim(claim_id, source_id, quote, quote)],
+        ),
+        "artifacts": [artifact(source_id, url, quote)],
+        "num_turns": 2,
+    }
+
+
+def _hollow_envelope(stop_reason: str = "in_progress") -> dict[str, Any]:
+    return {"output": output(stop_reason=stop_reason)}
+
+
+def _execute_three_member_panel(
+    tmp_path: Path,
+    *,
+    suffix: str,
+    script: dict[str, list[Any]],
+    run_id: str | None = None,
+) -> tuple[Any, ScriptedProvider]:
+    librarian = candidate_profile(
+        profile_id=f"fixture-librarian-{suffix}",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    tracer = candidate_profile(
+        profile_id=f"fixture-tracer-{suffix}",
+        capability="SOURCE_TRACE",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id=f"fixture-red-team-{suffix}",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id=f"offline-{suffix}",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(tracer, member_id="tracer"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Fixture panel for same-run parent alias rewrite.",
+        panel_non_substitutability_reason=(
+            "Discovery, source trace and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    provider = ScriptedProvider(_script_by_branch(script))
+    result = ResearchController(
+        provider,
+        RetentionStore(tmp_path),
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (tracer["profile_id"], tracer["version"]): tracer,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
+    ).execute(
+        request(mode="AUTO"),
+        run_id or f"run-client-selected-{suffix}",
+        roster=roster,
+    )
+    return result, provider
+
+
+def _execute_two_member_panel(
+    tmp_path: Path,
+    *,
+    suffix: str,
+    script: dict[str, list[Any]],
+    run_id: str | None = None,
+) -> tuple[Any, ScriptedProvider]:
+    librarian = candidate_profile(
+        profile_id=f"fixture-librarian-{suffix}",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id=f"fixture-red-team-{suffix}",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id=f"offline-{suffix}",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Fixture panel for incomplete-attempt wiring.",
+        panel_non_substitutability_reason=(
+            "Bibliographic discovery and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    provider = ScriptedProvider(_script_by_branch(script))
+    result = ResearchController(
+        provider,
+        RetentionStore(tmp_path),
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
+    ).execute(
+        request(mode="AUTO"),
+        run_id or f"run-client-selected-{suffix}",
+        roster=roster,
+    )
+    return result, provider
+
+
+def _execute_two_member_panel_catalog(
+    tmp_path: Path,
+    *,
+    suffix: str,
+    script: dict[str, list[Any]],
+    wrap_checkpoint: Callable[
+        [dict[str, Any], Callable[[Mapping[str, Any]], None]],
+        None,
+    ]
+    | None = None,
+) -> tuple[Any, ScriptedProvider, Catalog, str]:
+    librarian = candidate_profile(
+        profile_id=f"fixture-librarian-{suffix}",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id=f"fixture-red-team-{suffix}",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id=f"offline-{suffix}",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Fixture panel for catalog lifecycle isolation.",
+        panel_non_substitutability_reason=(
+            "Bibliographic discovery and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    catalog = Catalog(tmp_path / "catalog")
+    retention = RetentionStore(tmp_path / "retention")
+    panel_request = request(mode="AUTO")
+    run = catalog.start_run(panel_request, "owner", "client", suffix)
+
+    def profile_selection_sink(
+        run_id: str,
+        branch_id: str,
+        attempt_id: str,
+        snapshot: dict[str, Any],
+        reason: str,
+    ) -> dict[str, Any]:
+        return dict(
+            catalog.archive_profile_selection(
+                run_id,
+                branch_id,
+                attempt_id,
+                snapshot,
+                reason,
+                "owner",
+                "client",
+            )
+        )
+
+    def persist(item: Mapping[str, Any]) -> None:
+        catalog.save_controller_checkpoint(
+            run.run_id,
+            item,
+            owner_id="owner",
+            client_id="client",
+        )
+
+    def checkpoint_sink(value: Mapping[str, Any]) -> None:
+        payload = dict(value)
+        if wrap_checkpoint is None:
+            persist(payload)
+            return
+        wrap_checkpoint(payload, persist)
+
+    provider = ScriptedProvider(_script_by_branch(script))
+    result = ResearchController(
+        provider,
+        retention,
+        profile_selection_sink=profile_selection_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        checkpoint_sink=checkpoint_sink,
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 2},
+    ).execute(panel_request, run.run_id, roster=roster)
+    return result, provider, catalog, run.run_id
+
+
+def test_client_selected_panel_materializes_synthetic_root_and_member_sessions() -> None:
+    librarian = candidate_profile(
+        profile_id="fixture-librarian",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id="fixture-red-team",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id="offline-two-member-panel",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Offline controller wire for CLIENT_SELECTED panel.",
+        panel_non_substitutability_reason=(
+            "Bibliographic discovery and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    provider = ScriptedProvider(
+        [
+            output(
+                sources=[
+                    source(
+                        "lead-1",
+                        "https://example.com/policy",
+                        kind="material",
+                        authority="primary_repository",
+                        scope="about_the_world",
+                        access_state="retrieved",
+                    )
+                ]
+            ),
+            output(
+                sources=[
+                    source(
+                        "lead-2",
+                        "https://example.com/counter",
+                        kind="contradictory",
+                        authority="primary_repository",
+                        scope="about_the_world",
+                        access_state="retrieved",
+                    )
+                ]
+            ),
+        ]
+    )
+    result = ResearchController(
+        provider,
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 2},
+    ).execute(request(mode="AUTO"), "run-client-selected-panel", roster=roster)
+
+    assert result.state == "COMPLETED"
+    assert result.selection_mode == "CLIENT_SELECTED"
+    assert result.roster_sha256 == roster["roster_sha256"]
+    assert result.executed_topology == "PANEL"
+    assert result.route_mode == "PANEL"
+    root = next(branch for branch in result.branches if branch.branch_id == ROSTER_ROOT_BRANCH_ID)
+    assert root.status == "STOPPED"
+    assert root.physical_attempts == 0
+    assert root.stop_reason is not None
+    members = [branch for branch in result.branches if branch.parent_branch_id == root.branch_id]
+    assert len(members) == 2
+    assert {branch.capability for branch in members} == {"DISCOVERY", "ADVERSARIAL_CHECK"}
+    assert len(provider.invocations) == 2
+    assert all(
+        invocation.branch["branch_id"] != ROSTER_ROOT_BRANCH_ID
+        for invocation in provider.invocations
+    )
+    assert len(result.profile_selections) == 2
+    assert all(attempt.role == "professional" for attempt in result.attempts)
+    assert all(attempt.profile_ref is not None for attempt in result.attempts)
+    question = "What does the current official policy establish?"
+    assert root.objective == question
+    for member in members:
+        assert "Question:" not in member.objective
+        assert question not in member.objective
+        assert member.objective.endswith("Focus: Pinned offline fixture focus.")
+        assert member.objective.startswith(
+            "Assess methods against a reproducible checklist."
+        )
+    for invocation in provider.invocations:
+        assert "Question:" not in invocation.branch["objective"]
+        assert question not in invocation.branch["objective"]
+
+
+def test_client_selected_panel_members_overlap_without_calibrated_capacity() -> None:
+    """A client-owned panel does not wait for the 1/2/4/8 capacity ladder."""
+
+    barrier = threading.Barrier(2, timeout=3)
+    librarian = candidate_profile(
+        profile_id="fixture-librarian-parallel",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id="fixture-red-team-parallel",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id="offline-two-member-parallel-panel",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Offline proof that CLIENT_SELECTED members share one wave.",
+        panel_non_substitutability_reason=(
+            "Bibliographic discovery and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+
+    def worker(invocation: Any) -> dict[str, Any]:
+        barrier.wait()
+        return output(
+            sources=[
+                source(
+                    f"lead-{invocation.branch['branch_id']}",
+                    "https://example.com/policy",
+                    kind="material",
+                    authority="primary_repository",
+                    scope="about_the_world",
+                    access_state="retrieved",
+                )
+            ]
+        )
+
+    provider = ScriptedProvider(worker)
+    result = ResearchController(
+        provider,
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+    ).execute(request(), "run-client-selected-parallel-wave", roster=roster)
+    assert result.state == "COMPLETED"
+    assert result.selection_mode == "CLIENT_SELECTED"
+    assert len(provider.invocations) == 2
+    started = sorted(
+        attempt.started_at
+        for attempt in result.attempts
+        if attempt.branch_id != ROSTER_ROOT_BRANCH_ID
+    )
+    finished = sorted(
+        attempt.finished_at
+        for attempt in result.attempts
+        if attempt.branch_id != ROSTER_ROOT_BRANCH_ID
+    )
+    assert started[0] <= started[1] <= finished[0]
+
+
+def test_client_selected_ignores_worker_branch_proposals() -> None:
+    snapshot = qualified_profile(capability="DISCOVERY")
+    roster = build_roster(
+        roster_id="offline-single-ignore-proposals",
+        topology="SINGLE",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[_member_from_snapshot(snapshot, member_id="principal")],
+        selection_reason="Offline proof that workers cannot change roster topology.",
+    )
+    provider = ScriptedProvider(
+        [
+            output(
+                sources=[
+                    source(
+                        "lead-1",
+                        "https://example.com/a",
+                        kind="material",
+                        authority="primary_repository",
+                        scope="about_the_world",
+                        access_state="retrieved",
+                    )
+                ],
+                proposals=[
+                    proposal(
+                        "rogue-child",
+                        ["lead-1"],
+                        capability="ADVERSARIAL_CHECK",
+                        objective="Invent a new roster member.",
+                        why="Should be ignored under CLIENT_SELECTED.",
+                    )
+                ],
+            )
+        ]
+    )
+    result = ResearchController(
+        provider,
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup({(snapshot["profile_id"], snapshot["version"]): snapshot}),
+    ).execute(request(), "run-client-selected-no-proposals", roster=roster)
+
+    assert result.state == "COMPLETED"
+    assert len(result.branches) == 2  # synthetic root + one member
+    assert all(branch.branch_id != "branch:rogue-child" for branch in result.branches)
+    assert any("ignored worker branch_proposals" in warning for warning in result.warnings)
+    assert len(provider.invocations) == 1
+
+
+def test_legacy_dynamic_path_unchanged_without_roster() -> None:
+    provider = ScriptedProvider([output()])
+    result = ResearchController(provider).execute(request(), "run-legacy-no-roster")
+    assert result.state == "COMPLETED"
+    assert result.selection_mode == "LEGACY_DYNAMIC"
+    assert result.roster_sha256 is None
+    assert any(branch.branch_id == "branch:principal" for branch in result.branches)
+    assert all(branch.branch_id != ROSTER_ROOT_BRANCH_ID for branch in result.branches)
+
+
+def test_client_selected_continues_after_one_member_provider_failure() -> None:
+    librarian = candidate_profile(
+        profile_id="fixture-librarian-continue",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id="fixture-red-team-continue",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id="offline-continue-after-failure",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Offline proof that one failed member does not abort siblings.",
+        panel_non_substitutability_reason=(
+            "Bibliographic discovery and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    from research_swarm.provider import ProviderError
+
+    provider = ScriptedProvider(
+        [
+            ProviderError("FETCH_403", "denied"),
+            output(
+                sources=[
+                    source(
+                        "lead-2",
+                        "https://example.com/counter",
+                        kind="material",
+                        authority="primary_repository",
+                        scope="about_the_world",
+                        access_state="retrieved",
+                    )
+                ]
+            ),
+        ]
+    )
+    result = ResearchController(
+        provider,
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
+    ).execute(request(mode="AUTO"), "run-client-selected-continue", roster=roster)
+
+    assert result.state == "COMPLETED"
+    assert len(provider.invocations) == 2
+    assert len(result.failed_branches) == 1
+    assert sum(1 for attempt in result.attempts if attempt.status == "COMPLETED") == 1
+    assert any(
+        "CLIENT_SELECTED member(s) failed" in warning for warning in result.warnings
+    )
+
+
+def test_client_selected_panel_preserves_siblings_when_one_source_parent_is_missing() -> None:
+    librarian = candidate_profile(
+        profile_id="fixture-librarian-orphan-parent",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id="fixture-red-team-orphan-parent",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id="offline-orphan-parent-panel",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Offline proof that a dangling parent does not abort the panel.",
+        panel_non_substitutability_reason=(
+            "Bibliographic discovery and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    provider = ScriptedProvider(
+        [
+            output(
+                sources=[
+                    source(
+                        "orphan",
+                        "https://example.test/orphan",
+                        parent="src:search:fernandes",
+                        kind="material",
+                        authority="primary_repository",
+                        access_state="retrieved",
+                    )
+                ]
+            ),
+            output(
+                sources=[
+                    source(
+                        "lead-2",
+                        "https://example.com/counter",
+                        kind="material",
+                        authority="primary_repository",
+                        scope="about_the_world",
+                        access_state="retrieved",
+                    )
+                ]
+            ),
+        ]
+    )
+    result = ResearchController(
+        provider,
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 2},
+    ).execute(request(mode="AUTO"), "run-client-selected-orphan-parent", roster=roster)
+
+    assert result.state == "COMPLETED"
+    assert len(result.failed_branches) == 1
+    assert result.failed_branches[0]["code"] == "SOURCE_PARENT_MISSING"
+    blocked = next(
+        attempt
+        for attempt in result.attempts
+        if attempt.attempt_id == result.failed_branches[0]["attempt_id"]
+    )
+    assert blocked.status == "COMPLETED"
+    assert blocked.outcome["staged"] is False
+    assert blocked.outcome["branch_status"] == "BLOCKED"
+    assert blocked.outcome["merge_error"]["code"] == "SOURCE_PARENT_MISSING"
+    assert sum(1 for attempt in result.attempts if attempt.status == "COMPLETED") == 2
+    assert any(source["url"] == "https://example.com/counter" for source in result.sources)
+    assert any(
+        "CLIENT_SELECTED member(s) failed" in warning for warning in result.warnings
+    )
+
+
+def test_client_selected_merge_unbound_attempt_is_dropped_from_contract_subset(
+    tmp_path: Path,
+) -> None:
+    sibling_url = "https://example.com/counter-bound"
+    quote = "Sibling paper remains the official policy."
+    result, _ = _execute_two_member_panel(
+        tmp_path,
+        suffix="merge-unbound-subset",
+        script={
+            "branch:roster:librarian": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "orphan",
+                                "https://example.test/orphan-bound",
+                                parent="src:search:fernandes",
+                                kind="material",
+                                authority="primary_repository",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[
+                            claim(
+                                "orphan-claim",
+                                "orphan",
+                                "Orphan cites a ghost parent.",
+                                "Orphan cites a ghost parent.",
+                            )
+                        ],
+                    ),
+                    "artifacts": [
+                        artifact(
+                            "orphan",
+                            "https://example.test/orphan-bound",
+                            "Orphan cites a ghost parent.",
+                        )
+                    ],
+                    "num_turns": 2,
+                }
+            ],
+            "branch:roster:red-team": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "lead-2",
+                                sibling_url,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[claim("sibling-claim", "lead-2", quote, quote)],
+                    ),
+                    "artifacts": [artifact("lead-2", sibling_url, quote)],
+                    "num_turns": 2,
+                }
+            ],
+        },
+    )
+
+    assert result.state == "COMPLETED"
+    assert result.failed_branches[0]["code"] == "SOURCE_PARENT_MISSING"
+    subset, _omitted = client_selected_representable_result(result)
+    assert subset is not None
+    compile_shared_contract(subset, artifact_root=tmp_path, verify_artifacts=False)
+    assert any(item["url"] == sibling_url for item in subset.sources)
+    blocked_id = result.failed_branches[0]["attempt_id"]
+    assert all(attempt.attempt_id != blocked_id for attempt in subset.attempts)
+
+
+def test_client_selected_panel_clears_invented_seed_parent_and_keeps_child(
+    tmp_path: Path,
+) -> None:
+    url_child = "https://example.test/acmg-sf"
+    url_sibling = "https://example.test/sibling-policy"
+    quote = "ACMG SF remains a distinct actionability surface."
+    sibling_quote = "Sibling lens retrieved official policy."
+    result, _ = _execute_two_member_panel(
+        tmp_path,
+        suffix="invented-seed-parent",
+        script={
+            "branch:roster:librarian": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "child",
+                                url_child,
+                                parent="source:seed:lead-acmg-sf",
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[claim("acmg-claim", "child", quote, quote)],
+                    ),
+                    "artifacts": [artifact("child", url_child, quote)],
+                    "num_turns": 2,
+                }
+            ],
+            "branch:roster:red-team": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "lead-2",
+                                url_sibling,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[
+                            claim("sibling-claim", "lead-2", sibling_quote, sibling_quote)
+                        ],
+                    ),
+                    "artifacts": [artifact("lead-2", url_sibling, sibling_quote)],
+                    "num_turns": 2,
+                }
+            ],
+        },
+    )
+
+    assert result.state == "COMPLETED"
+    assert not any(
+        row.get("code") == "SOURCE_PARENT_MISSING" for row in result.failed_branches
+    )
+    child = next(item for item in result.sources if item["url"] == url_child)
+    assert child["parent_source_id"] is None
+    assert any(item["url"] == url_sibling for item in result.sources)
+    assert any(
+        row["parent_branch_id"] is not None or row["branch_id"] == ROSTER_ROOT_BRANCH_ID
+        for row in result.branch_genealogy
+    )
+    librarian_row = next(
+        row
+        for row in result.branch_genealogy
+        if row["branch_id"] == "branch:roster:librarian"
+    )
+    assert child["source_id"] in librarian_row["new_source_ids"]
+    contract = compile_shared_contract(
+        result, artifact_root=tmp_path, verify_artifacts=False
+    )
+    graph_row = next(
+        item
+        for item in contract.document["source_graph"]
+        if item["source_id"] == child["source_id"]
+    )
+    assert graph_row["parent_source_id"] is None
+
+
+def test_client_selected_panel_still_blocks_numbered_seed_parent_missing() -> None:
+    librarian = candidate_profile(
+        profile_id="fixture-librarian-numbered-seed",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id="fixture-red-team-numbered-seed",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id="offline-numbered-seed-parent-panel",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Numbered seed parents remain a missing-node failure.",
+        panel_non_substitutability_reason=(
+            "Bibliographic discovery and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    provider = ScriptedProvider(
+        [
+            output(
+                sources=[
+                    source(
+                        "orphan",
+                        "https://example.test/orphan-numbered",
+                        parent="source:seed:1",
+                        kind="material",
+                        authority="primary_repository",
+                        access_state="retrieved",
+                    )
+                ]
+            ),
+            output(
+                sources=[
+                    source(
+                        "lead-2",
+                        "https://example.com/counter-numbered",
+                        kind="material",
+                        authority="primary_repository",
+                        scope="about_the_world",
+                        access_state="retrieved",
+                    )
+                ]
+            ),
+        ]
+    )
+    result = ResearchController(
+        provider,
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 2},
+    ).execute(request(mode="AUTO"), "run-client-selected-numbered-seed", roster=roster)
+
+    assert result.state == "COMPLETED"
+    assert result.failed_branches[0]["code"] == "SOURCE_PARENT_MISSING"
+
+
+def test_client_selected_panel_accepts_cross_branch_registered_parent(
+    tmp_path: Path,
+) -> None:
+    url_lead = "https://example.test/registered-lead"
+    url_child = "https://example.test/registered-child"
+    quote = "Registered lead remains in the same-run source index."
+    child_quote = "Child cites the other lens by its namespaced source_id."
+    namespaced_lead = "source:attempt:branch:roster:librarian:1:lead"
+    result, _ = _execute_two_member_panel(
+        tmp_path,
+        suffix="cross-branch-registered-parent",
+        script={
+            "branch:roster:librarian": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "lead",
+                                url_lead,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[claim("lead-claim", "lead", quote, quote)],
+                    ),
+                    "artifacts": [artifact("lead", url_lead, quote)],
+                    "num_turns": 2,
+                }
+            ],
+            "branch:roster:red-team": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "child",
+                                url_child,
+                                parent=namespaced_lead,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[
+                            claim("child-claim", "child", child_quote, child_quote)
+                        ],
+                    ),
+                    "artifacts": [artifact("child", url_child, child_quote)],
+                    "num_turns": 2,
+                }
+            ],
+        },
+    )
+
+    assert result.state == "COMPLETED"
+    assert result.failed_branches == []
+    child = next(item for item in result.sources if item["url"] == url_child)
+    assert child["parent_source_id"] == namespaced_lead
+    assert namespaced_lead in {item["source_id"] for item in result.sources}
+    contract = compile_shared_contract(
+        result, artifact_root=tmp_path, verify_artifacts=False
+    )
+    graph_row = next(
+        item
+        for item in contract.document["source_graph"]
+        if item["source_id"] == child["source_id"]
+    )
+    assert graph_row["parent_source_id"] == namespaced_lead
+
+
+def test_client_selected_panel_rewrites_parent_when_url_node_is_popped(
+    tmp_path: Path,
+) -> None:
+    url_lead = "https://example.test/gatk-mito"
+    url_hasher = "https://example.test/gatk-hasher"
+    url_child = "https://example.test/mutect2-child"
+    lead_quote = "Lead page that later loses the URL node."
+    hasher_quote = "Retained mitochondrial method text used as content identity."
+    child_quote = "Child still points at the popped lead until rewrite."
+    result, _ = _execute_three_member_panel(
+        tmp_path,
+        suffix="url-node-pop-parent",
+        script={
+            "branch:roster:librarian": [
+                {
+                    "output": output(
+                        sources=[
+                            source("lead", url_lead, kind="lead", access_state="proposed"),
+                            source(
+                                "child",
+                                url_child,
+                                parent="lead",
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            ),
+                        ],
+                        claims=[
+                            claim("child-claim", "child", child_quote, child_quote)
+                        ],
+                    ),
+                    "artifacts": [artifact("child", url_child, child_quote)],
+                    "num_turns": 2,
+                }
+            ],
+            "branch:roster:tracer": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "hasher",
+                                url_hasher,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[
+                            claim("hasher-claim", "hasher", hasher_quote, hasher_quote)
+                        ],
+                    ),
+                    "artifacts": [artifact("hasher", url_hasher, hasher_quote)],
+                    "num_turns": 2,
+                }
+            ],
+            "branch:roster:red-team": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "mirror",
+                                url_lead,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[
+                            claim("mirror-claim", "mirror", hasher_quote, hasher_quote)
+                        ],
+                    ),
+                    "artifacts": [artifact("mirror", url_lead, hasher_quote)],
+                    "num_turns": 2,
+                }
+            ],
+        },
+    )
+
+    assert result.state == "COMPLETED"
+    assert result.failed_branches == []
+    popped = "source:attempt:branch:roster:librarian:1:lead"
+    hasher = "source:attempt:branch:roster:tracer:1:hasher"
+    assert popped not in {item["source_id"] for item in result.sources}
+    assert result.source_aliases.get(popped) == hasher
+    child = next(item for item in result.sources if item["url"] == url_child)
+    assert child["parent_source_id"] == hasher
+    contract = compile_shared_contract(
+        result, artifact_root=tmp_path, verify_artifacts=False
+    )
+    graph_row = next(
+        item
+        for item in contract.document["source_graph"]
+        if item["source_id"] == child["source_id"]
+    )
+    assert graph_row["parent_source_id"] == hasher
+
+
+def test_compiler_resolves_historical_dangling_parent_via_same_run_alias(
+    tmp_path: Path,
+) -> None:
+    url_lead = "https://example.test/historical-lead"
+    url_child = "https://example.test/historical-child"
+    url_counter = "https://example.test/historical-counter"
+    quote = "Historical lead is still registered."
+    child_quote = "Historical child keeps a dangling parent until compile."
+    counter = "Independent sibling stays representable."
+    result, _ = _execute_two_member_panel(
+        tmp_path,
+        suffix="compiler-alias-parent",
+        script={
+            "branch:roster:librarian": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "lead",
+                                url_lead,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            ),
+                            source(
+                                "child",
+                                url_child,
+                                parent="lead",
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            ),
+                        ],
+                        claims=[
+                            claim("lead-claim", "lead", quote, quote),
+                            claim("child-claim", "child", child_quote, child_quote),
+                        ],
+                    ),
+                    "artifacts": [
+                        artifact("lead", url_lead, quote),
+                        artifact("child", url_child, child_quote),
+                    ],
+                    "num_turns": 2,
+                }
+            ],
+            "branch:roster:red-team": [
+                _librarian_envelope(
+                    url_counter, counter, source_id="counter", claim_id="counter-claim"
+                )
+            ],
+        },
+    )
+    assert result.state == "COMPLETED"
+    child = next(item for item in result.sources if item["url"] == url_child)
+    survivor = child["parent_source_id"]
+    ghost = (
+        "source:attempt:branch:roster:mitochondrial_y_lineage_specialist:1:"
+        "SRC--c76b351884eb9902"
+    )
+    child["parent_source_id"] = ghost
+    result.source_aliases[ghost] = survivor
+    contract = compile_shared_contract(
+        result, artifact_root=tmp_path, verify_artifacts=False
+    )
+    graph_row = next(
+        item
+        for item in contract.document["source_graph"]
+        if item["source_id"] == child["source_id"]
+    )
+    assert graph_row["parent_source_id"] == survivor
+
+
+def test_compiler_still_rejects_unobserved_parent_alias(tmp_path: Path) -> None:
+    url_lead = "https://example.test/unobserved-lead"
+    url_child = "https://example.test/unobserved-child"
+    url_counter = "https://example.test/unobserved-counter"
+    quote = "Lead exists before the dangling rewrite."
+    child_quote = "Child parent is rewritten to an unobserved alias target."
+    counter = "Sibling is independent."
+    result, _ = _execute_two_member_panel(
+        tmp_path,
+        suffix="compiler-unobserved-alias",
+        script={
+            "branch:roster:librarian": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "lead",
+                                url_lead,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            ),
+                            source(
+                                "child",
+                                url_child,
+                                parent="lead",
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            ),
+                        ],
+                        claims=[
+                            claim("lead-claim", "lead", quote, quote),
+                            claim("child-claim", "child", child_quote, child_quote),
+                        ],
+                    ),
+                    "artifacts": [
+                        artifact("lead", url_lead, quote),
+                        artifact("child", url_child, child_quote),
+                    ],
+                    "num_turns": 2,
+                }
+            ],
+            "branch:roster:red-team": [
+                _librarian_envelope(
+                    url_counter, counter, source_id="counter", claim_id="counter-claim"
+                )
+            ],
+        },
+    )
+    child = next(item for item in result.sources if item["url"] == url_child)
+    ghost = (
+        "source:attempt:branch:roster:mitochondrial_y_lineage_specialist:1:"
+        "SRC--c76b351884eb9902"
+    )
+    child["parent_source_id"] = ghost
+    result.source_aliases[ghost] = "source:never:registered"
+    with pytest.raises(ContractValidationError):
+        compile_shared_contract(result, artifact_root=tmp_path, verify_artifacts=False)
+
+
+def test_client_selected_catalog_survives_claim_parent_missing(tmp_path: Path) -> None:
+    librarian = candidate_profile(
+        profile_id="fixture-librarian-claim-parent",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id="fixture-red-team-claim-parent",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id="offline-claim-parent-panel",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Offline proof that a missing claim parent does not abort the catalog.",
+        panel_non_substitutability_reason=(
+            "Bibliographic discovery and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    orphan = claim("child", "lead-1", "Child finding without its parent claim.", None)
+    orphan["parent_claim_id"] = "ghost-parent"
+    provider = ScriptedProvider(
+        [
+            output(claims=[orphan]),
+            output(
+                sources=[
+                    source(
+                        "lead-2",
+                        "https://example.com/sibling",
+                        kind="material",
+                        authority="primary_repository",
+                        scope="about_the_world",
+                        access_state="retrieved",
+                    )
+                ]
+            ),
+        ]
+    )
+    catalog = Catalog(tmp_path)
+    panel_request = request(mode="AUTO")
+    run = catalog.start_run(panel_request, "owner", "client", "claim-parent")
+
+    def profile_selection_sink(
+        run_id: str,
+        branch_id: str,
+        attempt_id: str,
+        snapshot: dict[str, Any],
+        reason: str,
+    ) -> dict[str, Any]:
+        return dict(
+            catalog.archive_profile_selection(
+                run_id,
+                branch_id,
+                attempt_id,
+                snapshot,
+                reason,
+                "owner",
+                "client",
+            )
+        )
+
+    result = ResearchController(
+        provider,
+        profile_selection_sink=profile_selection_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        checkpoint_sink=lambda value: catalog.save_controller_checkpoint(
+            run.run_id,
+            value,
+            owner_id="owner",
+            client_id="client",
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 2},
+    ).execute(panel_request, run.run_id, roster=roster)
+
+    assert result.state == "COMPLETED"
+    assert result.failed_branches[0]["code"] == "CLAIM_PARENT_MISSING"
+    assert any(source["url"] == "https://example.com/sibling" for source in result.sources)
+    persisted = catalog.list_attempts(run.run_id)
+    assert {str(item.status) for item in persisted} == {"COMPLETED"}
+
+
+def test_client_selected_panel_completes_with_followup_notes() -> None:
+    librarian = candidate_profile(
+        profile_id="fixture-librarian-notes",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id="fixture-red-team-notes",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id="offline-two-member-notes-panel",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Offline proof that a panel finishes instead of waiting.",
+        panel_non_substitutability_reason=(
+            "Bibliographic discovery and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    provider = ScriptedProvider(
+        [
+            output(
+                sources=[
+                    source(
+                        "blocked",
+                        "https://example.test/blocked",
+                        access_state="inaccessible",
+                    )
+                ],
+                coverage=[
+                    {
+                        "item_id": "blocked",
+                        "state": "inaccessible",
+                        "reason": "paywall requires institutional login",
+                    }
+                ],
+                gaps=[
+                    {
+                        "gap_id": "country",
+                        "claim_id": None,
+                        "source_ids": ["blocked"],
+                        "cause": "Owner country is unknown.",
+                        "exact_action": "Does the owner live in Germany?",
+                        "decision_change": "Could change which tax works to add.",
+                        "actionable": True,
+                    }
+                ],
+            ),
+            output(
+                sources=[
+                    source(
+                        "lead-2",
+                        "https://example.com/counter",
+                        kind="contradictory",
+                        authority="primary_repository",
+                        scope="about_the_world",
+                        access_state="retrieved",
+                    )
+                ]
+            ),
+        ]
+    )
+    result = ResearchController(
+        provider,
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 2},
+    ).execute(request(mode="AUTO"), "run-client-selected-notes", roster=roster)
+
+    assert result.state == "COMPLETED"
+    assert result.followups
+    assert result.followups[0]["exact_action"] == "Does the owner live in Germany?"
+    assert result.pending_input_requests == []
+    assert all(branch.status != "WAITING_FOR_INPUT" for branch in result.branches)
+    assert result.stop_reason == (
+        "Novel actionable gaps remain and are preserved as FOLLOWUP_REQUIRED."
+    )
+    assert any("did not wait for owner input" in warning for warning in result.warnings)
+
+
+def test_client_selected_single_member_finishes_with_notes() -> None:
+    principal = candidate_profile(
+        profile_id="fixture-single-notes",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id="offline-single-notes",
+        topology="SINGLE",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[_member_from_snapshot(principal, member_id="principal")],
+        selection_reason="Offline proof that a one-member roster still delivers the report.",
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    provider = ScriptedProvider(
+        [
+            output(
+                sources=[
+                    source(
+                        "blocked",
+                        "https://example.test/blocked",
+                        access_state="inaccessible",
+                    )
+                ],
+                coverage=[
+                    {
+                        "item_id": "blocked",
+                        "state": "inaccessible",
+                        "reason": "paywall requires institutional login",
+                    }
+                ],
+                gaps=[
+                    {
+                        "gap_id": "access",
+                        "claim_id": None,
+                        "source_ids": ["blocked"],
+                        "cause": "403 from source host",
+                        "exact_action": "Provide authorized access to the named source URL.",
+                        "decision_change": "Primary material could change UNKNOWN.",
+                        "actionable": True,
+                    }
+                ],
+            )
+        ]
+    )
+    result = ResearchController(
+        provider,
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {(principal["profile_id"], principal["version"]): principal}
+        ),
+    ).execute(request(mode="AUTO"), "run-client-selected-single-notes", roster=roster)
+
+    assert result.state == "COMPLETED"
+    assert result.pending_input_requests == []
+    assert all(branch.status != "WAITING_FOR_INPUT" for branch in result.branches)
+    assert any("did not wait for owner input" in warning for warning in result.warnings)
+    assert result.followups
+    assert result.followups[0]["exact_action"] == (
+        "Provide authorized access to the named source URL."
+    )
+
+
+def test_client_selected_batches_runs_homogeneous_wave() -> None:
+    tracer = candidate_profile(
+        profile_id="fixture-batches-tracer",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id="offline-two-lane-batches",
+        topology="BATCHES",
+        selecting_client={"client_kind": "CURSOR", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(tracer, member_id="x-posts"),
+            _member_from_snapshot(tracer, member_id="official-docs"),
+        ],
+        selection_reason="Offline proof that BATCHES is two lanes of one profile.",
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    barrier = threading.Barrier(2, timeout=5)
+
+    def worker(invocation: Any) -> dict[str, Any]:
+        barrier.wait()
+        return output(
+            sources=[
+                source(
+                    f"lead-{invocation.branch['branch_id']}",
+                    "https://example.com/batch",
+                    kind="material",
+                    authority="primary_repository",
+                    scope="about_the_world",
+                    access_state="retrieved",
+                )
+            ]
+        )
+
+    provider = ScriptedProvider(worker)
+    result = ResearchController(
+        provider,
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {(tracer["profile_id"], tracer["version"]): tracer}
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
+    ).execute(request(mode="AUTO"), "run-client-selected-batches", roster=roster)
+
+    assert result.state == "COMPLETED"
+    assert result.executed_topology == "BATCHES"
+    assert result.route_mode == "BATCHES"
+    assert len(provider.invocations) == 2
+    child_attempts = [
+        item for item in result.attempts if item.branch_id != ROSTER_ROOT_BRANCH_ID
+    ]
+    assert len(child_attempts) == 2
+    assert all(item.topology_mode == "BATCHES" for item in child_attempts)
+    assert all(item.role == "professional" for item in child_attempts)
+    started = sorted(item.started_at for item in child_attempts)
+    finished = sorted(item.finished_at for item in child_attempts)
+    assert started[0] <= started[1] <= finished[0]
+
+
+def test_report_prints_followups_as_end_notes_not_a_gate() -> None:
+    from research_swarm.service import ResearchService
+
+    section = ResearchService._followup_notes_section(
+        {
+            "followups": [
+                {
+                    "state": "requested",
+                    "exact_action": "Does the owner live in Germany?",
+                    "gap": "country unknown",
+                }
+            ]
+        }
+    )
+    assert "Notes for a later run" in section
+    assert "did not pause the run" in section
+    assert "Does the owner live in Germany?" in section
+    assert ResearchService._followup_notes_section({}) == ""
+    assert (
+        ResearchService._followup_notes_section(
+            {"followups": [{"state": "resolved", "exact_action": "done"}]}
+        )
+        == ""
+    )
+
+
+def test_inconsistent_semantic_relation_is_demoted_not_fatal() -> None:
+    from research_swarm.provider import WorkerOutput
+
+    payload = output(
+        claims=[
+            {
+                "claim_id": "c1",
+                "parent_claim_id": None,
+                "text": "A contradictory claim.",
+                "claim_type": "material",
+                "source_id": None,
+                "relation": "contradicts",
+                "quote": None,
+                "locator": None,
+                "temporal_state": "current_snapshot",
+                "exact_gap": None,
+                "actionable_gap": False,
+                "source_says": None,
+                "evidence_supports": False,
+                "semantic_rationale": "Model labeled contradicts without support flag.",
+                "limitation_scope": None,
+            }
+        ]
+    )
+    parsed = WorkerOutput.from_mapping(payload)
+    assert parsed.claims[0]["relation"] == "insufficient"
+    assert parsed.claims[0]["evidence_supports"] is None
+    assert "demoted inconsistent" in str(parsed.claims[0]["exact_gap"]).lower()
+
+
+def _seal_controller_result(tmp_path: Path, result: Any) -> tuple[Any, str, dict[str, Any]]:
+    from research_swarm.catalog import Catalog
+    from research_swarm.service import ResearchService
+
+    catalog = Catalog(tmp_path)
+    service = ResearchService(
+        root=tmp_path,
+        owner_id="owner",
+        client_id="codex",
+        catalog=catalog,
+        launcher=lambda _: None,
+    )
+    run = catalog.create_run(
+        result.request,
+        owner_id="owner",
+        client_id="codex",
+    )
+    lease = catalog.acquire_lease(run.run_id, "test-supervisor")
+    catalog.update_run(
+        run.run_id,
+        state="RUNNING",
+        owner_id="owner",
+        fencing_token=lease.fencing_token,
+        client_id="codex",
+    )
+    payload = result.to_dict()
+    payload["run_id"] = run.run_id
+    service._finalize(run.run_id, result.state, payload, lease.fencing_token)
+    terminal = catalog.get_run(run.run_id, "owner", "codex")
+    report = base64.b64decode(
+        service.read_artifact(run.run_id, "report-md")["data_base64"]
+    ).decode("utf-8")
+    receipt = json.loads(
+        base64.b64decode(
+            service.read_artifact(run.run_id, "run-receipt-v1")["data_base64"]
+        )
+    )
+    return terminal, report, receipt
+
+
+def test_client_selected_panel_report_survives_unbound_claim(tmp_path: Path) -> None:
+    from research_swarm.contracts.compiler import CompilationError, compile_shared_contract
+
+    librarian = candidate_profile(
+        profile_id="fixture-librarian-unbound",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id="fixture-red-team-unbound",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id="offline-unbound-claim-panel",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Offline proof that an unbound packet does not trash the report.",
+        panel_non_substitutability_reason=(
+            "Bibliographic discovery and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    provider = ScriptedProvider(
+        [
+            output(
+                sources=[
+                    source(
+                        "lead-1",
+                        "https://example.com/sibling-paper",
+                        kind="material",
+                        authority="primary_repository",
+                        scope="about_the_world",
+                        access_state="retrieved",
+                    )
+                ],
+                claims=[
+                    claim(
+                        "sibling",
+                        "lead-1",
+                        "Sibling paper remains worth adding.",
+                        None,
+                    )
+                ],
+            ),
+            output(
+                claims=[
+                    claim(
+                        "gap",
+                        None,
+                        "Owner country is unknown.",
+                        None,
+                    )
+                ]
+            ),
+        ]
+    )
+    result = ResearchController(
+        provider,
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 2},
+    ).execute(request(mode="AUTO"), "run-client-selected-unbound", roster=roster)
+
+    assert result.state == "COMPLETED"
+    assert any(item.get("source_id") is None for item in result.evidence)
+    assert any(
+        "Sibling paper remains worth adding." == claim_row["text"]
+        for claim_row in result.claims
+    )
+    with pytest.raises(CompilationError) as captured:
+        compile_shared_contract(result, artifact_root=tmp_path, verify_artifacts=False)
+    assert captured.value.code == "UNBOUND_CLAIM_NOT_REPRESENTABLE"
+
+    terminal, report, receipt = _seal_controller_result(tmp_path, result)
+    assert str(terminal.state) == "COMPLETED"
+    assert receipt["state"] == "COMPLETED"
+    assert receipt["contract_emitted"] is False
+    assert "State: `FAILED`" not in report
+    assert "Sibling paper remains worth adding." in report
+    assert "Findings from the ledger" in report
+    sealed = terminal.result if isinstance(terminal.result, dict) else {}
+    assert any(
+        "Frozen contract not emitted" in str(warning)
+        for warning in (sealed.get("warnings") or [])
+    )
+
+
+def test_unbound_claim_still_fails_closed_without_roster(tmp_path: Path) -> None:
+    result = ResearchController(
+        ScriptedProvider(
+            [
+                output(
+                    sources=[
+                        source(
+                            "lead",
+                            "https://example.com/policy",
+                            kind="material",
+                            authority="primary_repository",
+                            scope="about_the_world",
+                            access_state="retrieved",
+                        )
+                    ],
+                    claims=[
+                        claim(
+                            "bound",
+                            "lead",
+                            "Sibling paper remains worth adding.",
+                            None,
+                        ),
+                        claim("gap", None, "Owner country is unknown.", None),
+                    ],
+                )
+            ]
+        )
+    ).execute(request(), "run-unbound-without-roster")
+    assert result.state == "COMPLETED"
+    assert result.selection_mode == "LEGACY_DYNAMIC"
+    terminal, report, receipt = _seal_controller_result(tmp_path, result)
+    assert str(terminal.state) == "FAILED"
+    assert receipt["state"] == "FAILED"
+    assert receipt["contract_emitted"] is False
+    assert "UNBOUND_CLAIM_NOT_REPRESENTABLE" in report
+
+
+def test_client_selected_representable_result_excludes_empty_completed_attempt(
+    tmp_path: Path,
+) -> None:
+    librarian = candidate_profile(
+        profile_id="fixture-librarian-empty-attempt",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id="fixture-red-team-empty-attempt",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id="offline-empty-completed-attempt",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Empty COMPLETED sibling must not abort the frozen stamp.",
+        panel_non_substitutability_reason=(
+            "Bibliographic discovery and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+    url = "https://example.com/official-empty-attempt-policy"
+    quote = "The official policy names the current pipeline architecture."
+    result = ResearchController(
+        ScriptedProvider(
+            [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "official",
+                                url,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[claim("policy", "official", quote, quote)],
+                    ),
+                    "artifacts": [artifact("official", url, quote)],
+                },
+                output(),
+            ]
+        ),
+        RetentionStore(tmp_path),
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
+    ).execute(request(mode="AUTO"), "run-client-selected-empty-attempt", roster=roster)
+
+    empty_attempts = [
+        attempt
+        for attempt in result.attempts
+        if attempt.status == "COMPLETED"
+        and not (result.attempt_outputs.get(attempt.attempt_id) or {}).get("sources")
+    ]
+    assert len(empty_attempts) == 1
+    empty_id = empty_attempts[0].attempt_id
+    with pytest.raises(CompilationError) as captured:
+        compile_shared_contract(result, artifact_root=tmp_path, verify_artifacts=False)
+    assert captured.value.code == "LANE_ADAPTER_ATTEMPT_EMPTY"
+
+    subset, _omitted = client_selected_representable_result(result)
+    assert subset is not None
+    assert all(attempt.attempt_id != empty_id for attempt in subset.attempts)
+    assert empty_id not in subset.attempt_outputs
+    contract = compile_shared_contract(
+        subset, artifact_root=tmp_path, verify_artifacts=False
+    )
+    assert contract.receipt["ok"] is True
+    adapter_tasks = [
+        row.get("task_id")
+        for row in contract.document["audit"]["adapters"]
+        if isinstance(row, dict)
+    ]
+    assert f"adapter-task:{empty_id}" not in adapter_tasks
+
+
+def _red_team_attempts(result: Any) -> list[Any]:
+    return [
+        attempt
+        for attempt in result.attempts
+        if attempt.branch_id == "branch:roster:red-team"
+    ]
+
+
+def _red_team_invocations(provider: ScriptedProvider) -> list[ProviderInvocation]:
+    return [
+        invocation
+        for invocation in provider.invocations
+        if invocation.branch["branch_id"] == "branch:roster:red-team"
+    ]
+
+
+@pytest.mark.parametrize("hollow_stop", ["in_progress", "tooling"])
+def test_client_selected_initial_phase_empty_is_failed_not_stopped(
+    tmp_path: Path,
+    hollow_stop: str,
+) -> None:
+    url = f"https://example.com/hollow-{hollow_stop}-policy"
+    quote = "The official policy names the current pipeline architecture."
+    result, provider = _execute_two_member_panel(
+        tmp_path,
+        suffix=f"hollow-{hollow_stop}",
+        script={
+            "branch:roster:librarian": [_librarian_envelope(url, quote)],
+            "branch:roster:red-team": [
+                _hollow_envelope(hollow_stop),
+                _hollow_envelope(hollow_stop),
+            ],
+        },
+    )
+
+    assert result.state == "COMPLETED"
+    librarian_branch = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:librarian"
+    )
+    hollow_branch = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:red-team"
+    )
+    assert librarian_branch.status == "MERGED"
+    assert hollow_branch.status == "BLOCKED"
+    hollow_attempts = _red_team_attempts(result)
+    assert len(hollow_attempts) == 2
+    assert all(attempt.status == "FAILED" for attempt in hollow_attempts)
+    assert hollow_attempts[1].retry_of_attempt_id == hollow_attempts[0].attempt_id
+    librarian_attempt = next(
+        attempt
+        for attempt in result.attempts
+        if attempt.branch_id == librarian_branch.branch_id
+    )
+    assert librarian_attempt.status == "COMPLETED"
+    assert any(
+        row.get("code") == "INITIAL_PHASE_EMPTY" for row in result.failed_branches
+    )
+    assert any(
+        "CLIENT_SELECTED member(s) failed" in warning for warning in result.warnings
+    )
+    red_invocations = _red_team_invocations(provider)
+    assert len(red_invocations) == 2
+    assert red_invocations[0].incomplete_retry is False
+    assert red_invocations[1].incomplete_retry is True
+
+
+def test_client_selected_incomplete_retry_then_tools_merges(
+    tmp_path: Path,
+) -> None:
+    librarian_url = "https://example.com/retry-lib-policy"
+    retry_url = "https://example.com/retry-red-policy"
+    quote = "The official policy names the current pipeline architecture."
+    result, provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="retry-then-tools",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(librarian_url, quote, source_id="lib-lead")
+            ],
+            "branch:roster:red-team": [
+                _hollow_envelope("in_progress"),
+                _librarian_envelope(
+                    retry_url,
+                    quote,
+                    source_id="fetched",
+                    claim_id="retry-policy",
+                ),
+            ],
+        },
+    )
+
+    red_branch = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:red-team"
+    )
+    assert red_branch.status == "MERGED"
+    assert not any(
+        row.get("code") == "INITIAL_PHASE_EMPTY" for row in result.failed_branches
+    )
+    red_attempts = _red_team_attempts(result)
+    assert [attempt.status for attempt in red_attempts] == ["FAILED", "COMPLETED"]
+    assert red_attempts[1].retry_of_attempt_id == red_attempts[0].attempt_id
+    red_invocations = _red_team_invocations(provider)
+    assert red_invocations[0].incomplete_retry is False
+    assert red_invocations[1].incomplete_retry is True
+    _terminal, report, _receipt = _seal_controller_result(tmp_path, result)
+    assert "## Sources from the ledger" in report
+    assert librarian_url in report
+    assert retry_url in report
+
+
+def test_client_selected_incomplete_retry_does_not_pending_a_running_branch_under_catalog(
+    tmp_path: Path,
+) -> None:
+    librarian_url = "https://example.com/catalog-retry-lib-policy"
+    retry_url = "https://example.com/catalog-retry-red-policy"
+    quote = "The official policy names the current pipeline architecture."
+    result, provider, catalog, run_id = _execute_two_member_panel_catalog(
+        tmp_path,
+        suffix="catalog-retry-running",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(librarian_url, quote, source_id="lib-lead")
+            ],
+            "branch:roster:red-team": [
+                _hollow_envelope("in_progress"),
+                _librarian_envelope(
+                    retry_url,
+                    quote,
+                    source_id="fetched",
+                    claim_id="retry-policy",
+                ),
+            ],
+        },
+    )
+
+    assert result.state == "COMPLETED"
+    librarian = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:librarian"
+    )
+    red = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:red-team"
+    )
+    assert librarian.status == "MERGED"
+    assert red.status == "MERGED"
+    persisted_status = {
+        item.branch_id: str(item.status) for item in catalog.list_branches(run_id)
+    }
+    assert persisted_status["branch:roster:librarian"] == "MERGED"
+    assert persisted_status["branch:roster:red-team"] == "MERGED"
+    assert "PENDING" not in persisted_status.values()
+    red_attempts = _red_team_attempts(result)
+    assert [attempt.status for attempt in red_attempts] == ["FAILED", "COMPLETED"]
+    persisted_red = [
+        item
+        for item in catalog.list_attempts(run_id)
+        if item.branch_id == "branch:roster:red-team"
+    ]
+    assert [str(item.status) for item in persisted_red] == ["FAILED", "COMPLETED"]
+    red_invocations = _red_team_invocations(provider)
+    assert red_invocations[0].incomplete_retry is False
+    assert red_invocations[1].incomplete_retry is True
+
+
+def test_client_selected_catalog_error_on_one_member_does_not_abort_siblings(
+    tmp_path: Path,
+) -> None:
+    librarian_url = "https://example.com/catalog-isolate-lib-policy"
+    quote = "The official policy names the current pipeline architecture."
+    poisoned = {"fired": False}
+
+    def wrap_checkpoint(
+        payload: dict[str, Any],
+        persist: Callable[[Mapping[str, Any]], None],
+    ) -> None:
+        attempts = [
+            item
+            for item in payload.get("attempts") or []
+            if isinstance(item, Mapping)
+        ]
+        librarian_completed = any(
+            item.get("branch_id") == "branch:roster:librarian"
+            and item.get("status") == "COMPLETED"
+            for item in attempts
+        )
+        red_empty = any(
+            item.get("branch_id") == "branch:roster:red-team"
+            and item.get("status") == "FAILED"
+            and (item.get("outcome") or {}).get("code") == "INITIAL_PHASE_EMPTY"
+            for item in attempts
+        )
+        if librarian_completed and red_empty and not poisoned["fired"]:
+            poisoned["fired"] = True
+            raise CatalogError(
+                "injected catalog failure after sibling COMPLETED"
+            )
+        persist(payload)
+
+    result, _provider, catalog, run_id = _execute_two_member_panel_catalog(
+        tmp_path,
+        suffix="catalog-isolate-checkpoint",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(librarian_url, quote, source_id="lib-lead")
+            ],
+            "branch:roster:red-team": [_hollow_envelope("in_progress")],
+        },
+        wrap_checkpoint=wrap_checkpoint,
+    )
+
+    assert poisoned["fired"] is True
+    assert result.state == "COMPLETED"
+    librarian = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:librarian"
+    )
+    red = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:red-team"
+    )
+    assert librarian.status == "MERGED"
+    assert red.status == "BLOCKED"
+    persisted_status = {
+        item.branch_id: str(item.status) for item in catalog.list_branches(run_id)
+    }
+    assert persisted_status["branch:roster:librarian"] == "MERGED"
+    assert persisted_status["branch:roster:red-team"] == "BLOCKED"
+    assert any(
+        "CLIENT_SELECTED member(s) failed" in warning for warning in result.warnings
+    )
+
+
+def test_client_selected_in_progress_with_fabricated_claims_is_not_completed(
+    tmp_path: Path,
+) -> None:
+    url = "https://example.com/fabricated-policy"
+    quote = "Invented without tools."
+    fabricated = {
+        "output": output(
+            stop_reason="in_progress",
+            sources=[
+                source(
+                    "fabricated",
+                    url,
+                    kind="material",
+                    authority="primary_publisher",
+                    scope="about_the_world",
+                    access_state="retrieved",
+                )
+            ],
+            claims=[claim("fabricated-policy", "fabricated", quote, quote)],
+        )
+    }
+    result, _provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="fabricated-in-progress",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(
+                    "https://example.com/fabricated-lib-policy",
+                    "The official policy names the current pipeline architecture.",
+                    source_id="lib-lead",
+                )
+            ],
+            "branch:roster:red-team": [fabricated, fabricated],
+        },
+    )
+    red_branch = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:red-team"
+    )
+    assert red_branch.status == "BLOCKED"
+    red_attempts = _red_team_attempts(result)
+    assert len(red_attempts) == 2
+    assert all(attempt.status == "FAILED" for attempt in red_attempts)
+    assert not any(
+        attempt.status == "COMPLETED" for attempt in red_attempts
+    )
+
+
+def test_client_selected_genuine_empty_search_is_completed_absence(
+    tmp_path: Path,
+) -> None:
+    genuine_empty = {
+        "output": output(stop_reason="No novel useful next action remains."),
+        "tool_names": ["WebSearch"],
+        "num_turns": 2,
+    }
+    result, _provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="genuine-empty",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(
+                    "https://example.com/genuine-empty-lib",
+                    "The official policy names the current pipeline architecture.",
+                    source_id="lib-lead",
+                )
+            ],
+            "branch:roster:red-team": [genuine_empty],
+        },
+    )
+    red_branch = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:red-team"
+    )
+    assert red_branch.status == "STOPPED"
+    red_attempts = _red_team_attempts(result)
+    assert len(red_attempts) == 1
+    assert red_attempts[0].status == "COMPLETED"
+    assert not any(
+        row.get("code") == "INITIAL_PHASE_EMPTY" for row in result.failed_branches
+    )
+    assert any(
+        row.get("claim_text") == "This lens used tools and found no sources."
+        for row in result.absence_ledger
+    )
+
+
+def test_client_selected_in_progress_after_tools_is_genuine_empty(
+    tmp_path: Path,
+) -> None:
+    genuine_empty = {
+        "output": output(stop_reason="in_progress"),
+        "tool_names": ["WebSearch"],
+        "num_turns": 2,
+    }
+    result, _provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="genuine-empty-in-progress",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(
+                    "https://example.com/genuine-empty-in-progress-lib",
+                    "The official policy names the current pipeline architecture.",
+                    source_id="lib-lead",
+                )
+            ],
+            "branch:roster:red-team": [genuine_empty],
+        },
+    )
+    red_branch = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:red-team"
+    )
+    assert red_branch.status == "STOPPED"
+    assert _red_team_attempts(result)[0].status == "COMPLETED"
+    assert any(
+        row.get("claim_text") == "This lens used tools and found no sources."
+        for row in result.absence_ledger
+    )
+
+
+def test_client_selected_one_turn_zero_tools_is_not_a_finished_title(
+    tmp_path: Path,
+) -> None:
+    one_turn = {"output": output(), "num_turns": 1}
+    result, _provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="one-turn-no-tools",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(
+                    "https://example.com/one-turn-lib",
+                    "The official policy names the current pipeline architecture.",
+                    source_id="lib-lead",
+                )
+            ],
+            "branch:roster:red-team": [one_turn, one_turn],
+        },
+    )
+    red_branch = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:red-team"
+    )
+    assert red_branch.status == "BLOCKED"
+    red_attempts = _red_team_attempts(result)
+    assert len(red_attempts) == 2
+    assert all(attempt.status == "FAILED" for attempt in red_attempts)
+
+
+def test_ledger_findings_one_canonical_per_question_preserves_dissent() -> None:
+    disagree = ResearchService._ledger_findings_section(
+        {
+            "claims": [
+                {
+                    "claim_id": "claim:q01-keep",
+                    "text": "Q1 KEEP the current storage stack.",
+                    "owner_branch_id": "branch:roster:keep_current_minimal_systems",
+                },
+                {
+                    "claim_id": "claim:q01-stop",
+                    "text": "Q01 STOP the current storage stack.",
+                    "owner_branch_id": "branch:roster:adversarial_architecture_skeptic",
+                },
+            ],
+            "ledger_revisions": [
+                {"claim_id": "claim:q01-keep", "disposition": "adopt"},
+                {"claim_id": "claim:q01-stop", "disposition": "adopt"},
+            ],
+            "evidence": [],
+            "followups": [
+                {
+                    "claim_id": "claim:q01-stop",
+                    "state": "requested",
+                    "exact_action": "Name the replacement before stopping.",
+                }
+            ],
+        }
+    )
+    assert "## Findings from the ledger" in disagree
+    assert disagree.count("- Canonical `Q01`") == 1
+    assert "lenses disagree: STOP vs KEEP" in disagree
+    assert "Strongest dissent: STOP" in disagree
+    assert "Backup `keep_current_minimal_systems`" in disagree
+    assert "Next: Name the replacement before stopping." in disagree
+    assert "- Canonical `Q1`" not in disagree
+    assert "Source:" not in disagree
+    disagree_canonical = disagree.split("  Backup", 1)[0]
+    assert "Q1 KEEP the current storage stack." in disagree_canonical
+    assert "`keep_current_minimal_systems`" in disagree_canonical
+
+    cited = ResearchService._ledger_findings_section(
+        {
+            "claims": [
+                {
+                    "claim_id": "claim:q03-policy",
+                    "text": "Q03 KEEP the current pipeline architecture.",
+                    "owner_branch_id": "branch:roster:keep_current_minimal_systems",
+                }
+            ],
+            "ledger_revisions": [
+                {"claim_id": "claim:q03-policy", "disposition": "adopt"}
+            ],
+            "evidence": [
+                {
+                    "claim_id": "claim:q03-policy",
+                    "source_id": "source:q03",
+                    "url": "https://example.com/q03-policy",
+                }
+            ],
+            "sources": [
+                {
+                    "source_id": "source:q03",
+                    "url": "https://example.com/q03-policy",
+                }
+            ],
+            "followups": [],
+        }
+    )
+    assert "Source: https://example.com/q03-policy" in cited
+
+    agree = ResearchService._ledger_findings_section(
+        {
+            "claims": [
+                {
+                    "claim_id": "claim:keep-a",
+                    "text": "Q02 KEEP the current pipeline architecture.",
+                    "owner_branch_id": "branch:roster:keep_current_minimal_systems",
+                },
+                {
+                    "claim_id": "claim:keep-b",
+                    "text": "Q02 KEEP current pipeline architecture with nf-core.",
+                    "owner_branch_id": "branch:roster:seq_pipeline_nfcore_architect",
+                },
+            ],
+            "ledger_revisions": [
+                {"claim_id": "claim:keep-a", "disposition": "adopt"},
+                {"claim_id": "claim:keep-b", "disposition": "adopt"},
+            ],
+            "evidence": [],
+            "followups": [],
+        }
+    )
+    assert agree.count("- Canonical `Q02`") == 1
+    assert "lenses disagree" not in agree
+    assert "Backup `seq_pipeline_nfcore_architect`" in agree
+    agree_canonical = agree.split("  Backup", 1)[0]
+    assert "Q02 KEEP current pipeline architecture with nf-core." in agree_canonical
+    assert "`seq_pipeline_nfcore_architect`" in agree_canonical
+
+    unkeyed = ResearchService._ledger_findings_section(
+        {
+            "claims": [
+                {
+                    "claim_id": "claim:sibling",
+                    "text": "Sibling paper remains worth adding.",
+                    "owner_branch_id": "branch:roster:librarian",
+                },
+                {
+                    "claim_id": "claim:gap",
+                    "text": "Owner country is unknown.",
+                    "owner_branch_id": "branch:roster:red-team",
+                },
+            ],
+            "ledger_revisions": [
+                {"claim_id": "claim:sibling", "disposition": "adopt"},
+                {"claim_id": "claim:gap", "disposition": "followup_required"},
+            ],
+            "evidence": [],
+            "followups": [],
+        }
+    )
+    assert "Sibling paper remains worth adding." in unkeyed
+    assert "Owner country is unknown." in unkeyed
+    assert "- Canonical `claim:sibling`" in unkeyed
+    assert "- Canonical `claim:gap`" in unkeyed
+
+
+def test_ledger_findings_prints_bound_source_and_declared_status() -> None:
+    two_urls = ResearchService._ledger_findings_section(
+        {
+            "claims": [
+                {
+                    "claim_id": "claim:q04-a",
+                    "text": "Q04 KEEP architecture A.",
+                    "owner_branch_id": "branch:roster:keep_current_minimal_systems",
+                },
+                {
+                    "claim_id": "claim:q04-b",
+                    "text": "Q04 PATCH architecture B with nf-core.",
+                    "owner_branch_id": "branch:roster:seq_pipeline_nfcore_architect",
+                },
+            ],
+            "ledger_revisions": [
+                {"claim_id": "claim:q04-a", "disposition": "adopt"},
+                {"claim_id": "claim:q04-b", "disposition": "adopt"},
+            ],
+            "evidence": [
+                {
+                    "claim_id": "claim:q04-a",
+                    "source_id": "source:a",
+                    "url": "https://example.com/a",
+                    "evidence_relation": "supports",
+                },
+                {
+                    "claim_id": "claim:q04-b",
+                    "source_id": "source:b",
+                    "url": "https://example.com/b",
+                    "evidence_relation": "partial",
+                    "limitation_scope": "applies to clinical pipeline only",
+                    "exact_gap": "no HPO packet on the retrieved page",
+                    "counterevidence_source_ids": ["source:counter"],
+                    "retrieved": False,
+                },
+            ],
+            "followups": [],
+        }
+    )
+    assert two_urls.count("- Canonical `Q04`") == 1
+    assert "Source: https://example.com/a" in two_urls
+    assert "Source: https://example.com/b" in two_urls
+    assert "Epistemic: supports" in two_urls
+    assert "Epistemic: partial" in two_urls
+    assert "Limitation: applies to clinical pipeline only" in two_urls
+    assert "Gap: no HPO packet on the retrieved page" in two_urls
+    assert "Counterevidence: source:counter" in two_urls
+    assert "Retrieved: false" in two_urls
+    assert "confidence:" not in two_urls.lower()
+    backup_block = two_urls.split("  Backup", 1)[1]
+    assert "Source: https://example.com/" in backup_block
+
+    body = ResearchService._ledger_findings_section(
+        {
+            "claims": [
+                {
+                    "claim_id": "claim:body",
+                    "text": "Sibling paper remains worth adding.",
+                    "owner_branch_id": "branch:roster:librarian",
+                }
+            ],
+            "ledger_revisions": [
+                {"claim_id": "claim:body", "disposition": "adopt"}
+            ],
+            "evidence": [
+                {
+                    "claim_id": "claim:body",
+                    "url": "https://example.com/paper",
+                    "evidence_relation": "supports",
+                    "limitation_scope": True,
+                    "exact_gap": "not exactly verified in this retrieved source",
+                }
+            ],
+            "followups": [],
+        }
+    )
+    assert "Source: https://example.com/paper" in body
+    assert "Epistemic: supports" in body
+    assert "Limitation:" not in body
+    assert "Gap:" not in body
+    assert "confidence:" not in body.lower()
+
+    silent = ResearchService._ledger_findings_section(
+        {
+            "claims": [
+                {
+                    "claim_id": "claim:silent",
+                    "text": "Owner country is unknown.",
+                    "owner_branch_id": "branch:roster:red-team",
+                }
+            ],
+            "ledger_revisions": [
+                {"claim_id": "claim:silent", "disposition": "followup_required"}
+            ],
+            "evidence": [{"claim_id": "claim:silent", "source_id": "source:empty"}],
+            "followups": [],
+        }
+    )
+    assert "Source:" not in silent
+    assert "Epistemic:" not in silent
+    assert "confidence:" not in silent.lower()
+
+
+def test_ledger_sources_section_prints_unique_http_urls() -> None:
+    section = _ledger_sources_section(
+        {
+            "sources": [
+                {"url": "https://example.com/a"},
+                {"url": "https://example.com/a"},
+                {"final_url": "https://example.com/b"},
+                {"url": "ftp://example.com/skip"},
+                {"url": ""},
+                {"observed_urls": ["https://example.com/c", "not-a-url"]},
+            ],
+            "evidence": [
+                {
+                    "url": "https://example.com/d",
+                    "citation": {"url": "https://example.com/e"},
+                }
+            ],
+            "absence_ledger": [
+                {"checked_sources": [{"url": "https://example.com/f"}]}
+            ],
+        }
+    )
+    assert "## Sources from the ledger" in section
+    assert section.count("https://example.com/a") == 1
+    assert "- https://example.com/b" in section
+    assert "- https://example.com/c" in section
+    assert "- https://example.com/d" in section
+    assert "- https://example.com/e" in section
+    assert "- https://example.com/f" in section
+    assert "ftp://example.com/skip" not in section
+    assert _ledger_sources_section({"sources": [], "evidence": []}) == ""

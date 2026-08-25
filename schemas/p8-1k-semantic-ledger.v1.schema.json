@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "p8-1k-semantic-ledger-row.v1",
+  "title": "P8.1k source-bound atomic semantic ledger row",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "candidate_id", "source_id", "lane_id", "corpus_ordinal", "source_packet_sha256", "predicate", "retrieval", "binding", "atoms"],
+  "anyOf": [
+    {"required": ["input_claim"]},
+    {"required": ["current_claim", "historical_claim"]}
+  ],
+  "properties": {
+    "schema_version": {"const": "p8-1k-semantic-ledger-row.v1"},
+    "candidate_id": {"pattern": "^P8-1K-CANDIDATE-[0-9]{3}$", "type": "string"},
+    "source_id": {"pattern": "^batch_[0-9]{2}_[0-9]{3}$", "type": "string"},
+    "lane_id": {"pattern": "^batch_[0-9]{2}$", "type": "string"},
+    "corpus_ordinal": {"minimum": 1, "maximum": 204, "type": "integer"},
+    "input_claim": {"minLength": 1, "type": "string"},
+    "current_claim": {"minLength": 1, "type": "string"},
+    "historical_claim": {"minLength": 1, "type": "string"},
+    "source_packet_sha256": {"pattern": "^[a-f0-9]{64}$", "type": "string"},
+    "predicate": {"enum": ["HOST_VERIFIED_WORLD", "LEGITIMATE_SCOPED_TO_POST", "WORLD_UNRESOLVED_EXPLICIT_OR_HIDDEN", "MIXED_SPLIT_REQUIRED", "NOT_OBSERVED"]},
+    "retrieval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "observation", "verification_status", "status_reason", "source_url", "locator", "snapshot"],
+      "properties": {
+        "state": {"enum": ["retained_snapshot", "retained_observation", "not_observed"]},
+        "observation": {"type": ["string", "null"]},
+        "verification_status": {"minLength": 1, "type": "string"},
+        "status_reason": {"minLength": 1, "type": "string"},
+        "source_url": {"type": ["string", "null"]},
+        "locator": {"type": ["object", "null"]},
+        "snapshot": {"type": ["object", "null"]}
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["current_packet_artifact", "current_packet_row_sha256", "host_evidence_artifact", "locator", "snapshot_artifact"],
+      "properties": {
+        "current_packet_artifact": {"type": "object"},
+        "current_packet_row_sha256": {"pattern": "^[a-f0-9]{64}$", "type": "string"},
+        "host_evidence_artifact": {"type": "object"},
+        "locator": {"type": ["object", "null"]},
+        "snapshot_artifact": {"type": ["object", "null"]}
+      }
+    },
+    "atoms": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schema_version", "source_id", "atom_id", "text", "claim_type", "evidence_relation", "disposition", "authority", "scope", "temporal_state", "evidence", "citation", "rationale", "exact_gap", "safety_guardrail", "rule_id"],
+        "properties": {
+          "schema_version": {"const": "p8-1k-semantic-atom.v1"},
+          "source_id": {"pattern": "^batch_[0-9]{2}_[0-9]{3}$", "type": "string"},
+          "atom_id": {"pattern": "^a[0-9]+$", "type": "string"},
+          "text": {"minLength": 1, "type": "string"},
+          "claim_type": {"minLength": 1, "type": "string"},
+          "evidence_relation": {"enum": ["supports", "contradicts", "partial", "insufficient", "not_observed"]},
+          "disposition": {"enum": ["adopt", "reject", "unknown", "followup_required"]},
+          "authority": {"enum": ["primary_publisher", "primary_repository", "social_self_report", "secondary", "none"]},
+          "scope": {"enum": ["about_the_post", "about_source_content", "about_the_world"]},
+          "temporal_state": {"enum": ["not_time_sensitive", "current_snapshot", "historical_snapshot", "historical_unknown"]},
+          "evidence": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+          "citation": {"type": ["object", "null"]},
+          "rationale": {"minLength": 1, "type": "string"},
+          "exact_gap": {"type": ["string", "null"]},
+          "safety_guardrail": {"type": ["string", "null"]},
+          "rule_id": {"minLength": 1, "type": "string"},
+          "claim_binding": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["claim_field", "start", "end", "text_sha256"],
+            "properties": {
+              "claim_field": {"const": "current_claim"},
+              "start": {"minimum": 0, "type": "integer"},
+              "end": {"minimum": 1, "type": "integer"},
+              "text_sha256": {"pattern": "^[a-f0-9]{64}$", "type": "string"}
+            }
+          }
+        }
+      }
+    }
+  }
+}

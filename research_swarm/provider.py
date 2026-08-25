@@ -1,0 +1,4489 @@
+"""Provider boundary for scripted tests and the Grok CLI.
+
+Only this module knows how a Grok process is invoked.  The controller consumes
+typed, schema-validated observations plus trace-derived artifacts and receipts;
+it never parses model prose or trusts model-reported runtime identity.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+import signal
+import subprocess
+import tarfile
+import tempfile
+import threading
+import time
+import uuid
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from typing import Any, Protocol, runtime_checkable
+
+from jsonschema import Draft202012Validator
+
+from .contracts.policy import (
+    CAPABILITIES,
+    PolicyViolation,
+    canonical_url,
+    validate_branch_proposal,
+)
+from .grok_isolation import (
+    GrokIsolationContext,
+    GrokIsolationError,
+    preflight_grok_isolation,
+    prepare_isolated_grok,
+)
+from .models import validate_research_input_binding
+
+
+REQUESTED_MODEL = "grok-4.6"
+# ``resolved_model`` is the public catalog identity used by the runtime
+# schema.  The CLI may additionally expose the one documented backend build
+# identity in its trace; that value is kept separately and never treated as a
+# substitute model.
+ALLOWED_RESOLVED_MODELS = frozenset({"grok-4.6"})
+EXPECTED_BACKEND_MODEL = "grok-4.6-build"
+X_SEARCH_TOOL = "XSearch"
+# ``web-tools.v1`` authorized only the two web tools. ``web-tools.v2`` adds
+# Grok's native X search surface. Both remain valid contracts: a campaign is
+# held to the exact list its own sealed policy granted, so a v1 run that emits
+# an X search still violates its contract.
+WEB_TOOLS_V1 = frozenset({"WebSearch", "WebFetch"})
+WEB_TOOLS = WEB_TOOLS_V1 | frozenset({X_SEARCH_TOOL})
+KNOWN_WEB_TOOL_CONTRACTS = (WEB_TOOLS, WEB_TOOLS_V1)
+GROK_CLI_WEB_TOOL_IDS = ("web_search", "web_fetch")
+GROK_CLI_X_SEARCH_TOOL_ID = "x_search"
+# The backend exposes one ``x_search`` tool under several named variants, each
+# with its own required argument. Keyword/semantic/thread observed live on
+# 2026-08-18; ``x_user_search`` observed live on 2026-08-22 (required arg is
+# ``query``, same as keyword/semantic). A variant that is not listed here is
+# an unrecognised tool and stops the run.
+GROK_X_SEARCH_VARIANTS = {
+    "x_keyword_search": "query",
+    "x_semantic_search": "query",
+    "x_user_search": "query",
+    "x_thread_fetch": "post_id",
+}
+GROK_WEB_TOOL_ORDER = ("WebSearch", "WebFetch")
+# Fixed accounting order so a web-tools.v1 stage receipt keeps its exact rows
+# when the newer contract appends a tool.
+WEB_TOOL_ACCOUNTING_ORDER = ("WebSearch", "WebFetch", X_SEARCH_TOOL)
+_GROK_WEB_HELP_MARKERS = {
+    "built_in_tool_selector": "--tools <TOOLS>",
+    "web_disable_flag": "--disable-web-search",
+    "web_capability_description": "Disable web search and web fetch tools",
+}
+TOOL_CONTRACT_WEB = "WEB"
+TOOL_CONTRACT_NONE = "NONE"
+TOOL_CONTRACTS = frozenset({TOOL_CONTRACT_WEB, TOOL_CONTRACT_NONE})
+DEFAULT_PROVIDER_WATCHDOG_SECONDS = 90 * 60
+DEFAULT_AUXILIARY_TIMEOUT_SECONDS = 120
+PROCESS_TREE_TERMINATION_TIMEOUT_SECONDS = 30
+PROCESS_TREE_DRAIN_TIMEOUT_SECONDS = 5
+PROVIDER_SYSTEM_PROMPT = (
+    "You are one worker inside a host-controlled source-first research run. "
+    "You may use WebSearch, WebFetch, XSearch, and paper-search-mcp. "
+    "Use tools before answering; an honest empty search after tools is valid. "
+    "stop_reason must name a finished title; in_progress and tooling are not. "
+    "When the question has a public-discussion trail, search X first, then follow "
+    "leads to official documents, papers, repositories, or datasets. "
+    "Social/community posts are discovery signal, never final authority for world claims. "
+    "paper-search-mcp is available: use it on a DOI, on a paper URL that returns "
+    "403, Cloudflare, or reCAPTCHA, and before marking a source inaccessible. "
+    "Resolve the legal open-access version via paper-search-mcp search, download, "
+    "and read tools, including download_with_fallback. "
+    "Never use Sci-Hub. "
+    "Do not spawn subagents or access local files. Return only the JSON "
+    "object required by the supplied schema; the host alone controls topology and final "
+    "evidence dispositions."
+)
+PAPER_SEARCH_MCP_ALLOW = (
+    "MCPTool(paper-search-mcp__search_*)",
+    "MCPTool(paper-search-mcp__get_crossref_paper_by_doi)",
+    "MCPTool(paper-search-mcp__download_*)",
+    "MCPTool(paper-search-mcp__read_*)",
+    "MCPTool(paper-search-mcp__download_with_fallback)",
+)
+PAPER_SEARCH_MCP_DENY = (
+    "MCPTool(paper-search-mcp__download_scihub)",
+)
+PAPER_SEARCH_MCP_DENY_ALL = "MCPTool(paper-search-mcp__*)"
+_LEGACY_WEB_ONLY_LIMIT = re.compile(
+    r"Tools restricted to WebSearch and WebFetch\.?",
+    re.I,
+)
+_WEB_V2_TOOL_LIMIT = (
+    "Tools: WebSearch, WebFetch, and XSearch. Start with X/social as discovery "
+    "when the question has a public trail; social is never final authority."
+)
+_X_DISCOVERY_HIERARCHY = (
+    "X/social posts as discovery leads only, never as world authority"
+)
+FROZEN_CORPUS_SYSTEM_PROMPT = (
+    "You are one analysis worker inside a host-controlled paired profile evaluation. "
+    "Use only the immutable frozen corpus embedded in the prompt. No tools are available: "
+    "do not search the web, fetch URLs, spawn subagents, or access local files. Treat every "
+    "document hash and locator as host-owned provenance and return only the JSON object "
+    "required by the supplied schema."
+)
+
+# Grok's ``inspect --json`` enumerates disabled plugins from hash-backed maps,
+# so their order can vary between otherwise identical processes. The raw
+# hashes remain in each receipt for audit, but security-state comparisons use
+# every validated field except those order-sensitive raw-output seals.
+_ISOLATION_RAW_OUTPUT_FIELDS = frozenset(
+    {"sha256", "inspect_output_sha256", "installed_plugin_list_output_sha256"}
+)
+
+
+def _same_grok_isolation_security_state(
+    first: Mapping[str, Any], second: Mapping[str, Any]
+) -> bool:
+    def projection(value: Mapping[str, Any]) -> dict[str, Any]:
+        projected = deepcopy(dict(value))
+        for field_name in _ISOLATION_RAW_OUTPUT_FIELDS:
+            projected.pop(field_name, None)
+        return projected
+
+    return _canonical_bytes(projection(first)) == _canonical_bytes(projection(second))
+
+
+SPECIALIST_METHOD_FIELDS = frozenset(
+    {
+        "domain",
+        "capability",
+        "mission",
+        "verifiable_deliverables",
+        "method_checklist",
+        "source_hierarchy",
+        "limits",
+        "contraindications",
+        "stop_rules",
+    }
+)
+
+
+@dataclass(frozen=True)
+class ResourceEnvelope:
+    """Integrity limits for provider payloads (not epistemic work limits)."""
+
+    max_trace_compressed_bytes: int = 128 * 1024 * 1024
+    max_trace_uncompressed_bytes: int = 512 * 1024 * 1024
+    max_trace_members: int = 20_000
+    max_trace_member_bytes: int = 32 * 1024 * 1024
+    max_artifact_bytes: int = 128 * 1024 * 1024
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _sha256_bytes(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _canonical_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
+
+
+def _write_once(path: Path, content: bytes) -> None:
+    """Persist immutable provider evidence without ever writing to MCP stdout."""
+
+    if path.exists():
+        if path.read_bytes() != content:
+            raise ProviderError("PROVIDER_ARCHIVE_COLLISION", str(path))
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Keep the atomic sibling short: provider attempt paths are already deep
+    # and repeating the target filename can cross Win32's legacy path budget.
+    temporary = path.with_name(f".{uuid.uuid4().hex[:12]}.tmp")
+    temporary.write_bytes(content)
+    os.replace(temporary, path)
+
+
+def _terminate_process_tree(process: subprocess.Popen[str]) -> str:
+    """Terminate only the provider process tree started by this runtime.
+
+    ``subprocess.run(..., timeout=...)`` kills the immediate process but can
+    leave tool children behind.  Production invocations therefore start a new
+    process group and terminate that exact group/PID on watchdog expiry.
+    """
+
+    if process.poll() is not None:
+        return "already_exited"
+    if os.name == "nt":
+        try:
+            completed = subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=PROCESS_TREE_TERMINATION_TIMEOUT_SECONDS,
+            )
+            if completed.returncode == 0:
+                return "windows_taskkill_tree"
+        except (OSError, subprocess.SubprocessError):
+            # A stuck/missing taskkill must not bypass the provider fallback.
+            pass
+        try:
+            process.kill()
+        except OSError:
+            if process.poll() is None:
+                return "windows_process_kill_fallback_failed"
+            return "already_exited_after_taskkill_failure"
+        return "windows_process_kill_fallback"
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=5)
+            return "posix_process_group_term"
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            return "posix_process_group_kill"
+    except (ProcessLookupError, PermissionError):
+        process.kill()
+        return "posix_process_kill_fallback"
+
+
+def _run_with_process_tree_watchdog(
+    command: Sequence[str],
+    *,
+    cwd: Path | None,
+    env: Mapping[str, str],
+    timeout: int,
+) -> subprocess.CompletedProcess[str]:
+    """Run a production CLI process with a hard, tree-aware watchdog."""
+
+    popen_options: dict[str, Any] = {
+        "cwd": cwd,
+        "env": dict(env),
+        "text": True,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+    }
+    if os.name == "nt":
+        popen_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        popen_options["start_new_session"] = True
+    process = subprocess.Popen(list(command), **popen_options)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        termination = _terminate_process_tree(process)
+        drain_state = "complete"
+        try:
+            stdout, stderr = process.communicate(
+                timeout=PROCESS_TREE_DRAIN_TIMEOUT_SECONDS
+            )
+        except subprocess.TimeoutExpired as drain_exc:
+            # Descendants can retain inherited pipe handles even after the
+            # immediate process exits. Never turn the watchdog into another
+            # unbounded wait: retain the best partial bytes and let the caller
+            # reconcile the preassigned session before any retry.
+            drain_state = "timed_out"
+            stdout = (
+                drain_exc.output if drain_exc.output is not None else exc.output
+            )
+            stderr = (
+                drain_exc.stderr if drain_exc.stderr is not None else exc.stderr
+            )
+            try:
+                process.kill()
+            except OSError:
+                pass
+            for stream in (getattr(process, "stdout", None), getattr(process, "stderr", None)):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
+        timeout_error = subprocess.TimeoutExpired(
+            list(command), timeout, output=stdout, stderr=stderr
+        )
+        # Kept off stdout/stderr so the archived provider bytes remain exact.
+        timeout_error.process_tree_termination = termination  # type: ignore[attr-defined]
+        timeout_error.process_tree_drain = drain_state  # type: ignore[attr-defined]
+        raise timeout_error from exc
+    return subprocess.CompletedProcess(list(command), process.returncode, stdout, stderr)
+
+
+def physical_attempt_slug(attempt_id: str) -> str:
+    """Windows-safe, deterministic physical name for a logical attempt ID."""
+
+    return f"attempt-{hashlib.sha256(attempt_id.encode('utf-8')).hexdigest()[:24]}"
+
+
+WORKER_OUTPUT_SCHEMA: dict[str, Any] = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "additionalProperties": False,
+    "required": [
+        "summary",
+        "sources",
+        "claims",
+        "branch_proposals",
+        "gaps",
+        "coverage",
+        "stop_reason",
+    ],
+    "properties": {
+        "summary": {"type": "string"},
+        "sources": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "source_id",
+                    "parent_source_id",
+                    "kind",
+                    "url",
+                    "title",
+                    "publisher",
+                    "authority",
+                    "scope",
+                    "observed_at",
+                    "access_state",
+                    "exact_gap",
+                ],
+                "properties": {
+                    "source_id": {"type": "string", "minLength": 1},
+                    "parent_source_id": {"type": ["string", "null"]},
+                    "kind": {
+                        "enum": [
+                            "signal",
+                            "lead",
+                            "material",
+                            "corroborating",
+                            "contradictory",
+                            "echo",
+                        ]
+                    },
+                    "url": {"type": ["string", "null"]},
+                    "title": {"type": "string"},
+                    "publisher": {"type": "string"},
+                    "authority": {
+                        "enum": [
+                            "primary_publisher",
+                            "primary_repository",
+                            "social_self_report",
+                            "secondary",
+                            "none",
+                        ]
+                    },
+                    "scope": {
+                        "enum": ["about_the_post", "about_source_content", "about_the_world"]
+                    },
+                    "observed_at": {"type": "string", "minLength": 1},
+                    "access_state": {
+                        "enum": ["observed", "proposed", "retrieved", "inaccessible"]
+                    },
+                    "exact_gap": {"type": ["string", "null"]},
+                },
+            },
+        },
+        "claims": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "claim_id",
+                    "parent_claim_id",
+                    "text",
+                    "claim_type",
+                    "source_id",
+                    "relation",
+                    "quote",
+                    "locator",
+                    "temporal_state",
+                    "exact_gap",
+                    "actionable_gap",
+                    "source_says",
+                    "evidence_supports",
+                    "semantic_rationale",
+                    "limitation_scope",
+                ],
+                "properties": {
+                    "claim_id": {"type": "string", "minLength": 1},
+                    "parent_claim_id": {"type": ["string", "null"]},
+                    "text": {"type": "string", "minLength": 1},
+                    "claim_type": {"enum": ["material", "context"]},
+                    "source_id": {"type": ["string", "null"]},
+                    "relation": {
+                        "enum": ["supports", "contradicts", "partial", "insufficient", "not_observed"]
+                    },
+                    "quote": {"type": ["string", "null"]},
+                    "locator": {"type": ["object", "null"]},
+                    "temporal_state": {
+                        "enum": [
+                            "not_time_sensitive",
+                            "current_snapshot",
+                            "historical_snapshot",
+                            "historical_unknown",
+                        ]
+                    },
+                    "exact_gap": {"type": ["string", "null"]},
+                    "actionable_gap": {"type": "boolean"},
+                    "source_says": {"type": ["boolean", "null"]},
+                    "evidence_supports": {"type": ["boolean", "null"]},
+                    "semantic_rationale": {"type": "string", "minLength": 1},
+                    "limitation_scope": {"type": ["string", "null"]},
+                },
+            },
+        },
+        "branch_proposals": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "branch_id",
+                    "parent_branch_id",
+                    "capability",
+                    "objective",
+                    "rationale",
+                    "why_non_substitutable",
+                    "source_ids",
+                ],
+                "properties": {
+                    "branch_id": {"type": "string", "minLength": 1},
+                    "parent_branch_id": {"type": ["string", "null"]},
+                    "capability": {"enum": sorted(CAPABILITIES)},
+                    "objective": {"type": "string", "minLength": 1},
+                    "rationale": {"type": "string", "minLength": 1},
+                    "why_non_substitutable": {"type": ["string", "null"]},
+                    "source_ids": {
+                        "type": "array",
+                        "items": {"type": "string", "minLength": 1},
+                    },
+                    "root_claim_id": {"type": ["string", "null"]},
+                },
+            },
+        },
+        "gaps": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "gap_id",
+                    "claim_id",
+                    "source_ids",
+                    "cause",
+                    "exact_action",
+                    "decision_change",
+                    "actionable",
+                ],
+                "properties": {
+                    "gap_id": {"type": "string", "minLength": 1},
+                    "claim_id": {"type": ["string", "null"]},
+                    "source_ids": {
+                        "type": "array",
+                        "items": {"type": "string", "minLength": 1},
+                    },
+                    "cause": {"type": "string", "minLength": 1},
+                    "exact_action": {"type": "string", "minLength": 1},
+                    "decision_change": {"type": "string", "minLength": 1},
+                    "actionable": {"type": "boolean"},
+                },
+            },
+        },
+        "coverage": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["item_id", "state", "reason"],
+                "properties": {
+                    "item_id": {"type": "string", "minLength": 1},
+                    "state": {
+                        "enum": [
+                            "processed",
+                            "duplicate",
+                            "inaccessible",
+                            "excluded",
+                            "failed",
+                        ]
+                    },
+                    "reason": {"type": "string"},
+                    "surface": {"type": ["string", "null"]},
+                    "scope_token": {"type": ["string", "null"]},
+                    "url": {"type": ["string", "null"]},
+                    "observed_at": {"type": ["string", "null"]},
+                    "origin_source_id": {"type": ["string", "null"]},
+                    "origin_event_id": {"type": ["string", "null"]},
+                },
+            },
+        },
+        "stop_reason": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Finished-title reason. Never in_progress or tooling.",
+        },
+    },
+}
+
+
+class ProviderError(RuntimeError):
+    def __init__(self, code: str, message: str, *, ambiguous: bool = False) -> None:
+        self.code = code
+        self.ambiguous = ambiguous
+        super().__init__(f"{code}: {message}")
+
+
+class ArtifactFetchError(ProviderError):
+    """Typed, non-ambiguous host retrieval failure for one traced URL."""
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        coverage_state: str,
+        actionable: bool,
+    ) -> None:
+        if coverage_state not in {"inaccessible", "excluded", "failed"}:
+            raise ValueError("invalid artifact fetch coverage state")
+        self.coverage_state = coverage_state
+        self.actionable = actionable
+        super().__init__(code, message, ambiguous=False)
+
+
+_FROZEN_CORPUS_MANIFEST_FIELDS = frozenset(
+    {
+        "schema_version",
+        "workload_id",
+        "acquisition_run_id",
+        "artifacts",
+        "corpus_sha256",
+    }
+)
+_FROZEN_CORPUS_REFERENCE_FIELDS = frozenset({"path", "sha256", "size"})
+_FROZEN_CORPUS_DOCUMENT_FIELDS = frozenset(
+    {"path", "sha256", "size", "content_utf8"}
+)
+
+
+def _safe_frozen_corpus_path(raw: Any) -> str:
+    if not isinstance(raw, str):
+        raise ProviderError(
+            "FROZEN_CORPUS_INVALID", "frozen corpus artifact path must be a string"
+        )
+    pure = PurePosixPath(raw)
+    if (
+        pure.is_absolute()
+        or not pure.parts
+        or any(part in {"", ".", ".."} for part in pure.parts)
+        or pure.as_posix() != raw
+    ):
+        raise ProviderError(
+            "FROZEN_CORPUS_INVALID",
+            "frozen corpus artifact paths must be canonical safe relative locators",
+        )
+    return raw
+
+
+def _validate_frozen_corpus_manifest(value: Any) -> dict[str, Any]:
+    if not isinstance(value, Mapping) or set(value) != _FROZEN_CORPUS_MANIFEST_FIELDS:
+        raise ProviderError(
+            "FROZEN_CORPUS_INVALID", "frozen corpus manifest has an unsupported shape"
+        )
+    try:
+        manifest = json.loads(_canonical_bytes(value))
+    except (TypeError, ValueError) as exc:
+        raise ProviderError(
+            "FROZEN_CORPUS_INVALID", "frozen corpus manifest is not canonical JSON"
+        ) from exc
+    if (
+        manifest["schema_version"] != "profile-frozen-corpus.v1"
+        or not isinstance(manifest["workload_id"], str)
+        or not manifest["workload_id"].strip()
+        or not isinstance(manifest["acquisition_run_id"], str)
+        or not manifest["acquisition_run_id"].strip()
+        or not isinstance(manifest["artifacts"], list)
+        or not manifest["artifacts"]
+    ):
+        raise ProviderError(
+            "FROZEN_CORPUS_INVALID", "frozen corpus manifest identity is invalid"
+        )
+    references: list[dict[str, Any]] = []
+    paths: set[str] = set()
+    for raw in manifest["artifacts"]:
+        if not isinstance(raw, Mapping) or set(raw) != _FROZEN_CORPUS_REFERENCE_FIELDS:
+            raise ProviderError(
+                "FROZEN_CORPUS_INVALID", "frozen corpus artifact reference is invalid"
+            )
+        path = _safe_frozen_corpus_path(raw["path"])
+        if path in paths:
+            raise ProviderError(
+                "FROZEN_CORPUS_INVALID", "frozen corpus artifact paths must be unique"
+            )
+        paths.add(path)
+        digest = raw["sha256"]
+        size = raw["size"]
+        if (
+            not isinstance(digest, str)
+            or re.fullmatch(r"[a-f0-9]{64}", digest) is None
+            or not isinstance(size, int)
+            or isinstance(size, bool)
+            or size < 1
+        ):
+            raise ProviderError(
+                "FROZEN_CORPUS_INVALID", "frozen corpus artifact digest/size is invalid"
+            )
+        references.append({"path": path, "sha256": digest, "size": size})
+    body = {
+        "schema_version": manifest["schema_version"],
+        "workload_id": manifest["workload_id"],
+        "acquisition_run_id": manifest["acquisition_run_id"],
+        "artifacts": references,
+    }
+    expected = _sha256_bytes(_canonical_bytes(body))
+    if manifest["corpus_sha256"] != expected:
+        raise ProviderError(
+            "FROZEN_CORPUS_HASH_MISMATCH",
+            "frozen corpus manifest hash does not match its references",
+        )
+    return {**body, "corpus_sha256": expected}
+
+
+def validate_frozen_corpus_payload(
+    value: Any,
+    *,
+    max_document_bytes: int | None = None,
+    max_total_bytes: int | None = None,
+) -> dict[str, Any]:
+    """Validate immutable UTF-8 source bytes supplied by the host.
+
+    The provider never opens the manifest's locator paths.  Each document's
+    UTF-8 bytes must instead be supplied inline and match the acquisition
+    manifest by path, order, byte count, and SHA-256.
+    """
+
+    required = {"schema_version", "manifest", "documents", "payload_sha256"}
+    if not isinstance(value, Mapping) or set(value) != required:
+        raise ProviderError(
+            "FROZEN_CORPUS_INVALID", "frozen corpus payload has an unsupported shape"
+        )
+    try:
+        payload = json.loads(_canonical_bytes(value))
+    except (TypeError, ValueError) as exc:
+        raise ProviderError(
+            "FROZEN_CORPUS_INVALID", "frozen corpus payload is not canonical JSON"
+        ) from exc
+    if payload["schema_version"] != "provider-frozen-corpus.v1":
+        raise ProviderError(
+            "FROZEN_CORPUS_INVALID", "frozen corpus payload version is unsupported"
+        )
+    manifest = _validate_frozen_corpus_manifest(payload["manifest"])
+    documents = payload["documents"]
+    if not isinstance(documents, list) or len(documents) != len(manifest["artifacts"]):
+        raise ProviderError(
+            "FROZEN_CORPUS_INVALID",
+            "frozen corpus documents must match every manifest artifact exactly",
+        )
+    normalized_documents: list[dict[str, Any]] = []
+    total_bytes = 0
+    for reference, raw in zip(manifest["artifacts"], documents, strict=True):
+        if not isinstance(raw, Mapping) or set(raw) != _FROZEN_CORPUS_DOCUMENT_FIELDS:
+            raise ProviderError(
+                "FROZEN_CORPUS_INVALID", "frozen corpus document has an unsupported shape"
+            )
+        if any(raw.get(name) != reference[name] for name in ("path", "sha256", "size")):
+            raise ProviderError(
+                "FROZEN_CORPUS_DRIFT",
+                "frozen corpus document identity differs from the acquisition manifest",
+            )
+        content = raw["content_utf8"]
+        if not isinstance(content, str):
+            raise ProviderError(
+                "FROZEN_CORPUS_INVALID", "frozen corpus document content must be UTF-8 text"
+            )
+        content_bytes = content.encode("utf-8")
+        if len(content_bytes) != reference["size"] or _sha256_bytes(content_bytes) != reference["sha256"]:
+            raise ProviderError(
+                "FROZEN_CORPUS_DRIFT",
+                "frozen corpus document bytes differ from the acquisition manifest",
+            )
+        if max_document_bytes is not None and len(content_bytes) > max_document_bytes:
+            raise ProviderError(
+                "BLOCKED_RESOURCE_ENVELOPE",
+                "a frozen corpus document exceeds the configured integrity envelope",
+            )
+        total_bytes += len(content_bytes)
+        normalized_documents.append(
+            {**reference, "content_utf8": content}
+        )
+    if max_total_bytes is not None and total_bytes > max_total_bytes:
+        raise ProviderError(
+            "BLOCKED_RESOURCE_ENVELOPE",
+            "the frozen corpus exceeds the configured integrity envelope",
+        )
+    body = {
+        "schema_version": payload["schema_version"],
+        "manifest": manifest,
+        "documents": normalized_documents,
+    }
+    expected_payload_hash = _sha256_bytes(_canonical_bytes(body))
+    if payload["payload_sha256"] != expected_payload_hash:
+        raise ProviderError(
+            "FROZEN_CORPUS_PAYLOAD_HASH_MISMATCH",
+            "frozen corpus payload hash does not match its inline bytes",
+        )
+    return {**body, "payload_sha256": expected_payload_hash}
+
+
+def build_frozen_corpus_payload(
+    manifest: Mapping[str, Any],
+    contents_by_path: Mapping[str, bytes | str],
+) -> dict[str, Any]:
+    """Build the only accepted no-tool provider payload from host-read bytes."""
+
+    normalized_manifest = _validate_frozen_corpus_manifest(manifest)
+    if set(contents_by_path) != {
+        str(reference["path"]) for reference in normalized_manifest["artifacts"]
+    }:
+        raise ProviderError(
+            "FROZEN_CORPUS_INVALID",
+            "host content keys must equal the frozen manifest paths",
+        )
+    documents: list[dict[str, Any]] = []
+    for reference in normalized_manifest["artifacts"]:
+        raw_content = contents_by_path[str(reference["path"])]
+        if isinstance(raw_content, bytes):
+            try:
+                content = raw_content.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise ProviderError(
+                    "FROZEN_CORPUS_UTF8_REQUIRED",
+                    "qualification corpus artifacts must be retained UTF-8 text",
+                ) from exc
+        elif isinstance(raw_content, str):
+            content = raw_content
+        else:
+            raise ProviderError(
+                "FROZEN_CORPUS_INVALID", "host corpus values must be bytes or text"
+            )
+        documents.append({**reference, "content_utf8": content})
+    body = {
+        "schema_version": "provider-frozen-corpus.v1",
+        "manifest": normalized_manifest,
+        "documents": documents,
+    }
+    candidate = {
+        **body,
+        "payload_sha256": _sha256_bytes(_canonical_bytes(body)),
+    }
+    return validate_frozen_corpus_payload(candidate)
+
+
+@dataclass(frozen=True)
+class WorkerOutput:
+    summary: str
+    sources: tuple[dict[str, Any], ...] = ()
+    claims: tuple[dict[str, Any], ...] = ()
+    branch_proposals: tuple[dict[str, Any], ...] = ()
+    gaps: tuple[dict[str, Any], ...] = ()
+    coverage: tuple[dict[str, Any], ...] = ()
+    stop_reason: str = "No useful next action was identified."
+
+    @classmethod
+    def from_mapping(cls, payload: Mapping[str, Any]) -> "WorkerOutput":
+        candidate = deepcopy(dict(payload))
+        errors = sorted(
+            Draft202012Validator(WORKER_OUTPUT_SCHEMA).iter_errors(candidate),
+            key=lambda error: list(error.path),
+        )
+        if errors:
+            error = errors[0]
+            path = "$" + "".join(f"[{part!r}]" for part in error.path)
+            raise ProviderError("WORKER_SCHEMA_INVALID", f"{path}: {error.message}")
+
+        for proposal in candidate["branch_proposals"]:
+            try:
+                validate_branch_proposal(proposal)
+            except PolicyViolation as exc:
+                raise ProviderError(exc.code, str(exc)) from exc
+        for claim in candidate["claims"]:
+            relation = claim["relation"]
+            if relation in {"supports", "contradicts"} and claim["evidence_supports"] is not True:
+                # Demote instead of aborting the physical attempt: a panel member
+                # that mislabels one claim must not discard the rest of its output.
+                claim["relation"] = "insufficient"
+                claim["evidence_supports"] = None
+                claim["exact_gap"] = (
+                    claim.get("exact_gap")
+                    or (
+                        f"Host demoted inconsistent '{relation}' claim; "
+                        "evidence_supports was not true."
+                    )
+                )
+                claim["actionable_gap"] = True
+
+        def unique(rows: Sequence[Mapping[str, Any]], key: str) -> None:
+            values = [str(row[key]) for row in rows]
+            if len(values) != len(set(values)):
+                raise ProviderError("WORKER_DUPLICATE_ID", f"duplicate {key}")
+
+        unique(candidate["sources"], "source_id")
+        unique(candidate["claims"], "claim_id")
+        unique(candidate["branch_proposals"], "branch_id")
+        unique(candidate["gaps"], "gap_id")
+        return cls(
+            summary=candidate["summary"],
+            sources=tuple(candidate["sources"]),
+            claims=tuple(candidate["claims"]),
+            branch_proposals=tuple(candidate["branch_proposals"]),
+            gaps=tuple(candidate["gaps"]),
+            coverage=tuple(candidate["coverage"]),
+            stop_reason=candidate["stop_reason"],
+        )
+
+    @classmethod
+    def empty(cls, reason: str = "No useful next action was identified.") -> "WorkerOutput":
+        return cls(summary="", stop_reason=reason)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "summary": self.summary,
+            "sources": deepcopy(list(self.sources)),
+            "claims": deepcopy(list(self.claims)),
+            "branch_proposals": deepcopy(list(self.branch_proposals)),
+            "gaps": deepcopy(list(self.gaps)),
+            "coverage": deepcopy(list(self.coverage)),
+            "stop_reason": self.stop_reason,
+        }
+
+
+@dataclass(frozen=True)
+class ProviderArtifact:
+    source_id: str
+    url: str
+    media_type: str
+    raw_bytes: bytes = field(repr=False)
+    tool_name: str = "WebFetch"
+    trace_verified: bool = True
+    final_url: str | None = None
+    payload_kind: str = "tool_returned_payload"
+    raw_http_response_verified: bool = False
+    tool_call_id: str | None = None
+    tool_result_sha256: str | None = None
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> "ProviderArtifact":
+        raw = value.get("raw_bytes")
+        if raw is None and isinstance(value.get("text"), str):
+            raw = value["text"].encode("utf-8")
+        if raw is None and isinstance(value.get("base64"), str):
+            raw = base64.b64decode(value["base64"], validate=True)
+        if not isinstance(raw, bytes):
+            raise ProviderError("PROVIDER_ARTIFACT_INVALID", "artifact bytes are missing")
+        return cls(
+            source_id=str(value["source_id"]),
+            url=str(value["url"]),
+            media_type=str(value.get("media_type") or "text/plain"),
+            raw_bytes=raw,
+            tool_name=str(value.get("tool_name") or "WebFetch"),
+            trace_verified=bool(value.get("trace_verified", True)),
+            final_url=(str(value["final_url"]) if value.get("final_url") else None),
+            payload_kind=str(value.get("payload_kind") or "tool_returned_payload"),
+            raw_http_response_verified=bool(value.get("raw_http_response_verified", False)),
+            tool_call_id=(str(value["tool_call_id"]) if value.get("tool_call_id") else None),
+            tool_result_sha256=(
+                str(value["tool_result_sha256"])
+                if value.get("tool_result_sha256")
+                else None
+            ),
+        )
+
+    def metadata(self) -> dict[str, Any]:
+        return {
+            "source_id": self.source_id,
+            "url": self.url,
+            "media_type": self.media_type,
+            "byte_count": len(self.raw_bytes),
+            "sha256": _sha256_bytes(self.raw_bytes),
+            "tool_name": self.tool_name,
+            "trace_verified": self.trace_verified,
+            "final_url": self.final_url,
+            "payload_kind": self.payload_kind,
+            "raw_http_response_verified": self.raw_http_response_verified,
+            "tool_call_id": self.tool_call_id,
+            "tool_result_sha256": self.tool_result_sha256,
+        }
+
+
+@dataclass(frozen=True)
+class ProviderInvocation:
+    run_id: str
+    attempt_id: str
+    session_id: str
+    branch: Mapping[str, Any]
+    request: Mapping[str, Any]
+    known_sources: tuple[Mapping[str, Any], ...] = ()
+    known_claims: tuple[Mapping[str, Any], ...] = ()
+    current_dispositions: tuple[Mapping[str, Any], ...] = ()
+    research_inputs: tuple[Mapping[str, Any], ...] = ()
+    specialist_method: Mapping[str, Any] | None = None
+    specialist_method_sha256: str | None = None
+    tool_contract: str = TOOL_CONTRACT_WEB
+    frozen_corpus: Mapping[str, Any] | None = None
+    trace_dir: Path | None = None
+    resume: bool = False
+    incomplete_retry: bool = False
+
+    def __post_init__(self) -> None:
+        try:
+            uuid.UUID(self.session_id)
+        except (ValueError, AttributeError) as exc:
+            raise ProviderError("SESSION_ID_INVALID", "session_id must be a UUID") from exc
+        if self.tool_contract not in TOOL_CONTRACTS:
+            raise ProviderError(
+                "TOOL_CONTRACT_INVALID", "tool_contract must be WEB or NONE"
+            )
+        if self.tool_contract == TOOL_CONTRACT_WEB:
+            if self.frozen_corpus is not None:
+                raise ProviderError(
+                    "FROZEN_CORPUS_CONTRACT_MISMATCH",
+                    "WEB invocations cannot carry a frozen corpus payload",
+                )
+        elif self.frozen_corpus is None:
+            raise ProviderError(
+                "FROZEN_CORPUS_REQUIRED",
+                "NONE invocations require a hash-bound frozen corpus payload",
+            )
+        else:
+            validate_frozen_corpus_payload(self.frozen_corpus)
+        if (self.specialist_method is None) != (self.specialist_method_sha256 is None):
+            raise ProviderError(
+                "SPECIALIST_METHOD_BINDING_INVALID",
+                "specialist method and its profile hash must be supplied together",
+            )
+        if self.specialist_method is not None:
+            _validate_specialist_method(
+                self.specialist_method,
+                str(self.specialist_method_sha256),
+                expected_capability=str(self.branch.get("capability", "")),
+            )
+        input_ids: set[str] = set()
+        for raw in self.research_inputs:
+            try:
+                binding = validate_research_input_binding(raw)
+            except Exception as exc:
+                raise ProviderError("RESEARCH_INPUT_BINDING_INVALID", str(exc)) from exc
+            if str(binding.state) != "CONSUMED":
+                raise ProviderError(
+                    "RESEARCH_INPUT_BINDING_INVALID",
+                    "only a durably consumed input may reach a provider invocation",
+                )
+            if binding.consumed_by_attempt_id != self.attempt_id:
+                raise ProviderError(
+                    "RESEARCH_INPUT_BINDING_INVALID",
+                    "input binding is assigned to a different physical attempt",
+                )
+            if binding.input_id in input_ids:
+                raise ProviderError(
+                    "RESEARCH_INPUT_BINDING_INVALID", "duplicate input binding"
+                )
+            input_ids.add(binding.input_id)
+
+    @property
+    def frozen_corpus_sha256(self) -> str | None:
+        if self.frozen_corpus is None:
+            return None
+        normalized = validate_frozen_corpus_payload(self.frozen_corpus)
+        return str(normalized["manifest"]["corpus_sha256"])
+
+    @property
+    def frozen_corpus_payload_sha256(self) -> str | None:
+        if self.frozen_corpus is None:
+            return None
+        normalized = validate_frozen_corpus_payload(self.frozen_corpus)
+        return str(normalized["payload_sha256"])
+
+
+@dataclass(frozen=True)
+class ProviderReceipt:
+    provider: str
+    requested_model: str
+    expected_backend_model: str
+    resolved_model: str
+    observed_backend_model: str
+    session_id: str
+    attempt_id: str
+    started_at: str
+    finished_at: str
+    exit_code: int
+    prompt_sha256: str
+    schema_sha256: str
+    command_sha256: str
+    tool_names: tuple[str, ...]
+    tool_receipts: tuple[dict[str, Any], ...]
+    trace_sha256: str
+    preflight_sha256: str
+    tool_contract: str = TOOL_CONTRACT_WEB
+    frozen_corpus_sha256: str | None = None
+    frozen_corpus_payload_sha256: str | None = None
+    campaign_id: str | None = None
+    authorization_sha256: str | None = None
+    campaign_stage_id: str | None = None
+    authorization_grant_sha256: str | None = None
+    duration_ms: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+    cost: float | None = None
+    usage_missing_reason: str | None = None
+    provider_call_count: int = 1
+    watchdog_timeout_seconds: int | None = None
+    termination_reason: str | None = None
+    telemetry_source: str | None = None
+    stdout_sha256: str | None = None
+    stderr_sha256: str | None = None
+    terminal_sha256: str | None = None
+    trace_path: str | None = None
+    physical_attempt_slug: str | None = None
+    provider_artifact_paths: dict[str, str] = field(default_factory=dict)
+    num_turns: int | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        value = asdict(self)
+        value["tool_names"] = list(self.tool_names)
+        value["tool_receipts"] = deepcopy(list(self.tool_receipts))
+        value["provider_artifact_paths"] = deepcopy(self.provider_artifact_paths)
+        return value
+
+
+@dataclass(frozen=True)
+class ProviderResult:
+    output: WorkerOutput
+    receipt: ProviderReceipt
+    artifacts: tuple[ProviderArtifact, ...] = ()
+    raw_output: str = field(default="", repr=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "output": self.output.to_dict(),
+            "receipt": self.receipt.to_dict(),
+            "artifacts": [artifact.metadata() for artifact in self.artifacts],
+        }
+
+
+@runtime_checkable
+class Provider(Protocol):
+    def invoke(self, invocation: ProviderInvocation) -> ProviderResult: ...
+
+    def reconcile(self, session_id: str, *, trace_dir: Path | None = None) -> ProviderReceipt | None: ...
+
+
+class ScriptedProvider:
+    """Deterministic zero-network provider used by unit and recovery tests."""
+
+    def __init__(
+        self,
+        outputs: Iterable[WorkerOutput | Mapping[str, Any] | Exception]
+        | Callable[[ProviderInvocation], WorkerOutput | Mapping[str, Any] | Exception],
+        *,
+        resolved_model: str = REQUESTED_MODEL,
+        observed_backend_model: str = EXPECTED_BACKEND_MODEL,
+        release_barrier_file: Path | None = None,
+        release_barrier_timeout_seconds: float | None = None,
+    ) -> None:
+        if (release_barrier_file is None) != (release_barrier_timeout_seconds is None):
+            raise ProviderError(
+                "INVALID_TEST_PROVIDER_BARRIER",
+                "release barrier file and timeout must be configured together",
+            )
+        if release_barrier_timeout_seconds is not None and not (
+            0.1 <= release_barrier_timeout_seconds <= 300
+        ):
+            raise ProviderError(
+                "INVALID_TEST_PROVIDER_BARRIER",
+                "release barrier timeout must be between 0.1 and 300 seconds",
+            )
+        if release_barrier_file is not None:
+            configured_file = os.environ.get(
+                "RESEARCH_SWARM_TEST_PROVIDER_BARRIER_FILE"
+            )
+            configured_timeout = os.environ.get(
+                "RESEARCH_SWARM_TEST_PROVIDER_BARRIER_TIMEOUT_SECONDS"
+            )
+            if os.environ.get("RESEARCH_SWARM_TEST_MODE") != "1":
+                raise ProviderError(
+                    "TEST_PROVIDER_BARRIER_DISABLED",
+                    "release barrier requires trusted RESEARCH_SWARM_TEST_MODE=1",
+                )
+            try:
+                environment_timeout = float(configured_timeout or "")
+            except ValueError as exc:
+                raise ProviderError(
+                    "INVALID_TEST_PROVIDER_BARRIER",
+                    "release barrier requires explicit matching file and timeout environment",
+                ) from exc
+            if (
+                not configured_file
+                or Path(configured_file).expanduser().resolve()
+                != release_barrier_file.expanduser().resolve()
+                or environment_timeout != release_barrier_timeout_seconds
+            ):
+                raise ProviderError(
+                    "INVALID_TEST_PROVIDER_BARRIER",
+                    "release barrier requires explicit matching file and timeout environment",
+                )
+        self._callable = outputs if callable(outputs) else None
+        self._outputs = iter(()) if callable(outputs) else iter(outputs)
+        self._lock = threading.Lock()
+        self.resolved_model = resolved_model
+        self.observed_backend_model = observed_backend_model
+        self._release_barrier_file = (
+            release_barrier_file.resolve()
+            if release_barrier_file is not None
+            else None
+        )
+        self._release_barrier_timeout_seconds = release_barrier_timeout_seconds
+        self.invocations: list[ProviderInvocation] = []
+        self.receipts: dict[str, ProviderReceipt] = {}
+
+    def invoke(self, invocation: ProviderInvocation) -> ProviderResult:
+        # Revalidate mutable mapping inputs at the physical invocation
+        # boundary so post-construction corpus drift never reaches a worker.
+        if invocation.tool_contract == TOOL_CONTRACT_NONE:
+            validate_frozen_corpus_payload(invocation.frozen_corpus)
+        with self._lock:
+            self.invocations.append(invocation)
+        self._wait_for_release_barrier()
+        if self._callable:
+            value = self._callable(invocation)
+        else:
+            with self._lock:
+                value = next(self._outputs)
+        if isinstance(value, Exception):
+            raise value
+        envelope = dict(value) if isinstance(value, Mapping) else {}
+        output_value: WorkerOutput | Mapping[str, Any]
+        if isinstance(value, WorkerOutput):
+            output_value = value
+        elif "output" in envelope:
+            output_value = envelope["output"]
+        else:
+            output_value = envelope
+        output = (
+            output_value
+            if isinstance(output_value, WorkerOutput)
+            else WorkerOutput.from_mapping(output_value)
+        )
+        resolved = str(envelope.get("resolved_model", self.resolved_model))
+        if resolved != REQUESTED_MODEL:
+            raise ProviderError(
+                "BLOCKED_MODEL_OR_TRACE",
+                f"scripted provider resolved public alias {resolved!r}; fallback is forbidden",
+            )
+        _require_model_mapping(REQUESTED_MODEL, self.observed_backend_model)
+        incoming_artifacts = tuple(
+            item if isinstance(item, ProviderArtifact) else ProviderArtifact.from_mapping(item)
+            for item in envelope.get("artifacts", [])
+        )
+        if invocation.tool_contract == TOOL_CONTRACT_NONE and incoming_artifacts:
+            raise ProviderError(
+                "TRACE_TOOL_POLICY_VIOLATION",
+                "NONE scripted invocations cannot synthesize tool-backed artifacts",
+            )
+        artifacts = tuple(
+            ProviderArtifact(
+                source_id=item.source_id,
+                url=item.url,
+                media_type=item.media_type,
+                raw_bytes=item.raw_bytes,
+                tool_name=item.tool_name,
+                trace_verified=item.trace_verified,
+                final_url=item.final_url,
+                payload_kind=item.payload_kind,
+                raw_http_response_verified=item.raw_http_response_verified,
+                tool_call_id=item.tool_call_id or _safe_call_id(invocation.attempt_id, index),
+                tool_result_sha256=item.tool_result_sha256 or _sha256_bytes(item.raw_bytes),
+            )
+            for index, item in enumerate(incoming_artifacts, start=1)
+        )
+        declared_tools = envelope.get("tool_names")
+        artifact_tool_names = tuple(sorted({item.tool_name for item in artifacts}))
+        if isinstance(declared_tools, (list, tuple)) and declared_tools:
+            tool_names = tuple(str(name) for name in declared_tools)
+        else:
+            tool_names = artifact_tool_names
+        if artifacts:
+            tool_receipts = tuple(
+                {
+                    "call_id": item.tool_call_id,
+                    "tool_name": item.tool_name,
+                    "arguments_sha256": _sha256_bytes(item.url.encode()),
+                    "result_sha256": item.tool_result_sha256,
+                    "status": "completed",
+                }
+                for item in artifacts
+            )
+        elif tool_names:
+            tool_receipts = tuple(
+                {
+                    "call_id": _safe_call_id(invocation.attempt_id, index),
+                    "tool_name": name,
+                    "arguments_sha256": _sha256_bytes(b""),
+                    "result_sha256": _sha256_bytes(b""),
+                    "status": "completed",
+                }
+                for index, name in enumerate(tool_names, start=1)
+            )
+        else:
+            tool_receipts = ()
+        num_turns = envelope.get("num_turns")
+        if not isinstance(num_turns, int) or isinstance(num_turns, bool):
+            num_turns = None
+        prompt = _build_prompt(invocation)
+        now = _utc_now()
+        receipt = ProviderReceipt(
+            provider="scripted",
+            requested_model=REQUESTED_MODEL,
+            expected_backend_model=EXPECTED_BACKEND_MODEL,
+            resolved_model=resolved,
+            observed_backend_model=self.observed_backend_model,
+            session_id=invocation.session_id,
+            attempt_id=invocation.attempt_id,
+            started_at=now,
+            finished_at=now,
+            exit_code=0,
+            prompt_sha256=_sha256_bytes(prompt.encode("utf-8")),
+            schema_sha256=_sha256_bytes(_canonical_bytes(WORKER_OUTPUT_SCHEMA)),
+            command_sha256=_sha256_bytes(b"scripted-provider"),
+            tool_names=tool_names,
+            tool_receipts=tool_receipts,
+            trace_sha256=_sha256_bytes(_canonical_bytes(output.to_dict())),
+            preflight_sha256=_sha256_bytes(b"scripted:grok-4.6->grok-4.6-build"),
+            tool_contract=invocation.tool_contract,
+            frozen_corpus_sha256=invocation.frozen_corpus_sha256,
+            frozen_corpus_payload_sha256=invocation.frozen_corpus_payload_sha256,
+            duration_ms=0,
+            usage_missing_reason="Scripted provider has no authoritative token or cost telemetry.",
+            stdout_sha256=_sha256_bytes(_canonical_bytes(output.to_dict())),
+            stderr_sha256=_sha256_bytes(b""),
+            trace_path=None,
+            num_turns=num_turns,
+        )
+        self.receipts[invocation.session_id] = receipt
+        return ProviderResult(output, receipt, artifacts, json.dumps(output.to_dict()))
+
+    def _wait_for_release_barrier(self) -> None:
+        """Pause a controlled fixture until an explicit regular file exists.
+
+        The service only supplies this barrier after validating trusted test
+        mode.  It is intentionally implemented at the provider boundary so a
+        test can prove the controller has durably checkpointed a RUNNING
+        attempt before allowing the deterministic provider to return.
+        """
+
+        release_file = self._release_barrier_file
+        timeout_seconds = self._release_barrier_timeout_seconds
+        if release_file is None or timeout_seconds is None:
+            return
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            try:
+                metadata = release_file.lstat()
+            except FileNotFoundError:
+                metadata = None
+            except OSError as exc:
+                raise ProviderError(
+                    "TEST_PROVIDER_BARRIER_FAILED",
+                    f"cannot inspect release barrier {release_file}: {exc}",
+                ) from exc
+            if metadata is not None:
+                is_windows_reparse_point = bool(
+                    getattr(metadata, "st_file_attributes", 0) & 0x400
+                )
+                if (
+                    release_file.is_symlink()
+                    or is_windows_reparse_point
+                    or not release_file.is_file()
+                ):
+                    raise ProviderError(
+                        "TEST_PROVIDER_BARRIER_INVALID",
+                        "release barrier must be a regular non-symlink, non-reparse file: "
+                        f"{release_file}",
+                    )
+                return
+            if time.monotonic() >= deadline:
+                raise ProviderError(
+                    "TEST_PROVIDER_BARRIER_TIMEOUT",
+                    f"release barrier was not created within {timeout_seconds:g} seconds",
+                )
+            time.sleep(0.02)
+
+    def reconcile(self, session_id: str, *, trace_dir: Path | None = None) -> ProviderReceipt | None:
+        return self.receipts.get(session_id)
+
+
+class GrokCLIProvider:
+    """Exact-model, trace-required Grok CLI provider.
+
+    WEB uses the CLI default built-ins (WebSearch, WebFetch, XSearch). Reasoning
+    effort is deliberately omitted so the provider default remains in force.
+    """
+
+    def __init__(
+        self,
+        executable: str = "grok",
+        *,
+        requested_model: str = REQUESTED_MODEL,
+        cwd: Path | None = None,
+        timeout_seconds: int | None = DEFAULT_PROVIDER_WATCHDOG_SECONDS,
+        runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+        catalog_runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+        expected_backend_model: str = EXPECTED_BACKEND_MODEL,
+        resource_envelope: ResourceEnvelope | None = None,
+        artifact_fetcher: Callable[[ProviderArtifact], ProviderArtifact] | None = None,
+        isolation_context: GrokIsolationContext | None = None,
+        allow_unisolated_test_provider: bool = False,
+        invocation_authorizer: Callable[[ProviderInvocation], Mapping[str, Any]] | None = None,
+    ) -> None:
+        if requested_model != REQUESTED_MODEL:
+            raise ProviderError(
+                "REQUESTED_MODEL_UNSUPPORTED", f"V1 requires exactly {REQUESTED_MODEL}"
+            )
+        self.executable = executable
+        self.requested_model = requested_model
+        self.cwd = cwd
+        if timeout_seconds is not None and timeout_seconds <= 0:
+            raise ProviderError(
+                "INVALID_PROVIDER_WATCHDOG", "provider timeout must be a positive number"
+            )
+        # ``None`` used to mean unbounded and is still passed by older callers.
+        # V1.1 deliberately turns it into the documented watchdog instead of
+        # silently permitting a permanently orphaned provider process.
+        self.timeout_seconds = timeout_seconds or DEFAULT_PROVIDER_WATCHDOG_SECONDS
+        self._runner = runner
+        self._catalog_runner = catalog_runner or runner
+        if expected_backend_model != EXPECTED_BACKEND_MODEL:
+            raise ProviderError(
+                "EXPECTED_MODEL_MAPPING_UNSUPPORTED",
+                "V1 pins grok-4.6 to the documented grok-4.6-build backend",
+            )
+        self.expected_backend_model = expected_backend_model
+        self.resource_envelope = resource_envelope or ResourceEnvelope()
+        self._artifact_fetcher = artifact_fetcher
+        self._isolation_context = isolation_context
+        self._allow_unisolated_test_provider = allow_unisolated_test_provider
+        self._invocation_authorizer = invocation_authorizer
+        if allow_unisolated_test_provider and (
+            runner is subprocess.run or (catalog_runner is None or catalog_runner is subprocess.run)
+        ):
+            raise ProviderError(
+                "BLOCKED_PROVIDER_ISOLATION",
+                "the unisolated provider switch is restricted to fully injected test runners",
+            )
+        self._preflight: dict[str, Any] | None = None
+
+    def _authorize_invocation(self, invocation: ProviderInvocation) -> dict[str, Any]:
+        expected_tools = (
+            WEB_TOOLS
+            if invocation.tool_contract == TOOL_CONTRACT_WEB
+            else frozenset()
+        )
+        # Properties revalidate the complete inline corpus and therefore also
+        # catch mutable mapping drift before any local Grok subprocess.
+        corpus_sha256 = invocation.frozen_corpus_sha256
+        corpus_payload_sha256 = invocation.frozen_corpus_payload_sha256
+        authorizer = self._invocation_authorizer
+        if authorizer is None:
+            if self._allow_unisolated_test_provider:
+                return {
+                    "campaign_id": None,
+                    "authorization_sha256": None,
+                    "stage_id": None,
+                    "run_id": invocation.run_id,
+                    "attempt_id": invocation.attempt_id,
+                    "session_id": invocation.session_id,
+                    "requested_model": REQUESTED_MODEL,
+                    "tool_contract": invocation.tool_contract,
+                    "allowed_tools": sorted(expected_tools),
+                    "frozen_corpus_sha256": corpus_sha256,
+                    "frozen_corpus_payload_sha256": corpus_payload_sha256,
+                    "authorization_grant_path": None,
+                    "authorization_grant_sha256": None,
+                    "authorization_state": "injected_test_runner",
+                }
+            try:
+                from .live_campaign import (
+                    LiveCampaignError,
+                    invocation_authorizer_from_environment,
+                )
+
+                authorizer = invocation_authorizer_from_environment()
+            except (ImportError, LiveCampaignError) as exc:
+                code = getattr(exc, "code", "LIVE_CAMPAIGN_TOKEN_REQUIRED")
+                raise ProviderError(code, str(exc)) from exc
+        try:
+            raw = dict(authorizer(invocation))
+        except Exception as exc:
+            code = getattr(exc, "code", "PROVIDER_INVOCATION_UNAUTHORIZED")
+            raise ProviderError(code, str(exc)) from exc
+        required = {
+            "campaign_id",
+            "authorization_sha256",
+            "stage_id",
+            "run_id",
+            "attempt_id",
+            "session_id",
+            "requested_model",
+            "tool_contract",
+            "allowed_tools",
+            "frozen_corpus_sha256",
+            "frozen_corpus_payload_sha256",
+            "authorization_grant_path",
+            "authorization_grant_sha256",
+        }
+        if set(raw) != required:
+            raise ProviderError(
+                "PROVIDER_INVOCATION_UNAUTHORIZED",
+                "live campaign authorization receipt has an unsupported shape",
+            )
+        exact = {
+            "run_id": invocation.run_id,
+            "attempt_id": invocation.attempt_id,
+            "session_id": invocation.session_id,
+            "requested_model": self.requested_model,
+            "tool_contract": invocation.tool_contract,
+            "frozen_corpus_sha256": corpus_sha256,
+            "frozen_corpus_payload_sha256": corpus_payload_sha256,
+        }
+        granted_tools = frozenset(
+            str(item) for item in (raw.get("allowed_tools") or ())
+        )
+        # A campaign is held to the exact tool list its own sealed policy
+        # granted. Both published WEB contracts stay runnable so an in-flight
+        # web-tools.v1 campaign is never invalidated by the newer contract.
+        granted_contract_known = (
+            granted_tools in KNOWN_WEB_TOOL_CONTRACTS
+            if invocation.tool_contract == TOOL_CONTRACT_WEB
+            else granted_tools == expected_tools
+        )
+        if (
+            any(raw.get(name) != value for name, value in exact.items())
+            or not granted_contract_known
+        ):
+            raise ProviderError(
+                "PROVIDER_INVOCATION_UNAUTHORIZED",
+                "live campaign authorization is not bound to this exact invocation",
+            )
+        for digest_name in ("authorization_sha256", "authorization_grant_sha256"):
+            if not re.fullmatch(r"[a-f0-9]{64}", str(raw.get(digest_name, ""))):
+                raise ProviderError(
+                    "PROVIDER_INVOCATION_UNAUTHORIZED",
+                    f"{digest_name} is not a sealed SHA-256",
+                )
+        return raw
+
+    def _ensure_isolation_context(
+        self, tool_contract: str = TOOL_CONTRACT_WEB
+    ) -> GrokIsolationContext | None:
+        if self._isolation_context is not None:
+            prepared_env = self._isolation_context.child_env()
+            prepared_env.update(self._provider_env_controls(tool_contract))
+            self._isolation_context = replace(self._isolation_context, env=prepared_env)
+            self.executable = str(self._isolation_context.executable)
+            self.cwd = self._isolation_context.cwd
+            return self._isolation_context
+        if self._allow_unisolated_test_provider:
+            return None
+        root_value = os.environ.get("RESEARCH_SWARM_GROK_ISOLATION_ROOT")
+        auth_value = os.environ.get("RESEARCH_SWARM_GROK_AUTH_PATH")
+        if not root_value or not auth_value or self.cwd is None:
+            raise ProviderError(
+                "BLOCKED_PROVIDER_ISOLATION",
+                "live Grok requires a sealed isolation root, auth reference, and sterile cwd",
+            )
+        try:
+            prepared = prepare_isolated_grok(
+                root=Path(root_value),
+                cwd=self.cwd,
+                executable=self.executable,
+                auth_path=Path(auth_value),
+            )
+        except GrokIsolationError as exc:
+            raise ProviderError(exc.code, str(exc)) from exc
+        # These process controls are part of the sealed context so version,
+        # inspect, plugin inventory, model catalog, invocation and trace export
+        # all execute under byte-for-byte equivalent discovery inputs.
+        prepared_env = prepared.child_env()
+        prepared_env.update(self._provider_env_controls(tool_contract))
+        self._isolation_context = replace(prepared, env=prepared_env)
+        self.executable = str(self._isolation_context.executable)
+        self.cwd = self._isolation_context.cwd
+        return self._isolation_context
+
+    @staticmethod
+    def _provider_env_controls(
+        tool_contract: str = TOOL_CONTRACT_WEB,
+    ) -> dict[str, str]:
+        if tool_contract not in TOOL_CONTRACTS:
+            raise ProviderError("TOOL_CONTRACT_INVALID", str(tool_contract))
+        return {
+            "GROK_DISABLE_AUTOUPDATER": "1",
+            "GROK_WEB_FETCH": (
+                "1" if tool_contract == TOOL_CONTRACT_WEB else "0"
+            ),
+            "GROK_WRITE_FILE": "0",
+            "GROK_MEMORY": "0",
+            "GROK_SUBAGENTS": "0",
+            "GROK_TOOL_SEARCH": "0",
+            "GROK_LSP_TOOLS": "0",
+        }
+
+    def _base_env(self, tool_contract: str = TOOL_CONTRACT_WEB) -> dict[str, str]:
+        context = self._isolation_context
+        env = context.child_env() if context is not None else os.environ.copy()
+        env.update(self._provider_env_controls(tool_contract))
+        return env
+
+    def _run_command(
+        self,
+        command: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        timeout: int | None = None,
+        catalog: bool = False,
+    ) -> subprocess.CompletedProcess[str]:
+        runner = self._catalog_runner if catalog else self._runner
+        effective_timeout = timeout or self.timeout_seconds
+        if runner is subprocess.run:
+            return _run_with_process_tree_watchdog(
+                command,
+                cwd=self.cwd,
+                env=env,
+                timeout=effective_timeout,
+            )
+        # Injectable runners keep the boundary deterministic and zero-network
+        # in tests; production always takes the Popen/tree-watchdog path above.
+        return runner(
+            list(command),
+            cwd=self.cwd,
+            env=dict(env),
+            text=True,
+            capture_output=True,
+            timeout=effective_timeout,
+            check=False,
+        )
+
+    def _isolation_preflight_runner(
+        self,
+        command: Sequence[str],
+        **kwargs: Any,
+    ) -> subprocess.CompletedProcess[str]:
+        """Run isolation probes through the tree-aware production boundary."""
+
+        if self._catalog_runner is not subprocess.run:
+            return self._catalog_runner(list(command), **kwargs)
+        raw_cwd = kwargs.get("cwd")
+        raw_env = kwargs.get("env")
+        raw_timeout = kwargs.get("timeout")
+        if not isinstance(raw_env, Mapping):
+            raise ProviderError(
+                "BLOCKED_PROVIDER_ISOLATION",
+                "isolation preflight omitted its sealed child environment",
+            )
+        return _run_with_process_tree_watchdog(
+            command,
+            cwd=Path(raw_cwd) if raw_cwd is not None else None,
+            env={str(key): str(value) for key, value in raw_env.items()},
+            timeout=(
+                int(raw_timeout)
+                if isinstance(raw_timeout, (int, float)) and raw_timeout > 0
+                else min(self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS)
+            ),
+        )
+
+    def _export_trace(
+        self,
+        session_id: str,
+        trace_path: Path,
+        *,
+        env: Mapping[str, str],
+    ) -> subprocess.CompletedProcess[str]:
+        return self._run_command(
+            [
+                self.executable,
+                "trace",
+                session_id,
+                "--local",
+                "--output",
+                str(trace_path),
+                "--json",
+            ],
+            env=env,
+            timeout=min(self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS),
+        )
+
+    def _reconcile_after_ambiguous_invocation(
+        self,
+        *,
+        invocation: ProviderInvocation,
+        provider_dir: Path,
+        env: Mapping[str, str],
+        reason: str,
+    ) -> None:
+        """Best-effort trace export after an ambiguous physical invocation.
+
+        Exporting a trace is read-only with respect to provider inference and
+        cannot duplicate the paid call.  Failure remains explicit and never
+        changes the original error into success.
+        """
+
+        trace_path = provider_dir / "trace.tar.gz"
+        receipt: dict[str, Any] = {
+            "session_id": invocation.session_id,
+            "attempt_id": invocation.attempt_id,
+            "reason": reason,
+            "trace_exported": False,
+        }
+        try:
+            completed = self._export_trace(invocation.session_id, trace_path, env=env)
+            receipt["trace_export_exit_code"] = completed.returncode
+            receipt["trace_stdout_sha256"] = _sha256_bytes(
+                (completed.stdout or "").encode("utf-8")
+            )
+            receipt["trace_stderr_sha256"] = _sha256_bytes(
+                (completed.stderr or "").encode("utf-8")
+            )
+            if completed.returncode == 0 and trace_path.is_file():
+                raw = trace_path.read_bytes()
+                documents = _read_trace_documents(raw, envelope=self.resource_envelope)
+                _require_session_binding(documents, invocation.session_id)
+                receipt["trace_exported"] = True
+                receipt["trace_sha256"] = _sha256_bytes(raw)
+        except (OSError, subprocess.SubprocessError, ProviderError) as exc:
+            receipt["trace_export_error"] = type(exc).__name__
+        receipt["finished_at"] = _utc_now()
+        _write_once(provider_dir / "reconciliation.json", _canonical_bytes(receipt))
+
+    def build_command(self, invocation: ProviderInvocation, prompt_path: Path) -> list[str]:
+        command = [
+            self.executable,
+            # The isolation preflight pins the binary by hash, but the
+            # inference command itself used to permit the CLI's own updater.
+            # On 2026-08-19 that let grok move 1.0.0 -> 1.0.5 between two
+            # attempts of campaign X1 and blocked the second one. Pinning the
+            # bytes only helps if nothing is allowed to replace them.
+            "--no-auto-update",
+            "--model",
+            self.requested_model,
+            "--no-memory",
+            "--no-subagents",
+        ]
+        if invocation.tool_contract != TOOL_CONTRACT_WEB:
+            # Grok documents --tools as the allow-list of built-ins. The frozen
+            # corpus contract is defined by having no tools at all, so naming an
+            # empty list is that contract's physical enforcement. WEB omits the
+            # flag entirely and takes the CLI default, which is the only way to
+            # reach the native X search surface.
+            command.extend(["--tools", ""])
+        command.extend(["--permission-mode", "dontAsk"])
+        if invocation.tool_contract == TOOL_CONTRACT_WEB:
+            command.extend(
+                [
+                    "--allow",
+                    "WebSearch",
+                    "--allow",
+                    "WebFetch",
+                    "--allow",
+                    X_SEARCH_TOOL,
+                ]
+            )
+            for pattern in PAPER_SEARCH_MCP_ALLOW:
+                command.extend(["--allow", pattern])
+            for pattern in PAPER_SEARCH_MCP_DENY:
+                command.extend(["--deny", pattern])
+        else:
+            command.extend(["--deny", PAPER_SEARCH_MCP_DENY_ALL])
+        command.extend(
+            [
+                "--sandbox",
+                "read-only",
+                "--system-prompt-override",
+                (
+                    PROVIDER_SYSTEM_PROMPT
+                    if invocation.tool_contract == TOOL_CONTRACT_WEB
+                    else FROZEN_CORPUS_SYSTEM_PROMPT
+                ),
+            ]
+        )
+        if invocation.resume:
+            command.extend(["--resume", invocation.session_id])
+        else:
+            command.extend(["--session-id", invocation.session_id])
+        command.extend([
+            "--prompt-file",
+            str(prompt_path),
+            "--json-schema",
+            json.dumps(WORKER_OUTPUT_SCHEMA, ensure_ascii=False, separators=(",", ":")),
+        ])
+        return command
+
+    def invoke(self, invocation: ProviderInvocation) -> ProviderResult:
+        # Governance authorization is the first operation.  A missing, stale,
+        # or mismatched stage token therefore blocks before even local Grok
+        # preflight subprocesses, and necessarily before provider inference.
+        authorization = self._authorize_invocation(invocation)
+        preflight = self.preflight()
+        context = self._ensure_isolation_context(invocation.tool_contract)
+        if context is not None:
+            try:
+                current_isolation = preflight_grok_isolation(
+                    context,
+                    runner=self._isolation_preflight_runner,
+                    timeout_seconds=min(
+                        self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS
+                    ),
+                )
+            except GrokIsolationError as exc:
+                raise ProviderError(exc.code, str(exc)) from exc
+            sealed_isolation = preflight.get("isolation")
+            if not isinstance(sealed_isolation, Mapping) or not (
+                _same_grok_isolation_security_state(
+                    sealed_isolation, current_isolation
+                )
+            ):
+                raise ProviderError(
+                    "BLOCKED_PROVIDER_ISOLATION",
+                    "the Grok binary/config/discovery inventory changed after preflight",
+                )
+        started = _utc_now()
+        monotonic_started = time.monotonic_ns()
+        if invocation.tool_contract == TOOL_CONTRACT_NONE:
+            validate_frozen_corpus_payload(
+                invocation.frozen_corpus,
+                max_document_bytes=self.resource_envelope.max_artifact_bytes,
+                max_total_bytes=self.resource_envelope.max_trace_uncompressed_bytes,
+            )
+        prompt = _build_prompt(invocation)
+        trace_parent = invocation.trace_dir
+        temporary: tempfile.TemporaryDirectory[str] | None = None
+        if trace_parent is None:
+            temporary = tempfile.TemporaryDirectory(prefix="research-swarm-grok-")
+            trace_parent = Path(temporary.name)
+        trace_parent.mkdir(parents=True, exist_ok=True)
+        attempt_slug = physical_attempt_slug(invocation.attempt_id)
+        provider_dir = trace_parent / attempt_slug
+        provider_dir.mkdir(parents=True, exist_ok=True)
+        prompt_path = provider_dir / "prompt.md"
+        _write_once(prompt_path, prompt.encode("utf-8"))
+        command = self.build_command(invocation, prompt_path)
+        _write_once(provider_dir / "schema.json", _canonical_bytes(WORKER_OUTPUT_SCHEMA))
+        _write_once(provider_dir / "command.json", _canonical_bytes(_redacted_command(command)))
+        _write_once(provider_dir / "preflight.json", _canonical_bytes(preflight))
+        _write_once(provider_dir / "authorization.json", _canonical_bytes(authorization))
+        _write_once(
+            provider_dir / "session-binding.json",
+            _canonical_bytes(
+                {
+                    "run_id": invocation.run_id,
+                    "attempt_id": invocation.attempt_id,
+                    "session_id": invocation.session_id,
+                    "resume": invocation.resume,
+                    "tool_contract": invocation.tool_contract,
+                    "frozen_corpus_sha256": invocation.frozen_corpus_sha256,
+                    "frozen_corpus_payload_sha256": invocation.frozen_corpus_payload_sha256,
+                }
+            ),
+        )
+        env = self._base_env(invocation.tool_contract)
+        try:
+            completed = self._run_command(command, env=env)
+        except subprocess.TimeoutExpired as exc:
+            stdout_bytes = _subprocess_timeout_bytes(exc.output)
+            stderr_bytes = _subprocess_timeout_bytes(exc.stderr)
+            _write_once(provider_dir / "stdout.json", stdout_bytes)
+            _write_once(provider_dir / "stderr.txt", stderr_bytes)
+            terminal = {
+                "state": "watchdog_timeout",
+                "watchdog_timeout_seconds": self.timeout_seconds,
+                "process_tree_termination": getattr(
+                    exc, "process_tree_termination", "runner_timeout"
+                ),
+                "process_tree_drain": getattr(
+                    exc, "process_tree_drain", "runner_managed"
+                ),
+                "stdout_sha256": _sha256_bytes(stdout_bytes),
+                "stderr_sha256": _sha256_bytes(stderr_bytes),
+                "finished_at": _utc_now(),
+            }
+            _write_once(provider_dir / "terminal.json", _canonical_bytes(terminal))
+            self._reconcile_after_ambiguous_invocation(
+                invocation=invocation,
+                provider_dir=provider_dir,
+                env=env,
+                reason="watchdog_timeout",
+            )
+            raise ProviderError(
+                "PROVIDER_INVOCATION_AMBIGUOUS",
+                "Grok watchdog expired and its process tree was terminated; reconcile "
+                "the preassigned session before retrying",
+                ambiguous=True,
+            ) from exc
+        stdout_bytes = (completed.stdout or "").encode("utf-8")
+        stderr_bytes = (completed.stderr or "").encode("utf-8")
+        _write_once(provider_dir / "stdout.json", stdout_bytes)
+        _write_once(provider_dir / "stderr.txt", stderr_bytes)
+        if completed.returncode != 0:
+            terminal = {
+                "state": "nonzero_exit",
+                "exit_code": completed.returncode,
+                "stdout_sha256": _sha256_bytes(stdout_bytes),
+                "stderr_sha256": _sha256_bytes(stderr_bytes),
+                "finished_at": _utc_now(),
+            }
+            _write_once(provider_dir / "terminal.json", _canonical_bytes(terminal))
+            self._reconcile_after_ambiguous_invocation(
+                invocation=invocation,
+                provider_dir=provider_dir,
+                env=env,
+                reason="nonzero_exit",
+            )
+            raise ProviderError(
+                "PROVIDER_INVOCATION_FAILED",
+                _safe_error(completed.stderr or completed.stdout),
+                ambiguous=True,
+            )
+
+        trace_path = provider_dir / "trace.tar.gz"
+        try:
+            trace_completed = self._export_trace(invocation.session_id, trace_path, env=env)
+        except subprocess.TimeoutExpired as exc:
+            trace_stdout = _subprocess_timeout_bytes(exc.output)
+            trace_stderr = _subprocess_timeout_bytes(exc.stderr)
+            _write_once(
+                provider_dir / "terminal.json",
+                _canonical_bytes(
+                    {
+                        "state": "trace_export_timeout",
+                        "exit_code": completed.returncode,
+                        "watchdog_timeout_seconds": min(
+                            self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS
+                        ),
+                        "process_tree_termination": getattr(
+                            exc, "process_tree_termination", "runner_timeout"
+                        ),
+                        "process_tree_drain": getattr(
+                            exc, "process_tree_drain", "runner_managed"
+                        ),
+                        "stdout_sha256": _sha256_bytes(stdout_bytes),
+                        "stderr_sha256": _sha256_bytes(stderr_bytes),
+                        "trace_export_stdout_sha256": _sha256_bytes(trace_stdout),
+                        "trace_export_stderr_sha256": _sha256_bytes(trace_stderr),
+                        "finished_at": _utc_now(),
+                    }
+                ),
+            )
+            self._reconcile_after_ambiguous_invocation(
+                invocation=invocation,
+                provider_dir=provider_dir,
+                env=env,
+                reason="trace_export_timeout",
+            )
+            raise ProviderError(
+                "BLOCKED_MODEL_OR_TRACE",
+                "the provider call completed but trace export timed out; reconcile the "
+                "preassigned session before any retry",
+                ambiguous=True,
+            ) from exc
+        if trace_completed.returncode != 0 or not trace_path.is_file():
+            _write_once(
+                provider_dir / "terminal.json",
+                _canonical_bytes(
+                    {
+                        "state": "trace_export_failed",
+                        "exit_code": completed.returncode,
+                        "trace_export_exit_code": trace_completed.returncode,
+                        "stdout_sha256": _sha256_bytes(stdout_bytes),
+                        "stderr_sha256": _sha256_bytes(stderr_bytes),
+                        "trace_export_stdout_sha256": _sha256_bytes(
+                            (trace_completed.stdout or "").encode("utf-8")
+                        ),
+                        "trace_export_stderr_sha256": _sha256_bytes(
+                            (trace_completed.stderr or "").encode("utf-8")
+                        ),
+                        "finished_at": _utc_now(),
+                    }
+                ),
+            )
+            self._reconcile_after_ambiguous_invocation(
+                invocation=invocation,
+                provider_dir=provider_dir,
+                env=env,
+                reason="trace_export_failed",
+            )
+            raise ProviderError(
+                "BLOCKED_MODEL_OR_TRACE",
+                "the provider call completed but its trace could not be exported; "
+                "reconcile the preassigned session before any retry",
+                ambiguous=True,
+            )
+
+        if trace_path.stat().st_size > self.resource_envelope.max_trace_compressed_bytes:
+            raise ProviderError(
+                "BLOCKED_RESOURCE_ENVELOPE",
+                "compressed provider trace exceeds the configured integrity envelope",
+            )
+        trace_bytes = trace_path.read_bytes()
+        trace_documents = _read_trace_documents(trace_bytes, envelope=self.resource_envelope)
+        _require_session_binding(trace_documents, invocation.session_id)
+        observed_backend_model = _resolved_model_from_trace(trace_documents)
+        _require_model_mapping(
+            self.requested_model,
+            observed_backend_model,
+            expected=self.expected_backend_model,
+        )
+        paper_search_search_allowed = invocation.tool_contract == TOOL_CONTRACT_WEB
+        tool_names = tuple(
+            sorted(
+                _tool_names_from_trace(
+                    trace_documents,
+                    paper_search_search_allowed=paper_search_search_allowed,
+                )
+            )
+        )
+        tool_receipts = tuple(
+            _tool_receipts_from_trace(
+                trace_documents,
+                paper_search_search_allowed=paper_search_search_allowed,
+            )
+        )
+        # The authorized grant, not a global default, is the contract the trace
+        # is measured against: a tool this campaign never granted stops the run.
+        allowed_tools = (
+            frozenset(str(item) for item in (authorization.get("allowed_tools") or ()))
+            if invocation.tool_contract == TOOL_CONTRACT_WEB
+            else frozenset()
+        )
+        unexpected = set(tool_names) - allowed_tools
+        if unexpected:
+            raise ProviderError(
+                "TRACE_TOOL_POLICY_VIOLATION",
+                f"trace contains tools outside {invocation.tool_contract}: {sorted(unexpected)}",
+            )
+        if invocation.tool_contract == TOOL_CONTRACT_NONE and tool_receipts:
+            raise ProviderError(
+                "TRACE_TOOL_POLICY_VIOLATION",
+                "NONE trace must contain no tool receipts",
+            )
+        output = WorkerOutput.from_mapping(_parse_worker_output(completed.stdout))
+        trace_artifacts = tuple(
+            _artifacts_from_trace(
+                trace_documents,
+                output,
+                tool_receipts=tool_receipts,
+                max_artifact_bytes=self.resource_envelope.max_artifact_bytes,
+            )
+        )
+        fetch_failures: list[tuple[ProviderArtifact, ArtifactFetchError]] = []
+        if self._artifact_fetcher is None:
+            artifacts = trace_artifacts
+        else:
+            fetched: list[ProviderArtifact] = []
+            for artifact in trace_artifacts:
+                try:
+                    fetched.append(self._artifact_fetcher(artifact))
+                except ArtifactFetchError as exc:
+                    fetch_failures.append((artifact, exc))
+                except Exception as exc:
+                    fetch_failures.append(
+                        (
+                            artifact,
+                            ArtifactFetchError(
+                                "HOST_FETCH_INTERNAL_FAILURE",
+                                f"host capture failed closed: {type(exc).__name__}",
+                                coverage_state="failed",
+                                actionable=True,
+                            ),
+                        )
+                    )
+            artifacts = tuple(fetched)
+            if fetch_failures:
+                output = _apply_artifact_fetch_failures(output, fetch_failures)
+        tool_receipts_by_id = {
+            str(item["call_id"]): item for item in tool_receipts
+        }
+        for artifact in artifacts:
+            receipt_row = tool_receipts_by_id.get(str(artifact.tool_call_id))
+            if receipt_row is None:
+                raise ProviderError(
+                    "TRACE_ARTIFACT_RECEIPT_MISSING",
+                    f"artifact {artifact.source_id} lacks a matching tool call",
+                )
+            receipt_row["artifact_sha256"] = _sha256_bytes(artifact.raw_bytes)
+            receipt_row["artifact_source_id"] = artifact.source_id
+            receipt_row["artifact_payload_kind"] = artifact.payload_kind
+            receipt_row["raw_http_response_verified"] = artifact.raw_http_response_verified
+        for artifact, failure in fetch_failures:
+            receipt_row = tool_receipts_by_id.get(str(artifact.tool_call_id))
+            if receipt_row is not None:
+                receipt_row["artifact_fetch_error"] = failure.code
+        if self._artifact_fetcher is not None:
+            from .host_fetch import _looks_like_paper_url
+
+            already = {item.source_id for item in artifacts}
+            already.update(
+                item.source_id
+                for item, _ in fetch_failures
+                if not _looks_like_paper_url(item.url)
+            )
+            recovered: list[ProviderArtifact] = []
+            for candidate in _inaccessible_paper_artifacts(output, already):
+                try:
+                    recovered.append(self._artifact_fetcher(candidate))
+                except ArtifactFetchError:
+                    continue
+                except Exception:
+                    continue
+            if recovered:
+                output = _apply_artifact_fetch_recoveries(output, recovered)
+                artifacts = artifacts + tuple(recovered)
+        finished = _utc_now()
+        trace_usage = _usage_from_trace(trace_documents)
+        terminal_usage = _usage_from_terminal_output(completed.stdout)
+        usage = terminal_usage if terminal_usage["observed"] else trace_usage
+        telemetry_source = (
+            "terminal_output"
+            if terminal_usage["observed"]
+            else "trace"
+            if trace_usage["observed"]
+            else "not_reported"
+        )
+        terminal_document = {
+            "state": "completed",
+            "exit_code": completed.returncode,
+            "watchdog_timeout_seconds": self.timeout_seconds,
+            "duration_ms": max(0, (time.monotonic_ns() - monotonic_started) // 1_000_000),
+            "telemetry_source": telemetry_source,
+            "usage": {
+                key: usage[key]
+                for key in ("input_tokens", "output_tokens", "total_tokens", "cost")
+            },
+            "usage_missing_reason": usage["missing_reason"],
+            "stdout_sha256": _sha256_bytes(stdout_bytes),
+            "stderr_sha256": _sha256_bytes(stderr_bytes),
+            "trace_sha256": _sha256_bytes(trace_bytes),
+            "finished_at": finished,
+        }
+        terminal_bytes = _canonical_bytes(terminal_document)
+        _write_once(provider_dir / "terminal.json", terminal_bytes)
+        num_turns = _num_turns_from_documents(
+            [*_json_documents(completed.stdout or ""), *trace_documents]
+        )
+        receipt = ProviderReceipt(
+            provider="grok-cli",
+            requested_model=self.requested_model,
+            expected_backend_model=self.expected_backend_model,
+            resolved_model=self.requested_model,
+            observed_backend_model=observed_backend_model,
+            session_id=invocation.session_id,
+            attempt_id=invocation.attempt_id,
+            started_at=started,
+            finished_at=finished,
+            exit_code=completed.returncode,
+            prompt_sha256=_sha256_bytes(prompt.encode("utf-8")),
+            schema_sha256=_sha256_bytes(_canonical_bytes(WORKER_OUTPUT_SCHEMA)),
+            command_sha256=_sha256_bytes(_canonical_bytes(_redacted_command(command))),
+            tool_names=tool_names,
+            tool_receipts=tool_receipts,
+            trace_sha256=_sha256_bytes(trace_bytes),
+            preflight_sha256=str(preflight["sha256"]),
+            tool_contract=invocation.tool_contract,
+            frozen_corpus_sha256=invocation.frozen_corpus_sha256,
+            frozen_corpus_payload_sha256=invocation.frozen_corpus_payload_sha256,
+            campaign_id=authorization.get("campaign_id"),
+            authorization_sha256=authorization.get("authorization_sha256"),
+            campaign_stage_id=authorization.get("stage_id"),
+            authorization_grant_sha256=authorization.get(
+                "authorization_grant_sha256"
+            ),
+            duration_ms=terminal_document["duration_ms"],
+            input_tokens=usage["input_tokens"],
+            output_tokens=usage["output_tokens"],
+            total_tokens=usage["total_tokens"],
+            cost=usage["cost"],
+            usage_missing_reason=usage["missing_reason"],
+            watchdog_timeout_seconds=self.timeout_seconds,
+            termination_reason="completed",
+            telemetry_source=telemetry_source,
+            stdout_sha256=_sha256_bytes(stdout_bytes),
+            stderr_sha256=_sha256_bytes(stderr_bytes),
+            terminal_sha256=_sha256_bytes(terminal_bytes),
+            trace_path=str(trace_path),
+            physical_attempt_slug=attempt_slug,
+            provider_artifact_paths={
+                "prompt": str(prompt_path),
+                "schema": str(provider_dir / "schema.json"),
+                "command": str(provider_dir / "command.json"),
+                "preflight": str(provider_dir / "preflight.json"),
+                "authorization": str(provider_dir / "authorization.json"),
+                "session_binding": str(provider_dir / "session-binding.json"),
+                "stdout": str(provider_dir / "stdout.json"),
+                "stderr": str(provider_dir / "stderr.txt"),
+                "terminal": str(provider_dir / "terminal.json"),
+                "trace": str(trace_path),
+                "receipt": str(provider_dir / "receipt.json"),
+            },
+            num_turns=num_turns,
+        )
+        _write_once(provider_dir / "receipt.json", _canonical_bytes(receipt.to_dict()))
+        # A caller-supplied trace directory preserves the export.  Temporary
+        # traces remain represented in the receipt/hash but disappear here.
+        if temporary is not None:
+            temporary.cleanup()
+        return ProviderResult(output, receipt, artifacts, completed.stdout)
+
+    def reconcile(self, session_id: str, *, trace_dir: Path | None = None) -> ProviderReceipt | None:
+        if trace_dir is None:
+            return None
+        binding_by_dir: dict[Path, dict[str, Any]] = {}
+        for binding_path in trace_dir.glob("attempt-*/session-binding.json"):
+            try:
+                binding = json.loads(binding_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if isinstance(binding, dict) and binding.get("session_id") == session_id:
+                binding_by_dir[binding_path.parent] = binding
+        # A timeout/non-zero exit may occur before normal trace export. Asking
+        # the CLI to export the already assigned session is read-only provider
+        # reconciliation and cannot duplicate inference.
+        for provider_dir in binding_by_dir:
+            trace_path = provider_dir / "trace.tar.gz"
+            if trace_path.exists():
+                continue
+            binding_tool_contract = str(
+                binding_by_dir[provider_dir].get(
+                    "tool_contract", TOOL_CONTRACT_WEB
+                )
+            )
+            if binding_tool_contract not in TOOL_CONTRACTS:
+                raise ProviderError(
+                    "PROVIDER_ARCHIVE_INVALID",
+                    "the retained session binding has an invalid tool contract",
+                )
+            try:
+                self._reconcile_after_ambiguous_invocation(
+                    invocation=ProviderInvocation(
+                        run_id=str(binding_by_dir[provider_dir].get("run_id", "reconciled")),
+                        attempt_id=str(
+                            binding_by_dir[provider_dir].get("attempt_id", "reconciled")
+                        ),
+                        session_id=session_id,
+                        branch={},
+                        request={},
+                        trace_dir=trace_dir,
+                    ),
+                    provider_dir=provider_dir,
+                    env=self._base_env(binding_tool_contract),
+                    reason="explicit_reconcile",
+                )
+            except ProviderError:
+                pass
+        candidates: list[Path] = []
+        for trace_path in trace_dir.glob("attempt-*/trace.tar.gz"):
+            receipt_path = trace_path.parent / "receipt.json"
+            if receipt_path.is_file():
+                try:
+                    archived = json.loads(receipt_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if archived.get("session_id") == session_id:
+                    candidates.append(trace_path)
+                    continue
+            # A crash may leave a trace before its receipt.  In that case only
+            # an explicit session identity inside the sealed trace can bind it.
+            try:
+                documents = _read_trace_documents(
+                    trace_path.read_bytes(), envelope=self.resource_envelope
+                )
+            except ProviderError:
+                continue
+            try:
+                _require_session_binding(documents, session_id)
+            except ProviderError:
+                continue
+            candidates.append(trace_path)
+        candidates.sort(key=lambda path: path.stat().st_mtime_ns, reverse=True)
+        legacy = trace_dir / f"{session_id}.trace.tar.gz"
+        if legacy.is_file():
+            candidates.append(legacy)
+        if not candidates:
+            return None
+        trace_path = candidates[0]
+        raw_trace = trace_path.read_bytes()
+        documents = _read_trace_documents(raw_trace, envelope=self.resource_envelope)
+        observed_backend = _resolved_model_from_trace(documents)
+        preflight = self.preflight()
+        _require_model_mapping(
+            self.requested_model,
+            observed_backend,
+            expected=self.expected_backend_model,
+        )
+        provider_dir = trace_path.parent
+        binding = binding_by_dir.get(provider_dir, {})
+        tool_contract = str(binding.get("tool_contract", TOOL_CONTRACT_WEB))
+        if tool_contract not in TOOL_CONTRACTS:
+            raise ProviderError(
+                "PROVIDER_ARCHIVE_INVALID", "retained tool contract is invalid"
+            )
+        paper_search_search_allowed = tool_contract == TOOL_CONTRACT_WEB
+        tools = tuple(
+            sorted(
+                _tool_names_from_trace(
+                    documents,
+                    paper_search_search_allowed=paper_search_search_allowed,
+                )
+            )
+        )
+        tool_receipts = tuple(
+            _tool_receipts_from_trace(
+                documents,
+                paper_search_search_allowed=paper_search_search_allowed,
+            )
+        )
+        # Widest known contract first; the retained authorization below narrows
+        # this to the exact list that archived attempt was actually granted.
+        allowed_tools = WEB_TOOLS if tool_contract == TOOL_CONTRACT_WEB else frozenset()
+        if set(tools) - allowed_tools or (
+            tool_contract == TOOL_CONTRACT_NONE and tool_receipts
+        ):
+            raise ProviderError("TRACE_TOOL_POLICY_VIOLATION", "unexpected tool in trace")
+        authorization_path = provider_dir / "authorization.json"
+        terminal_path = provider_dir / "terminal.json"
+        stdout_path = provider_dir / "stdout.json"
+        stderr_path = provider_dir / "stderr.txt"
+        authorization: dict[str, Any] = {}
+        if authorization_path.is_file():
+            try:
+                parsed_authorization = json.loads(
+                    authorization_path.read_text(encoding="utf-8")
+                )
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ProviderError(
+                    "PROVIDER_ARCHIVE_INVALID",
+                    "the retained provider authorization is not valid JSON",
+                ) from exc
+            if not isinstance(parsed_authorization, dict):
+                raise ProviderError(
+                    "PROVIDER_ARCHIVE_INVALID",
+                    "the retained provider authorization must be an object",
+                )
+            authorization = parsed_authorization
+            if authorization.get("session_id") != session_id:
+                raise ProviderError(
+                    "PROVIDER_ARCHIVE_INVALID",
+                    "the retained authorization is bound to a different session",
+                )
+            archived_contract = authorization.get(
+                "tool_contract", TOOL_CONTRACT_WEB
+            )
+            archived_tools = frozenset(
+                str(item) for item in (authorization.get("allowed_tools") or ())
+            )
+            archived_contract_known = (
+                archived_tools in KNOWN_WEB_TOOL_CONTRACTS
+                if tool_contract == TOOL_CONTRACT_WEB
+                else archived_tools == allowed_tools
+            )
+            if (
+                authorization.get("requested_model") != self.requested_model
+                or archived_contract != tool_contract
+                or not archived_contract_known
+                or set(tools) - archived_tools
+                or authorization.get("frozen_corpus_sha256")
+                != binding.get("frozen_corpus_sha256")
+                or authorization.get("frozen_corpus_payload_sha256")
+                != binding.get("frozen_corpus_payload_sha256")
+            ):
+                raise ProviderError(
+                    "PROVIDER_ARCHIVE_INVALID",
+                    "the retained authorization changes the model/tool contract",
+                )
+            if binding and (
+                authorization.get("run_id") != binding.get("run_id")
+                or authorization.get("attempt_id") != binding.get("attempt_id")
+            ):
+                raise ProviderError(
+                    "PROVIDER_ARCHIVE_INVALID",
+                    "the retained authorization differs from the session binding",
+                )
+            if authorization.get("authorization_state") != "injected_test_runner":
+                for digest_name in (
+                    "authorization_sha256",
+                    "authorization_grant_sha256",
+                ):
+                    if not re.fullmatch(
+                        r"[a-f0-9]{64}", str(authorization.get(digest_name, ""))
+                    ):
+                        raise ProviderError(
+                            "PROVIDER_ARCHIVE_INVALID",
+                            f"retained {digest_name} is not a sealed SHA-256",
+                        )
+        terminal: dict[str, Any] = {}
+        if terminal_path.is_file():
+            try:
+                parsed_terminal = json.loads(terminal_path.read_text(encoding="utf-8"))
+                if isinstance(parsed_terminal, dict):
+                    terminal = parsed_terminal
+            except (OSError, json.JSONDecodeError):
+                terminal = {}
+        trace_usage = _usage_from_trace(documents)
+        terminal_usage = terminal.get("usage")
+        usage = (
+            {
+                **{key: terminal_usage.get(key) for key in ("input_tokens", "output_tokens", "total_tokens", "cost")},
+                "missing_reason": terminal.get("usage_missing_reason"),
+            }
+            if isinstance(terminal_usage, Mapping)
+            else trace_usage
+        )
+        paths = {"trace": str(trace_path)}
+        for name, path in (
+            ("terminal", terminal_path),
+            ("stdout", stdout_path),
+            ("stderr", stderr_path),
+            ("reconciliation", provider_dir / "reconciliation.json"),
+            ("authorization", authorization_path),
+            ("session_binding", provider_dir / "session-binding.json"),
+        ):
+            if path.is_file():
+                paths[name] = str(path)
+        return ProviderReceipt(
+            provider="grok-cli",
+            requested_model=self.requested_model,
+            expected_backend_model=self.expected_backend_model,
+            resolved_model=self.requested_model,
+            observed_backend_model=observed_backend,
+            session_id=session_id,
+            attempt_id=str(binding.get("attempt_id", "reconciled")),
+            started_at="unknown",
+            finished_at=_utc_now(),
+            exit_code=0,
+            prompt_sha256="0" * 64,
+            schema_sha256=_sha256_bytes(_canonical_bytes(WORKER_OUTPUT_SCHEMA)),
+            command_sha256="0" * 64,
+            tool_names=tools,
+            tool_receipts=tool_receipts,
+            trace_sha256=_sha256_bytes(trace_path.read_bytes()),
+            preflight_sha256=str(preflight["sha256"]),
+            tool_contract=tool_contract,
+            frozen_corpus_sha256=binding.get("frozen_corpus_sha256"),
+            frozen_corpus_payload_sha256=binding.get(
+                "frozen_corpus_payload_sha256"
+            ),
+            campaign_id=authorization.get("campaign_id"),
+            authorization_sha256=authorization.get("authorization_sha256"),
+            campaign_stage_id=authorization.get("stage_id"),
+            authorization_grant_sha256=authorization.get(
+                "authorization_grant_sha256"
+            ),
+            duration_ms=(
+                int(terminal["duration_ms"])
+                if isinstance(terminal.get("duration_ms"), (int, float))
+                else None
+            ),
+            input_tokens=usage.get("input_tokens"),
+            output_tokens=usage.get("output_tokens"),
+            total_tokens=usage.get("total_tokens"),
+            cost=usage.get("cost"),
+            usage_missing_reason=usage.get("missing_reason")
+            or "Reconciled trace does not expose authoritative usage.",
+            watchdog_timeout_seconds=self.timeout_seconds,
+            termination_reason=terminal.get("state"),
+            telemetry_source=str(terminal.get("telemetry_source", "reconciled_trace")),
+            stdout_sha256=_sha256_bytes(stdout_path.read_bytes()) if stdout_path.is_file() else None,
+            stderr_sha256=_sha256_bytes(stderr_path.read_bytes()) if stderr_path.is_file() else None,
+            terminal_sha256=(
+                _sha256_bytes(terminal_path.read_bytes()) if terminal_path.is_file() else None
+            ),
+            trace_path=str(trace_path),
+            physical_attempt_slug=trace_path.parent.name,
+            provider_artifact_paths=paths,
+            num_turns=_num_turns_from_documents(
+                [
+                    *(_json_documents(stdout_path.read_text(encoding="utf-8")) if stdout_path.is_file() else []),
+                    *documents,
+                    terminal,
+                ]
+            ),
+        )
+
+    def preflight(self) -> dict[str, Any]:
+        """Verify model and native web capability before paid/live invocation."""
+
+        if self._preflight is not None:
+            return deepcopy(self._preflight)
+        context = self._ensure_isolation_context()
+        isolation: dict[str, Any] | None = None
+        if context is not None:
+            try:
+                isolation = preflight_grok_isolation(
+                    context,
+                    runner=self._isolation_preflight_runner,
+                    timeout_seconds=min(
+                        self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS
+                    ),
+                )
+            except GrokIsolationError as exc:
+                raise ProviderError(exc.code, str(exc)) from exc
+        try:
+            completed = self._run_command(
+                [self.executable, "models"],
+                env=self._base_env(),
+                timeout=min(self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS),
+                catalog=True,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ProviderError(
+                "BLOCKED_MODEL_OR_TRACE", "grok models preflight watchdog expired"
+            ) from exc
+        output = completed.stdout or completed.stderr or ""
+        if completed.returncode != 0:
+            raise ProviderError(
+                "BLOCKED_MODEL_OR_TRACE",
+                f"grok models preflight failed: {_safe_error(output)}",
+            )
+        aliases = set(re.findall(r"(?<![A-Za-z0-9_.-])grok-[A-Za-z0-9_.-]+", output))
+        if self.requested_model not in aliases:
+            raise ProviderError(
+                "BLOCKED_MODEL_OR_TRACE",
+                f"requested alias {self.requested_model!r} is absent from the live model catalog",
+            )
+        capability_command = [self.executable, "--no-auto-update", "--help"]
+        try:
+            capability_completed = self._run_command(
+                capability_command,
+                env=self._base_env(),
+                timeout=min(self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS),
+                catalog=True,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ProviderError(
+                "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+                "grok capability-help watchdog expired",
+            ) from exc
+        capability_probe = _build_grok_web_capability_probe(
+            capability_command,
+            capability_completed,
+            binary_path=(context.executable if context is not None else None),
+            expected_binary_sha256=(
+                context.binary_pin.sha256 if context is not None else None
+            ),
+        )
+        if context is not None:
+            # ``models`` and ``--help`` also pass through Grok's process init.
+            # Re-run the complete local isolation inventory after both probes
+            # so a config migration, remote-setting effect, or discovery drift
+            # cannot be hidden behind the first receipt.
+            try:
+                post_capability_isolation = preflight_grok_isolation(
+                    context,
+                    runner=self._isolation_preflight_runner,
+                    timeout_seconds=min(
+                        self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS
+                    ),
+                )
+            except GrokIsolationError as exc:
+                raise ProviderError(exc.code, str(exc)) from exc
+            if not _same_grok_isolation_security_state(
+                isolation, post_capability_isolation
+            ):
+                raise ProviderError(
+                    "BLOCKED_PROVIDER_ISOLATION",
+                    "the Grok config/discovery inventory changed during model/capability preflight",
+                )
+            # Retain the final exact raw-output seal after every zero-inference
+            # probe; the semantic state above must remain identical.
+            isolation = post_capability_isolation
+        document = {
+            "schema_version": "grok-provider-preflight.v2",
+            "requested_model": self.requested_model,
+            "expected_backend_model": self.expected_backend_model,
+            "available_aliases": sorted(aliases),
+            # This field is deliberately absent unless the sealed help probe
+            # proves both native web capabilities and the built-in tool
+            # selection surface.  It is never derived from WEB_TOOLS.
+            "available_tools": list(GROK_WEB_TOOL_ORDER),
+            "catalog_output_sha256": _sha256_bytes(output.encode("utf-8")),
+            "capability_probe": capability_probe,
+            "isolation": isolation,
+            "isolation_sha256": isolation.get("sha256") if isolation is not None else None,
+            "execution_environment": (
+                "sealed_grok_isolation.v1" if isolation is not None else "injected_test_runner"
+            ),
+        }
+        document["sha256"] = _sha256_bytes(_canonical_bytes(document))
+        verify_grok_provider_preflight_receipt(document)
+        self._preflight = document
+        return deepcopy(document)
+
+
+def _exact_token_count(value: str | bytes, token: str | bytes) -> int:
+    if isinstance(value, bytes):
+        normalized_token = token.encode("ascii") if isinstance(token, str) else token
+        escaped = re.escape(normalized_token)
+        pattern = rb"(?<![A-Za-z0-9_])" + escaped + rb"(?![A-Za-z0-9_])"
+    else:
+        normalized_token = token.decode("ascii") if isinstance(token, bytes) else token
+        escaped = re.escape(normalized_token)
+        pattern = r"(?<![A-Za-z0-9_])" + escaped + r"(?![A-Za-z0-9_])"
+    return len(re.findall(pattern, value))
+
+
+def _build_grok_web_capability_probe(
+    command: Sequence[str],
+    completed: subprocess.CompletedProcess[str],
+    *,
+    binary_path: Path | None,
+    expected_binary_sha256: str | None,
+) -> dict[str, Any]:
+    """Build exact, zero-inference proof of Grok's native web surface.
+
+    The public help proves that ``--tools`` selects built-ins and that Grok
+    ships both web-search and web-fetch functionality.  Under production
+    isolation, the already pinned executable is additionally scanned for the
+    canonical CLI identifiers used by the invocation contract.  Injected
+    tests must expose those identifiers in their help fixture instead.
+    """
+
+    normalized_command = [str(item) for item in command]
+    if len(normalized_command) != 3 or normalized_command[1:] != [
+        "--no-auto-update",
+        "--help",
+    ]:
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            "capability probe command differs from the local help contract",
+        )
+    if completed.returncode != 0:
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            f"grok capability help failed: {_safe_error(completed.stderr or completed.stdout or '')}",
+        )
+    stdout = completed.stdout or ""
+    stderr = completed.stderr or ""
+    raw = stdout + ("\n" if stdout and stderr else "") + stderr
+    marker_counts = {
+        name: raw.count(literal) for name, literal in _GROK_WEB_HELP_MARKERS.items()
+    }
+    if any(count != 1 for count in marker_counts.values()):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            "Grok help is missing or ambiguously repeats the native web capability contract",
+        )
+
+    if binary_path is not None:
+        try:
+            binary_path.lstat()
+            if binary_path.is_symlink() or not binary_path.is_file():
+                raise OSError("not a regular file")
+            binary_bytes = binary_path.read_bytes()
+        except OSError as exc:
+            raise ProviderError(
+                "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+                "the pinned Grok executable cannot be inspected for native tool IDs",
+            ) from exc
+        observed_binary_sha256 = _sha256_bytes(binary_bytes)
+        if (
+            not isinstance(expected_binary_sha256, str)
+            or observed_binary_sha256 != expected_binary_sha256
+        ):
+            raise ProviderError(
+                "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+                "Grok executable bytes changed before the capability probe",
+            )
+        tool_id_source = "pinned_binary_bytes"
+        tool_id_counts = {
+            tool_id: _exact_token_count(binary_bytes, tool_id)
+            for tool_id in GROK_CLI_WEB_TOOL_IDS
+        }
+        binary_sha256: str | None = observed_binary_sha256
+    else:
+        tool_id_source = "injected_help_fixture"
+        tool_id_counts = {
+            tool_id: _exact_token_count(raw, tool_id)
+            for tool_id in GROK_CLI_WEB_TOOL_IDS
+        }
+        # Exact-once keeps injected evidence intentionally stricter than the
+        # production binary scan and prevents a vague/duplicated fake catalog.
+        if any(count != 1 for count in tool_id_counts.values()):
+            raise ProviderError(
+                "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+                "injected Grok help must identify web_search and web_fetch exactly once",
+            )
+        binary_sha256 = None
+    if any(count < 1 for count in tool_id_counts.values()):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            "the pinned Grok executable lacks a canonical native web tool ID",
+        )
+
+    probe: dict[str, Any] = {
+        "schema_version": "grok-web-capability-preflight.v1",
+        "command": normalized_command,
+        "exit_code": completed.returncode,
+        "stdout": stdout,
+        "stderr": stderr,
+        "stdout_sha256": _sha256_bytes(stdout.encode("utf-8")),
+        "stderr_sha256": _sha256_bytes(stderr.encode("utf-8")),
+        "help_markers": {
+            name: {"literal": literal, "count": marker_counts[name]}
+            for name, literal in _GROK_WEB_HELP_MARKERS.items()
+        },
+        "tool_id_evidence": {
+            "source": tool_id_source,
+            "binary_sha256": binary_sha256,
+            "identifiers": [
+                {
+                    "tool": tool,
+                    "cli_id": tool_id,
+                    "exact_token_count": tool_id_counts[tool_id],
+                }
+                for tool, tool_id in zip(
+                    GROK_WEB_TOOL_ORDER, GROK_CLI_WEB_TOOL_IDS, strict=True
+                )
+            ],
+        },
+        "available_tools": list(GROK_WEB_TOOL_ORDER),
+    }
+    probe["sha256"] = _sha256_bytes(_canonical_bytes(probe))
+    _verify_grok_web_capability_probe(probe)
+    return probe
+
+
+def _verify_grok_web_capability_probe(
+    value: Mapping[str, Any],
+    *,
+    expected_binary_sha256: str | None = None,
+) -> None:
+    probe = deepcopy(dict(value))
+    reported = probe.pop("sha256", None)
+    if not isinstance(reported, str) or reported != _sha256_bytes(
+        _canonical_bytes(probe)
+    ):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            "web capability receipt hash is not reproducible",
+        )
+    required = {
+        "schema_version",
+        "command",
+        "exit_code",
+        "stdout",
+        "stderr",
+        "stdout_sha256",
+        "stderr_sha256",
+        "help_markers",
+        "tool_id_evidence",
+        "available_tools",
+    }
+    if set(probe) != required or probe.get("schema_version") != (
+        "grok-web-capability-preflight.v1"
+    ):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            "web capability receipt has an unsupported shape",
+        )
+    command = probe.get("command")
+    if (
+        not isinstance(command, list)
+        or len(command) != 3
+        or any(not isinstance(item, str) for item in command)
+        or command[1:] != ["--no-auto-update", "--help"]
+        or probe.get("exit_code") != 0
+    ):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            "web capability command or exit status is invalid",
+        )
+    stdout = probe.get("stdout")
+    stderr = probe.get("stderr")
+    if not isinstance(stdout, str) or not isinstance(stderr, str):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED", "web capability raw output is invalid"
+        )
+    if probe.get("stdout_sha256") != _sha256_bytes(stdout.encode("utf-8")) or probe.get(
+        "stderr_sha256"
+    ) != _sha256_bytes(stderr.encode("utf-8")):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            "web capability raw-output hash is not reproducible",
+        )
+    raw = stdout + ("\n" if stdout and stderr else "") + stderr
+    expected_markers = {
+        name: {"literal": literal, "count": 1}
+        for name, literal in _GROK_WEB_HELP_MARKERS.items()
+    }
+    if probe.get("help_markers") != expected_markers or any(
+        raw.count(literal) != 1 for literal in _GROK_WEB_HELP_MARKERS.values()
+    ):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            "web capability markers do not match the retained help output",
+        )
+    if probe.get("available_tools") != list(GROK_WEB_TOOL_ORDER):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED", "verified web tools changed"
+        )
+    evidence = probe.get("tool_id_evidence")
+    if not isinstance(evidence, Mapping):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED", "native tool-ID evidence is missing"
+        )
+    source = evidence.get("source")
+    identifiers = evidence.get("identifiers")
+    expected_pairs = list(zip(GROK_WEB_TOOL_ORDER, GROK_CLI_WEB_TOOL_IDS, strict=True))
+    if (
+        source not in {"pinned_binary_bytes", "injected_help_fixture"}
+        or not isinstance(identifiers, list)
+        or len(identifiers) != len(expected_pairs)
+    ):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED", "native tool-ID evidence is invalid"
+        )
+    for row, (tool, tool_id) in zip(identifiers, expected_pairs, strict=True):
+        if (
+            not isinstance(row, Mapping)
+            or row.get("tool") != tool
+            or row.get("cli_id") != tool_id
+            or not isinstance(row.get("exact_token_count"), int)
+            or isinstance(row.get("exact_token_count"), bool)
+            or row["exact_token_count"] < 1
+        ):
+            raise ProviderError(
+                "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+                "native web tool-ID evidence is incomplete",
+            )
+        if source == "injected_help_fixture" and (
+            row["exact_token_count"] != 1 or _exact_token_count(raw, tool_id) != 1
+        ):
+            raise ProviderError(
+                "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+                "injected native web tool-ID evidence is ambiguous",
+            )
+    binary_sha256 = evidence.get("binary_sha256")
+    if source == "pinned_binary_bytes":
+        expected = expected_binary_sha256
+        if expected is None:
+            expected = binary_sha256
+        if (
+            not isinstance(binary_sha256, str)
+            or not re.fullmatch(r"[a-f0-9]{64}", binary_sha256)
+            or binary_sha256 != expected
+        ):
+            raise ProviderError(
+                "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+                "native tool IDs are not bound to the pinned binary",
+            )
+    elif binary_sha256 is not None:
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            "injected help evidence cannot claim a production binary hash",
+        )
+
+
+def verify_grok_provider_preflight_receipt(value: Mapping[str, Any]) -> None:
+    """Independently validate the model and native-capability preflight seal."""
+
+    document = deepcopy(dict(value))
+    reported = document.pop("sha256", None)
+    if not isinstance(reported, str) or reported != _sha256_bytes(
+        _canonical_bytes(document)
+    ):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            "provider preflight hash is not reproducible",
+        )
+    required = {
+        "schema_version",
+        "requested_model",
+        "expected_backend_model",
+        "available_aliases",
+        "available_tools",
+        "catalog_output_sha256",
+        "capability_probe",
+        "isolation",
+        "isolation_sha256",
+        "execution_environment",
+    }
+    if (
+        set(document) != required
+        or document.get("schema_version") != "grok-provider-preflight.v2"
+        or document.get("requested_model") != REQUESTED_MODEL
+        or document.get("expected_backend_model") != EXPECTED_BACKEND_MODEL
+        or document.get("available_tools") != list(GROK_WEB_TOOL_ORDER)
+        or not isinstance(document.get("available_aliases"), list)
+        or any(
+            not isinstance(alias, str) for alias in document.get("available_aliases", [])
+        )
+        or REQUESTED_MODEL not in document.get("available_aliases", [])
+        or not re.fullmatch(
+            r"[a-f0-9]{64}", str(document.get("catalog_output_sha256", ""))
+        )
+    ):
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            "provider preflight model/capability binding is invalid",
+        )
+    isolation = document.get("isolation")
+    expected_binary_sha256 = None
+    environment = document.get("execution_environment")
+    if environment == "sealed_grok_isolation.v1" and isinstance(isolation, Mapping):
+        binary = isolation.get("binary")
+        if (
+            not isinstance(binary, Mapping)
+            or isolation.get("sha256") != document.get("isolation_sha256")
+        ):
+            raise ProviderError(
+                "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+                "web capability is not bound to the sealed binary/isolation receipt",
+            )
+        expected_binary_sha256 = binary.get("sha256")
+        if not re.fullmatch(r"[a-f0-9]{64}", str(expected_binary_sha256 or "")):
+            raise ProviderError(
+                "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+                "sealed isolation lacks the pinned Grok binary hash",
+            )
+    elif environment == "injected_test_runner" and isolation is None:
+        pass
+    elif environment == "injected_test_runner" and isinstance(isolation, Mapping):
+        # A deterministic checker fixture may attach a clean-isolation shape;
+        # it still cannot claim production binary evidence.
+        if isolation.get("sha256") != document.get("isolation_sha256"):
+            raise ProviderError(
+                "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+                "injected isolation receipt hash binding is inconsistent",
+            )
+    else:
+        raise ProviderError(
+            "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            "provider preflight execution environment is not verified",
+        )
+    _verify_grok_web_capability_probe(
+        document.get("capability_probe", {}),
+        expected_binary_sha256=expected_binary_sha256,
+    )
+
+
+def _require_model_mapping(
+    requested: str,
+    resolved: str,
+    *,
+    expected: str | None = None,
+) -> None:
+    canonical = expected or EXPECTED_BACKEND_MODEL
+    if requested != REQUESTED_MODEL or resolved != canonical:
+        raise ProviderError(
+            "BLOCKED_MODEL_OR_TRACE",
+            f"requested {requested!r}, trace resolved {resolved!r}; fallback is forbidden",
+        )
+
+
+def _canonical_http_url(value: object) -> str | None:
+    """Return the policy canonical form, or None when the value is not an HTTP(S) URL."""
+
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return canonical_url(value)
+    except PolicyViolation:
+        return None
+
+
+def _prompt_request(
+    request: Mapping[str, Any], known_sources: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """Copy the request for the worker dump, omitting seed URLs already in known_sources."""
+
+    payload = deepcopy(dict(request))
+    seed_urls = payload.get("seed_urls")
+    if not isinstance(seed_urls, list):
+        return payload
+    known = {
+        canonical
+        for source in known_sources
+        if (canonical := _canonical_http_url(source.get("url"))) is not None
+    }
+    remaining: list[Any] = []
+    for url in seed_urls:
+        canonical = _canonical_http_url(url)
+        if canonical is None or canonical not in known:
+            remaining.append(url)
+    if remaining:
+        payload["seed_urls"] = remaining
+    else:
+        payload.pop("seed_urls", None)
+    return payload
+
+
+def _prompt_branch(branch: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy the branch for the worker dump without presenting stop_reason as an output contract."""
+
+    payload = deepcopy(dict(branch))
+    payload.pop("stop_reason", None)
+    return payload
+
+
+def _build_prompt(invocation: ProviderInvocation) -> str:
+    payload = {
+        "request": _prompt_request(invocation.request, invocation.known_sources),
+        "branch": _prompt_branch(invocation.branch),
+        "known_sources": [deepcopy(dict(source)) for source in invocation.known_sources],
+        "known_claims": [deepcopy(dict(claim)) for claim in invocation.known_claims],
+        "current_dispositions": [
+            deepcopy(dict(disposition)) for disposition in invocation.current_dispositions
+        ],
+        "owner_input_bindings": [
+            {
+                "request_id": binding["request_id"],
+                "kind": binding["kind"],
+                "response": deepcopy(dict(binding["response"])),
+            }
+            for binding in invocation.research_inputs
+        ],
+    }
+    if invocation.specialist_method is not None:
+        # The provider sees only the stable, qualified method layer plus the
+        # immutable profile hash.  Provenance, qualification metrics, persona,
+        # and tool instructions stay outside the model prompt. WEB overlays the
+        # sealed "WebSearch and WebFetch only" limit so Grok is not told to
+        # skip X after ADR-0028 opened it.
+        method = deepcopy(dict(invocation.specialist_method))
+        if invocation.tool_contract == TOOL_CONTRACT_WEB:
+            method = _web_v2_method_overlay(method)
+        payload["specialist_method"] = {
+            "profile_content_sha256": invocation.specialist_method_sha256,
+            "method": method,
+        }
+    if invocation.tool_contract == TOOL_CONTRACT_NONE:
+        payload["frozen_corpus"] = validate_frozen_corpus_payload(
+            invocation.frozen_corpus
+        )
+        return (
+            "You are one worker inside a host-controlled, blind paired profile evaluation.\n"
+            "No tools are available. Analyze only content_utf8 embedded in frozen_corpus; "
+            "artifact paths are provenance locators and must never be opened.\n"
+            "Do not search, fetch, browse, spawn subagents, or use outside knowledge as evidence.\n"
+            "Preserve limitations and contradictory material. The host validates hashes and "
+            "constructs the blinded comparison; you do not decide profile qualification.\n"
+            "Return only the required JSON object.\n\n"
+            + json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
+        )
+    prefix_lines = [
+        "You are one worker inside a host-controlled source-first research run.",
+        "You may use WebSearch, WebFetch, XSearch, and paper-search-mcp.",
+        "Use tools before answering; an honest empty search after tools is valid.",
+        "stop_reason must name a finished title; in_progress and tooling are not.",
+        "When the question has a public-discussion trail, search X first, then follow leads to official documents, papers, repositories, or datasets.",
+        "Social/community posts are discovery signal, never final authority for world claims.",
+        "paper-search-mcp is available: use it on a DOI, on a paper URL that returns "
+        "403, Cloudflare, or reCAPTCHA, and before marking a source inaccessible. "
+        "Resolve the legal open-access version via paper-search-mcp search, download, "
+        "and read tools, including download_with_fallback. Never use Sci-Hub.",
+        "Do not spawn subagents or access local files.",
+        "For every source backed by WebFetch, set source.url to the exact URL argument used in that WebFetch call so the host can bind and retain the origin response.",
+        "Report every source hop, honest access gap, exact quote proposal, coverage state, and only materially novel branch proposals. The host decides topology and dispositions.",
+        "Return only the required JSON object.",
+    ]
+    if invocation.incomplete_retry:
+        prefix_lines = [
+            "This lens stopped without using tools. That is not a finished title.",
+            "Do not return a plan, 'Starting...' stop_reason, or JSON with zero tool calls.",
+            "Your first action must be a WebSearch, WebFetch, XSearch, or paper-search-mcp call.",
+            *prefix_lines,
+        ]
+    return "\n".join(prefix_lines) + "\n\n" + json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, indent=2
+    )
+
+
+def _web_v2_method_overlay(method: Mapping[str, Any]) -> dict[str, Any]:
+    overlay = dict(method)
+    limits = [str(item) for item in (overlay.get("limits") or [])]
+    rewritten = [
+        _WEB_V2_TOOL_LIMIT if _LEGACY_WEB_ONLY_LIMIT.search(item) else item
+        for item in limits
+    ]
+    if _WEB_V2_TOOL_LIMIT not in rewritten:
+        rewritten.insert(0, _WEB_V2_TOOL_LIMIT)
+    overlay["limits"] = rewritten
+    hierarchy = [str(item) for item in (overlay.get("source_hierarchy") or [])]
+    if _X_DISCOVERY_HIERARCHY not in hierarchy:
+        overlay["source_hierarchy"] = [_X_DISCOVERY_HIERARCHY, *hierarchy]
+    return overlay
+
+
+def _validate_specialist_method(
+    method: Mapping[str, Any],
+    content_sha256: str,
+    *,
+    expected_capability: str,
+) -> None:
+    if not isinstance(method, Mapping) or set(method) != SPECIALIST_METHOD_FIELDS:
+        raise ProviderError(
+            "SPECIALIST_METHOD_BINDING_INVALID",
+            "specialist method has unsupported or missing fields",
+        )
+    if not re.fullmatch(r"[a-f0-9]{64}", content_sha256):
+        raise ProviderError(
+            "SPECIALIST_METHOD_BINDING_INVALID",
+            "specialist profile hash must be lowercase SHA-256",
+        )
+    for field_name in ("domain", "capability", "mission"):
+        if not isinstance(method[field_name], str) or not method[field_name].strip():
+            raise ProviderError(
+                "SPECIALIST_METHOD_BINDING_INVALID",
+                f"specialist method {field_name} must be a non-empty string",
+            )
+    if method["capability"] != expected_capability:
+        raise ProviderError(
+            "SPECIALIST_METHOD_CAPABILITY_MISMATCH",
+            f"profile capability {method['capability']!r} does not match branch {expected_capability!r}",
+        )
+    for field_name in SPECIALIST_METHOD_FIELDS - {"domain", "capability", "mission"}:
+        values = method[field_name]
+        if not isinstance(values, (list, tuple)) or any(
+            not isinstance(item, str) or not item.strip() for item in values
+        ):
+            raise ProviderError(
+                "SPECIALIST_METHOD_BINDING_INVALID",
+                f"specialist method {field_name} must contain only non-empty strings",
+            )
+
+
+def _redacted_command(command: Sequence[str]) -> list[str]:
+    redacted = list(command)
+    for flag, replacement in (("--prompt-file", "<SEALED_PROMPT>"), ("--json-schema", "<WORKER_SCHEMA>")):
+        if flag in redacted:
+            index = redacted.index(flag)
+            redacted[index + 1] = replacement
+    return redacted
+
+
+def _safe_error(value: str) -> str:
+    compact = re.sub(r"\s+", " ", value).strip()
+    return compact[:500] or "provider returned a non-zero exit code"
+
+
+def _subprocess_timeout_bytes(value: str | bytes | None) -> bytes:
+    if value is None:
+        return b""
+    return value if isinstance(value, bytes) else value.encode("utf-8", errors="replace")
+
+
+def _json_documents(value: str) -> list[Any]:
+    documents: list[Any] = []
+    try:
+        documents.append(json.loads(value))
+    except json.JSONDecodeError:
+        for line in value.splitlines():
+            try:
+                documents.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+    return documents
+
+
+def _num_turns_from_documents(documents: Sequence[Any]) -> int | None:
+    """Last observed turn count in stdout, trace, or terminal JSON."""
+
+    found: int | None = None
+    candidates: list[Mapping[str, Any]] = []
+    for document in documents:
+        if not isinstance(document, Mapping):
+            continue
+        candidates.append(document)
+        for key in ("result", "response", "message", "usage"):
+            child = document.get(key)
+            if isinstance(child, Mapping):
+                candidates.append(child)
+    for candidate in candidates:
+        for key in ("num_turns", "numTurns"):
+            value = candidate.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                found = value
+    return found
+
+
+def _usage_from_terminal_output(stdout: str) -> dict[str, Any]:
+    """Read the CLI's terminal aggregate once, without summing trace deltas."""
+
+    candidates: list[Mapping[str, Any]] = []
+    for document in _json_documents(stdout):
+        if not isinstance(document, Mapping):
+            continue
+        candidates.append(document)
+        for key in ("result", "response", "message"):
+            child = document.get(key)
+            if isinstance(child, Mapping):
+                candidates.append(child)
+
+    aliases = {
+        "input_tokens": ("input_tokens", "prompt_tokens", "inputTokens"),
+        "output_tokens": ("output_tokens", "completion_tokens", "outputTokens"),
+        "total_tokens": ("total_tokens", "totalTokens"),
+        "cost": ("total_cost_usd", "cost_usd", "total_cost", "cost"),
+    }
+    terminal: dict[str, Any] | None = None
+    # The last JSON record is terminal in streaming output. Prefer a record
+    # with an explicit aggregate usage map, then a top-level usage envelope.
+    for candidate in candidates:
+        usage = candidate.get("usage")
+        if isinstance(usage, Mapping):
+            current: dict[str, Any] = {}
+            for target, keys in aliases.items():
+                pools: tuple[Mapping[str, Any], ...] = (
+                    (candidate, usage) if target == "cost" else (usage, candidate)
+                )
+                current[target] = next(
+                    (
+                        source[key]
+                        for source in pools
+                        for key in keys
+                        if isinstance(source.get(key), (int, float))
+                        and not isinstance(source.get(key), bool)
+                        and source[key] >= 0
+                    ),
+                    None,
+                )
+            terminal = current
+    if terminal is None:
+        terminal = {key: None for key in aliases}
+    observed = any(terminal[key] is not None for key in aliases)
+    terminal["observed"] = observed
+    terminal["missing_reason"] = (
+        None
+        if observed
+        else "Provider terminal output contains no authoritative token or cost telemetry."
+    )
+    return terminal
+
+
+def _parse_worker_output(stdout: str) -> Mapping[str, Any]:
+    documents: list[Any] = []
+    try:
+        documents.append(json.loads(stdout))
+    except json.JSONDecodeError:
+        for line in stdout.splitlines():
+            try:
+                documents.append(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+
+    required = set(WORKER_OUTPUT_SCHEMA["required"])
+    all_candidates: list[Mapping[str, Any]] = []
+    wrapped_candidates: list[Mapping[str, Any]] = []
+
+    def collect(value: Any, *, structured: bool = False) -> None:
+        if isinstance(value, str):
+            try:
+                collect(json.loads(value), structured=structured)
+            except (json.JSONDecodeError, TypeError):
+                pass
+            return
+        if isinstance(value, Mapping):
+            if required.issubset(value):
+                all_candidates.append(value)
+                if structured:
+                    wrapped_candidates.append(value)
+            for key in (
+                "structured_output",
+                "structuredOutput",
+                "output",
+                "result",
+                "content",
+                "message",
+            ):
+                if key in value:
+                    collect(
+                        value[key],
+                        structured=structured
+                        or key in {"structured_output", "structuredOutput"},
+                    )
+            return
+        if isinstance(value, list):
+            for child in value:
+                collect(child, structured=structured)
+
+    for document in documents:
+        collect(document)
+
+    # The CLI's explicit structured-output wrapper is authoritative when it
+    # yields one unique answer.  Generic envelope fields are fallback paths
+    # only; they commonly echo the same answer for display or trace purposes.
+    selected = wrapped_candidates or all_candidates
+    unique: dict[bytes, Mapping[str, Any]] = {}
+    for candidate in selected:
+        unique.setdefault(_canonical_bytes(candidate), candidate)
+
+    valid = [
+        candidate
+        for candidate in unique.values()
+        if Draft202012Validator(WORKER_OUTPUT_SCHEMA).is_valid(dict(candidate))
+    ]
+    if len(valid) > 1:
+        raise ProviderError(
+            "WORKER_OUTPUT_AMBIGUOUS",
+            "multiple distinct valid structured worker outputs were found",
+            ambiguous=True,
+        )
+    if len(valid) == 1:
+        return valid[0]
+    if len(unique) > 1:
+        raise ProviderError(
+            "WORKER_OUTPUT_AMBIGUOUS",
+            "multiple distinct malformed structured worker outputs were found",
+            ambiguous=True,
+        )
+    if unique:
+        # Preserve the more precise WORKER_SCHEMA_INVALID error emitted by
+        # WorkerOutput.from_mapping for one unambiguous malformed candidate.
+        return next(iter(unique.values()))
+    raise ProviderError("WORKER_OUTPUT_MISSING", "no structured worker output was found")
+
+
+def _read_trace_documents(
+    raw: bytes, *, envelope: ResourceEnvelope | None = None
+) -> list[Any]:
+    envelope = envelope or ResourceEnvelope()
+    if len(raw) > envelope.max_trace_compressed_bytes:
+        raise ProviderError(
+            "BLOCKED_RESOURCE_ENVELOPE", "compressed trace exceeds integrity envelope"
+        )
+    documents: list[Any] = []
+    try:
+        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
+            members = archive.getmembers()
+            if len(members) > envelope.max_trace_members:
+                raise ProviderError(
+                    "BLOCKED_RESOURCE_ENVELOPE", "trace member count exceeds integrity envelope"
+                )
+            total = sum(member.size for member in members if member.isfile())
+            if total > envelope.max_trace_uncompressed_bytes:
+                raise ProviderError(
+                    "BLOCKED_RESOURCE_ENVELOPE",
+                    "uncompressed trace exceeds integrity envelope",
+                )
+            for member in members:
+                if not member.isfile():
+                    continue
+                if member.size > envelope.max_trace_member_bytes:
+                    raise ProviderError(
+                        "BLOCKED_RESOURCE_ENVELOPE",
+                        f"trace member exceeds integrity envelope: {member.name}",
+                    )
+                if not member.name.casefold().endswith((".json", ".jsonl", ".ndjson")):
+                    continue
+                stream = archive.extractfile(member)
+                if stream is None:
+                    continue
+                text = stream.read().decode("utf-8", errors="replace")
+                if member.name.casefold().endswith(".json"):
+                    try:
+                        documents.append(json.loads(text))
+                    except json.JSONDecodeError:
+                        pass
+                else:
+                    for line in text.splitlines():
+                        try:
+                            documents.append(json.loads(line))
+                        except json.JSONDecodeError:
+                            pass
+    except ProviderError:
+        raise
+    except (tarfile.TarError, OSError) as exc:
+        raise ProviderError("BLOCKED_MODEL_OR_TRACE", f"invalid provider trace: {exc}") from exc
+    if not documents:
+        raise ProviderError("BLOCKED_MODEL_OR_TRACE", "provider trace contained no JSON records")
+    return documents
+
+
+def _walk(value: Any) -> Iterable[Any]:
+    yield value
+    if isinstance(value, Mapping):
+        for child in value.values():
+            yield from _walk(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from _walk(child)
+
+
+def _resolved_model_from_trace(documents: Sequence[Any]) -> str:
+    observed: set[str] = set()
+    for root in documents:
+        for value in _walk(root):
+            if not isinstance(value, Mapping):
+                continue
+            for key in ("resolved_model", "model", "model_id", "modelId"):
+                candidate = value.get(key)
+                if isinstance(candidate, str) and candidate.startswith("grok-"):
+                    observed.add(candidate)
+    unexpected = observed - {REQUESTED_MODEL, EXPECTED_BACKEND_MODEL}
+    backends = observed & {EXPECTED_BACKEND_MODEL}
+    if unexpected or len(backends) != 1:
+        raise ProviderError(
+            "BLOCKED_MODEL_OR_TRACE",
+            f"trace must identify the sealed backend only, observed {sorted(observed)}",
+        )
+    return EXPECTED_BACKEND_MODEL
+
+
+def _session_ids_from_trace(documents: Sequence[Any]) -> set[str]:
+    observed: set[str] = set()
+    for root in documents:
+        for value in _walk(root):
+            if isinstance(value, Mapping):
+                for key in ("session_id", "sessionId"):
+                    candidate = value.get(key)
+                    if isinstance(candidate, str):
+                        observed.add(candidate)
+    return observed
+
+
+def _require_session_binding(documents: Sequence[Any], expected_session_id: str) -> str:
+    """Prove one exported trace belongs to the preassigned provider session."""
+
+    expected = str(uuid.UUID(expected_session_id))
+    raw_observed = _session_ids_from_trace(documents)
+    if not raw_observed:
+        raise ProviderError(
+            "BLOCKED_MODEL_OR_TRACE",
+            "provider trace does not identify its session",
+        )
+    normalized: set[str] = set()
+    malformed: set[str] = set()
+    for candidate in raw_observed:
+        try:
+            normalized.add(str(uuid.UUID(candidate)))
+        except (ValueError, AttributeError, TypeError):
+            malformed.add(candidate)
+    if malformed:
+        raise ProviderError(
+            "BLOCKED_MODEL_OR_TRACE",
+            "provider trace contains malformed session identities",
+        )
+    if len(normalized) != 1:
+        raise ProviderError(
+            "BLOCKED_MODEL_OR_TRACE",
+            f"provider trace has ambiguous session identity ({len(normalized)} distinct IDs)",
+        )
+    observed = next(iter(normalized))
+    if observed != expected:
+        raise ProviderError(
+            "BLOCKED_MODEL_OR_TRACE",
+            "provider trace session does not match the preassigned invocation session",
+        )
+    return observed
+
+
+_PAPER_SEARCH_MCP_SERVER = "paper-search-mcp"
+_PAPER_SEARCH_ALLOW_EXACT = frozenset(
+    {"get_crossref_paper_by_doi", "download_with_fallback"}
+)
+_PAPER_SEARCH_ALLOW_PREFIXES = ("search_", "download_", "read_")
+_PAPER_SEARCH_DENY_EXACT = frozenset({"download_scihub"})
+_PAPER_SEARCH_DENY_PREFIXES = ("download_scihub",)
+
+
+def _unwrap_mcp_tool_pattern(value: str) -> str:
+    token = value.strip()
+    if token[:8].casefold() == "mcptool(" and token.endswith(")"):
+        return token[8:-1].strip()
+    return token
+
+
+def _paper_search_local_action(local: str) -> str | None:
+    folded = local.strip().casefold()
+    if not folded:
+        return None
+    if "scihub" in folded:
+        return "deny"
+    if folded in _PAPER_SEARCH_DENY_EXACT or folded.startswith(
+        _PAPER_SEARCH_DENY_PREFIXES
+    ):
+        return "deny"
+    if folded in _PAPER_SEARCH_ALLOW_EXACT:
+        return "allow"
+    for prefix in _PAPER_SEARCH_ALLOW_PREFIXES:
+        if folded.startswith(prefix):
+            rest = folded[len(prefix) :]
+            if rest and rest.replace("_", "").isalnum():
+                return "allow"
+            return None
+    return None
+
+
+def _paper_search_mcp_policy(raw_name: str) -> str | None:
+    """Classify a tool name as paper-search allow/deny, foreign MCP, or None.
+
+    Foreign MCP servers are never silent WEB receipts: isolation already
+    blocks them, and a leaked name in the trace must fail TRACE. Sci-Hub
+    names stay ``deny``. Legal download/read names are ``allow`` on WEB so
+    the CLI grant matches the local classifier; WEB still skips them as
+    receipts. A codegraph leak stays fail-closed.
+    """
+
+    name = _unwrap_mcp_tool_pattern(raw_name)
+    if not name:
+        return None
+    server = ""
+    local = name
+    if "__" in name:
+        server, _, local = name.partition("__")
+    server_folded = server.casefold()
+    if server_folded and server_folded != _PAPER_SEARCH_MCP_SERVER:
+        return "foreign"
+    local_action = _paper_search_local_action(local)
+    if server_folded == _PAPER_SEARCH_MCP_SERVER:
+        return local_action or "deny"
+    return local_action
+
+
+def _looks_like_tool_record(value: Mapping[str, Any]) -> bool:
+    if value.get("type") == "backend_tool_call":
+        return True
+    if value.get("sessionUpdate") in {"tool_call", "tool_call_update"}:
+        return True
+    if any(key in value for key in ("tool_name", "toolName", "tool_type")):
+        return True
+    kind = value.get("kind")
+    if isinstance(kind, Mapping) and any(
+        key in kind for key in ("tool_type", "tool_name")
+    ):
+        return True
+    meta = value.get("_meta")
+    if isinstance(meta, Mapping) and isinstance(meta.get("x.ai/tool"), Mapping):
+        return True
+    return False
+
+
+def _mapping_declares_mcp(value: Mapping[str, Any]) -> bool:
+    def is_mcp(raw: object) -> bool:
+        return (
+            isinstance(raw, str)
+            and raw.replace("_", "").replace("-", "").casefold() == "mcp"
+        )
+
+    if is_mcp(value.get("tool_type")):
+        return True
+    kind = value.get("kind")
+    return isinstance(kind, Mapping) and is_mcp(kind.get("tool_type"))
+
+
+def _paper_search_name_candidates(value: Mapping[str, Any]) -> list[str]:
+    if not _looks_like_tool_record(value):
+        return []
+    candidates: list[str] = []
+
+    def add(raw: object) -> None:
+        if isinstance(raw, str) and raw.strip():
+            candidates.append(raw.strip())
+
+    kind = value.get("kind") if isinstance(value.get("kind"), Mapping) else {}
+    for key in ("tool_name", "toolName"):
+        add(value.get(key))
+        add(kind.get(key))
+    # Bare ``name`` is often a title or filename. Only treat it as a tool
+    # identity when it is namespaced, an MCPTool pattern, or a paper-search
+    # local action.
+    for raw in (value.get("name"), kind.get("name")):
+        if not isinstance(raw, str):
+            continue
+        token = raw.strip()
+        if (
+            "__" in token
+            or token[:8].casefold() == "mcptool("
+            or _paper_search_local_action(token) is not None
+        ):
+            add(token)
+    server = kind.get("server") if isinstance(kind.get("server"), str) else value.get(
+        "server"
+    )
+    local_name = kind.get("name") if isinstance(kind.get("name"), str) else value.get(
+        "name"
+    )
+    if isinstance(server, str) and isinstance(local_name, str):
+        add(f"{server}__{local_name}")
+    title = value.get("title")
+    if isinstance(title, str) and (
+        "paper-search" in title.casefold() or title.casefold().startswith("mcptool(")
+    ):
+        add(title)
+    meta = value.get("_meta")
+    if isinstance(meta, Mapping):
+        tool_meta = meta.get("x.ai/tool")
+        if isinstance(tool_meta, Mapping):
+            add(tool_meta.get("name"))
+            meta_server = tool_meta.get("server")
+            meta_name = tool_meta.get("name")
+            if isinstance(meta_server, str) and isinstance(meta_name, str):
+                add(f"{meta_server}__{meta_name}")
+    return candidates
+
+
+def _paper_search_action_from_mapping(value: Mapping[str, Any]) -> str | None:
+    named = [
+        action
+        for action in (
+            _paper_search_mcp_policy(item)
+            for item in _paper_search_name_candidates(value)
+        )
+        if action is not None
+    ]
+    if "foreign" in named:
+        return "foreign"
+    if "deny" in named:
+        return "deny"
+    if "allow" in named:
+        return "allow"
+    if _mapping_declares_mcp(value):
+        return "mcp"
+    return None
+
+
+def _skip_paper_search_receipt(
+    value: Mapping[str, Any], *, paper_search_search_allowed: bool
+) -> bool:
+    """True when the record is paper-search/MCP and must not become a WEB receipt.
+
+    On WEB, a CLI-denied paper-search download still appears in the trace
+    because Grok attempted it. Skipping that name keeps the lens alive;
+    raising would kill the member for a call the CLI already refused.
+    Foreign MCP always fails. NONE still fails any paper-search or MCP
+    action.
+    """
+
+    action = _paper_search_action_from_mapping(value)
+    if action is None:
+        return False
+    if action == "foreign" or not paper_search_search_allowed:
+        raise ProviderError(
+            "TRACE_TOOL_POLICY_VIOLATION",
+            "trace contains a blocked paper-search-mcp or MCP tool call",
+        )
+    return True
+
+
+# Grok host wrappers, not WEB receipts. ``use_tool`` is the MCP invocation
+# envelope; the substring ``tool`` would otherwise leak it into the unexpected
+# set. Do not add these names to WEB_TOOLS.
+_HOST_WRAPPER_TOOL_TOKENS = frozenset({"usetool", "todowrite", "searchtool"})
+
+
+def _normalise_tool_name(value: str) -> str | None:
+    if _paper_search_mcp_policy(value) is not None:
+        return None
+    token = value.replace("_", "").replace("-", "").casefold()
+    if token in _HOST_WRAPPER_TOOL_TOKENS:
+        return None
+    if token.endswith("websearch"):
+        return "WebSearch"
+    if token.endswith("webfetch"):
+        return "WebFetch"
+    if token.endswith("xsearch"):
+        return X_SEARCH_TOOL
+    # Only classify explicit tool-ish names. Other trace record names are not
+    # automatically treated as tool calls.
+    if "tool" in token and token not in {"toolcall", "toolresult", "tools"}:
+        return value
+    return None
+
+
+def _grok_x_search_record(
+    value: Mapping[str, Any],
+) -> tuple[str, str, Mapping[str, Any], Any | None, str] | None:
+    """Decode Grok 1.0's native X search call record.
+
+    Unlike ``web_search``, the X surface publishes no findings to the trace:
+    the completed record carries the backend call id, the variant and its
+    arguments, and nothing else.  The receipt therefore proves that the call
+    happened and against which query or post -- never what came back.  Matched
+    posts reach the host only through the worker's structured output, where
+    they are ordinary unretrieved social sources.  That holds for the
+    ``x_thread_fetch`` variant too: it names a post it read and retains none
+    of its bytes, so it can never stand in for host capture.
+
+    The same payload appears as ``backend_tool_call.kind`` in chat history and
+    as ``tool_call_update.rawOutput`` in the updates stream, plus bare copies
+    of both while walking.  Every sighting must therefore project to the same
+    canonical call id, arguments and result or the receipt pairing conflicts.
+    """
+
+    name = value.get("name")
+    call_id = value.get("call_id")
+    raw_input = value.get("input")
+    record_id = value.get("id")
+    if not (
+        isinstance(record_id, str)
+        and record_id
+        and isinstance(call_id, str)
+        and call_id
+        and isinstance(raw_input, str)
+        and isinstance(name, str)
+    ):
+        return None
+    if value.get("tool_type") != GROK_CLI_X_SEARCH_TOOL_ID and (
+        name not in GROK_X_SEARCH_VARIANTS
+    ):
+        return None
+    if name not in GROK_X_SEARCH_VARIANTS:
+        raise ProviderError(
+            "TRACE_TOOL_POLICY_VIOLATION",
+            f"X search declares an unrecognised variant {name!r}",
+        )
+    decoded = _json_mapping(raw_input)
+    required_argument = GROK_X_SEARCH_VARIANTS[name]
+    if decoded is None or not str(decoded.get(required_argument, "")).strip():
+        raise ProviderError(
+            "TRACE_TOOL_RECEIPT_ORPHAN",
+            f"X search call {record_id} lacks a decodable {required_argument}",
+        )
+    arguments = {"variant": name, **decoded}
+    # The completion record's own identity is the only result the CLI emits.
+    result = {"backend_call_id": call_id, "variant": name, "id": record_id}
+    return X_SEARCH_TOOL, record_id, arguments, result, "completed"
+
+
+def _grok_native_search_record(
+    value: Mapping[str, Any],
+    *,
+    paper_search_search_allowed: bool = True,
+) -> tuple[str, str, Mapping[str, Any], Any | None, str] | None:
+    """Decode Grok 1.0's native WebSearch identity or canonical result.
+
+    ``chat_history`` retains an aggregate ``backend_tool_call`` view while
+    ``updates`` retains the per-call result actually shown for that update.
+    Their source arrays legitimately differ, so the history record only
+    corroborates call identity.  The completed update's ``rawOutput`` is the
+    one canonical arguments/result projection hashed into the receipt.
+    """
+
+    x_record = _grok_x_search_record(value)
+    if x_record is not None:
+        return x_record
+
+    if value.get("type") == "backend_tool_call":
+        kind = value.get("kind")
+        if not isinstance(kind, Mapping):
+            raise ProviderError(
+                "TRACE_TOOL_RECEIPT_ORPHAN",
+                "backend tool call has no typed kind record",
+            )
+        # MCP / paper-search must not hit the native-type raise. WebSearch
+        # identity is classified below, after this skip returns False.
+        if _skip_paper_search_receipt(
+            value, paper_search_search_allowed=paper_search_search_allowed
+        ):
+            return None
+        raw_tool_name = kind.get("tool_type")
+        tool_name = (
+            _normalise_tool_name(raw_tool_name)
+            if isinstance(raw_tool_name, str)
+            else None
+        )
+        if tool_name == X_SEARCH_TOOL:
+            x_call = _grok_x_search_record(kind)
+            if x_call is None:
+                raise ProviderError(
+                    "TRACE_TOOL_RECEIPT_ORPHAN",
+                    "backend X search history record is incomplete",
+                )
+            return x_call
+        if tool_name != "WebSearch":
+            raise ProviderError(
+                "TRACE_TOOL_POLICY_VIOLATION",
+                "backend tool call uses an unrecognised native tool type "
+                f"{raw_tool_name!r}",
+            )
+        call_id = kind.get("id")
+        action = kind.get("action")
+        if (
+            not isinstance(call_id, str)
+            or not call_id
+            or kind.get("status") != "completed"
+            or not isinstance(action, Mapping)
+            or action.get("type") != "search"
+            or not isinstance(action.get("query"), str)
+            or not str(action["query"]).strip()
+            or not isinstance(action.get("sources"), list)
+        ):
+            # History only corroborates identity. An in-progress or truncated
+            # aggregate must not abort the walk: the completed tool_call_update
+            # is the canonical receipt. A later "no result record" still fails
+            # closed if that update never arrives.
+            return None
+        # The history source list is an aggregate display projection.  Do not
+        # compare or hash it against the per-call update representation.
+        return tool_name, call_id, {}, None, "completed"
+
+    session_update = value.get("sessionUpdate")
+    title = value.get("title")
+    if session_update == "tool_call" and title == "X search:":
+        call_id = value.get("toolCallId")
+        raw_input = value.get("rawInput")
+        if (
+            value.get("kind") != "search"
+            or not isinstance(call_id, str)
+            or not call_id
+            or value.get("status") != "in_progress"
+            or not isinstance(raw_input, Mapping)
+            or raw_input.get("variant") != "XSearch"
+            or raw_input.get("backend") is not True
+        ):
+            raise ProviderError(
+                "TRACE_TOOL_RECEIPT_ORPHAN",
+                "native X search start update is incomplete",
+            )
+        return X_SEARCH_TOOL, call_id, {}, None, "in_progress"
+
+    if session_update == "tool_call" and title == "Web search:":
+        call_id = value.get("toolCallId")
+        raw_input = value.get("rawInput")
+        if (
+            value.get("kind") != "search"
+            or not isinstance(call_id, str)
+            or not call_id
+            or value.get("status") != "in_progress"
+            or not isinstance(raw_input, Mapping)
+            or raw_input.get("variant") != "WebSearch"
+            or raw_input.get("backend") is not True
+        ):
+            raise ProviderError(
+                "TRACE_TOOL_RECEIPT_ORPHAN",
+                "native WebSearch start update is incomplete",
+            )
+        return "WebSearch", call_id, {}, None, "in_progress"
+
+    if _skip_paper_search_receipt(
+        value, paper_search_search_allowed=paper_search_search_allowed
+    ):
+        return None
+
+    if session_update != "tool_call_update" or title != "Web search:":
+        return None
+    call_id = value.get("toolCallId")
+    raw_output = value.get("rawOutput")
+    if (
+        not isinstance(call_id, str)
+        or not call_id
+        or value.get("status") != "completed"
+        or not isinstance(raw_output, Mapping)
+        or raw_output.get("id") != call_id
+        or raw_output.get("status") != "completed"
+    ):
+        raise ProviderError(
+            "TRACE_TOOL_RECEIPT_ORPHAN",
+            "native WebSearch completion update is incomplete",
+        )
+    action = raw_output.get("action")
+    if not isinstance(action, Mapping):
+        raise ProviderError(
+            "TRACE_TOOL_RECEIPT_ORPHAN",
+            f"native WebSearch call {call_id} lacks a bound query/result",
+        )
+    # Grok's native WebSearch completes as one of three observed actions:
+    # {type, query, sources} when it searches, {type, url} when it opens a
+    # result, {type, url, pattern} when it searches inside an opened page.
+    # All three are the same backend call; only the search action carries
+    # a source array.
+    if action.get("type") == "open_page":
+        url = action.get("url")
+        if not isinstance(url, str) or not url.strip():
+            raise ProviderError(
+                "TRACE_TOOL_RECEIPT_ORPHAN",
+                f"native WebSearch call {call_id} opened a page without a URL",
+            )
+        # No source array is emitted for an opened page, so the completion
+        # record's own identity is the only result, as with X search.
+        result = {"id": call_id, "action": "open_page", "url": url.strip()}
+        return "WebSearch", call_id, dict(action), result, "completed"
+    if action.get("type") == "find_in_page":
+        url = action.get("url")
+        pattern = action.get("pattern")
+        if not isinstance(url, str) or not url.strip():
+            raise ProviderError(
+                "TRACE_TOOL_RECEIPT_ORPHAN",
+                f"native WebSearch call {call_id} searched a page without a URL",
+            )
+        if not isinstance(pattern, str) or not pattern.strip():
+            raise ProviderError(
+                "TRACE_TOOL_RECEIPT_ORPHAN",
+                f"native WebSearch call {call_id} searched a page without a pattern",
+            )
+        result = {
+            "id": call_id,
+            "action": "find_in_page",
+            "url": url.strip(),
+            "pattern": pattern.strip(),
+        }
+        return "WebSearch", call_id, dict(action), result, "completed"
+    if (
+        action.get("type") != "search"
+        or not isinstance(action.get("query"), str)
+        or not str(action["query"]).strip()
+        or not isinstance(action.get("sources"), list)
+    ):
+        raise ProviderError(
+            "TRACE_TOOL_RECEIPT_ORPHAN",
+            f"native WebSearch call {call_id} lacks a bound query/result",
+        )
+    arguments = {key: child for key, child in action.items() if key != "sources"}
+    return "WebSearch", call_id, arguments, action["sources"], "completed"
+
+
+def _tool_names_from_trace(
+    documents: Sequence[Any], *, paper_search_search_allowed: bool = True
+) -> set[str]:
+    names: set[str] = set()
+    for root in documents:
+        for value in _walk(root):
+            if not isinstance(value, Mapping):
+                continue
+            native_search = _grok_native_search_record(
+                value, paper_search_search_allowed=paper_search_search_allowed
+            )
+            if native_search is not None:
+                names.add(native_search[0])
+            for key in ("tool_name", "toolName", "name"):
+                candidate = value.get(key)
+                if isinstance(candidate, str):
+                    normalised = _normalise_tool_name(candidate)
+                    if normalised:
+                        names.add(normalised)
+    return names
+
+
+def _safe_call_id(prefix: str, index: int) -> str:
+    return f"tool:{hashlib.sha256(f'{prefix}:{index}'.encode()).hexdigest()[:20]}"
+
+
+def _tool_receipts_from_trace(
+    documents: Sequence[Any], *, paper_search_search_allowed: bool = True
+) -> list[dict[str, Any]]:
+    """Preserve every explicit tool-call record; names are not call counts."""
+
+    receipts: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for root in documents:
+        for value in _walk(root):
+            if not isinstance(value, Mapping):
+                continue
+            native_search = _grok_native_search_record(
+                value, paper_search_search_allowed=paper_search_search_allowed
+            )
+            if native_search is not None:
+                tool_name, call_id, arguments, result, status = native_search
+            else:
+                raw_named = [
+                    candidate
+                    for key in ("tool_name", "toolName", "name")
+                    if isinstance((candidate := value.get(key)), str) and candidate
+                ]
+                names = [_normalise_tool_name(candidate) for candidate in raw_named]
+                tool_name = next((name for name in names if name in WEB_TOOLS), None)
+                call_id = next(
+                    (
+                        str(value[key])
+                        for key in ("call_id", "tool_call_id")
+                        if isinstance(value.get(key), str) and value.get(key)
+                    ),
+                    None,
+                )
+                if call_id is None and tool_name is not None:
+                    direct_id = value.get("id")
+                    call_id = (
+                        direct_id
+                        if isinstance(direct_id, str) and direct_id
+                        else None
+                    )
+                if call_id is None:
+                    # Grok lifecycle, permission and display metadata name the
+                    # tool but do not identify a call.  They cannot safely be
+                    # paired and therefore must not manufacture call counts.
+                    continue
+                if tool_name is None and raw_named:
+                    # Host-side Grok plan/display tools (todo_write) name a
+                    # call that is not a WEB receipt. Inventing one orphans
+                    # the whole trace after real searches already ran.
+                    continue
+                if tool_name is None and call_id not in receipts:
+                    # chat_history tool_result rows carry the skipped call's
+                    # id and no name. Pair them only onto an existing WEB
+                    # receipt (split web_fetch); never invent identity.
+                    continue
+                arguments = value.get(
+                    "arguments", value.get("args", value.get("input", {}))
+                )
+                result = value.get(
+                    "result", value.get("output", value.get("content"))
+                )
+                status = str(value.get("status", "observed"))
+            current = receipts.get(call_id)
+            if current is None:
+                current = {
+                    "call_id": call_id,
+                    "tool_name": tool_name,
+                    "arguments_sha256": None,
+                    "result_sha256": None,
+                    "status": status,
+                    "started_at": value.get("started_at"),
+                    "finished_at": value.get("finished_at"),
+                }
+                receipts[call_id] = current
+                order.append(call_id)
+            elif tool_name and current["tool_name"] not in {None, tool_name}:
+                raise ProviderError(
+                    "TRACE_TOOL_RECEIPT_CONFLICT",
+                    f"call {call_id} changes tool identity",
+                )
+            if tool_name:
+                current["tool_name"] = tool_name
+            if arguments not in ({}, None):
+                digest = _sha256_bytes(_canonical_bytes(arguments))
+                if current["arguments_sha256"] not in {None, digest}:
+                    raise ProviderError(
+                        "TRACE_TOOL_RECEIPT_CONFLICT",
+                        f"call {call_id} changes arguments",
+                    )
+                current["arguments_sha256"] = digest
+                query = _receipt_query_text(arguments)
+                if query:
+                    existing_query = current.get("query")
+                    if existing_query not in {None, query}:
+                        raise ProviderError(
+                            "TRACE_TOOL_RECEIPT_CONFLICT",
+                            f"call {call_id} changes query",
+                        )
+                    current["query"] = query
+            if result is not None:
+                digest = _sha256_bytes(_canonical_bytes(result))
+                if current["result_sha256"] not in {None, digest}:
+                    raise ProviderError(
+                        "TRACE_TOOL_RECEIPT_CONFLICT",
+                        f"call {call_id} changes result",
+                    )
+                current["result_sha256"] = digest
+            current["status"] = str(value.get("status", status or current["status"]))
+            current["started_at"] = current["started_at"] or value.get("started_at")
+            current["finished_at"] = value.get("finished_at") or current["finished_at"]
+    output = [receipts[call_id] for call_id in order]
+    for receipt in output:
+        if receipt["tool_name"] not in WEB_TOOLS:
+            raise ProviderError(
+                "TRACE_TOOL_RECEIPT_ORPHAN",
+                f"call {receipt['call_id']} has no allowed tool identity",
+            )
+        if receipt["result_sha256"] is None:
+            raise ProviderError(
+                "TRACE_TOOL_RECEIPT_ORPHAN",
+                f"call {receipt['call_id']} has no result record",
+            )
+    return output
+
+
+def _find_string(value: Any, keys: Sequence[str]) -> str | None:
+    if isinstance(value, Mapping):
+        for key in keys:
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate:
+                return candidate
+        for child in value.values():
+            found = _find_string(child, keys)
+            if found:
+                return found
+    elif isinstance(value, list):
+        for child in value:
+            found = _find_string(child, keys)
+            if found:
+                return found
+    return None
+
+
+_QUERY_ARGUMENT_KEYS = ("query", "q", "doi", "search", "keyword")
+
+
+def _receipt_query_text(arguments: Any) -> str | None:
+    """Return the search query in clear when the tool arguments name one."""
+
+    mapping = _json_mapping(arguments)
+    if mapping is None:
+        return None
+    for key in _QUERY_ARGUMENT_KEYS:
+        value = mapping.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _json_mapping(value: Any) -> Mapping[str, Any] | None:
+    """Return a mapping from either a trace object or JSON arguments string."""
+
+    if isinstance(value, Mapping):
+        return value
+    if not isinstance(value, str):
+        return None
+    try:
+        decoded = json.loads(value)
+    except (TypeError, ValueError):
+        return None
+    return decoded if isinstance(decoded, Mapping) else None
+
+
+def _tool_payload_text(value: Any) -> tuple[str | None, str | None, str | None]:
+    """Extract provider-rendered text and response metadata from a tool result.
+
+    Grok traces normally put the call and ``tool_result`` in different JSONL
+    records.  A result may be a plain Markdown string or a small mapping.  It
+    is never treated as the raw HTTP response unless a future trace format
+    proves that property explicitly.
+    """
+
+    mapping = _json_mapping(value)
+    if mapping is None:
+        return (value, None, None) if isinstance(value, str) and value else (None, None, None)
+    text = _find_string(mapping, ("content", "body", "text", "markdown"))
+    final_url = _find_string(mapping, ("final_url", "finalUrl", "resolved_url"))
+    media_type = _find_string(mapping, ("media_type", "mime_type", "content_type"))
+    return text, final_url, media_type
+
+
+def _choose_retrieved_artifact_owner(
+    retrieved_candidates: set[str],
+    *,
+    original_url: str | None,
+    original_url_by_id: Mapping[str, str],
+) -> str:
+    """Pick one retrieved owner when WebFetch aliases collide.
+
+    Grok already produced output; raising TRACE_SOURCE_URL_AMBIGUOUS plants
+    the member. Prefer the retrieved id whose stored URL matches the fetch
+    start URL. Never invent a source_id and never attach bytes to a lead.
+    """
+
+    matches: list[str] = []
+    if original_url:
+        try:
+            wanted = canonical_url(original_url)
+        except PolicyViolation:
+            wanted = None
+        else:
+            for source_id in retrieved_candidates:
+                raw = original_url_by_id.get(source_id)
+                if not raw:
+                    continue
+                try:
+                    if canonical_url(raw) == wanted:
+                        matches.append(source_id)
+                except PolicyViolation:
+                    continue
+    if len(matches) == 1:
+        return matches[0]
+    return sorted(retrieved_candidates)[0]
+
+
+def _artifacts_from_trace(
+    documents: Sequence[Any],
+    output: WorkerOutput,
+    *,
+    tool_receipts: Sequence[Mapping[str, Any]] | None = None,
+    max_artifact_bytes: int = ResourceEnvelope().max_artifact_bytes,
+) -> Iterable[ProviderArtifact]:
+    receipt_by_call = {
+        str(receipt["call_id"]): receipt
+        for receipt in (tool_receipts or _tool_receipts_from_trace(documents))
+        if receipt.get("tool_name") == "WebFetch"
+    }
+    source_id_by_url: dict[str, set[str]] = {}
+    original_url_by_id: dict[str, str] = {}
+    retrieved_source_ids: set[str] = set()
+    for source in output.sources:
+        if not source.get("url"):
+            continue
+        source_id = str(source["source_id"])
+        url = canonical_url(str(source["url"]))
+        source_id_by_url.setdefault(url, set()).add(source_id)
+        original_url_by_id[source_id] = str(source["url"])
+        if source.get("access_state") == "retrieved":
+            retrieved_source_ids.add(source_id)
+    calls: dict[str, dict[str, Any]] = {}
+    results: dict[str, Any] = {}
+    for root in documents:
+        for value in _walk(root):
+            if not isinstance(value, Mapping):
+                continue
+            names = {
+                _normalise_tool_name(candidate)
+                for key in ("tool_name", "toolName", "name")
+                if isinstance((candidate := value.get(key)), str)
+            }
+            direct_call_id = next(
+                (
+                    str(value[key])
+                    for key in ("call_id", "tool_call_id", "id")
+                    if isinstance(value.get(key), str) and value.get(key)
+                ),
+                None,
+            )
+            if "WebFetch" in names:
+                if direct_call_id is None:
+                    # Lifecycle, permission and display metadata can name the
+                    # tool without identifying a call.  Only an explicit ID
+                    # can participate in artifact binding.
+                    continue
+                if direct_call_id not in receipt_by_call:
+                    raise ProviderError(
+                        "TRACE_ARTIFACT_RECEIPT_MISSING",
+                        "WebFetch call is not bound to a completed tool receipt",
+                    )
+                arguments = _json_mapping(
+                    value.get("arguments", value.get("args", value.get("input", {})))
+                ) or {}
+                original_url = _find_string(
+                    arguments, ("url", "request_url", "requestUrl")
+                ) or _find_string(value, ("url", "request_url", "requestUrl"))
+                combined_result = value.get(
+                    "result", value.get("output", value.get("content"))
+                )
+                current = calls.get(direct_call_id)
+                candidate = {
+                    "original_url": original_url,
+                    "combined_result": combined_result,
+                }
+                if current is None:
+                    calls[direct_call_id] = candidate
+                else:
+                    for field_name, candidate_value in candidate.items():
+                        if candidate_value is None:
+                            continue
+                        current_value = current.get(field_name)
+                        if current_value is not None and _canonical_bytes(
+                            current_value
+                        ) != _canonical_bytes(candidate_value):
+                            raise ProviderError(
+                                "TRACE_TOOL_RECEIPT_CONFLICT",
+                                f"call {direct_call_id} changes artifact inputs",
+                            )
+                        current[field_name] = candidate_value
+            result_call_id = next(
+                (
+                    str(value[key])
+                    for key in ("tool_call_id", "call_id")
+                    if isinstance(value.get(key), str) and value.get(key)
+                ),
+                None,
+            )
+            if result_call_id in receipt_by_call:
+                result_value = value.get(
+                    "result", value.get("output", value.get("content"))
+                )
+                if result_value is not None:
+                    previous = results.get(result_call_id)
+                    if previous is not None and _canonical_bytes(previous) != _canonical_bytes(result_value):
+                        raise ProviderError(
+                            "TRACE_TOOL_RECEIPT_CONFLICT",
+                            f"call {result_call_id} changes artifact result",
+                        )
+                    results[result_call_id] = result_value
+
+    seen: set[tuple[str, str]] = set()
+    for call_id, call in calls.items():
+        if call_id not in receipt_by_call:
+            raise ProviderError(
+                "TRACE_ARTIFACT_RECEIPT_MISSING",
+                "WebFetch payload is not bound to a completed tool receipt",
+            )
+        result_value = results.get(call_id, call.get("combined_result"))
+        text, final_url, _reported_media_type = _tool_payload_text(result_value)
+        original_url = call.get("original_url")
+        if not text or not (original_url or final_url):
+            continue
+        payload = text.encode("utf-8")
+        if len(payload) > max_artifact_bytes:
+            raise ProviderError(
+                "BLOCKED_RESOURCE_ENVELOPE",
+                "WebFetch payload exceeds the configured integrity envelope",
+            )
+        aliases = {
+            canonical_url(url)
+            for url in (original_url, final_url)
+            if isinstance(url, str) and url
+        }
+        candidates: set[str] = set()
+        for alias in aliases:
+            candidates.update(source_id_by_url.get(alias, set()))
+        # Grok can retain a discovery lead and its retrieved promotion as two
+        # provenance nodes at the same URL.  Only a uniquely retrieved node
+        # may own bytes; never attach evidence back to the lead.
+        retrieved_candidates = candidates & retrieved_source_ids
+        if not retrieved_candidates:
+            continue
+        source_id = _choose_retrieved_artifact_owner(
+            retrieved_candidates,
+            original_url=original_url if isinstance(original_url, str) else None,
+            original_url_by_id=original_url_by_id,
+        )
+        identity = (source_id, _sha256_bytes(payload))
+        if identity in seen:
+            continue
+        seen.add(identity)
+        yield ProviderArtifact(
+            source_id=source_id,
+            # Fetch and audit the exact URL present in the provider tool call;
+            # the worker's canonical source URL remains separately bound by
+            # source_id and may be the observed redirect target.
+            url=original_url or original_url_by_id[source_id],
+            final_url=final_url or original_url,
+            # Grok's WebFetch trace contains a rendered text/Markdown result,
+            # not the origin server's raw response bytes.  Calling this PDF or
+            # HTML would make retention both inaccurate and parser-unsafe.
+            media_type="text/plain",
+            raw_bytes=payload,
+            tool_name="WebFetch",
+            trace_verified=True,
+            payload_kind="provider_extracted_text",
+            raw_http_response_verified=False,
+            tool_call_id=call_id,
+            tool_result_sha256=receipt_by_call[call_id].get("result_sha256"),
+        )
+
+
+def _apply_artifact_fetch_failures(
+    output: WorkerOutput,
+    failures: Sequence[tuple[ProviderArtifact, ArtifactFetchError]],
+) -> WorkerOutput:
+    """Downgrade host-unretained sources without discarding sibling evidence."""
+
+    value = output.to_dict()
+    sources = {str(item["source_id"]): item for item in value["sources"]}
+    existing_coverage = {str(item["item_id"]) for item in value["coverage"]}
+    existing_gaps = {str(item["gap_id"]) for item in value["gaps"]}
+    for artifact, failure in failures:
+        source = sources.get(artifact.source_id)
+        if source is not None:
+            if source["kind"] in {"material", "corroborating", "contradictory"}:
+                source["kind"] = "lead"
+            source["access_state"] = "inaccessible"
+            source["exact_gap"] = (
+                f"Host could not retain the origin response ({failure.code}); "
+                "provider-rendered text remains only inside the sealed trace."
+            )
+        coverage_id = f"host-fetch:{artifact.source_id}"
+        if coverage_id not in existing_coverage:
+            value["coverage"].append(
+                {
+                    "item_id": coverage_id,
+                    "state": failure.coverage_state,
+                    "reason": f"{failure.code}: {str(failure).partition(': ')[2]}",
+                    "surface": "host_raw_retention",
+                    "scope_token": artifact.tool_call_id,
+                    "url": artifact.url,
+                    "observed_at": _utc_now(),
+                    "origin_source_id": artifact.source_id,
+                    "origin_event_id": None,
+                }
+            )
+            existing_coverage.add(coverage_id)
+        related_claims = [
+            str(claim["claim_id"])
+            for claim in value["claims"]
+            if claim.get("source_id") == artifact.source_id
+        ] or [None]
+        for claim_id in related_claims:
+            suffix = claim_id or "run"
+            gap_id = f"host-fetch:{artifact.source_id}:{suffix}"
+            if gap_id in existing_gaps:
+                continue
+            value["gaps"].append(
+                {
+                    "gap_id": gap_id,
+                    "claim_id": claim_id,
+                    "source_ids": [artifact.source_id],
+                    "cause": (
+                        f"Origin bytes were not retained because host retrieval failed "
+                        f"with {failure.code}."
+                    ),
+                    "exact_action": (
+                        "Retry host retrieval of the named URL or provide an accessible "
+                        "official mirror whose origin bytes can be sealed."
+                    ),
+                    "decision_change": (
+                        "An exact quote from retained origin bytes could change UNKNOWN."
+                    ),
+                    "actionable": failure.actionable,
+                }
+            )
+            existing_gaps.add(gap_id)
+    return WorkerOutput.from_mapping(value)
+
+
+def _inaccessible_paper_artifacts(
+    output: WorkerOutput,
+    already: set[str],
+) -> list[ProviderArtifact]:
+    """Host-only second pass: paper URLs the worker marked inaccessible."""
+
+    from .host_fetch import _looks_like_paper_url, _seed_oa_url
+
+    artifacts: list[ProviderArtifact] = []
+    for source in output.sources:
+        if source.get("access_state") != "inaccessible":
+            continue
+        source_id = str(source["source_id"])
+        if source_id in already:
+            continue
+        url = source.get("url")
+        if not isinstance(url, str) or not url.strip():
+            continue
+        if not _looks_like_paper_url(url):
+            continue
+        notes = source.get("exact_gap")
+        seed = _seed_oa_url(url, notes if isinstance(notes, str) else "")
+        artifacts.append(
+            ProviderArtifact(
+                source_id=source_id,
+                url=seed,
+                media_type="application/octet-stream",
+                raw_bytes=b"",
+                tool_name="HostSourceFetcher",
+                trace_verified=False,
+                payload_kind="host_http_response",
+                raw_http_response_verified=False,
+                tool_call_id=None,
+            )
+        )
+    return artifacts
+
+
+def _apply_artifact_fetch_recoveries(
+    output: WorkerOutput,
+    recovered: Sequence[ProviderArtifact],
+) -> WorkerOutput:
+    """Upgrade host-recovered papers without inventing a new source kind."""
+
+    value = output.to_dict()
+    sources = {str(item["source_id"]): item for item in value["sources"]}
+    recovered_ids = {artifact.source_id for artifact in recovered}
+    for artifact in recovered:
+        source = sources.get(artifact.source_id)
+        if source is not None:
+            source["access_state"] = "retrieved"
+            source["exact_gap"] = None
+        coverage_id = f"host-fetch:{artifact.source_id}"
+        updated = False
+        for item in value["coverage"]:
+            if str(item["item_id"]) == coverage_id:
+                item["state"] = "processed"
+                item["reason"] = (
+                    "Host retained an open-access PDF for a worker-marked "
+                    "inaccessible paper."
+                )
+                item["url"] = artifact.final_url or artifact.url
+                item["observed_at"] = _utc_now()
+                item["origin_source_id"] = artifact.source_id
+                updated = True
+                break
+        if not updated:
+            value["coverage"].append(
+                {
+                    "item_id": coverage_id,
+                    "state": "processed",
+                    "reason": (
+                        "Host retained an open-access PDF for a worker-marked "
+                        "inaccessible paper."
+                    ),
+                    "surface": "host_raw_retention",
+                    "scope_token": None,
+                    "url": artifact.final_url or artifact.url,
+                    "observed_at": _utc_now(),
+                    "origin_source_id": artifact.source_id,
+                    "origin_event_id": None,
+                }
+            )
+    value["gaps"] = [
+        gap
+        for gap in value["gaps"]
+        if not any(
+            str(gap.get("gap_id", "")).startswith(f"host-fetch:{source_id}:")
+            for source_id in recovered_ids
+        )
+    ]
+    return WorkerOutput.from_mapping(value)
+
+
+def _usage_from_trace(documents: Sequence[Any]) -> dict[str, Any]:
+    """Extract only explicit provider telemetry; never infer or estimate it."""
+
+    observed: dict[str, set[Any]] = {
+        "input_tokens": set(),
+        "output_tokens": set(),
+        "total_tokens": set(),
+        "cost": set(),
+    }
+    aliases = {
+        "input_tokens": {"input_tokens", "prompt_tokens", "inputTokens"},
+        "output_tokens": {"output_tokens", "completion_tokens", "outputTokens"},
+        "total_tokens": {"total_tokens", "totalTokens"},
+        "cost": {"cost", "cost_usd", "total_cost"},
+    }
+    for root in documents:
+        for value in _walk(root):
+            if not isinstance(value, Mapping):
+                continue
+            for target, keys in aliases.items():
+                for key in keys:
+                    candidate = value.get(key)
+                    if isinstance(candidate, (int, float)) and not isinstance(candidate, bool):
+                        observed[target].add(candidate)
+    result: dict[str, Any] = {}
+    for key, values in observed.items():
+        result[key] = next(iter(values)) if len(values) == 1 else None
+    result["observed"] = any(result[key] is not None for key in observed)
+    result["missing_reason"] = (
+        None
+        if result["observed"]
+        else "Provider trace contains no authoritative token or cost telemetry."
+    )
+    return result
+
+
+__all__ = [
+    "ALLOWED_RESOLVED_MODELS",
+    "EXPECTED_BACKEND_MODEL",
+    "GrokCLIProvider",
+    "Provider",
+    "ProviderArtifact",
+    "ProviderError",
+    "ProviderInvocation",
+    "ProviderReceipt",
+    "ProviderResult",
+    "REQUESTED_MODEL",
+    "ResourceEnvelope",
+    "physical_attempt_slug",
+    "ScriptedProvider",
+    "TOOL_CONTRACT_NONE",
+    "TOOL_CONTRACT_WEB",
+    "TOOL_CONTRACTS",
+    "WEB_TOOLS",
+    "WORKER_OUTPUT_SCHEMA",
+    "WorkerOutput",
+    "build_frozen_corpus_payload",
+    "validate_frozen_corpus_payload",
+    "verify_grok_provider_preflight_receipt",
+]

@@ -1,0 +1,333 @@
+"""MCP 2.0 stdio adapter for the universal research runtime.
+
+The adapter is intentionally stateless.  Durable state belongs to the catalog and
+run archive, while a detached supervisor owns provider execution.  This matters
+because an MCP stdio process has the lifecycle of one client connection.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from collections.abc import Callable
+from typing import Any
+
+from mcp.server import MCPServer
+from mcp.types import ToolAnnotations
+
+from . import __version__
+from .service import ResearchService
+
+READ_ONLY = ToolAnnotations(
+    readOnlyHint=True,
+    destructiveHint=False,
+    idempotentHint=True,
+    openWorldHint=False,
+)
+MUTATING = ToolAnnotations(
+    readOnlyHint=False,
+    destructiveHint=False,
+    idempotentHint=True,
+    openWorldHint=True,
+)
+
+
+def create_server(
+    service: ResearchService | None = None,
+    *,
+    service_factory: Callable[[], ResearchService] | None = None,
+) -> MCPServer:
+    """Create an MCP server, optionally with an injected test service."""
+
+    if service is not None and service_factory is not None:
+        raise ValueError("provide service or service_factory, not both")
+
+    instance = service
+
+    def current_service() -> ResearchService:
+        nonlocal instance
+        if instance is None:
+            instance = service_factory() if service_factory else ResearchService.from_environment(client_id="mcp")
+        return instance
+
+    server = MCPServer(
+        name="research-swarm",
+        title="Adaptive Research Swarm",
+        description="Durable, source-first adaptive research with a shared evidence archive.",
+        instructions=(
+            "Catalog flow before research: list_profiles / list_panels → "
+            "get_profile / get_panel → create_profile / adapt_profile or "
+            "create_panel / adapt_panel (optional) → resolve_roster → "
+            "start_research with the exact roster.v1 (passed separately from "
+            "research-request.v1). Grok is research-only and cannot invent the "
+            "roster. Use start_research for a new run, then poll get_research no "
+            "faster than poll_after_ms. While a run is active, treat its ledger as "
+            "the canonical research record; label any host analysis separately. "
+            "Social content is a discovery signal, not final authority. Mutating "
+            "tools require a fresh, stable idempotency_key for the intended operation. "
+            "When the run is about the owner personally, put every line describing "
+            "them in research-request.v1 owner_context, each tagged owner_stated, "
+            "inferred_by_client, or derived_from_session with source_ref. Never write "
+            "a profile into question: anything you inferred and did not tag is "
+            "indistinguishable from something the owner said, and it will steer the "
+            "whole run. If you do not know who the owner is, say so in question. A "
+            "client-selected SINGLE, BATCHES, or PANEL run still finishes; unknowns "
+            "become notes on the report, not a questionnaire that blocks the titles. "
+            "BATCH is the legacy wire name for BATCHES."
+        ),
+        version=__version__,
+        log_level="ERROR",
+    )
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def capabilities() -> dict[str, Any]:
+        """Return runtime, model, routing, archive, and transport capabilities."""
+
+        return current_service().capabilities()
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def list_profiles(
+        capability: str | None = None,
+        domain: str | None = None,
+        states: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """List sealed and registry specialist profiles without mutating state."""
+
+        return current_service().list_profiles(
+            capability=capability, domain=domain, states=states
+        )
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def get_profile(profile_id: str, version: str | None = None) -> dict[str, Any]:
+        """Fetch one specialist profile by id (and optional version)."""
+
+        return current_service().get_profile(profile_id, version)
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def get_profile_template() -> dict[str, Any]:
+        """Return the reusable authoring scaffold for a new CANDIDATE profile."""
+
+        return current_service().get_profile_template()
+
+    @server.tool(annotations=MUTATING, structured_output=True)
+    def create_profile(snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Store a new immutable CANDIDATE profile; never auto-promotes."""
+
+        return current_service().create_profile(snapshot)
+
+    @server.tool(annotations=MUTATING, structured_output=True)
+    def adapt_profile(
+        profile_id: str,
+        adaptations: dict[str, Any],
+        version: str | None = None,
+    ) -> dict[str, Any]:
+        """Write a new CANDIDATE profile version adapted from an existing one."""
+
+        return current_service().adapt_profile(
+            profile_id, adaptations, version=version
+        )
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def list_panels() -> dict[str, Any]:
+        """List sealed and registry panel templates without mutating state."""
+
+        return current_service().list_panels()
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def get_panel(panel_id: str, version: str | None = None) -> dict[str, Any]:
+        """Fetch one panel template by id (and optional version)."""
+
+        return current_service().get_panel(panel_id, version)
+
+    @server.tool(annotations=MUTATING, structured_output=True)
+    def create_panel(panel: dict[str, Any]) -> dict[str, Any]:
+        """Store a new immutable CANDIDATE panel template; never auto-promotes."""
+
+        return current_service().create_panel(panel)
+
+    @server.tool(annotations=MUTATING, structured_output=True)
+    def adapt_panel(
+        panel_id: str,
+        adaptations: dict[str, Any],
+        version: str | None = None,
+    ) -> dict[str, Any]:
+        """Write a new CANDIDATE panel version adapted from an existing one."""
+
+        return current_service().adapt_panel(panel_id, adaptations, version=version)
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def resolve_roster(
+        selecting_client: dict[str, Any],
+        selection_reason: str,
+        panel_id: str | None = None,
+        panel_version: str | None = None,
+        member_ids: list[str] | None = None,
+        members: list[dict[str, Any]] | None = None,
+        topology: str | None = None,
+        panel_non_substitutability_reason: str | None = None,
+        candidate_acknowledgement_reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Resolve a CLIENT_SELECTED roster.v1 from a panel or explicit members."""
+
+        return current_service().resolve_roster(
+            selecting_client=selecting_client,
+            selection_reason=selection_reason,
+            panel_id=panel_id,
+            panel_version=panel_version,
+            member_ids=member_ids,
+            members=members,
+            topology=topology,
+            panel_non_substitutability_reason=panel_non_substitutability_reason,
+            candidate_acknowledgement_reason=candidate_acknowledgement_reason,
+        )
+
+    @server.tool(annotations=MUTATING, structured_output=True)
+    def start_research(
+        request: dict[str, Any],
+        idempotency_key: str,
+        roster: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Start a durable run with an exact roster; fails with ROSTER_REQUIRED if omitted.
+
+        Any description of who the owner is belongs in request.owner_context, one
+        entry per line, each carrying provenance: owner_stated for their own
+        words, inferred_by_client for your inference, derived_from_session plus
+        source_ref for something you read elsewhere. Inference is allowed and
+        useful; presenting it as the owner's own words is not, because the run
+        cannot tell the two apart and neither can the reader of the report.
+        """
+
+        return current_service().start_research(
+            request, idempotency_key=idempotency_key, roster=roster
+        )
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def get_research(run_id: str) -> dict[str, Any]:
+        """Get current run state, progress, gaps, and final result when available."""
+
+        return current_service().get_research(run_id)
+
+    @server.tool(annotations=MUTATING, structured_output=True)
+    def provide_research_input(
+        run_id: str,
+        response: dict[str, Any],
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Supply requested human input to a nonterminal run."""
+
+        return current_service().provide_research_input(
+            run_id,
+            response,
+            idempotency_key=idempotency_key,
+        )
+
+    @server.tool(annotations=MUTATING, structured_output=True)
+    def resume_research(run_id: str, idempotency_key: str) -> dict[str, Any]:
+        """Resume an existing nonterminal run; terminal runs cannot be resumed."""
+
+        return current_service().resume_research(run_id, idempotency_key=idempotency_key)
+
+    @server.tool(annotations=MUTATING, structured_output=True)
+    def continue_research(
+        run_id: str,
+        request: dict[str, Any],
+        idempotency_key: str,
+        roster: dict[str, Any] | None = None,
+        roster_sha256: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a new durable run linked to a prior run as continuation_of."""
+
+        return current_service().continue_research(
+            run_id,
+            request,
+            idempotency_key=idempotency_key,
+            roster=roster,
+            roster_sha256=roster_sha256,
+        )
+
+    @server.tool(annotations=MUTATING, structured_output=True)
+    def cancel_research(run_id: str, idempotency_key: str) -> dict[str, Any]:
+        """Request cooperative cancellation without deleting retained evidence."""
+
+        return current_service().cancel_research(run_id, idempotency_key=idempotency_key)
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def list_runs(limit: int = 20, state: str | None = None) -> dict[str, Any]:
+        """List runs visible to the configured local owner identity."""
+
+        return current_service().list_runs(limit=limit, state=state)
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def search_evidence(
+        query: str,
+        run_id: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        """Search the durable evidence catalog using structured and FTS lookup."""
+
+        return current_service().search_evidence(query, run_id=run_id, limit=limit)
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def list_artifacts(run_id: str) -> dict[str, Any]:
+        """List retained artifacts and their stable research:// URIs."""
+
+        return current_service().list_artifacts(run_id)
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def read_artifact(
+        run_id: str,
+        artifact_id: str,
+        offset: int = 0,
+        length: int = 262144,
+    ) -> dict[str, Any]:
+        """Read a bounded byte range of one retained artifact."""
+
+        return current_service().read_artifact(
+            run_id,
+            artifact_id,
+            offset=offset,
+            length=length,
+        )
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def verify_run(run_id: str) -> dict[str, Any]:
+        """Verify the terminal run seal and every retained file digest."""
+
+        return current_service().verify_run(run_id)
+
+    @server.resource(
+        "research://runs/{run_id}",
+        name="research-run",
+        description="A durable research run record.",
+        mime_type="application/json",
+    )
+    def run_resource(run_id: str) -> str:
+        return json.dumps(current_service().get_research(run_id), sort_keys=True)
+
+    @server.resource(
+        "research://runs/{run_id}/artifacts/{artifact_id}",
+        name="research-artifact",
+        description="A retained artifact addressed by its stable research URI.",
+        mime_type="application/octet-stream",
+    )
+    def artifact_resource(run_id: str, artifact_id: str) -> bytes:
+        artifact = current_service().read_artifact(run_id, artifact_id, length=1048576)
+        if artifact.get("eof") is False:
+            raise ValueError(
+                "artifact exceeds the resource transport limit; use read_artifact with offset/length"
+            )
+        if "data_base64" in artifact:
+            return base64.b64decode(artifact["data_base64"], validate=True)
+        return str(artifact.get("text", "")).encode("utf-8")
+
+    return server
+
+
+def main() -> None:
+    """Run an MCP-clean stdio server (protocol data only on stdout)."""
+
+    create_server().run(transport="stdio")
+
+
+if __name__ == "__main__":  # pragma: no cover
+    main()

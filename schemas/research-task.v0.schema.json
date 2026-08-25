@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/research-task.v0.json",
+  "title": "research-task.v0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": "research-task.v0"
+    },
+    "task_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scenario": {
+      "type": "string",
+      "minLength": 1
+    },
+    "decision_required": {
+      "type": "string",
+      "minLength": 1
+    },
+    "proposals": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://local.invalid/proposal.v0.json",
+        "title": "proposal.v0",
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "proposal_id",
+          "description"
+        ]
+      }
+    },
+    "required_questions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "constraints": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "allowed_source_ids": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^S[0-9]{2}$"
+      }
+    },
+    "deliverable": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://local.invalid/deliverable.v0.json",
+      "title": "deliverable.v0",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": "json"
+        },
+        "schema_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "citation_syntax": {
+          "type": "string",
+          "minLength": 1
+        },
+        "language": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "format",
+        "schema_path",
+        "citation_syntax",
+        "language"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "task_id",
+    "title",
+    "scenario",
+    "decision_required",
+    "proposals",
+    "required_questions",
+    "constraints",
+    "allowed_source_ids",
+    "deliverable"
+  ]
+}

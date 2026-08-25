@@ -1,0 +1,2740 @@
+"""Durable application service shared by CLI and MCP adapters."""
+
+from __future__ import annotations
+
+import base64
+import dataclasses
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import threading
+import uuid
+from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .client_catalog import ROSTER_REQUIRED_GUIDANCE, ClientCatalog, ClientCatalogError
+from .contracts.policy import OWNER_CONTEXT_PROVENANCE
+from .roster import validate_roster
+
+TERMINAL_STATES = frozenset(
+    {"COMPLETED", "BLOCKED", "FAILED", "CANCELLED", "STALE_EXTERNAL_ARCHIVE"}
+)
+POLL_AFTER_MS = 2_000
+DEFAULT_ARTIFACT_CHUNK_BYTES = 256 * 1024
+MAX_ARTIFACT_CHUNK_BYTES = 1024 * 1024
+_IDENTITY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+class ServiceError(RuntimeError):
+    """Stable error returned by every public adapter."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        self.message = message
+        super().__init__(f"{code}: {message}")
+
+    def to_dict(self) -> dict[str, str]:
+        return {"code": self.code, "message": self.message}
+
+
+class _CooperativeCancel(RuntimeError):
+    pass
+
+
+def default_archive_root() -> Path:
+    configured = os.environ.get("RESEARCH_SWARM_ROOT")
+    if configured:
+        return Path(configured).expanduser().resolve()
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA")
+        if not local:
+            raise ServiceError("CONFIGURATION_ERROR", "LOCALAPPDATA is unavailable")
+        return (Path(local) / "ResearchSwarm").resolve()
+    data_home = os.environ.get("XDG_DATA_HOME")
+    base = Path(data_home).expanduser() if data_home else Path.home() / ".local" / "share"
+    return (base / "research-swarm").resolve()
+
+
+def _trusted_identity(name: str, default: str) -> str:
+    value = os.environ.get(name, default).strip()
+    if not _IDENTITY.fullmatch(value):
+        raise ServiceError(
+            "CONFIGURATION_ERROR",
+            f"{name} must match {_IDENTITY.pattern}",
+        )
+    return value
+
+
+def _external_allowed_roots() -> tuple[Path, ...]:
+    configured = os.environ.get("RESEARCH_SWARM_EXTERNAL_ROOTS", "")
+    roots = tuple(
+        Path(value).expanduser().resolve()
+        for value in configured.split(os.pathsep)
+        if value.strip()
+    )
+    if not roots:
+        raise ServiceError(
+            "EXTERNAL_ROOTS_NOT_CONFIGURED",
+            "set trusted RESEARCH_SWARM_EXTERNAL_ROOTS before indexing external archives",
+        )
+    return roots
+
+
+def _plain(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return dict(value)
+    method = getattr(value, "to_dict", None)
+    if callable(method):
+        result = method()
+        if isinstance(result, Mapping):
+            return dict(result)
+    if dataclasses.is_dataclass(value):
+        return dataclasses.asdict(value)
+    raise TypeError(f"cannot serialize {type(value).__name__}")
+
+
+def _request(payload: Mapping[str, Any]) -> Any:
+    try:
+        from .models import ResearchRequest
+
+        return ResearchRequest.from_mapping(payload)
+    except ImportError:
+        from .contracts import validate_request_mapping
+
+        validate_request_mapping(payload)
+        return dict(payload)
+    except Exception as exc:
+        raise ServiceError(
+            str(getattr(exc, "code", "INVALID_RESEARCH_REQUEST")),
+            str(exc),
+        ) from exc
+
+
+def _request_dict(value: Any) -> dict[str, Any]:
+    return _plain(value) if not isinstance(value, Mapping) else dict(value)
+
+
+_QUESTION_KEY = re.compile(r"\bQ(\d{1,2})\b", re.IGNORECASE)
+_DECISION_TOKEN = re.compile(
+    r"\b(KEEP_CURRENT|KEEP|PATCH|REPLACE|RETIRE|ADAPT|STOP)\b"
+)
+_TOKEN_RANK = {
+    "STOP": 4,
+    "REPLACE": 3,
+    "RETIRE": 3,
+    "PATCH": 2,
+    "ADAPT": 2,
+    "KEEP_CURRENT": 1,
+    "KEEP": 1,
+}
+_TOKEN_NORM = {
+    "KEEP_CURRENT": "KEEP",
+    "KEEP": "KEEP",
+    "REPLACE": "REPLACE",
+    "RETIRE": "REPLACE",
+    "PATCH": "PATCH",
+    "ADAPT": "PATCH",
+    "STOP": "STOP",
+}
+_DISPOSITION_RANK = {
+    "reject": 3,
+    "followup_required": 2,
+    "unknown": 1,
+    "adopt": 0,
+}
+
+
+def _question_group_key(text: str, claim_id: str) -> str:
+    match = _QUESTION_KEY.search(text)
+    if match:
+        return f"Q{int(match.group(1)):02d}"
+    return claim_id
+
+
+def _decision_token(text: str) -> str | None:
+    match = _DECISION_TOKEN.search(text)
+    return match.group(1) if match else None
+
+
+def _normalize_decision_token(token: str | None) -> str | None:
+    if token is None:
+        return None
+    return _TOKEN_NORM.get(token, token)
+
+
+def _lens_label(owner_branch_id: str) -> str:
+    marker = ":roster:"
+    if marker in owner_branch_id:
+        return owner_branch_id.split(marker, 1)[1]
+    if owner_branch_id:
+        return owner_branch_id.rsplit(":", 1)[-1]
+    return "unknown"
+
+
+def _search_queries_from_receipts(
+    receipts: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    queries: list[dict[str, Any]] = []
+    for receipt in receipts:
+        if not isinstance(receipt, Mapping):
+            continue
+        for tool in receipt.get("tool_receipts") or []:
+            if not isinstance(tool, Mapping):
+                continue
+            query = tool.get("query")
+            if not isinstance(query, str) or not query.strip():
+                continue
+            queries.append(
+                {
+                    "attempt_id": receipt.get("attempt_id"),
+                    "call_id": tool.get("call_id"),
+                    "tool_name": tool.get("tool_name"),
+                    "query": query,
+                }
+            )
+    return queries
+
+
+def _http_url(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if text.startswith("http://") or text.startswith("https://"):
+        return text
+    return None
+
+
+def _claim_source_url(result: Mapping[str, Any], claim_id: str) -> str | None:
+    source_ids: list[str] = []
+    for packet in result.get("evidence") or []:
+        if not isinstance(packet, Mapping):
+            continue
+        if packet.get("claim_id") != claim_id:
+            continue
+        source_id = packet.get("source_id")
+        if isinstance(source_id, str) and source_id:
+            source_ids.append(source_id)
+        url = _http_url(packet.get("url"))
+        if url:
+            return url
+        locator = packet.get("locator")
+        if isinstance(locator, Mapping):
+            url = _http_url(locator.get("url"))
+            if url:
+                return url
+    sources = {
+        item.get("source_id"): item
+        for item in result.get("sources") or []
+        if isinstance(item, Mapping)
+    }
+    for source_id in source_ids:
+        source = sources.get(source_id)
+        if not isinstance(source, Mapping):
+            continue
+        url = _http_url(source.get("url")) or _http_url(source.get("final_url"))
+        if url:
+            return url
+        for observed in source.get("observed_urls") or []:
+            url = _http_url(observed)
+            if url:
+                return url
+    return None
+
+
+def _normalize_whitespace(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _generic_exact_gap(text: str) -> bool:
+    lowered = text.strip().lower()
+    if not lowered:
+        return True
+    return "not exactly verified" in lowered or lowered.startswith("not retrieved")
+
+
+def _claim_evidence_packet(
+    result: Mapping[str, Any], claim_id: str
+) -> Mapping[str, Any] | None:
+    for packet in result.get("evidence") or []:
+        if isinstance(packet, Mapping) and packet.get("claim_id") == claim_id:
+            return packet
+    return None
+
+
+def _claim_declared_status_lines(
+    result: Mapping[str, Any], claim_id: str
+) -> list[str]:
+    """Print ledger-declared status only. Never invent confidence or dissent."""
+
+    packet = _claim_evidence_packet(result, claim_id)
+    if packet is None:
+        return []
+    lines: list[str] = []
+    relation = packet.get("evidence_relation")
+    if isinstance(relation, str) and relation.strip():
+        lines.append(f"Epistemic: {relation.strip()}")
+    if packet.get("retrieved") is False:
+        lines.append("Retrieved: false")
+    limitation = packet.get("limitation_scope")
+    if isinstance(limitation, str) and limitation.strip():
+        lines.append(f"Limitation: {limitation.strip()}")
+    gap = packet.get("exact_gap")
+    if isinstance(gap, str) and gap.strip() and not _generic_exact_gap(gap):
+        lines.append(f"Gap: {gap.strip()}")
+    counter = packet.get("counterevidence_source_ids") or []
+    if isinstance(counter, list):
+        ids = [item for item in counter if isinstance(item, str) and item.strip()]
+        if ids:
+            lines.append("Counterevidence: " + ", ".join(ids))
+    return lines
+
+
+def _append_claim_bindings(
+    lines: list[str],
+    result: Mapping[str, Any],
+    claim_id: str,
+    *,
+    indent: str = "  ",
+) -> None:
+    url = _claim_source_url(result, claim_id)
+    if url:
+        lines.append(f"{indent}Source: {url}")
+    for status in _claim_declared_status_lines(result, claim_id):
+        lines.append(f"{indent}{status}")
+
+
+def _ledger_sources_section(result: Mapping[str, Any]) -> str:
+    urls: list[str] = []
+    for source in result.get("sources") or []:
+        if not isinstance(source, Mapping):
+            continue
+        for candidate in (
+            source.get("url"),
+            source.get("final_url"),
+            *(source.get("observed_urls") or []),
+        ):
+            url = _http_url(candidate)
+            if url:
+                urls.append(url)
+    for packet in result.get("evidence") or []:
+        if not isinstance(packet, Mapping):
+            continue
+        url = _http_url(packet.get("url"))
+        if url:
+            urls.append(url)
+        locator = packet.get("locator")
+        if isinstance(locator, Mapping):
+            url = _http_url(locator.get("url"))
+            if url:
+                urls.append(url)
+        citation = packet.get("citation")
+        if isinstance(citation, Mapping):
+            url = _http_url(citation.get("url"))
+            if url:
+                urls.append(url)
+    for row in result.get("absence_ledger") or []:
+        if not isinstance(row, Mapping):
+            continue
+        for source in row.get("checked_sources") or []:
+            if isinstance(source, Mapping):
+                url = _http_url(source.get("url"))
+                if url:
+                    urls.append(url)
+    unique = list(dict.fromkeys(urls))
+    if not unique:
+        return ""
+    lines = ["", "## Sources from the ledger", ""]
+    lines.extend(f"- {url}" for url in unique)
+    return "\n".join(lines) + "\n"
+
+
+class ResearchService:
+    """Thin lifecycle adapter; provider work never runs in a request handler."""
+
+    def __init__(
+        self,
+        *,
+        root: Path,
+        owner_id: str,
+        client_id: str,
+        catalog: Any | None = None,
+        launcher: Callable[[str], None] | None = None,
+        controller_factory: Callable[[Path, Any], Any] | None = None,
+        provider_factory: Callable[[], Any] | None = None,
+    ) -> None:
+        self.root = root.expanduser().resolve()
+        self.owner_id = owner_id
+        self.client_id = client_id
+        if catalog is None:
+            from .catalog import Catalog
+
+            catalog = Catalog(self.root)
+        self.catalog = catalog
+        self._launcher = launcher or self._launch_detached
+        self._controller_factory = controller_factory
+        self._provider_factory = provider_factory
+        self._test_provider_barrier = self._load_test_provider_barrier()
+        self.client_catalog = ClientCatalog(self.root)
+        self._satellite_catalogs: list[Any] | None = None
+
+    def _require_roster(self, roster: Mapping[str, Any] | None) -> dict[str, Any]:
+        if roster is None:
+            raise ServiceError("ROSTER_REQUIRED", ROSTER_REQUIRED_GUIDANCE)
+        try:
+            return validate_roster(roster)
+        except Exception as exc:
+            raise ServiceError("INVALID_ROSTER", str(exc)) from exc
+
+    def _start_roster(
+        self,
+        roster: Mapping[str, Any] | None,
+        *,
+        request: Mapping[str, Any],
+        allow_controller_owned_topology: bool,
+    ) -> dict[str, Any] | None:
+        """Resolve the roster for a new run, or None for controller-owned AUTO.
+
+        ADR-0027 made every new run CLIENT_SELECTED so a principal Grok session
+        could not invent the team. ADR-0045 reopens exactly one door: an AUTO run
+        whose caller asks for controller-owned topology in so many words. The
+        opt-in is a keyword here rather than a request field so research-request.v1
+        stays byte-compatible, and it is off by default so no existing caller can
+        reach LEGACY_DYNAMIC by omission.
+        """
+
+        if roster is not None:
+            return self._require_roster(roster)
+        if not allow_controller_owned_topology:
+            raise ServiceError("ROSTER_REQUIRED", ROSTER_REQUIRED_GUIDANCE)
+        mode = str(request.get("mode") or "AUTO").upper()
+        if mode != "AUTO":
+            raise ServiceError(
+                "ROSTER_REQUIRED",
+                f"controller-owned topology is AUTO-only; mode={mode} needs a roster. "
+                + ROSTER_REQUIRED_GUIDANCE,
+            )
+        return None
+
+    def list_profiles(
+        self,
+        *,
+        capability: str | None = None,
+        domain: str | None = None,
+        states: list[str] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return self.client_catalog.list_profiles(
+                capability=capability, domain=domain, states=states
+            )
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def get_profile(self, profile_id: str, version: str | None = None) -> dict[str, Any]:
+        try:
+            return self.client_catalog.get_profile(profile_id, version)
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def get_profile_template(self) -> dict[str, Any]:
+        return self.client_catalog.get_profile_template()
+
+    def create_profile(self, snapshot: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            return self.client_catalog.create_profile(snapshot)
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def adapt_profile(
+        self,
+        profile_id: str,
+        adaptations: Mapping[str, Any],
+        *,
+        version: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return self.client_catalog.adapt_profile(
+                profile_id, version=version, adaptations=adaptations
+            )
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def list_panels(self) -> dict[str, Any]:
+        try:
+            return self.client_catalog.list_panels()
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def get_panel(self, panel_id: str, version: str | None = None) -> dict[str, Any]:
+        try:
+            return self.client_catalog.get_panel(panel_id, version)
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def create_panel(self, panel: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            return self.client_catalog.create_panel(panel)
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def adapt_panel(
+        self,
+        panel_id: str,
+        adaptations: Mapping[str, Any],
+        *,
+        version: str | None = None,
+    ) -> dict[str, Any]:
+        try:
+            return self.client_catalog.adapt_panel(
+                panel_id, version=version, adaptations=adaptations
+            )
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def resolve_roster(self, **kwargs: Any) -> dict[str, Any]:
+        try:
+            return self.client_catalog.resolve_roster(**kwargs)
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    @classmethod
+    def from_environment(
+        cls,
+        *,
+        root: Path | None = None,
+        client_id: str | None = None,
+        **kwargs: Any,
+    ) -> "ResearchService":
+        return cls(
+            root=(root or default_archive_root()),
+            owner_id=_trusted_identity("RESEARCH_SWARM_OWNER_ID", "local-owner"),
+            client_id=_trusted_identity(
+                "RESEARCH_SWARM_CLIENT_ID",
+                client_id or "local-client",
+            ),
+            **kwargs,
+        )
+
+    def capabilities(self) -> dict[str, Any]:
+        from .verification import verify_universal_interface_marker
+
+        provider_context = self._configured_provider_context()
+        client_verification = verify_universal_interface_marker(
+            root=self.root,
+            runtime_version=__version__,
+        )
+        return {
+            "runtime": "research-swarm",
+            "version": __version__,
+            "provider": "grok-cli",
+            "provider_kind": provider_context["provider_kind"],
+            "test_mode": provider_context["test_mode"],
+            "provider_configuration_status": provider_context["status"],
+            "requested_model": "grok-4.6",
+            "resolved_model_policy": "grok-4.6",
+            "observed_backend_model_policy": "grok-4.6-build",
+            "model_fallback": False,
+            "reasoning_effort": "provider_default",
+            "modes": ["AUTO", "SINGLE", "BATCHES", "PANEL"],
+            "mode_aliases": {"BATCH": "BATCHES"},
+            "capabilities": [
+                "DISCOVERY",
+                "SOURCE_TRACE",
+                "PRIMARY_DOC_ANALYSIS",
+                "SCIENTIFIC_METHOD",
+                "QUANTITATIVE_ANALYSIS",
+                "DOMAIN_ADJUDICATION",
+                "ADVERSARIAL_CHECK",
+            ],
+            "archive_root": str(self.root),
+            "satellite_roots": [
+                str(catalog.root) for catalog in self._open_satellite_catalogs()
+            ],
+            # These claims are recomputed from a fail-closed marker binding the
+            # installed runtime, archive, U2 receipt, and live client configs.
+            "archive_shared": client_verification.verified,
+            "archive_shared_status": client_verification.status,
+            "private_is_logical_isolation": True,
+            "durable_supervisor": client_verification.verified,
+            "durable_supervisor_status": client_verification.status,
+            "feature_status": {
+                "archive_shared": client_verification.status,
+                "durable_supervisor": client_verification.status,
+            },
+            "universal_interface_verification": client_verification.to_dict(),
+            "mcp_tasks": False,
+            "poll_after_ms": POLL_AFTER_MS,
+            "capacity_profile": self.catalog.capacity_profile(),
+            "artifact_uri_template": "research://runs/{run_id}/artifacts/{artifact_id}",
+            "roster_selection_mode": "CLIENT_SELECTED",
+            "roster_required_for_start": True,
+            # ADR-0045: an AUTO caller that explicitly asks for controller-owned
+            # topology starts LEGACY_DYNAMIC with no roster, and worker
+            # branch_proposals grow the run. Every other start still needs one.
+            "controller_owned_topology_opt_in": {
+                "mode": "AUTO",
+                "parameter": "allow_controller_owned_topology",
+                "selection_mode": "LEGACY_DYNAMIC",
+                "default": False,
+            },
+            "owner_context_provenance": sorted(OWNER_CONTEXT_PROVENANCE),
+            "catalog_guidance": ROSTER_REQUIRED_GUIDANCE,
+        }
+
+    def start_research(
+        self,
+        request: Mapping[str, Any],
+        *,
+        idempotency_key: str,
+        roster: Mapping[str, Any] | None = None,
+        allow_controller_owned_topology: bool = False,
+    ) -> dict[str, Any]:
+        parsed = _request(request)
+        request_dict = _request_dict(parsed)
+        validated_roster = self._start_roster(
+            roster,
+            request=request_dict,
+            allow_controller_owned_topology=allow_controller_owned_topology,
+        )
+        try:
+            record = self.catalog.start_run(
+                request_dict,
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+                idempotency_key=idempotency_key,
+                roster=validated_roster,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        response = self._run_response(record)
+        response["roster_sha256"] = (
+            validated_roster["roster_sha256"] if validated_roster is not None else None
+        )
+        response["selection_mode"] = (
+            validated_roster["selection_mode"]
+            if validated_roster is not None
+            else "LEGACY_DYNAMIC"
+        )
+        if response["state"] not in TERMINAL_STATES:
+            self._launcher(response["run_id"])
+        return response
+
+    def get_research(self, run_id: str) -> dict[str, Any]:
+        catalog, record, satellite = self._resolve_run(run_id)
+        response = self._run_response(record, catalog=catalog, satellite=satellite)
+        if response["state"] not in TERMINAL_STATES:
+            owner_id, client_id = self._catalog_scope(satellite)
+            try:
+                checkpoint = catalog.load_checkpoint(
+                    run_id,
+                    owner_id=owner_id,
+                    client_id=client_id,
+                )
+            except Exception as exc:
+                raise self._translate(exc) from exc
+            if isinstance(checkpoint, Mapping):
+                self._apply_provider_context(response, checkpoint)
+                response["progress"] = self._compact_progress(run_id, checkpoint)
+                try:
+                    durable_requests = catalog.list_pending_input_requests(
+                        run_id,
+                        owner_id=owner_id,
+                        client_id=client_id,
+                    )
+                except Exception as exc:
+                    raise self._translate(exc) from exc
+                response["progress"]["input_required"] = [
+                    dict(item)
+                    for item in durable_requests
+                    if item.get("state") == "OPEN"
+                ]
+                response["progress"]["bound_inputs_awaiting_resume"] = sum(
+                    item.get("state") == "BOUND" for item in durable_requests
+                )
+                if response["progress"].get("input_required"):
+                    response["input_required"] = list(
+                        response["progress"]["input_required"]
+                    )
+            if not satellite and self._run_needs_recovery(record):
+                self._launcher(run_id)
+                response["recovery_requested"] = True
+        return response
+
+    def provide_research_input(
+        self,
+        run_id: str,
+        response: Mapping[str, Any],
+        *,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        if not isinstance(response, Mapping) or set(response) != {"request_id", "response"}:
+            raise ServiceError(
+                "INVALID_RESEARCH_INPUT",
+                "response must contain exactly request_id and a typed response object",
+            )
+        try:
+            result = self.catalog.add_input(
+                run_id,
+                self.owner_id,
+                dict(response),
+                idempotency_key,
+                client_id=self.client_id,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        result_value = _plain(result) if not isinstance(result, dict) else dict(result)
+        result_value.pop("_idempotency_replay", None)
+        record = self._get(run_id)
+        return {"run": self._run_response(record), "input": result_value}
+
+    def resume_research(self, run_id: str, *, idempotency_key: str) -> dict[str, Any]:
+        current = self._get(run_id)
+        if str(_plain(current).get("state")) in TERMINAL_STATES:
+            try:
+                mutation = self.catalog.get_mutation(
+                    self.owner_id, "resume_research", idempotency_key
+                )
+            except Exception as exc:
+                raise self._translate(exc) from exc
+            if mutation is None:
+                raise ServiceError(
+                    "TERMINAL_RUN_IMMUTABLE",
+                    "resume_research only accepts a PAUSED run; use continue_research",
+                )
+        try:
+            record, launch = self.catalog.prepare_resume(
+                run_id,
+                self.owner_id,
+                idempotency_key,
+                client_id=self.client_id,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        if launch:
+            self._launcher(run_id)
+        # Exact replays deliberately read the live record after the original
+        # launch instead of returning the mutation's stale launch-time state.
+        return self._run_response(self._get(run_id))
+
+    def continue_research(
+        self,
+        run_id: str,
+        request: Mapping[str, Any],
+        *,
+        idempotency_key: str,
+        roster: Mapping[str, Any] | None = None,
+        roster_sha256: str | None = None,
+    ) -> dict[str, Any]:
+        self._get(run_id)
+        parsed = _request(request)
+        try:
+            prior = self.catalog.load_roster(run_id)
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        if roster is not None:
+            validated_roster = self._require_roster(roster)
+        elif roster_sha256 is not None:
+            if prior is None:
+                raise ServiceError(
+                    "ROSTER_REQUIRED",
+                    "prior run has no roster.v1 to inherit; pass an explicit replacement roster",
+                )
+            if prior.get("roster_sha256") != roster_sha256:
+                raise ServiceError(
+                    "ROSTER_MISMATCH",
+                    "roster_sha256 does not match the prior run roster",
+                )
+            validated_roster = self._require_roster(prior)
+        else:
+            raise ServiceError(
+                "ROSTER_REQUIRED",
+                "continue_research requires either roster or roster_sha256 inheritance. "
+                + ROSTER_REQUIRED_GUIDANCE,
+            )
+        try:
+            record = self.catalog.continue_run(
+                _request_dict(parsed),
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+                idempotency_key=idempotency_key,
+                continuation_of=run_id,
+                roster=validated_roster,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        response = self._run_response(record)
+        response["roster_sha256"] = validated_roster["roster_sha256"]
+        response["selection_mode"] = validated_roster["selection_mode"]
+        if response["state"] not in TERMINAL_STATES:
+            self._launcher(response["run_id"])
+        return response
+
+    def cancel_research(self, run_id: str, *, idempotency_key: str) -> dict[str, Any]:
+        try:
+            record = self.catalog.request_cancel(
+                run_id,
+                self.owner_id,
+                idempotency_key,
+                reason="requested through public adapter",
+                client_id=self.client_id,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        return self._run_response(record)
+
+    def list_runs(self, *, limit: int = 20, state: str | None = None) -> dict[str, Any]:
+        if limit < 1 or limit > 200:
+            raise ServiceError("INVALID_LIMIT", "limit must be between 1 and 200")
+        per_catalog = min(1000, max(limit, 200))
+        merged: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        try:
+            records = self.catalog.list_runs(
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+                limit=per_catalog,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        for record in records:
+            response = self._run_response(record, catalog=self.catalog, satellite=False)
+            seen.add(response["run_id"])
+            merged.append(response)
+        for catalog in self._open_satellite_catalogs():
+            try:
+                extra = catalog.list_runs(
+                    owner_id=None,
+                    client_id=None,
+                    limit=per_catalog,
+                )
+            except Exception:
+                continue
+            for record in extra:
+                response = self._run_response(record, catalog=catalog, satellite=True)
+                if response["run_id"] in seen:
+                    continue
+                seen.add(response["run_id"])
+                merged.append(response)
+        merged.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
+        if state is not None:
+            wanted = state.upper()
+            merged = [run for run in merged if run["state"] == wanted]
+        return {"runs": merged[:limit]}
+
+    def search_evidence(
+        self,
+        query: str,
+        *,
+        run_id: str | None = None,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        if not query.strip():
+            raise ServiceError("INVALID_QUERY", "query must be non-empty")
+        if limit < 1 or limit > 200:
+            raise ServiceError("INVALID_LIMIT", "limit must be between 1 and 200")
+        if run_id:
+            catalog, _record, satellite = self._resolve_run(run_id)
+            owner_id, client_id = self._catalog_scope(satellite)
+            try:
+                matches = catalog.search_evidence(
+                    query,
+                    owner_id=owner_id,
+                    run_id=run_id,
+                    limit=limit,
+                    client_id=client_id,
+                )
+            except Exception as exc:
+                raise self._translate(exc) from exc
+            return {
+                "query": query,
+                "matches": [
+                    _plain(item) if not isinstance(item, dict) else item
+                    for item in matches
+                ],
+            }
+        merged: list[dict[str, Any]] = []
+        seen: set[tuple[Any, Any]] = set()
+        catalogs: list[tuple[Any, str | None, str | None]] = [
+            (self.catalog, self.owner_id, self.client_id)
+        ]
+        catalogs.extend(
+            (catalog, None, None) for catalog in self._open_satellite_catalogs()
+        )
+        for catalog, owner_id, client_id in catalogs:
+            try:
+                matches = catalog.search_evidence(
+                    query,
+                    owner_id=owner_id,
+                    run_id=None,
+                    limit=limit,
+                    client_id=client_id,
+                )
+            except Exception:
+                continue
+            for item in matches:
+                value = _plain(item) if not isinstance(item, dict) else dict(item)
+                identity = (value.get("run_id"), value.get("evidence_id"))
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                merged.append(value)
+        def _rank(item: Mapping[str, Any]) -> float:
+            rank = item.get("rank")
+            try:
+                return float(rank)
+            except (TypeError, ValueError):
+                return 1e9
+
+        merged.sort(key=_rank)
+        return {"query": query, "matches": merged[:limit]}
+
+    def list_artifacts(self, run_id: str) -> dict[str, Any]:
+        catalog, _record, satellite = self._resolve_run(run_id)
+        owner_id, client_id = self._catalog_scope(satellite)
+        try:
+            artifacts = catalog.list_artifacts(
+                run_id,
+                owner_id=owner_id,
+                client_id=client_id,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        rendered = []
+        for item in artifacts:
+            value = _plain(item) if not isinstance(item, dict) else dict(item)
+            artifact_id = str(value.get("artifact_id") or value.get("id") or "")
+            value["artifact_id"] = artifact_id
+            value["uri"] = self._artifact_uri(run_id, artifact_id)
+            rendered.append(value)
+        return {
+            "run_id": run_id,
+            "artifacts": rendered,
+            "archive_root": str(catalog.root),
+            "satellite": satellite,
+        }
+
+    def read_artifact(
+        self,
+        run_id: str,
+        artifact_id: str,
+        *,
+        offset: int = 0,
+        length: int = DEFAULT_ARTIFACT_CHUNK_BYTES,
+    ) -> dict[str, Any]:
+        if offset < 0:
+            raise ServiceError("INVALID_ARTIFACT_RANGE", "offset must be non-negative")
+        if length < 1 or length > MAX_ARTIFACT_CHUNK_BYTES:
+            raise ServiceError(
+                "INVALID_ARTIFACT_RANGE",
+                f"length must be between 1 and {MAX_ARTIFACT_CHUNK_BYTES} bytes",
+            )
+        catalog, _record, satellite = self._resolve_run(run_id)
+        owner_id, client_id = self._catalog_scope(satellite)
+        try:
+            artifact = catalog.read_artifact(
+                run_id,
+                artifact_id,
+                owner_id=owner_id,
+                client_id=client_id,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        value = _plain(artifact) if not isinstance(artifact, dict) else dict(artifact)
+        raw = value.pop("content", value.pop("bytes", value.pop("data", None)))
+        if isinstance(raw, str):
+            raw = raw.encode("utf-8")
+        if isinstance(raw, bytes):
+            total_size = len(raw)
+            chunk = raw[offset : offset + length]
+            next_offset = offset + len(chunk)
+            value["data_base64"] = base64.b64encode(chunk).decode("ascii")
+            value["offset"] = offset
+            value["length"] = len(chunk)
+            value["total_size"] = total_size
+            value["next_offset"] = None if next_offset >= total_size else next_offset
+            value["eof"] = next_offset >= total_size
+        value["run_id"] = run_id
+        value["artifact_id"] = artifact_id
+        value["uri"] = self._artifact_uri(run_id, artifact_id)
+        return value
+
+    def _compact_progress(
+        self,
+        run_id: str,
+        checkpoint: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        branches = checkpoint.get("branches", [])
+        attempts = checkpoint.get("attempts", [])
+        coverage = checkpoint.get("coverage", [])
+        followups = checkpoint.get("followups", [])
+        input_requests = checkpoint.get("pending_input_requests", [])
+        progress: dict[str, Any] = {
+            "route_mode": checkpoint.get("route_mode", "SINGLE"),
+            "route_reason": checkpoint.get("route_reason"),
+            "branches": [
+                {
+                    key: branch.get(key)
+                    for key in (
+                        "branch_id",
+                        "parent_branch_id",
+                        "capability",
+                        "status",
+                        "stop_reason",
+                        "next_possible_step",
+                    )
+                }
+                for branch in branches
+                if isinstance(branch, Mapping)
+            ],
+            "attempt_counts": {
+                status: sum(
+                    isinstance(attempt, Mapping) and attempt.get("status") == status
+                    for attempt in attempts
+                )
+                for status in (
+                    "PLANNED",
+                    "RUNNING",
+                    "COMPLETED",
+                    "FAILED",
+                    "AMBIGUOUS",
+                    "BLOCKED_MODEL_OR_TRACE",
+                    "CANCELLED",
+                )
+            },
+            "coverage_count": len(coverage) if isinstance(coverage, list) else 0,
+            "followups": [
+                dict(item)
+                for item in followups
+                if isinstance(item, Mapping)
+            ],
+            "input_required": [
+                dict(item)
+                for item in input_requests
+                if isinstance(item, Mapping) and item.get("state") == "OPEN"
+            ],
+            "bound_inputs_awaiting_resume": sum(
+                isinstance(item, Mapping) and item.get("state") == "BOUND"
+                for item in input_requests
+            ),
+            "evidence_count": len(checkpoint.get("evidence", [])),
+            "source_count": len(checkpoint.get("sources", [])),
+            # Absences travel with the documents they were bounded to, so a
+            # reader never has to take the prose summary's word for one.
+            "bounded_absences": [
+                dict(item)
+                for item in checkpoint.get("absence_ledger", [])
+                if isinstance(item, Mapping)
+            ],
+            "search_breadth_challenges": [
+                dict(item)
+                for item in checkpoint.get("search_breadth_challenges", [])
+                if isinstance(item, Mapping)
+            ],
+        }
+        events_path = self.catalog.archive(run_id).events_path
+        try:
+            lines = [line for line in events_path.read_bytes().splitlines() if line.strip()]
+            if lines:
+                event = json.loads(lines[-1])
+                progress["last_event"] = {
+                    key: event.get(key)
+                    for key in ("sequence", "event_id", "event_type", "occurred_at")
+                }
+        except (OSError, json.JSONDecodeError):
+            pass
+        return progress
+
+    @staticmethod
+    def _owner_context_section(result: Mapping[str, Any]) -> str:
+        """Print who asserted each line of the profile the run aimed at.
+
+        A run steered by a profile is only as good as that profile, and the
+        reader is the only one who can tell whether a guessed line is right.
+        Printing the guesses separately is what makes that check possible
+        without reading the intake payload.
+        """
+
+        request = result.get("request")
+        rows = [
+            row
+            for row in (request.get("owner_context", []) if isinstance(request, Mapping) else [])
+            if isinstance(row, Mapping) and row.get("statement")
+        ]
+        if not rows:
+            return ""
+        stated = [row for row in rows if row.get("provenance") == "owner_stated"]
+        guessed = [row for row in rows if row.get("provenance") != "owner_stated"]
+        lines = ["", "## Who this was researched for", ""]
+        if stated:
+            lines.append("Stated by you:")
+            lines.append("")
+            lines.extend(f"- {row['statement']}" for row in stated)
+            lines.append("")
+        if guessed:
+            lines.append(
+                "Assumed on your behalf — this run was steered by these, so correct "
+                "any that are wrong:"
+            )
+            lines.append("")
+            for row in guessed:
+                origin = row.get("source_ref")
+                suffix = f" (from {origin})" if origin else ""
+                lines.append(f"- {row['statement']}{suffix}")
+        return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def _absence_section(result: Mapping[str, Any]) -> str:
+        """Append each absence with the exact material it was measured against.
+
+        The synthesis paragraph is written by the worker and can widen an
+        absence the ledger stated narrowly. Printing the ledger's own version
+        underneath means the wider sentence can never stand unaccompanied.
+        """
+
+        rows = [
+            row
+            for row in result.get("absence_ledger", [])
+            if isinstance(row, Mapping)
+        ]
+        if not rows:
+            return ""
+        lines = [
+            "",
+            "## What was looked at, and only that",
+            "",
+            "Each line below states something a source does not say, followed by",
+            "every source actually read for it. None of them is evidence about",
+            "material nobody opened.",
+            "",
+        ]
+        for row in rows:
+            lines.append(f"- {row.get('claim_text')}")
+            for source in row.get("checked_sources", []):
+                if isinstance(source, Mapping) and source.get("url"):
+                    lines.append(f"  - read: {source['url']}")
+        challenges = [
+            row
+            for row in result.get("search_breadth_challenges", [])
+            if isinstance(row, Mapping)
+        ]
+        if challenges:
+            lines.extend(["", "### Unresolved after asking few parties", ""])
+            for row in challenges:
+                domains = ", ".join(row.get("authority_domains") or []) or "none"
+                lines.append(f"- {row.get('claim_id')} — publishers read: {domains}")
+        return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def _followup_notes_section(result: Mapping[str, Any]) -> str:
+        """Print unanswered gaps as end notes. They did not pause the run."""
+
+        rows = [
+            row
+            for row in result.get("followups", [])
+            if isinstance(row, Mapping) and row.get("state") == "requested"
+        ]
+        if not rows:
+            return ""
+        lines = [
+            "",
+            "## Notes for a later run",
+            "",
+            "These did not pause the run. Answer them only if you want a second pass.",
+            "",
+        ]
+        for row in rows:
+            action = str(row.get("exact_action") or row.get("gap") or "").strip()
+            if action:
+                lines.append(f"- {action}")
+        if len(lines) == 5:
+            return ""
+        return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def _ledger_findings_section(result: Mapping[str, Any]) -> str:
+        """One canonical answer per question; other lenses stay as named backup.
+
+        The canonical integrates every lens that answered that question. Backups
+        remain audit copies, not the missing half of the answer. Disagreement is
+        stated; the strongest dissent is kept. No invented consensus. Each
+        rendered assertion prints its bound URL and any ledger-declared
+        epistemic fields; missing fields stay silent.
+        """
+
+        claims = [
+            row
+            for row in result.get("claims", [])
+            if isinstance(row, Mapping) and str(row.get("text") or "").strip()
+        ]
+        if not claims:
+            return ""
+        latest: dict[str, str] = {}
+        for event in result.get("ledger_revisions", []):
+            if not isinstance(event, Mapping):
+                continue
+            claim_id = event.get("claim_id")
+            disposition = event.get("disposition")
+            if isinstance(claim_id, str) and isinstance(disposition, str):
+                latest[claim_id] = disposition
+        evidence_counts: dict[str, int] = {}
+        for packet in result.get("evidence") or []:
+            if not isinstance(packet, Mapping):
+                continue
+            claim_id = packet.get("claim_id")
+            if isinstance(claim_id, str):
+                evidence_counts[claim_id] = evidence_counts.get(claim_id, 0) + 1
+        followup_by_claim: dict[str, str] = {}
+        for item in result.get("followups") or []:
+            if not isinstance(item, Mapping):
+                continue
+            claim_id = item.get("claim_id")
+            action = str(item.get("exact_action") or "").strip()
+            if (
+                isinstance(claim_id, str)
+                and item.get("state") == "requested"
+                and action
+                and claim_id not in followup_by_claim
+            ):
+                followup_by_claim[claim_id] = action
+        groups: dict[str, list[dict[str, Any]]] = {}
+        order: list[str] = []
+        for index, row in enumerate(claims):
+            claim_id = str(row.get("claim_id") or "")
+            text = str(row["text"]).strip()
+            key = _question_group_key(text, claim_id)
+            if key not in groups:
+                groups[key] = []
+                order.append(key)
+            groups[key].append(
+                {
+                    "index": index,
+                    "row": row,
+                    "claim_id": claim_id,
+                    "text": text,
+                    "token": _decision_token(text),
+                    "disposition": latest.get(claim_id, "unknown"),
+                    "evidence_n": evidence_counts.get(claim_id, 0),
+                    "lens": _lens_label(str(row.get("owner_branch_id") or "")),
+                }
+            )
+        lines = ["", "## Findings from the ledger", ""]
+        for key in order:
+            members = groups[key]
+            tokens = [item["token"] for item in members]
+            dispositions = [item["disposition"] for item in members]
+            present = [token for token in tokens if token is not None]
+            if present and any(token is None for token in tokens):
+                tokens_agree = False
+            else:
+                norms = {_normalize_decision_token(token) for token in present}
+                tokens_agree = len(norms) <= 1
+            dispositions_agree = len(set(dispositions)) <= 1
+            disagree = not tokens_agree or not dispositions_agree
+            ranked = sorted(
+                members,
+                key=lambda item: (
+                    -(_TOKEN_RANK.get(item["token"] or "", 0) if disagree else 0),
+                    -(_DISPOSITION_RANK.get(item["disposition"], 0) if disagree else 0),
+                    -item["evidence_n"],
+                    item["index"],
+                ),
+            )
+            canonical = ranked[0]
+            if disagree:
+                unique_tokens = []
+                for token in sorted(
+                    present,
+                    key=lambda token: (-_TOKEN_RANK.get(token, 0), token),
+                ):
+                    if token not in unique_tokens:
+                        unique_tokens.append(token)
+                if unique_tokens:
+                    contrast = " vs ".join(unique_tokens)
+                    dissent = canonical["token"] or canonical["disposition"]
+                else:
+                    unique_disps = []
+                    for disposition in dispositions:
+                        if disposition not in unique_disps:
+                            unique_disps.append(disposition)
+                    contrast = " vs ".join(unique_disps)
+                    dissent = canonical["disposition"]
+                head = (
+                    f"- Canonical `{key}` (lenses disagree: {contrast}). "
+                    f"Strongest dissent: {dissent} — "
+                    f"`{canonical['disposition']}` {canonical['text']}"
+                )
+            else:
+                head = (
+                    f"- Canonical `{key}`: "
+                    f"`{canonical['disposition']}` {canonical['text']}"
+                )
+            lines.append(head)
+            _append_claim_bindings(lines, result, canonical["claim_id"])
+            seen_texts = {_normalize_whitespace(canonical["text"])}
+            if len(members) > 1:
+                for item in ranked:
+                    if item["claim_id"] == canonical["claim_id"]:
+                        continue
+                    norm = _normalize_whitespace(item["text"])
+                    if norm in seen_texts:
+                        continue
+                    seen_texts.add(norm)
+                    lines.append(
+                        f"  `{item['lens']}` `{item['disposition']}` {item['text']}"
+                    )
+                    _append_claim_bindings(lines, result, item["claim_id"])
+            next_action = followup_by_claim.get(canonical["claim_id"], "")
+            if next_action:
+                lines.append(f"  Next: {next_action}")
+            if len(members) > 1:
+                for item in members:
+                    if item["claim_id"] == canonical["claim_id"]:
+                        continue
+                    lines.append(
+                        f"  Backup `{item['lens']}`: "
+                        f"`{item['disposition']}` {item['text']}"
+                    )
+                    _append_claim_bindings(lines, result, item["claim_id"])
+        return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def _run_needs_recovery(record: Any) -> bool:
+        """Detect an orphan without assuming that polling owns provider work."""
+
+        value = _plain(record)
+        if str(value.get("state", "")).upper() not in {"QUEUED", "RUNNING"}:
+            return False
+        if not value.get("lease_owner"):
+            return True
+        expires_at = value.get("lease_expires_at")
+        if not isinstance(expires_at, str):
+            return True
+        try:
+            expires = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+        except ValueError:
+            return True
+        return expires <= datetime.now(timezone.utc)
+
+    def verify_run(self, run_id: str) -> dict[str, Any]:
+        try:
+            result = self.catalog.verify_run(
+                run_id,
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        value = _plain(result) if not isinstance(result, dict) else dict(result)
+        value.setdefault("run_id", run_id)
+        return value
+
+    def index_external_archive(
+        self,
+        path: Path,
+        sensitivity_manifest: Mapping[str, Any],
+        *,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Internal clean-room migration hook; external bytes remain read-only in place."""
+
+        resolved = path.expanduser().resolve(strict=True)
+        if not isinstance(sensitivity_manifest, Mapping) or not sensitivity_manifest:
+            raise ServiceError(
+                "SENSITIVITY_CLASSIFICATION_REQUIRED",
+                "a complete sensitivity manifest is required before indexing",
+            )
+        try:
+            record = self.catalog.index_external_archive(
+                resolved,
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+                sensitivity_manifest=dict(sensitivity_manifest),
+                idempotency_key=idempotency_key,
+                allowed_roots=_external_allowed_roots(),
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        return self._run_response(record)
+
+    def verify_external_archive(self, run_id: str) -> dict[str, Any]:
+        try:
+            result = self.catalog.verify_external_archive(
+                run_id,
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        value = _plain(result) if not isinstance(result, dict) else dict(result)
+        value.setdefault("run_id", run_id)
+        return value
+
+    def supervise(self, run_id: str) -> None:
+        """Acquire a fenced lease, execute one run, archive, and seal it."""
+
+        supervisor_id = f"sup-{uuid.uuid4().hex}"
+        try:
+            lease = self.catalog.acquire_lease(run_id, supervisor_id, ttl_seconds=900)
+        except Exception as exc:
+            translated = self._translate(exc)
+            if translated.code in {"LEASE_HELD", "RUN_TERMINAL"}:
+                return
+            raise translated from exc
+        lease_data = _plain(lease)
+        token = lease_data.get("fencing_token")
+        lease_token = lease_data.get("token")
+        record = self._get(run_id)
+        record_data = _plain(record)
+        archive = self.catalog.archive(run_id)
+        if str(record_data.get("state")) != "RUNNING":
+            record = self.catalog.update_run(
+                run_id,
+                state="RUNNING",
+                owner_id=self.owner_id,
+                fencing_token=token,
+                client_id=self.client_id,
+            )
+            record_data = _plain(record)
+        if archive.sealed:
+            verification = archive.verify()
+            result_data = archive.read_json("final/controller-result.v1.json")
+            state = str(result_data.get("state", "FAILED")).upper()
+            if not verification.valid:
+                state = "FAILED"
+                result_data = {
+                    "run_id": run_id,
+                    "state": state,
+                    "error": {
+                        "code": "SEALED_RUN_INVALID",
+                        "message": "; ".join(verification.errors),
+                    },
+                }
+            result_data["seal"] = verification.to_dict()
+            try:
+                self.catalog.update_run(
+                    run_id,
+                    state=state,
+                    result=result_data,
+                    owner_id=self.owner_id,
+                    fencing_token=token,
+                    client_id=self.client_id,
+                )
+            finally:
+                self._release_lease(run_id, supervisor_id, lease_token)
+            return
+        if record_data.get("cancel_requested"):
+            try:
+                self._finalize(
+                    run_id,
+                    "CANCELLED",
+                    {"run_id": run_id, "state": "CANCELLED", "reason": "cooperative cancellation"},
+                    token,
+                )
+            finally:
+                self._release_lease(run_id, supervisor_id, lease_token)
+            return
+        controller = self._make_controller(
+            run_id,
+            supervisor_id=supervisor_id,
+            lease_token=lease_token,
+            fencing_token=token,
+        )
+        checkpoint = self.catalog.load_checkpoint(
+            run_id,
+            owner_id=self.owner_id,
+            client_id=self.client_id,
+        )
+        input_bindings = tuple(
+            self.catalog.list_input_bindings(
+                run_id,
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+            )
+        )
+        stop_heartbeat = threading.Event()
+        heartbeat_errors: list[Exception] = []
+
+        def periodic_heartbeat() -> None:
+            while not stop_heartbeat.wait(60):
+                try:
+                    self.catalog.renew_lease(
+                        run_id,
+                        supervisor_id,
+                        lease_token,
+                        ttl_seconds=900,
+                    )
+                except Exception as exc:  # final fenced write remains authoritative
+                    heartbeat_errors.append(exc)
+
+        heartbeat_thread = threading.Thread(
+            target=periodic_heartbeat,
+            name=f"research-swarm-heartbeat-{run_id}",
+            daemon=True,
+        )
+        heartbeat_thread.start()
+        try:
+            try:
+                result = controller.execute(
+                    _request(record_data["request"]),
+                    run_id,
+                    checkpoint=checkpoint,
+                    input_bindings=input_bindings,
+                    roster=self.catalog.load_roster(run_id),
+                )
+            except _CooperativeCancel:
+                result = {
+                    "run_id": run_id,
+                    "state": "CANCELLED",
+                    "reason": "cooperative cancellation",
+                }
+            if heartbeat_errors:
+                raise ServiceError(
+                    "LEASE_HEARTBEAT_FAILED",
+                    f"lease renewal failed {len(heartbeat_errors)} time(s); refusing an unfenced result",
+                ) from heartbeat_errors[-1]
+            result_data = _plain(result)
+            state = str(result_data.get("state", "FAILED")).upper()
+            if state not in TERMINAL_STATES | {"WAITING_FOR_INPUT"}:
+                state = "FAILED"
+                result_data.setdefault("warnings", []).append("controller returned a nonterminal state")
+        except Exception as exc:
+            result_data = {
+                "run_id": run_id,
+                "state": "FAILED",
+                "error": {"code": getattr(exc, "code", "SUPERVISOR_FAILED"), "message": str(exc)},
+            }
+            state = "FAILED"
+        finally:
+            stop_heartbeat.set()
+            heartbeat_thread.join(timeout=5)
+        try:
+            if state == "WAITING_FOR_INPUT":
+                self.catalog.update_run(
+                    run_id,
+                    state="WAITING_FOR_INPUT",
+                    owner_id=self.owner_id,
+                    fencing_token=token,
+                    client_id=self.client_id,
+                )
+            else:
+                self._finalize(run_id, state, result_data, token)
+        finally:
+            self._release_lease(run_id, supervisor_id, lease_token)
+
+    def _release_lease(self, run_id: str, supervisor_id: str, lease_token: str) -> None:
+        try:
+            self.catalog.release_lease(run_id, supervisor_id, lease_token)
+        except Exception:
+            # A terminal update may have cleared it atomically, or a newer fencing
+            # owner may already exist. Never release somebody else's lease.
+            pass
+
+    def _make_controller(
+        self,
+        run_id: str,
+        *,
+        supervisor_id: str,
+        lease_token: str,
+        fencing_token: int,
+    ) -> Any:
+        if self._controller_factory is not None:
+            return self._controller_factory(self.root, self.catalog)
+        from .controller import ResearchController
+        from .host_fetch import HostSourceFetcher
+        from .provider import GrokCLIProvider
+        from .retention import RetentionStore
+
+        run_root = self.root / "runs" / run_id
+        archive = self.catalog.archive(run_id)
+        renewal_lock = threading.Lock()
+
+        def heartbeat() -> None:
+            with renewal_lock:
+                self.catalog.renew_lease(
+                    run_id,
+                    supervisor_id,
+                    lease_token,
+                    ttl_seconds=900,
+                )
+
+        def check_cancel() -> None:
+            current = _plain(
+                self.catalog.get_run(
+                    run_id,
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                )
+            )
+            if current.get("cancel_requested"):
+                raise _CooperativeCancel(run_id)
+
+        def event_sink(
+            event_type: str,
+            payload: Mapping[str, Any],
+            event_id: str | None = None,
+        ) -> Mapping[str, Any]:
+            heartbeat()
+            event = archive.append_event(
+                event_type,
+                payload,
+                event_id=event_id,
+                allow_semantic_replay=True,
+            )
+            check_cancel()
+            return event
+
+        def checkpoint_sink(value: Mapping[str, Any]) -> None:
+            heartbeat()
+            self.catalog.save_controller_checkpoint(
+                run_id,
+                value,
+                owner_id=self.owner_id,
+                fencing_token=fencing_token,
+                client_id=self.client_id,
+            )
+            check_cancel()
+
+        def profile_selection_sink(
+            selected_run_id: str,
+            branch_id: str,
+            attempt_id: str,
+            snapshot: Mapping[str, Any],
+            selection_reason: str,
+        ) -> Mapping[str, Any]:
+            if selected_run_id != run_id:
+                raise ServiceError(
+                    "PROFILE_RUN_ID_MISMATCH",
+                    "a specialist profile cannot be archived into another run",
+                )
+            heartbeat()
+            selected = self.catalog.archive_profile_selection(
+                run_id,
+                branch_id,
+                attempt_id,
+                snapshot,
+                selection_reason,
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+            )
+            check_cancel()
+            return selected
+
+        def profile_lookup(
+            profile_id: str,
+            version: str,
+            content_sha256: str,
+        ) -> Mapping[str, Any]:
+            resolved = self.client_catalog.get_profile(profile_id, version)
+            snapshot = resolved["profile"]
+            if str(snapshot.get("content_sha256")) != content_sha256:
+                raise ServiceError(
+                    "ROSTER_PROFILE_HASH_MISMATCH",
+                    f"{profile_id}@{version} catalog hash does not match roster pin",
+                )
+            return snapshot
+
+        provider = None
+        if self._provider_factory is not None:
+            provider = self._provider_factory()
+        else:
+            fixture_path = os.environ.get("RESEARCH_SWARM_TEST_PROVIDER_FIXTURE")
+            if fixture_path:
+                if os.environ.get("RESEARCH_SWARM_TEST_MODE") != "1":
+                    raise ServiceError(
+                        "TEST_PROVIDER_DISABLED",
+                        "fixture provider requires trusted RESEARCH_SWARM_TEST_MODE=1",
+                    )
+                from .provider import ScriptedProvider
+
+                fixture = json.loads(Path(fixture_path).resolve(strict=True).read_text(encoding="utf-8"))
+                if not isinstance(fixture, list):
+                    raise ServiceError("INVALID_TEST_FIXTURE", "provider fixture must be an array")
+                barrier_file: Path | None = None
+                barrier_timeout_seconds: float | None = None
+                if self._test_provider_barrier is not None:
+                    barrier_file, barrier_timeout_seconds = self._test_provider_barrier
+                provider = ScriptedProvider(
+                    fixture,
+                    resolved_model="grok-4.6",
+                    release_barrier_file=barrier_file,
+                    release_barrier_timeout_seconds=barrier_timeout_seconds,
+                )
+            else:
+                # Provider execution must happen from a purpose-built empty
+                # workspace, never from the run archive (or a client/repo
+                # working tree that may contain AGENTS.md/Claude.md).  The
+                # isolation module additionally replaces HOME/USERPROFILE and
+                # verifies Grok's effective discovery inventory before every
+                # physical invocation.
+                provider_workspace = (
+                    self.root / "provider-runtime" / "workspaces" / run_id
+                )
+                provider = GrokCLIProvider(
+                    cwd=provider_workspace,
+                    timeout_seconds=None,
+                    artifact_fetcher=HostSourceFetcher(),
+                )
+
+        from .profiles import ProfileRegistry
+
+        return ResearchController(
+            provider,
+            retention=RetentionStore(run_root),
+            event_sink=event_sink,
+            checkpoint_sink=checkpoint_sink,
+            capacity_profile=self.catalog.capacity_profile(),
+            profile_registry=ProfileRegistry(self.root / "profile-registry"),
+            profile_selection_sink=profile_selection_sink,
+            profile_lookup=profile_lookup,
+        )
+
+    def _finalize(
+        self,
+        run_id: str,
+        state: str,
+        result: Mapping[str, Any],
+        fencing_token: Any,
+    ) -> None:
+        """Write terminal artifacts and seal before publishing terminal state."""
+
+        archive = self.catalog.archive(run_id)
+        result_dict = dict(result)
+        contract_document: dict[str, Any] | None = None
+        self._index_controller_evidence(run_id, result_dict)
+        try:
+            self._index_controller_artifacts(run_id, result_dict, archive.path)
+        except Exception as exc:
+            # Missing or mismatched provider evidence invalidates completion,
+            # but the run still receives an honest terminal receipt and seal.
+            state = "FAILED"
+            result_dict["state"] = state
+            result_dict["error"] = {
+                "code": str(getattr(exc, "code", "PROVIDER_ARCHIVE_INDEX_FAILED")),
+                "message": str(exc),
+            }
+        if state == "COMPLETED":
+            from .contracts.compiler import (
+                client_selected_representable_result,
+                compile_shared_contract,
+            )
+            from .controller import ControllerResult
+
+            controller_result = ControllerResult.from_checkpoint(result_dict)
+            if controller_result.contract_ready:
+                try:
+                    contract = compile_shared_contract(controller_result, artifact_root=archive.path)
+                    contract_document = contract.to_dict()
+                except Exception as exc:
+                    if result_dict.get("selection_mode") != "CLIENT_SELECTED":
+                        state = "FAILED"
+                        result_dict["state"] = state
+                        result_dict["error"] = {
+                            "code": str(getattr(exc, "code", "CONTRACT_COMPILATION_FAILED")),
+                            "message": str(exc),
+                        }
+                    else:
+                        subset, _omitted = client_selected_representable_result(
+                            controller_result
+                        )
+                        if subset is not None:
+                            try:
+                                contract = compile_shared_contract(
+                                    subset, artifact_root=archive.path
+                                )
+                                contract_document = contract.to_dict()
+                            except Exception:
+                                pass
+                        if contract_document is None:
+                            warnings = result_dict.get("warnings")
+                            if not isinstance(warnings, list):
+                                warnings = []
+                                result_dict["warnings"] = warnings
+                            code = str(getattr(exc, "code", type(exc).__name__))
+                            warnings.append(
+                                "Frozen contract not emitted; bound sibling evidence was "
+                                f"preserved. {code}: {exc}"
+                            )
+        if contract_document is not None:
+            synthesis = contract_document["synthesis"]
+            recommendation = synthesis["recommendation"]
+            report = (
+                f"# Research result\n\n{recommendation['summary']}\n\n"
+                f"Decision: `{recommendation['decision']}`\n\n"
+                f"Confidence: {synthesis['confidence']:.3f}\n\n"
+                f"Stop reason: {synthesis['stop_reason']}\n"
+                f"{self._owner_context_section(result_dict)}"
+                f"{self._ledger_findings_section(result_dict)}"
+                f"{_ledger_sources_section(result_dict)}"
+                f"{self._absence_section(result_dict)}"
+                f"{self._followup_notes_section(result_dict)}"
+            )
+            result_dict["shared_research_contract"] = contract_document
+            result_dict["report"] = report
+        elif (
+            state == "COMPLETED"
+            and result_dict.get("selection_mode") == "CLIENT_SELECTED"
+        ):
+            report = (
+                "# Research result\n\n"
+                "The panel finished. The sealed contract was not stamped because "
+                "some evidence packets cannot bind a source. The ledger below is "
+                "still the result.\n\n"
+                "No frozen SharedResearchContract was emitted for this terminal run.\n"
+                f"{self._owner_context_section(result_dict)}"
+                f"{self._ledger_findings_section(result_dict)}"
+                f"{_ledger_sources_section(result_dict)}"
+                f"{self._absence_section(result_dict)}"
+                f"{self._followup_notes_section(result_dict)}"
+            )
+            result_dict["report"] = report
+        else:
+            error = result_dict.get("error")
+            detail = (
+                str(error.get("message", ""))
+                if isinstance(error, Mapping)
+                else str(result_dict.get("stop_reason") or result_dict.get("reason") or "No evidence-backed synthesis was representable.")
+            )
+            report = (
+                f"# Research result\n\nState: `{state}`\n\n{detail}\n\n"
+                "No frozen SharedResearchContract was emitted for this terminal run.\n"
+                f"{self._owner_context_section(result_dict)}"
+                f"{_ledger_sources_section(result_dict)}"
+                f"{self._absence_section(result_dict)}"
+                f"{self._followup_notes_section(result_dict)}"
+            )
+            result_dict["report"] = report
+
+        # Final artifacts are indexed before sealing so list_artifacts/read_artifact
+        # cover every terminal outcome without scanning arbitrary paths.
+        self.catalog.add_artifact(
+            run_id,
+            "controller-result-v1",
+            json.dumps(result_dict, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
+            "application/json",
+            owner_id=self.owner_id,
+            relative_path="final/controller-result.v1.json",
+            client_id=self.client_id,
+        )
+        self.catalog.add_artifact(
+            run_id,
+            "report-md",
+            report,
+            "text/markdown",
+            owner_id=self.owner_id,
+            relative_path="final/report.md",
+            client_id=self.client_id,
+        )
+        if contract_document is not None:
+            self.catalog.add_artifact(
+                run_id,
+                "shared-research-contract-v1",
+                json.dumps(contract_document, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
+                "application/json",
+                owner_id=self.owner_id,
+                relative_path="final/shared-research-contract.v1.json",
+                client_id=self.client_id,
+            )
+        profile_selections = self.catalog.list_profile_selections(
+            run_id,
+            self.owner_id,
+            self.client_id,
+        )
+        provider_receipts = list(result_dict.get("provider_receipts", []))
+        receipt = {
+            "schema_version": "run-receipt.v1",
+            "run_id": run_id,
+            "state": state,
+            "requested_model": "grok-4.6",
+            "model_fallback": False,
+            "contract_emitted": contract_document is not None,
+            "provider_receipts": provider_receipts,
+            "search_queries": _search_queries_from_receipts(provider_receipts),
+            "branch_genealogy": list(result_dict.get("branch_genealogy") or []),
+            "profile_selections": profile_selections,
+            "terminal_artifact_ids": [
+                "controller-result-v1",
+                "report-md",
+                *(["shared-research-contract-v1"] if contract_document is not None else []),
+            ],
+        }
+        self.catalog.add_artifact(
+            run_id,
+            "run-receipt-v1",
+            json.dumps(receipt, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
+            "application/json",
+            owner_id=self.owner_id,
+            relative_path="final/run-receipt.v1.json",
+            client_id=self.client_id,
+        )
+        verification = archive.seal()
+        final_result = result_dict
+        final_result["seal"] = _plain(verification)
+        self.catalog.update_run(
+            run_id,
+            state=state,
+            result=final_result,
+            owner_id=self.owner_id,
+            fencing_token=fencing_token,
+            client_id=self.client_id,
+        )
+
+    def _index_controller_evidence(
+        self,
+        run_id: str,
+        result: Mapping[str, Any],
+    ) -> None:
+        claims = {
+            str(item.get("claim_id")): item
+            for item in result.get("claims", [])
+            if isinstance(item, Mapping) and item.get("claim_id")
+        }
+        sources = {
+            str(item.get("source_id")): item
+            for item in result.get("sources", [])
+            if isinstance(item, Mapping) and item.get("source_id")
+        }
+        rows = []
+        for item in result.get("evidence", []):
+            if not isinstance(item, Mapping):
+                continue
+            value = dict(item)
+            claim = claims.get(str(value.get("claim_id")), {})
+            source = sources.get(str(value.get("source_id")), {})
+            value["claim_text"] = claim.get("text") or value.get("exact_gap") or "Unknown claim"
+            value["source_uri"] = source.get("url")
+            rows.append(value)
+        if rows:
+            from .models import IdempotencyConflict
+
+            try:
+                self.catalog.sync_evidence(
+                    run_id,
+                    rows,
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                )
+            except IdempotencyConflict as exc:
+                # Followup waves can re-emit the same evidence_id with updated
+                # text; first durable write wins so seal can complete.
+                warnings = result.get("warnings")
+                if not isinstance(warnings, list):
+                    warnings = []
+                    result["warnings"] = warnings
+                warnings.append(f"Skipped evidence reindex: {exc}")
+
+    def _index_controller_artifacts(
+        self,
+        run_id: str,
+        result: Mapping[str, Any],
+        run_root: Path,
+    ) -> None:
+        def artifact_id(kind: str, relative: str) -> str:
+            digest = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:20]
+            return f"{kind}-{digest}"
+
+        for retained in result.get("retained_artifacts", []):
+            if not isinstance(retained, Mapping):
+                continue
+            media_type = str(retained.get("media_type") or "application/octet-stream")
+            for kind, path_key, hash_key, size_key, artifact_media in (
+                ("source-raw", "raw_path", "raw_sha256", "raw_byte_count", media_type),
+                (
+                    "source-canonical",
+                    "canonical_path",
+                    "canonical_sha256",
+                    "canonical_byte_count",
+                    "text/plain",
+                ),
+            ):
+                relative = retained.get(path_key)
+                digest = retained.get(hash_key)
+                if isinstance(relative, str) and isinstance(digest, str):
+                    self.catalog.register_existing_artifact(
+                        run_id,
+                        artifact_id(kind, relative),
+                        relative,
+                        artifact_media,
+                        digest,
+                        expected_size=retained.get(size_key),
+                        owner_id=self.owner_id,
+                        client_id=self.client_id,
+                    )
+        for receipt in result.get("provider_receipts", []):
+            if not isinstance(receipt, Mapping):
+                continue
+            paths = receipt.get("provider_artifact_paths")
+            if not isinstance(paths, Mapping):
+                paths = {}
+            # Backward-compatible traces remain indexable, but new Grok
+            # receipts explicitly enumerate every immutable attempt artifact.
+            if receipt.get("trace_path") and "trace" not in paths:
+                paths = {**dict(paths), "trace": receipt["trace_path"]}
+            expected_hashes = {
+                "prompt": receipt.get("prompt_sha256"),
+                "schema": receipt.get("schema_sha256"),
+                "command": receipt.get("command_sha256"),
+                "stdout": receipt.get("stdout_sha256"),
+                "stderr": receipt.get("stderr_sha256"),
+                "terminal": receipt.get("terminal_sha256"),
+                "trace": receipt.get("trace_sha256"),
+            }
+            media_types = {
+                "prompt": "text/markdown",
+                "schema": "application/schema+json",
+                "command": "application/json",
+                "preflight": "application/json",
+                "authorization": "application/json",
+                "session_binding": "application/json",
+                "stdout": "application/json",
+                "stderr": "text/plain",
+                "terminal": "application/json",
+                "trace": "application/gzip",
+                "receipt": "application/json",
+            }
+            required = {
+                "prompt",
+                "schema",
+                "command",
+                "preflight",
+                "authorization",
+                "session_binding",
+                "stdout",
+                "stderr",
+                "terminal",
+                "trace",
+                "receipt",
+            }
+            if receipt.get("provider") == "grok-cli" and receipt.get("attempt_id") != "reconciled":
+                missing = required - set(paths)
+                if missing:
+                    # Failed/ambiguous attempts may retain partial receipts after a
+                    # collision or interrupted archive; do not fail the whole seal.
+                    attempt_id = str(receipt.get("attempt_id") or "")
+                    attempt_status = None
+                    for attempt in result.get("attempts") or []:
+                        if isinstance(attempt, Mapping) and attempt.get("attempt_id") == attempt_id:
+                            attempt_status = attempt.get("status")
+                            break
+                    if attempt_status in {
+                        "FAILED",
+                        "AMBIGUOUS",
+                        "BLOCKED_MODEL_OR_TRACE",
+                        "CANCELLED",
+                    }:
+                        result.setdefault("warnings", []).append(
+                            "Skipped incomplete provider archive for "
+                            f"{attempt_id} ({attempt_status}): missing {sorted(missing)}"
+                        )
+                        continue
+                    raise ServiceError(
+                        "PROVIDER_ARCHIVE_INCOMPLETE",
+                        f"provider receipt omits attempt artifacts: {sorted(missing)}",
+                    )
+                unexpected = set(paths) - required
+                if unexpected:
+                    raise ServiceError(
+                        "PROVIDER_ARCHIVE_INVALID",
+                        f"provider receipt contains unexpected attempt artifacts: {sorted(unexpected)}",
+                    )
+            validated: list[tuple[str, str, str, int]] = []
+            artifact_bytes: dict[str, bytes] = {}
+            for kind, path_value in paths.items():
+                if kind not in media_types or not isinstance(path_value, str):
+                    raise ServiceError(
+                        "PROVIDER_ARCHIVE_INVALID",
+                        f"unsupported provider artifact mapping {kind!r}",
+                    )
+                resolved = Path(path_value).resolve()
+                try:
+                    relative = resolved.relative_to(run_root.resolve()).as_posix()
+                except ValueError as exc:
+                    raise ServiceError(
+                        "PROVIDER_ARTIFACT_OUTSIDE_ARCHIVE",
+                        "provider artifacts must be retained below the run archive",
+                    ) from exc
+                if not resolved.is_file():
+                    raise ServiceError(
+                        "PROVIDER_ARCHIVE_INCOMPLETE",
+                        f"provider artifact is missing: {relative}",
+                    )
+                raw = resolved.read_bytes()
+                actual_hash = hashlib.sha256(raw).hexdigest()
+                expected_hash = expected_hashes.get(str(kind))
+                if isinstance(expected_hash, str) and expected_hash != actual_hash:
+                    raise ServiceError(
+                        "PROVIDER_ARTIFACT_HASH_MISMATCH",
+                        f"receipt hash does not match {relative}",
+                    )
+                if kind == "preflight":
+                    try:
+                        preflight = json.loads(raw)
+                        claimed = preflight.pop("sha256")
+                    except (json.JSONDecodeError, KeyError, TypeError) as exc:
+                        raise ServiceError(
+                            "PROVIDER_PREFLIGHT_INVALID",
+                            f"invalid provider preflight artifact: {relative}",
+                        ) from exc
+                    preflight_hash = hashlib.sha256(
+                        json.dumps(
+                            preflight,
+                            ensure_ascii=False,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ).encode("utf-8")
+                    ).hexdigest()
+                    if claimed != preflight_hash or claimed != receipt.get("preflight_sha256"):
+                        raise ServiceError(
+                            "PROVIDER_PREFLIGHT_HASH_MISMATCH",
+                            f"preflight semantic hash does not match {relative}",
+                        )
+                if kind == "receipt":
+                    try:
+                        archived_receipt = json.loads(raw)
+                    except json.JSONDecodeError as exc:
+                        raise ServiceError(
+                            "PROVIDER_RECEIPT_INVALID",
+                            f"invalid provider receipt artifact: {relative}",
+                        ) from exc
+                    if archived_receipt != dict(receipt):
+                        raise ServiceError(
+                            "PROVIDER_RECEIPT_MISMATCH",
+                            f"provider receipt bytes do not match controller receipt: {relative}",
+                        )
+                artifact_bytes[str(kind)] = raw
+                validated.append(
+                    (str(kind), relative, actual_hash, len(raw))
+                )
+            if (
+                receipt.get("provider") == "grok-cli"
+                and receipt.get("attempt_id") != "reconciled"
+            ):
+                self._validate_grok_attempt_bindings(
+                    run_id,
+                    receipt,
+                    artifact_bytes,
+                )
+            for kind, relative, actual_hash, size in validated:
+                self.catalog.register_existing_artifact(
+                    run_id,
+                    artifact_id(f"provider-{kind}", relative),
+                    relative,
+                    media_types[str(kind)],
+                    actual_hash,
+                    expected_size=size,
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                )
+
+    @staticmethod
+    def _validate_grok_attempt_bindings(
+        run_id: str,
+        receipt: Mapping[str, Any],
+        artifacts: Mapping[str, bytes],
+    ) -> None:
+        """Cross-bind the two unhashed identity artifacts before indexing.
+
+        ``authorization.json`` and ``session-binding.json`` deliberately carry
+        campaign and physical-attempt identity that is not represented by a
+        standalone byte hash in :class:`ProviderReceipt`.  Parsing and binding
+        them here closes the provider-return/final-seal race: contradictory
+        bytes cannot become the archive's canonical account merely because
+        every other artifact hash still matches.
+        """
+
+        from .provider import KNOWN_WEB_TOOL_CONTRACTS
+
+        def object_artifact(kind: str) -> dict[str, Any]:
+            try:
+                value = json.loads(artifacts[kind])
+            except (KeyError, UnicodeError, json.JSONDecodeError) as exc:
+                raise ServiceError(
+                    "PROVIDER_ARCHIVE_INVALID",
+                    f"provider {kind} artifact is not valid JSON",
+                ) from exc
+            if not isinstance(value, dict):
+                raise ServiceError(
+                    "PROVIDER_ARCHIVE_INVALID",
+                    f"provider {kind} artifact must be an object",
+                )
+            return value
+
+        authorization = object_artifact("authorization")
+        session_binding = object_artifact("session_binding")
+        authorization_fields = {
+            "campaign_id",
+            "authorization_sha256",
+            "stage_id",
+            "run_id",
+            "attempt_id",
+            "session_id",
+            "requested_model",
+            "tool_contract",
+            "allowed_tools",
+            "frozen_corpus_sha256",
+            "frozen_corpus_payload_sha256",
+            "authorization_grant_path",
+            "authorization_grant_sha256",
+        }
+        injected_fields = authorization_fields | {"authorization_state"}
+        if frozenset(authorization) not in {
+            frozenset(authorization_fields),
+            frozenset(injected_fields),
+        }:
+            raise ServiceError(
+                "PROVIDER_ARCHIVE_INVALID",
+                "provider authorization artifact has an unsupported shape",
+            )
+        session_fields = {
+            "run_id",
+            "attempt_id",
+            "session_id",
+            "resume",
+            "tool_contract",
+            "frozen_corpus_sha256",
+            "frozen_corpus_payload_sha256",
+        }
+        if set(session_binding) != session_fields or type(session_binding.get("resume")) is not bool:
+            raise ServiceError(
+                "PROVIDER_ARCHIVE_INVALID",
+                "provider session binding artifact has an unsupported shape",
+            )
+
+        attempt_id = receipt.get("attempt_id")
+        session_id = receipt.get("session_id")
+        if not isinstance(attempt_id, str) or not attempt_id.strip():
+            raise ServiceError(
+                "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                "provider receipt has no physical attempt identity",
+            )
+        try:
+            uuid.UUID(str(session_id))
+        except (TypeError, ValueError) as exc:
+            raise ServiceError(
+                "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                "provider receipt session_id is not a UUID",
+            ) from exc
+
+        tool_contract = receipt.get("tool_contract")
+        if tool_contract not in {"WEB", "NONE"}:
+            raise ServiceError(
+                "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                "provider receipt tool contract is invalid",
+            )
+        frozen_corpus_sha256 = receipt.get("frozen_corpus_sha256")
+        frozen_payload_sha256 = receipt.get("frozen_corpus_payload_sha256")
+        if tool_contract == "WEB":
+            if frozen_corpus_sha256 is not None or frozen_payload_sha256 is not None:
+                raise ServiceError(
+                    "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                    "WEB provider receipt cannot carry a frozen corpus binding",
+                )
+            expected_contracts = KNOWN_WEB_TOOL_CONTRACTS
+        else:
+            if not all(
+                isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value)
+                for value in (frozen_corpus_sha256, frozen_payload_sha256)
+            ):
+                raise ServiceError(
+                    "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                    "NONE provider receipt requires both frozen corpus hashes",
+                )
+            expected_contracts = (frozenset(),)
+
+        expected_identity = {
+            "run_id": run_id,
+            "attempt_id": attempt_id,
+            "session_id": session_id,
+            "tool_contract": tool_contract,
+            "frozen_corpus_sha256": frozen_corpus_sha256,
+            "frozen_corpus_payload_sha256": frozen_payload_sha256,
+        }
+        if any(
+            authorization.get(name) != value
+            or session_binding.get(name) != value
+            for name, value in expected_identity.items()
+        ):
+            raise ServiceError(
+                "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                "provider authorization/session identity differs from the receipt",
+            )
+        if (
+            receipt.get("requested_model") != "grok-4.6"
+            or receipt.get("resolved_model") != "grok-4.6"
+            or receipt.get("expected_backend_model") != "grok-4.6-build"
+            or receipt.get("observed_backend_model") != "grok-4.6-build"
+            or authorization.get("requested_model") != receipt.get("requested_model")
+        ):
+            raise ServiceError(
+                "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                "provider authorization/receipt model binding is invalid",
+            )
+        allowed_tools = authorization.get("allowed_tools")
+        if (
+            not isinstance(allowed_tools, list)
+            or len(allowed_tools) != len(set(allowed_tools))
+            or frozenset(allowed_tools) not in expected_contracts
+        ):
+            raise ServiceError(
+                "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                "provider authorization tool binding is invalid",
+            )
+
+        injected = set(authorization) == injected_fields
+        if injected:
+            if authorization.get("authorization_state") != "injected_test_runner":
+                raise ServiceError(
+                    "PROVIDER_ARCHIVE_INVALID",
+                    "provider injected authorization state is invalid",
+                )
+            expected_null = (
+                "campaign_id",
+                "authorization_sha256",
+                "stage_id",
+                "authorization_grant_path",
+                "authorization_grant_sha256",
+            )
+            if any(authorization.get(name) is not None for name in expected_null) or any(
+                receipt.get(name) is not None
+                for name in (
+                    "campaign_id",
+                    "authorization_sha256",
+                    "campaign_stage_id",
+                    "authorization_grant_sha256",
+                )
+            ):
+                raise ServiceError(
+                    "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                    "injected provider authorization cannot claim a live campaign grant",
+                )
+            return
+
+        campaign_pairs = (
+            ("campaign_id", "campaign_id"),
+            ("authorization_sha256", "authorization_sha256"),
+            ("stage_id", "campaign_stage_id"),
+            ("authorization_grant_sha256", "authorization_grant_sha256"),
+        )
+        if any(
+            not isinstance(authorization.get(auth_name), str)
+            or not str(authorization[auth_name]).strip()
+            or authorization.get(auth_name) != receipt.get(receipt_name)
+            for auth_name, receipt_name in campaign_pairs
+        ):
+            raise ServiceError(
+                "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                "provider campaign authorization differs from the receipt",
+            )
+        for digest_name in ("authorization_sha256", "authorization_grant_sha256"):
+            if not re.fullmatch(r"[a-f0-9]{64}", str(authorization[digest_name])):
+                raise ServiceError(
+                    "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                    f"provider {digest_name} is not a sealed SHA-256",
+                )
+        grant_path = authorization.get("authorization_grant_path")
+        if not isinstance(grant_path, str) or not grant_path.strip():
+            raise ServiceError(
+                "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                "provider authorization grant path is missing",
+            )
+
+    def _open_satellite_catalogs(self) -> list[Any]:
+        if self._satellite_catalogs is not None:
+            return self._satellite_catalogs
+        from .catalog import Catalog
+
+        configured = os.environ.get("RESEARCH_SWARM_EXTERNAL_ROOTS", "")
+        opened: list[Any] = []
+        seen: set[Path] = {self.root}
+        for value in configured.split(os.pathsep):
+            if not value.strip():
+                continue
+            path = Path(value).expanduser().resolve()
+            if path in seen:
+                continue
+            seen.add(path)
+            try:
+                opened.append(Catalog.open_existing(path))
+            except Exception:
+                continue
+        self._satellite_catalogs = opened
+        return opened
+
+    def _catalog_scope(self, satellite: bool) -> tuple[str | None, str | None]:
+        if satellite:
+            return None, None
+        return self.owner_id, self.client_id
+
+    def _resolve_run(self, run_id: str) -> tuple[Any, Any, bool]:
+        from .catalog import RunNotFoundError
+
+        try:
+            record = self.catalog.get_run(
+                run_id,
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+            )
+            return self.catalog, record, False
+        except RunNotFoundError:
+            pass
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        for catalog in self._open_satellite_catalogs():
+            try:
+                record = catalog.get_run(run_id, owner_id=None, client_id=None)
+                return catalog, record, True
+            except RunNotFoundError:
+                continue
+            except Exception:
+                continue
+        raise self._translate(RunNotFoundError(run_id))
+
+    def _get(self, run_id: str) -> Any:
+        try:
+            return self.catalog.get_run(
+                run_id,
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+
+    def _run_response(
+        self,
+        record: Any,
+        *,
+        catalog: Any | None = None,
+        satellite: bool = False,
+    ) -> dict[str, Any]:
+        value = _plain(record)
+        run_id = str(value["run_id"])
+        state = str(value.get("state", "UNKNOWN")).upper()
+        response: dict[str, Any] = {
+            "run_id": run_id,
+            "uri": f"research://runs/{run_id}",
+            "state": state,
+            "poll_after_ms": 0 if state in TERMINAL_STATES else POLL_AFTER_MS,
+            "continuation_of": value.get("continuation_of"),
+            "created_at": value.get("created_at"),
+            "updated_at": value.get("updated_at"),
+        }
+        if value.get("result") is not None:
+            response["result"] = value["result"]
+            if isinstance(value["result"], Mapping):
+                self._apply_provider_context(response, value["result"])
+        if "provider_kind" not in response:
+            self._apply_provider_context(response, self._configured_provider_context())
+        if value.get("input_required") is not None:
+            response["input_required"] = value["input_required"]
+        if catalog is not None:
+            response["archive_root"] = str(catalog.root)
+            response["satellite"] = satellite
+        return response
+
+    def _configured_provider_context(self) -> dict[str, Any]:
+        fixture_configured = bool(os.environ.get("RESEARCH_SWARM_TEST_PROVIDER_FIXTURE"))
+        trusted_test_mode = os.environ.get("RESEARCH_SWARM_TEST_MODE") == "1"
+        if fixture_configured:
+            return {
+                "provider_kind": "scripted_fixture",
+                "test_mode": trusted_test_mode,
+                "status": (
+                    "READY_CONTROLLED"
+                    if trusted_test_mode
+                    else "BLOCKED_TEST_MODE_REQUIRED"
+                ),
+            }
+        if self._provider_factory is not None:
+            return {
+                "provider_kind": "injected_controlled",
+                "test_mode": True,
+                "status": "READY_CONTROLLED",
+            }
+        return {
+            "provider_kind": "grok_cli_live",
+            "test_mode": False,
+            "status": "CONFIGURED_NOT_YET_TRACE_VERIFIED",
+        }
+
+    @staticmethod
+    def _load_test_provider_barrier() -> tuple[Path, float] | None:
+        """Validate the opt-in file barrier used only by detached wire tests."""
+
+        file_value = os.environ.get("RESEARCH_SWARM_TEST_PROVIDER_BARRIER_FILE")
+        timeout_value = os.environ.get(
+            "RESEARCH_SWARM_TEST_PROVIDER_BARRIER_TIMEOUT_SECONDS"
+        )
+        if file_value is None and timeout_value is None:
+            return None
+        if os.environ.get("RESEARCH_SWARM_TEST_MODE") != "1":
+            raise ServiceError(
+                "TEST_PROVIDER_BARRIER_DISABLED",
+                "provider barrier requires trusted RESEARCH_SWARM_TEST_MODE=1",
+            )
+        if not os.environ.get("RESEARCH_SWARM_TEST_PROVIDER_FIXTURE"):
+            raise ServiceError(
+                "TEST_PROVIDER_BARRIER_REQUIRES_FIXTURE",
+                "provider barrier is forbidden for the live provider",
+            )
+        if not file_value or not timeout_value:
+            raise ServiceError(
+                "INVALID_TEST_PROVIDER_BARRIER",
+                "provider barrier file and timeout must both be explicitly configured",
+            )
+        try:
+            timeout_seconds = float(timeout_value)
+        except ValueError as exc:
+            raise ServiceError(
+                "INVALID_TEST_PROVIDER_BARRIER",
+                "provider barrier timeout must be numeric",
+            ) from exc
+        if not 0.1 <= timeout_seconds <= 300:
+            raise ServiceError(
+                "INVALID_TEST_PROVIDER_BARRIER",
+                "provider barrier timeout must be between 0.1 and 300 seconds",
+            )
+        release_file = Path(file_value).expanduser().resolve()
+        if not release_file.name or not release_file.parent.is_dir():
+            raise ServiceError(
+                "INVALID_TEST_PROVIDER_BARRIER",
+                "provider barrier file must have an existing parent directory",
+            )
+        return release_file, timeout_seconds
+
+    @staticmethod
+    def _apply_provider_context(
+        response: dict[str, Any],
+        source: Mapping[str, Any],
+    ) -> None:
+        kind = source.get("provider_kind")
+        test_mode = source.get("test_mode")
+        if isinstance(kind, str) and kind:
+            response["provider_kind"] = kind
+        if isinstance(test_mode, bool):
+            response["test_mode"] = test_mode
+
+    def _reserve(self, operation: str, key: str, payload: Mapping[str, Any]) -> Any:
+        try:
+            return self.catalog.reserve_mutation(
+                self.owner_id,
+                operation,
+                key,
+                dict(payload),
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+
+    def _reservation_result(self, reservation: Any) -> dict[str, Any] | None:
+        value = _plain(reservation)
+        if not value.get("is_replay"):
+            return None
+        if value.get("status") == "PENDING":
+            try:
+                reservation = self.catalog.wait_mutation(
+                    str(value["owner_id"]),
+                    str(value["operation"]),
+                    str(value["key"]),
+                    timeout_seconds=5.0,
+                )
+            except Exception as exc:
+                raise self._translate(exc) from exc
+            value = _plain(reservation)
+        status = str(value.get("status", "UNKNOWN")).upper()
+        if status == "PENDING":
+            raise ServiceError(
+                "IDEMPOTENT_MUTATION_PENDING",
+                "the matching mutation is still in progress; retry with the same idempotency key",
+            )
+        if status == "FAILED":
+            raise ServiceError(
+                "IDEMPOTENT_MUTATION_FAILED",
+                str(value.get("error") or "the original mutation failed"),
+            )
+        if status != "COMPLETE":
+            raise ServiceError(
+                "IDEMPOTENT_MUTATION_STATE_INVALID",
+                f"unsupported replay state {status}",
+            )
+        result = value.get("result")
+        if not isinstance(result, Mapping):
+            raise ServiceError(
+                "IDEMPOTENT_MUTATION_RESULT_INVALID",
+                "the completed mutation has no stable object result",
+            )
+        return dict(result)
+
+    def _complete_reservation(self, reservation: Any, result: Mapping[str, Any]) -> None:
+        try:
+            self.catalog.complete_mutation(reservation, dict(result))
+        except TypeError:
+            self.catalog.complete_mutation(_plain(reservation).get("token"), dict(result))
+
+    def _launch_detached(self, run_id: str) -> None:
+        command = [
+            sys.executable,
+            "-m",
+            "research_swarm.cli",
+            "--root",
+            str(self.root),
+            "_supervise",
+            run_id,
+        ]
+        child_env = {
+            **os.environ,
+            "RESEARCH_SWARM_ROOT": str(self.root),
+            "RESEARCH_SWARM_OWNER_ID": self.owner_id,
+            "RESEARCH_SWARM_CLIENT_ID": self.client_id,
+        }
+        if os.name == "nt":
+            # MCP clients commonly terminate the entire stdio process tree. A
+            # direct Popen child therefore is not durable on Windows even with
+            # DETACHED_PROCESS. Win32_Process.Create makes the supervisor a CIM
+            # service child, outside the client-owned process tree.
+            def ps_literal(value: str) -> str:
+                return "'" + value.replace("'", "''") + "'"
+
+            exported = self._windows_supervisor_environment(child_env)
+            target_lines = [
+                f"$env:{key}={ps_literal(value)}" for key, value in exported.items()
+            ]
+            target_lines.append(
+                "& " + ps_literal(command[0]) + " " + " ".join(ps_literal(value) for value in command[1:])
+            )
+            target_lines.append("exit $LASTEXITCODE")
+            target_encoded = base64.b64encode(
+                ";".join(target_lines).encode("utf-16le")
+            ).decode("ascii")
+            target_command = subprocess.list2cmdline(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-EncodedCommand",
+                    target_encoded,
+                ]
+            )
+            broker_script = (
+                "$r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+                f"-Arguments @{{CommandLine={ps_literal(target_command)}}};"
+                "if($r.ReturnValue -ne 0){exit $r.ReturnValue}"
+            )
+            broker_encoded = base64.b64encode(broker_script.encode("utf-16le")).decode("ascii")
+            try:
+                completed = subprocess.run(
+                    [
+                        "powershell.exe",
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-EncodedCommand",
+                        broker_encoded,
+                    ],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                    check=False,
+                    creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise ServiceError("SUPERVISOR_LAUNCH_FAILED", str(exc)) from exc
+            if completed.returncode != 0:
+                raise ServiceError(
+                    "SUPERVISOR_LAUNCH_FAILED",
+                    (completed.stderr or completed.stdout or "CIM process creation failed")[-2000:],
+                )
+            return
+        try:
+            subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+                env=child_env,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise ServiceError("SUPERVISOR_LAUNCH_FAILED", str(exc)) from exc
+
+    @staticmethod
+    def _windows_supervisor_environment(
+        environment: Mapping[str, str],
+    ) -> dict[str, str]:
+        """Return the exact trusted environment inherited by a CIM child.
+
+        Windows MCP clients can close their whole process tree, so the
+        supervisor is created through Win32_Process.Create.  That boundary
+        does not inherit the caller environment automatically.  In
+        particular, a live campaign's one-attempt token and the sealed Grok
+        isolation paths must survive the stdio disconnect; omitting them would
+        turn an accepted run into an unauthorised provider invocation.
+
+        Only explicit control/path values cross this boundary.  Authentication
+        bytes are never copied or serialized: ``RESEARCH_SWARM_GROK_AUTH_PATH``
+        is merely a reference consumed by Grok's credential manager.
+        """
+
+        allowed = {
+            "PATH",
+            "RESEARCH_SWARM_ROOT",
+            "RESEARCH_SWARM_OWNER_ID",
+            "RESEARCH_SWARM_CLIENT_ID",
+            "RESEARCH_SWARM_LIVE_ATTEMPT_TOKEN",
+            "RESEARCH_SWARM_GROK_ISOLATION_ROOT",
+            "RESEARCH_SWARM_GROK_AUTH_PATH",
+            "RESEARCH_SWARM_ACTIVE_ALIGNMENT_PATH",
+            "RESEARCH_SWARM_TEST_MODE",
+            "RESEARCH_SWARM_TEST_PROVIDER_FIXTURE",
+            "RESEARCH_SWARM_TEST_PROVIDER_BARRIER_FILE",
+            "RESEARCH_SWARM_TEST_PROVIDER_BARRIER_TIMEOUT_SECONDS",
+        }
+        return {
+            key: value
+            for key, value in environment.items()
+            if key in allowed
+        }
+
+    @staticmethod
+    def _artifact_uri(run_id: str, artifact_id: str) -> str:
+        if not _IDENTITY.fullmatch(run_id) or not _IDENTITY.fullmatch(artifact_id):
+            raise ServiceError("INVALID_ARTIFACT_ID", "unsafe run or artifact identifier")
+        return f"research://runs/{run_id}/artifacts/{artifact_id}"
+
+    @staticmethod
+    def _translate(exc: Exception) -> ServiceError:
+        if isinstance(exc, ServiceError):
+            return exc
+        stable_codes = {
+            "AccessDeniedError": "ACCESS_DENIED",
+            "ArchiveError": "ARCHIVE_ERROR",
+            "ArchiveSealedError": "ARCHIVE_SEALED",
+            "CatalogError": "CATALOG_ERROR",
+            "IdempotencyConflict": "IDEMPOTENCY_CONFLICT",
+            "IntakeError": "INVALID_RESEARCH_REQUEST",
+            "LeaseConflict": "LEASE_HELD",
+            "RunNotFoundError": "RUN_NOT_FOUND",
+            "StaleFencingToken": "STALE_FENCING_TOKEN",
+        }
+        code = str(
+            getattr(exc, "code", stable_codes.get(type(exc).__name__, "STORE_ERROR"))
+        )
+        message = str(getattr(exc, "message", exc))
+        return ServiceError(code, message)
+
+
+__all__ = [
+    "POLL_AFTER_MS",
+    "DEFAULT_ARTIFACT_CHUNK_BYTES",
+    "MAX_ARTIFACT_CHUNK_BYTES",
+    "ResearchService",
+    "ServiceError",
+    "TERMINAL_STATES",
+    "default_archive_root",
+]

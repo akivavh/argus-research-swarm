@@ -1,0 +1,130 @@
+# Argus Research Swarm
+
+![Argus Panoptes — watcher of sources](assets/poster.png)
+
+Argus Panoptes — watcher of sources. Verify the decided. Discover the unseen.
+
+`research-swarm` is a local, durable, source-first research runtime. Any MCP or CLI client — Claude Code, Codex, Cursor, or the command line — drives the same controller, catalog, and archive. Plugins and skills are adapters, not the product.
+
+One swarm, four modes, source-first:
+
+| Mode | Role |
+| --- | --- |
+| **SINGLE** | One lens, one report |
+| **BATCHES** | One task, split in parallel |
+| **PANEL** | Verification on a frozen topology |
+| **AUTO** | Discovery: the run grows itself |
+
+Social posts and community content can open a lead. They are never enough authority for a claim about the world. If a reference cannot be followed, the run keeps the gap, the cause, and the next possible step. It does not invent a close.
+
+## What the runtime does
+
+```text
+question / signal / URL
+→ SINGLE principal
+→ discovery of signals and leads
+→ visible branches created by the controller
+→ BATCHES or PANEL only when they add value
+→ search and fetch through to primary documents, papers, repositories, or datasets
+→ snapshots + hashes + locators + exact citations
+→ contradictions, gaps, and follow-ups
+→ evidence ledger
+→ synthesis only from the ledger
+→ sealed run, reusable from any client
+```
+
+Four principles:
+
+1. Every claim binds a source.
+2. Honest absence over invented certainty.
+3. The topology grows itself (in AUTO).
+4. Recall canaries decide whether a run is allowed to remember.
+
+A sealed contract freezes the terminal artifact. Absence is recorded in the ledger instead of being papered over. Branch genealogy keeps one logical branch, one physical attempt, and one reusable specialist profile as distinct entities. Profiles are versioned, qualified, and archived by hash; an external catalog only supplies candidates.
+
+## Requirements
+
+Python 3.11–3.14, [`uv`](https://docs.astral.sh/uv/), and an authenticated Grok CLI. The runtime asks for `grok-4.6`; the locally observed backend is recorded separately and is not a silent fallback.
+
+## Install
+
+```bash
+uv sync --extra test
+```
+
+Or install the CLI as a tool:
+
+```bash
+uv tool install .
+```
+
+The archive lives at `%LOCALAPPDATA%\ResearchSwarm` on Windows, or `$XDG_DATA_HOME/research-swarm` / `~/.local/share/research-swarm` elsewhere. Override with `RESEARCH_SWARM_ROOT`.
+
+Mutating operations require a fresh `idempotency_key`. Closing the stdio process does not stop a run. A terminal run is sealed and immobilized; blocked and failed runs are archived too.
+
+## Command line
+
+```bash
+research-swarm capabilities
+
+research-swarm start \
+  --question "What is the primary source for X?" \
+  --deliverable "A source-bound brief" \
+  --mode AUTO \
+  --idempotency-key "unique-key-1" \
+  --roster @roster.v1.json
+
+research-swarm get RUN_ID
+research-swarm list
+research-swarm search "query"
+research-swarm artifacts RUN_ID
+research-swarm verify RUN_ID
+```
+
+`start` requires `--roster`: the exact resolved `roster.v1` JSON (object, `@path`, or `-` for stdin). Grok is research-only and cannot invent the roster. Catalog flow before a run: list/get profiles and panels → optional create/adapt → `resolve_roster` → `start` with that roster.
+
+Other CLI verbs: `provide-input`, `resume`, `continue`, `cancel`, `read-artifact`.
+
+## MCP
+
+The stdio server name is `research-swarm`. After `uv sync` or `uv tool install`:
+
+```json
+{
+  "mcpServers": {
+    "research-swarm": {
+      "command": "research-swarm",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Wire that into Claude Code, Codex, or Cursor. Same tools, same archive.
+
+MCP tools: `capabilities`, `list_profiles`, `get_profile`, `get_profile_template`, `create_profile`, `adapt_profile`, `list_panels`, `get_panel`, `create_panel`, `adapt_panel`, `resolve_roster`, `start_research`, `get_research`, `provide_research_input`, `resume_research`, `continue_research`, `cancel_research`, `list_runs`, `search_evidence`, `list_artifacts`, `read_artifact`, `verify_run`.
+
+Catalog flow before research: `list_profiles` / `list_panels` → `get_profile` / `get_panel` → optional `create_profile` / `adapt_profile` or `create_panel` / `adapt_panel` → `resolve_roster` → `start_research` with the exact `roster.v1` passed separately from `research-request.v1`.
+
+## Papers
+
+`paper-search-mcp` is installed and sealed inside the worker home (`research_swarm/grok_isolation.py`). Sci-Hub is blocked in code (`research_swarm/paper_search_mcp_server.py`): the fetcher raises. The web contract allows search, download, read, and `download_with_fallback`; it denies `download_scihub`. Unpaywall uses `research-swarm@users.noreply.github.com`. On a paper 403, the host also tries Unpaywall and Europe PMC (`research_swarm/host_fetch.py`) and stores the open-access URL as `final_url`.
+
+## Evaluated, not installed
+
+- **Bright Data Web Unlocker** — anti-bot, 5k/month free. Useful for 403s that are **not** papers (product portals, vendor docs). It does not replace Unpaywall/Europe PMC and adds a paid proxy outside the seal.
+- **Firecrawl** — managed Markdown, 1k/month. Duplicates WebFetch and leaves the sterile worker home.
+- **Scrapling** — local stealth, but you must maintain browsers. The host fetcher already does DNS/peer/redirects; another Chromium stack does not close the DOI gap.
+- **browser-use / Skyvern / gpt-researcher** — wrong category (browser agents or swarms, not fetchers). They would invent topology and break the seal.
+
+## Tests
+
+```bash
+uv run pytest -q
+```
+
+## License
+
+MIT. See `LICENSE`.
+
+Specialist method bundles under `catalogs/agency-agents-candidates-v1/` are MIT derivatives of [agency-agents](https://github.com/msitarzewski/agency-agents); see that catalog's `LICENSE` and `NOTICE`.
