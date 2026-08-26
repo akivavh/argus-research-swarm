@@ -1,42 +1,41 @@
 ---
 name: Bug report
-about: Report a failed or misbehaving run
-title: "[run] <error code or short symptom>"
-labels: bug
+about: Report incorrect behavior that is not a terminal failed run
+title: "[bug] <short symptom>"
+labels: type/bug
 ---
 
-## Run
+> If the run ended with failed branches, use the dedicated
+> [failed-run template](failed_run.md) instead.
 
-- **run_id**: `rs_...`
-- **mode**: AUTO | SINGLE | BATCHES | PANEL
-- **version**: commit hash of the engine (`git rev-parse --short HEAD`)
+## Environment
 
-## Receipt (from `final/run-receipt.v1.json`)
+- **Argus version/commit**: (`git rev-parse --short HEAD`)
+- **Python version**:
+- **Operating system**:
+- **Client**: CLI | MCP (Claude Code, Codex, Cursor, other)
 
-- **state**:
-- **contract_emitted**:
+## What happened
 
-## Failure (from `final/controller-result.v1.json`)
-
-> Do NOT paste the whole file (it can be several MB). Extract only the fields:
-> `python -c "import json;d=json.load(open('final/controller-result.v1.json'));print(d.get('error'));print([f.get('code') for f in d.get('failed_branches') or []])"`
-
-- **error**:
-- **failed_branches codes**:
-
-## Before filing, check docs/TROUBLESHOOTING.md
-
-Every known error code is documented there with its cause and fix — including
-which failures are recoverable by reprocessing the run **without paying for a
-new one**.
+Describe the observed behavior. Bind conclusions to a small log excerpt,
+artifact name, or reproducible output where possible. Do not paste credentials,
+private source content, or multi-megabyte JSON artifacts.
 
 ## Reproduction
 
-Command or MCP call that launched the run:
+Minimal command or MCP call:
 
+```text
+<command or request, with secrets removed>
 ```
-```
 
-## Expected vs actual
+## Expected behavior
 
--
+What should have happened, and what source, contract, or documented behavior
+supports that expectation?
+
+## Additional context
+
+If an error code was emitted, check
+[docs/TROUBLESHOOTING.md](../../docs/TROUBLESHOOTING.md) first and include only
+the relevant code and fields here.

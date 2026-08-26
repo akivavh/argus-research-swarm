@@ -1,5 +1,7 @@
 # Argus Research Swarm
 
+[![CI](https://github.com/akivavh/argus-research-swarm/actions/workflows/ci.yml/badge.svg)](https://github.com/akivavh/argus-research-swarm/actions/workflows/ci.yml)
+
 ![Argus Panoptes — watcher of sources](assets/poster.png)
 
 Argus Panoptes — watcher of sources. Verify the decided. Discover the unseen.
