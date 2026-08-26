@@ -1058,7 +1058,14 @@ def test_isolation_preflight_catalog_invoke_and_trace_share_exact_env_and_cwd(
                 f"same-disabled-set-order-{probe_ordinal}".encode()
             ).hexdigest(),
             "installed_plugin_list_output_sha256": hashlib.sha256(b"[]").hexdigest(),
-            "inventory": {"isolated_installed_plugin_count": 0},
+            "inventory": {
+                "isolated_installed_plugin_count": 0,
+                # Grok deploys its pinned bundled skills while the first
+                # zero-inference probes initialize a new home. Their presence
+                # is runtime inventory, not external security-state drift.
+                "bundled_skill_count": 0 if probe_ordinal == 1 else 22,
+                "active_bundled_skill_count": 0 if probe_ordinal == 1 else 22,
+            },
         }
         document["sha256"] = hashlib.sha256(
             json.dumps(document, sort_keys=True, separators=(",", ":")).encode()

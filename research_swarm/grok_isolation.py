@@ -34,10 +34,12 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -198,9 +200,83 @@ _SCRUB_PREFIXES = ("GROK_", "XAI_", "CLAUDE_", "CURSOR_", "CODEX_")
 class GrokIsolationError(RuntimeError):
     """A local isolation precondition failed before a provider call."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
         self.code = code
+        self.message = message
+        self.details = details
         super().__init__(f"{code}: {message}")
+
+
+def isolation_env_probe(
+    context: GrokIsolationContext,
+    *,
+    diagnostic_tags: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Capture the Grok process environment tree at an isolation checkpoint."""
+
+    env = context.env
+    probe: dict[str, Any] = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "pid": os.getpid(),
+        "thread_id": threading.get_ident(),
+        "cwd": str(context.cwd),
+        "executable": str(context.executable),
+        "grok_home": str(context.home),
+        "grok_leader_socket": env.get("GROK_LEADER_SOCKET"),
+        "grok_home_env": env.get("GROK_HOME"),
+        "userprofile": env.get("USERPROFILE"),
+        "home": env.get("HOME"),
+    }
+    if diagnostic_tags:
+        probe["tags"] = dict(diagnostic_tags)
+    return probe
+
+
+def _sanitize_inventory_row(row: Any) -> Any:
+    if not isinstance(row, dict):
+        return row
+    keys = (
+        "name",
+        "path",
+        "scope",
+        "disabled",
+        "compatibilityStatus",
+        "enabled",
+    )
+    sanitized = {key: row[key] for key in keys if key in row}
+    source = row.get("source")
+    if isinstance(source, dict):
+        sanitized["source"] = {
+            key: source[key]
+            for key in ("type", "plugin_name", "path")
+            if key in source
+        }
+    return sanitized
+
+
+def _isolation_error(
+    context: GrokIsolationContext,
+    code: str,
+    message: str,
+    *,
+    failure_kind: str,
+    inspect_excerpt: dict[str, Any] | None = None,
+    **extra: Any,
+) -> GrokIsolationError:
+    details: dict[str, Any] = {
+        "failure_kind": failure_kind,
+        "env_probe": isolation_env_probe(context),
+    }
+    if inspect_excerpt is not None:
+        details["inspect_excerpt"] = inspect_excerpt
+    details.update(extra)
+    return GrokIsolationError(code, message, details=details)
 
 
 @dataclass(frozen=True)
@@ -513,6 +589,24 @@ def _normalized_path(value: str | os.PathLike[str]) -> str:
     return os.path.normcase(os.path.abspath(os.fspath(value)))
 
 
+def _is_bundled_grok_skill(context: GrokIsolationContext, row: Any) -> bool:
+    """Return whether inspect attributes a skill to Grok's sealed bundle."""
+
+    if not isinstance(row, dict):
+        return False
+    source = row.get("source")
+    if not isinstance(source, dict) or source.get("type") != "bundled":
+        return False
+    path = source.get("path")
+    if not isinstance(path, str) or not path.strip():
+        return False
+    bundled_root = _normalized_path(context.home / "bundled" / "skills")
+    try:
+        return os.path.commonpath((_normalized_path(path), bundled_root)) == bundled_root
+    except ValueError:
+        return False
+
+
 def _require_sequence(value: Any, label: str) -> list[Any]:
     if not isinstance(value, list):
         raise GrokIsolationError(
@@ -573,21 +667,59 @@ def _validate_inspect(
         or row.get("compatibilityStatus") != "disabled"
     ]
     if active_instructions:
-        raise GrokIsolationError(
-            "BLOCKED_PROVIDER_ISOLATION", "an instruction file remains active"
+        raise _isolation_error(
+            context,
+            "BLOCKED_PROVIDER_ISOLATION",
+            "an instruction file remains active",
+            failure_kind="active_instruction",
+            active_rows=[_sanitize_inventory_row(row) for row in active_instructions],
+            instruction_inventory={
+                "total": len(instructions),
+                "active_count": len(active_instructions),
+            },
+            inspect_excerpt={
+                "projectInstructions": [
+                    _sanitize_inventory_row(row)
+                    for row in instructions
+                    if isinstance(row, dict)
+                ][:20],
+            },
         )
 
     skills = _require_sequence(report.get("skills"), "skills")
-    active_skills = [
-        row
-        for row in skills
-        if not isinstance(row, dict)
-        or row.get("disabled") is not True
-        or row.get("compatibilityStatus") != "disabled"
-    ]
-    if active_skills:
-        raise GrokIsolationError(
-            "BLOCKED_PROVIDER_ISOLATION", "a non-sterile skill remains active"
+    bundled_skills: list[dict[str, Any]] = []
+    inactive_external_skills: list[dict[str, Any]] = []
+    unexpected_active_skills: list[Any] = []
+    for row in skills:
+        if _is_bundled_grok_skill(context, row):
+            bundled_skills.append(row)
+            continue
+        if (
+            isinstance(row, dict)
+            and row.get("disabled") is True
+            and row.get("compatibilityStatus") == "disabled"
+        ):
+            inactive_external_skills.append(row)
+            continue
+        unexpected_active_skills.append(row)
+    if unexpected_active_skills:
+        raise _isolation_error(
+            context,
+            "BLOCKED_PROVIDER_ISOLATION",
+            "an external skill remains active",
+            failure_kind="active_skill",
+            active_rows=[_sanitize_inventory_row(row) for row in unexpected_active_skills],
+            skill_inventory={
+                "total": len(skills),
+                "bundled_count": len(bundled_skills),
+                "inactive_external_count": len(inactive_external_skills),
+                "unexpected_active_count": len(unexpected_active_skills),
+            },
+            inspect_excerpt={
+                "skills": [
+                    _sanitize_inventory_row(row) for row in skills if isinstance(row, dict)
+                ][:20],
+            },
         )
 
     plugins = _require_sequence(report.get("plugins"), "plugins")
@@ -624,8 +756,22 @@ def _validate_inspect(
         if row.get("disabled") is not True or row.get("compatibilityStatus") != "disabled":
             active_non_plugin_hooks.append(row)
     if active_non_plugin_hooks:
-        raise GrokIsolationError(
-            "BLOCKED_PROVIDER_ISOLATION", "a non-plugin hook remains active"
+        raise _isolation_error(
+            context,
+            "BLOCKED_PROVIDER_ISOLATION",
+            "a non-plugin hook remains active",
+            failure_kind="active_hook",
+            active_rows=[_sanitize_inventory_row(row) for row in active_non_plugin_hooks],
+            hook_inventory={
+                "total": len(hooks),
+                "active_non_plugin_count": len(active_non_plugin_hooks),
+                "inactive_plugin_hook_count": inactive_plugin_hook_count,
+            },
+            inspect_excerpt={
+                "hooks": [_sanitize_inventory_row(row) for row in hooks if isinstance(row, dict)][
+                    :20
+                ],
+            },
         )
     if installed_plugins:
         raise GrokIsolationError(
@@ -747,7 +893,13 @@ def _validate_inspect(
     agents = _require_sequence(report.get("agents"), "agents")
     return {
         "disabled_instruction_count": len(instructions),
-        "disabled_skill_count": len(skills),
+        "disabled_skill_count": len(inactive_external_skills),
+        "bundled_skill_count": len(bundled_skills),
+        "active_bundled_skill_count": sum(
+            row.get("disabled") is not True
+            or row.get("compatibilityStatus") != "disabled"
+            for row in bundled_skills
+        ),
         "discovered_inactive_plugin_count": len(plugins),
         "discovered_inactive_plugin_hook_count": inactive_plugin_hook_count,
         "isolated_installed_plugin_count": 0,
@@ -849,6 +1001,7 @@ __all__ = [
     "GrokBinaryPin",
     "GrokIsolationContext",
     "GrokIsolationError",
+    "isolation_env_probe",
     "preflight_grok_isolation",
     "prepare_isolated_grok",
     "verify_grok_binary",
