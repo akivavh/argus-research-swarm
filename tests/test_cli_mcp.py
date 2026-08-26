@@ -1550,6 +1550,109 @@ def test_nonrepresentable_terminal_run_is_reported_receipted_and_sealed(tmp_path
     assert receipt["profile_selections"] == []
 
 
+def test_finalize_surfaces_failed_branches_in_issue_packet_report_and_get_research(
+    tmp_path: Any,
+) -> None:
+    catalog = Catalog(tmp_path)
+    service = ResearchService(
+        root=tmp_path,
+        owner_id="owner",
+        client_id="codex",
+        catalog=catalog,
+        launcher=lambda _: None,
+    )
+    run = catalog.create_run(
+        {"question": "q", "deliverable": "d"},
+        owner_id="owner",
+        client_id="codex",
+    )
+    lease = catalog.acquire_lease(run.run_id, "test-supervisor")
+    result = {
+        "run_id": run.run_id,
+        "request": run.request,
+        "state": "COMPLETED",
+        "selection_mode": "CLIENT_SELECTED",
+        "route_mode": "PANEL",
+        "route_reason": "Client-selected panel.",
+        "branches": [],
+        "attempts": [],
+        "sources": [],
+        "claims": [],
+        "evidence": [],
+        "followups": [],
+        "coverage": [],
+        "retained_artifacts": [],
+        "source_aliases": {},
+        "staged_results": {},
+        "provider_receipts": [],
+        "summaries": [],
+        "warnings": [],
+        "failed_branches": [
+            {
+                "branch_id": "licenses-provenance:2",
+                "attempt_id": "att_iso_1",
+                "code": "BLOCKED_PROVIDER_ISOLATION",
+                "message": "a non-sterile skill remains active",
+            },
+            {
+                "branch_id": "minimal-change:2",
+                "attempt_id": "att_iso_2",
+                "code": "BLOCKED_PROVIDER_ISOLATION",
+                "message": "a non-sterile skill remains active",
+            },
+        ],
+        "stop_reason": (
+            "Novel actionable gaps remain and are preserved as FOLLOWUP_REQUIRED."
+        ),
+        "error": None,
+        "created_at": run.created_at,
+        "completed_at": run.updated_at,
+    }
+    catalog.update_run(
+        run.run_id,
+        state="RUNNING",
+        owner_id="owner",
+        fencing_token=lease.fencing_token,
+        client_id="codex",
+    )
+    service._finalize(run.run_id, "COMPLETED", result, lease.fencing_token)
+
+    notice = (
+        "2 branch(es) failed (`BLOCKED_PROVIDER_ISOLATION`). "
+        "See `final/issue-packet.md` and `docs/TROUBLESHOOTING.md`."
+    )
+    response = service.get_research(run.run_id)
+    assert response["state"] == "COMPLETED"
+    assert response["failed_branch_count"] == 2
+    assert response["failed_branch_codes"] == ["BLOCKED_PROVIDER_ISOLATION"]
+    assert response["failed_branch_notice"] == notice
+
+    artifacts = {
+        item["artifact_id"]
+        for item in catalog.list_artifacts(run.run_id, "owner", "codex")
+    }
+    assert "issue-packet-md" in artifacts
+    assert "report-md" in artifacts
+    receipt = json.loads(
+        base64.b64decode(
+            service.read_artifact(run.run_id, "run-receipt-v1")["data_base64"]
+        )
+    )
+    assert "issue-packet-md" in receipt["terminal_artifact_ids"]
+
+    report = base64.b64decode(
+        service.read_artifact(run.run_id, "report-md")["data_base64"]
+    ).decode("utf-8")
+    assert report.startswith("# Research result\n\n" + notice)
+    packet = base64.b64decode(
+        service.read_artifact(run.run_id, "issue-packet-md")["data_base64"]
+    ).decode("utf-8")
+    assert "BLOCKED_PROVIDER_ISOLATION" in packet
+    assert "licenses-provenance:2" in packet
+    assert "docs/TROUBLESHOOTING.md#blocked_provider_isolation" in packet
+    assert "python scripts/reprocess_reference_run.py --run" in packet
+
+
 def test_supervisor_persists_terminal_branch_and_attempt_graph(tmp_path: Any) -> None:
     catalog = Catalog(tmp_path)
     service = ResearchService(

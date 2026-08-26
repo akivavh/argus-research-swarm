@@ -1201,6 +1201,112 @@ def test_provider_rechecks_isolation_after_models_and_help(
     ]
 
 
+def test_provider_retries_flaky_non_sterile_skill_annotation_under_isolation_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    executable = tmp_path / "grok-fixture.exe"
+    executable.write_bytes(b"fixture web_search web_fetch")
+    sterile_cwd = tmp_path / "sterile-cwd"
+    sterile_home = tmp_path / "sterile-home"
+    sterile_cwd.mkdir()
+    sterile_home.mkdir()
+    context = GrokIsolationContext(
+        executable=executable,
+        home=sterile_home,
+        cwd=sterile_cwd,
+        config_sha256="a" * 64,
+        binary_pin=GrokBinaryPin(
+            "1.0.0",
+            "fixture",
+            "stable",
+            hashlib.sha256(b"fixture web_search web_fetch").hexdigest(),
+        ),
+        auth_configured=True,
+        env={"GROK_HOME": str(sterile_home)},
+    )
+    isolation_calls: list[str] = []
+
+    def isolation_preflight(active_context, **_: Any) -> dict[str, Any]:
+        assert active_context.home == context.home
+        isolation_calls.append("call")
+        if len(isolation_calls) <= 2:
+            return {
+                "schema_version": "grok-isolation-preflight.v1",
+                "status": "PASS",
+                "binary": {"sha256": context.binary_pin.sha256},
+                "sterile_config_sha256": "a" * 64,
+                "inventory": {"mcp_server_count": 0},
+                "sha256": "a" * 64,
+            }
+        if len(isolation_calls) == 3:
+            from research_swarm.grok_isolation import GrokIsolationError
+
+            raise GrokIsolationError(
+                "BLOCKED_PROVIDER_ISOLATION",
+                "a non-sterile skill remains active",
+            )
+        return {
+            "schema_version": "grok-isolation-preflight.v1",
+            "status": "PASS",
+            "binary": {"sha256": context.binary_pin.sha256},
+            "sterile_config_sha256": "a" * 64,
+            "inventory": {"mcp_server_count": 0},
+            "sha256": "a" * 64,
+        }
+
+    monkeypatch.setattr(
+        "research_swarm.provider.preflight_grok_isolation", isolation_preflight
+    )
+    monkeypatch.setattr("research_swarm.provider.time.sleep", lambda *_: None)
+
+    def catalog(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        return catalog_result(command)
+
+    def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        if len(command) > 1 and command[1] == "trace":
+            trace_path = Path(command[command.index("--output") + 1])
+            raw = io.BytesIO()
+            with tarfile.open(fileobj=raw, mode="w:gz") as archive:
+                content = json.dumps(
+                    {
+                        "session_id": command[2],
+                        "requested_model": "grok-4.6",
+                        "resolved_model": "grok-4.6-build",
+                    }
+                ).encode()
+                info = tarfile.TarInfo("trace/events.json")
+                info.size = len(content)
+                archive.addfile(info, io.BytesIO(content))
+            trace_path.write_bytes(raw.getvalue())
+            return subprocess.CompletedProcess(command, 0, "{}", "")
+        return subprocess.CompletedProcess(command, 0, json.dumps(empty_output()), "")
+
+    provider = GrokCLIProvider(
+        runner=runner,
+        catalog_runner=catalog,
+        isolation_context=context,
+        invocation_authorizer=lambda active: {
+            "campaign_id": "campaign-fixture",
+            "authorization_sha256": "c" * 64,
+            "stage_id": "C0_TRACE_PROBE",
+            "run_id": active.run_id,
+            "attempt_id": active.attempt_id,
+            "session_id": active.session_id,
+            "requested_model": "grok-4.6",
+            "tool_contract": active.tool_contract,
+            "allowed_tools": ["WebSearch", "WebFetch"],
+            "frozen_corpus_sha256": active.frozen_corpus_sha256,
+            "frozen_corpus_payload_sha256": active.frozen_corpus_payload_sha256,
+            "authorization_grant_path": "fixture/grant.json",
+            "authorization_grant_sha256": "d" * 64,
+        },
+    )
+    result = provider.invoke(invocation(tmp_path / "provider"))
+    assert "session_binding" in result.receipt.provider_artifact_paths
+    # preflight (2) + flaky invoke recheck (1) + successful retry (1)
+    assert len(isolation_calls) == 4
+
+
 def test_live_provider_defaults_to_local_login_auth_without_campaign_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
