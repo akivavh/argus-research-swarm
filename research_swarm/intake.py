@@ -19,6 +19,10 @@ from .contracts.policy import (
     PolicyViolation,
     reject_untyped_owner_provenance,
 )
+from .local_sources import (
+    declared_local_source_paths,
+    reject_undeclared_local_source_mentions,
+)
 from .models import IntakeError, ResearchMode, ResearchRequest, Visibility
 
 
@@ -31,6 +35,7 @@ ALLOWED_FIELDS = frozenset(
         "social_scope",
         "time_window",
         "seed_urls",
+        "local_sources",
         "owner_context",
         "mode",
         "visibility",
@@ -228,6 +233,9 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     except ValueError as exc:
         raise IntakeError("visibility must be shared or private") from exc
 
+    local_sources = declared_local_source_paths(value.get("local_sources"))
+    reject_undeclared_local_source_mentions(value, local_sources)
+
     return ResearchRequest(
         question=_text(value.get("question"), "question"),
         deliverable=_text(value.get("deliverable"), "deliverable", maximum=10_000),
@@ -235,6 +243,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         social_scope=_string_tuple(value.get("social_scope"), "social_scope"),
         time_window=_time_window(value.get("time_window")),
         seed_urls=_seed_urls(value.get("seed_urls")),
+        local_sources=local_sources,
         owner_context=_owner_context(value.get("owner_context")),
         mode=mode,
         visibility=visibility,

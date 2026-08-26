@@ -569,6 +569,9 @@ class ResearchRequest:
     social_scope: tuple[str, ...] = ()
     time_window: Mapping[str, str] | None = None
     seed_urls: tuple[str, ...] = ()
+    # Paths are control-plane declarations only. The host freezes their bytes
+    # into the run archive; provider prompts must never receive these strings.
+    local_sources: tuple[str, ...] = ()
     # Who the research is for, each line tagged with who asserted it. A client
     # may infer the owner's profile; it may not sign the owner's name to it.
     owner_context: tuple[Mapping[str, str], ...] = ()
@@ -584,7 +587,7 @@ class ResearchRequest:
         return validate_research_request(value)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        value = {
             "schema_version": self.schema_version,
             "question": self.question,
             "deliverable": self.deliverable,
@@ -596,6 +599,9 @@ class ResearchRequest:
             "mode": self.mode.value,
             "visibility": self.visibility.value,
         }
+        if self.local_sources:
+            value["local_sources"] = list(self.local_sources)
+        return value
 
 
 @dataclass(frozen=True, slots=True)

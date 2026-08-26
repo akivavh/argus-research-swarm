@@ -13,7 +13,7 @@ import subprocess
 import sys
 import threading
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -348,6 +348,41 @@ def _failed_branch_notice(rows: list[Mapping[str, str]]) -> str:
     )
 
 
+def _inaccessible_audit_source_rows(
+    result: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for item in result.get("sources", []):
+        if (
+            not isinstance(item, Mapping)
+            or item.get("declared_audit_source") is not True
+            or item.get("access_state") != "inaccessible"
+        ):
+            continue
+        rows.append(
+            {
+                "source_id": str(item.get("source_id") or ""),
+                "declaration_kind": str(item.get("declaration_kind") or "unknown"),
+                "title": str(item.get("title") or "Declared audit source"),
+                "url": item.get("url"),
+                "exact_gap": str(
+                    item.get("exact_gap") or "The declared source was not retrieved."
+                ),
+            }
+        )
+    return rows
+
+
+def _inaccessible_audit_source_notice(rows: Sequence[Mapping[str, Any]]) -> str:
+    if not rows:
+        return ""
+    source_ids = ", ".join(f"`{row['source_id']}`" for row in rows)
+    return (
+        f"DECLARED AUDIT SOURCE INACCESSIBLE: {len(rows)} target(s) ({source_ids}). "
+        "This report is incomplete for those declared sources; see the run receipt."
+    )
+
+
 def _build_issue_packet_markdown(
     run_id: str,
     rows: list[Mapping[str, str]],
@@ -679,6 +714,13 @@ class ResearchService:
                 "default": False,
             },
             "owner_context_provenance": sorted(OWNER_CONTEXT_PROVENANCE),
+            "local_sources": {
+                "request_field": "local_sources",
+                "cli_flag": "--local-source",
+                "host_frozen": True,
+                "worker_receives_paths": False,
+                "worker_sandbox_unchanged": True,
+            },
             "catalog_guidance": ROSTER_REQUIRED_GUIDANCE,
         }
 
@@ -692,6 +734,11 @@ class ResearchService:
     ) -> dict[str, Any]:
         parsed = _request(request)
         request_dict = _request_dict(parsed)
+        local_source_loader = None
+        if parsed.local_sources:
+            from .local_sources import freeze_local_sources
+
+            local_source_loader = lambda: freeze_local_sources(parsed.local_sources)
         validated_roster = self._start_roster(
             roster,
             request=request_dict,
@@ -704,6 +751,7 @@ class ResearchService:
                 client_id=self.client_id,
                 idempotency_key=idempotency_key,
                 roster=validated_roster,
+                local_source_loader=local_source_loader,
             )
         except Exception as exc:
             raise self._translate(exc) from exc
@@ -828,6 +876,11 @@ class ResearchService:
     ) -> dict[str, Any]:
         self._get(run_id)
         parsed = _request(request)
+        local_source_loader = None
+        if parsed.local_sources:
+            from .local_sources import freeze_local_sources
+
+            local_source_loader = lambda: freeze_local_sources(parsed.local_sources)
         try:
             prior = self.catalog.load_roster(run_id)
         except Exception as exc:
@@ -860,6 +913,7 @@ class ResearchService:
                 idempotency_key=idempotency_key,
                 continuation_of=run_id,
                 roster=validated_roster,
+                local_source_loader=local_source_loader,
             )
         except Exception as exc:
             raise self._translate(exc) from exc
@@ -1487,6 +1541,9 @@ class ResearchService:
         record = self._get(run_id)
         record_data = _plain(record)
         archive = self.catalog.archive(run_id)
+        from .local_sources import load_local_source_bundle
+
+        local_source_bundle = load_local_source_bundle(archive.path)
         if str(record_data.get("state")) != "RUNNING":
             record = self.catalog.update_run(
                 run_id,
@@ -1581,6 +1638,7 @@ class ResearchService:
                     checkpoint=checkpoint,
                     input_bindings=input_bindings,
                     roster=self.catalog.load_roster(run_id),
+                    local_source_bundle=local_source_bundle,
                 )
             except _CooperativeCancel:
                 result = {
@@ -1857,6 +1915,10 @@ class ResearchService:
                             )
         failed_rows = _failed_branch_rows(result_dict)
         failure_notice = _failed_branch_notice(failed_rows)
+        inaccessible_audit_sources = _inaccessible_audit_source_rows(result_dict)
+        inaccessible_audit_notice = _inaccessible_audit_source_notice(
+            inaccessible_audit_sources
+        )
         if contract_document is not None:
             synthesis = contract_document["synthesis"]
             recommendation = synthesis["recommendation"]
@@ -1920,6 +1982,19 @@ class ResearchService:
                 report = f"{failure_notice}\n\n{report}"
             result_dict["report"] = report
 
+        if inaccessible_audit_notice:
+            # A declared target changes the meaning of the whole audit. Put the
+            # gap above synthesis and branch notices, never in end notes only.
+            if report.startswith("# Research result\n\n"):
+                report = (
+                    "# Research result\n\n"
+                    f"{inaccessible_audit_notice}\n\n"
+                    + report[len("# Research result\n\n") :]
+                )
+            else:
+                report = f"{inaccessible_audit_notice}\n\n{report}"
+            result_dict["report"] = report
+
         # Final artifacts are indexed before sealing so list_artifacts/read_artifact
         # cover every terminal outcome without scanning arbitrary paths.
         self.catalog.add_artifact(
@@ -1980,6 +2055,14 @@ class ResearchService:
             "requested_model": "grok-4.6",
             "model_fallback": False,
             "contract_emitted": contract_document is not None,
+            "local_source_bundle_sha256": result_dict.get(
+                "local_source_bundle_sha256"
+            ),
+            "inaccessible_audit_source_count": len(inaccessible_audit_sources),
+            "inaccessible_audit_source_ids": [
+                row["source_id"] for row in inaccessible_audit_sources
+            ],
+            "inaccessible_audit_sources": inaccessible_audit_sources,
             "provider_receipts": provider_receipts,
             "search_queries": _search_queries_from_receipts(provider_receipts),
             "branch_genealogy": list(result_dict.get("branch_genealogy") or []),
@@ -2568,6 +2651,17 @@ class ResearchService:
                         {row["code"] for row in failed_rows}
                     )
                     response["failed_branch_notice"] = _failed_branch_notice(failed_rows)
+                inaccessible_rows = _inaccessible_audit_source_rows(value["result"])
+                if inaccessible_rows:
+                    response["inaccessible_audit_source_count"] = len(
+                        inaccessible_rows
+                    )
+                    response["inaccessible_audit_source_ids"] = [
+                        row["source_id"] for row in inaccessible_rows
+                    ]
+                    response["inaccessible_audit_source_notice"] = (
+                        _inaccessible_audit_source_notice(inaccessible_rows)
+                    )
         if "provider_kind" not in response:
             self._apply_provider_context(response, self._configured_provider_context())
         if value.get("input_required") is not None:

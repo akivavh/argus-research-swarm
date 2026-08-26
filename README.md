@@ -56,6 +56,12 @@ Python 3.11–3.14, [`uv`](https://docs.astral.sh/uv/), and an authenticated Gro
 6. **MCP is not admin.** Live-campaign and capacity calibration stay CLI/admin surfaces, never MCP tools.
 7. **Test fixtures stay gated.** `RESEARCH_SWARM_TEST_MODE` and barriers are for trusted test runners only.
 
+Workers do not read your disk. This is deliberate. To audit local files, use
+`local_sources`: the host reads each declared file once, freezes its original
+bytes and canonical text with SHA-256 plus capture provenance, and embeds the
+text in the worker package. Workers receive content and hashes, never paths;
+the read-only sandbox is unchanged.
+
 ## Install
 
 ```bash
@@ -80,6 +86,7 @@ research-swarm capabilities
 research-swarm start \
   --question "What is the primary source for X?" \
   --deliverable "A source-bound brief" \
+  --local-source "C:\path\to\audit.canvas" \
   --mode AUTO \
   --idempotency-key "unique-key-1" \
   --roster @roster.v1.json
@@ -92,6 +99,12 @@ research-swarm verify RUN_ID
 ```
 
 `start` requires `--roster`: the exact resolved `roster.v1` JSON (object, `@path`, or `-` for stdin). Grok is research-only and cannot invent the roster. Catalog flow before a run: list/get profiles and panels → optional create/adapt → `resolve_roster` → `start` with that roster.
+
+The request form is `"local_sources": ["C:\\path\\to\\audit.canvas"]`; the CLI
+flag `--local-source` is repeatable. Supported audit formats include `.canvas`,
+`.md`, `.json`, and `.pdf` (PDF text extraction is not OCR). If request text
+mentions an absolute local path or one of those filenames without declaring it,
+intake fails with `UNDECLARED_LOCAL_SOURCE` before a run or provider call exists.
 
 Other CLI verbs: `provide-input`, `resume`, `continue`, `cancel`, `read-artifact`.
 

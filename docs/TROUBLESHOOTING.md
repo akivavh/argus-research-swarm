@@ -22,6 +22,41 @@ frozen contract and the report **without paying for a new run** — see
 
 ## Error codes
 
+### `UNDECLARED_LOCAL_SOURCE`
+
+Intake found a local path in the request text — an absolute path, or a filename
+ending in `.canvas`, `.md`, `.json`, or `.pdf` — that was not declared in
+`local_sources`. The run is not created and no provider call is made.
+
+Use the exact correction printed in the error, for example:
+
+```json
+{
+  "question": "Audit C:\\work\\decision.canvas",
+  "deliverable": "A source-bound audit",
+  "local_sources": ["C:\\work\\decision.canvas"]
+}
+```
+
+Workers do not read your disk. This is deliberate. To audit local files, use
+`local_sources`. The host freezes the bytes, hash, date, and extracted text;
+workers receive the content, never the path. Do not weaken the worker sandbox.
+
+### `LOCAL_SOURCE_UNREADABLE`, `LOCAL_SOURCE_CHANGED`, or `LOCAL_SOURCE_INACCESSIBLE`
+
+The host could not freeze a declared file before run creation. Fix permissions
+or the path for `LOCAL_SOURCE_UNREADABLE`; stop the writer and retry for
+`LOCAL_SOURCE_CHANGED`; provide a text-bearing file (or OCR a scanned PDF first)
+for `LOCAL_SOURCE_INACCESSIBLE`. These failures occur before provider work.
+
+### Declared audit source inaccessible
+
+If a declared audit target (including a seed URL) reaches terminal state as
+`inaccessible`, `final/report.md` opens with `DECLARED AUDIT SOURCE
+INACCESSIBLE`. `final/run-receipt.v1.json` records
+`inaccessible_audit_source_count`, IDs, and the exact gaps. This is a material
+scope failure even when sibling evidence completes normally.
+
 ### `LIVE_CAMPAIGN_TOKEN_REQUIRED`
 
 **Hardened / shared-server mode only.** By default, an authenticated local Grok

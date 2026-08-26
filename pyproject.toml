@@ -31,6 +31,7 @@ packages = ["research_swarm"]
 [tool.hatch.build.targets.wheel.force-include]
 "scripts/__init__.py" = "scripts/__init__.py"
 "scripts/shared_research_contract.py" = "scripts/shared_research_contract.py"
+"schemas" = "schemas"
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -38,6 +39,7 @@ include = [
   "/scripts/__init__.py",
   "/scripts/shared_research_contract.py",
   "/scripts/reprocess_reference_run.py",
+  "/schemas",
   "/tests",
   "/README.md",
   "/LICENSE",

@@ -106,8 +106,6 @@ class _ExclusiveFileLock:
     def __enter__(self) -> "_ExclusiveFileLock":
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.fd = os.open(self.path, os.O_CREAT | os.O_RDWR)
-        if os.fstat(self.fd).st_size == 0:
-            os.write(self.fd, b"\0")
         deadline = time.monotonic() + self.timeout
         while True:
             try:
@@ -120,13 +118,26 @@ class _ExclusiveFileLock:
                     import fcntl
 
                     fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return self
+                break
             except (OSError, BlockingIOError):
                 if time.monotonic() >= deadline:
                     os.close(self.fd)
                     self.fd = None
                     raise ArchiveError(f"timed out acquiring archive lock {self.path}")
                 time.sleep(0.02)
+        # Initialising the lock byte before acquisition races on Windows: two
+        # fresh processes can both observe an empty file, then one locks byte
+        # zero while the other is still trying to write it.  Locking an empty
+        # file is supported; publish the byte only after exclusive ownership.
+        try:
+            if os.fstat(self.fd).st_size == 0:
+                os.lseek(self.fd, 0, os.SEEK_SET)
+                os.write(self.fd, b"\0")
+                os.fsync(self.fd)
+        except OSError as exc:
+            self.__exit__()
+            raise ArchiveError(f"failed to initialise archive lock {self.path}: {exc}") from exc
+        return self
 
     def __exit__(self, *_: object) -> None:
         if self.fd is not None:

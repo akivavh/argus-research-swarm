@@ -122,6 +122,7 @@ def _request_mapping(request: Any) -> dict[str, Any]:
     payload["visibility"] = str(payload.get("visibility", "shared")).casefold()
     payload.setdefault("constraints", [])
     payload.setdefault("seed_urls", [])
+    payload.setdefault("local_sources", [])
     return payload
 
 
@@ -268,6 +269,7 @@ class ControllerResult:
     route_reason: str = "Every run begins with one principal worker."
     selection_mode: str = "LEGACY_DYNAMIC"
     roster_sha256: str | None = None
+    local_source_bundle_sha256: str | None = None
     roster_bindings: dict[str, dict[str, Any]] = field(default_factory=dict)
     branches: list[DynamicBranch] = field(default_factory=list)
     attempts: list[DynamicAttempt] = field(default_factory=list)
@@ -312,6 +314,7 @@ class ControllerResult:
             "route_reason": self.route_reason,
             "selection_mode": self.selection_mode,
             "roster_sha256": self.roster_sha256,
+            "local_source_bundle_sha256": self.local_source_bundle_sha256,
             "roster_bindings": deepcopy(self.roster_bindings),
             "branches": [branch.to_dict() for branch in self.branches],
             "attempts": [attempt.to_dict() for attempt in self.attempts],
@@ -356,6 +359,7 @@ class ControllerResult:
         payload = deepcopy(dict(value))
         payload.setdefault("selection_mode", "LEGACY_DYNAMIC")
         payload.setdefault("roster_sha256", None)
+        payload.setdefault("local_source_bundle_sha256", None)
         payload.setdefault("roster_bindings", {})
         branches = []
         for row in payload.get("branches", []):
@@ -471,15 +475,56 @@ class ResearchController:
         checkpoint: Mapping[str, Any] | None = None,
         input_bindings: tuple[Mapping[str, Any], ...] = (),
         roster: Mapping[str, Any] | None = None,
+        local_source_bundle: Mapping[str, Any] | None = None,
     ) -> ControllerResult:
         payload = _request_mapping(request)
+        declared_local_sources = tuple(payload.get("local_sources", []))
+        if declared_local_sources:
+            if not isinstance(local_source_bundle, Mapping):
+                raise ControllerError(
+                    "LOCAL_SOURCE_BUNDLE_MISSING",
+                    "request.local_sources has no verified host package",
+                )
+            rows = local_source_bundle.get("sources")
+            documents = local_source_bundle.get("documents")
+            if not isinstance(rows, list) or not isinstance(documents, list):
+                raise ControllerError(
+                    "LOCAL_SOURCE_BUNDLE_INVALID", "verified host package is incomplete"
+                )
+            packaged_declarations = tuple(str(row.get("request_path")) for row in rows)
+            if packaged_declarations != declared_local_sources or len(documents) != len(rows):
+                raise ControllerError(
+                    "LOCAL_SOURCE_BUNDLE_MISMATCH",
+                    "verified host package differs from request.local_sources",
+                )
+            local_source_documents = tuple(deepcopy(documents))
+            local_source_bundle_sha256 = str(local_source_bundle.get("bundle_sha256") or "")
+        else:
+            if local_source_bundle is not None:
+                raise ControllerError(
+                    "LOCAL_SOURCE_BUNDLE_MISMATCH",
+                    "host package exists without request.local_sources",
+                )
+            local_source_documents = ()
+            local_source_bundle_sha256 = None
         result = (
             ControllerResult.from_checkpoint(checkpoint)
             if checkpoint is not None
-            else self._new_result(payload, run_id, roster=roster)
+            else self._new_result(
+                payload,
+                run_id,
+                roster=roster,
+                local_source_bundle=local_source_bundle,
+            )
         )
+        result.request.setdefault("local_sources", [])
         if result.run_id != run_id or result.request != payload:
             raise ControllerError("CHECKPOINT_IDENTITY_MISMATCH", run_id)
+        if result.local_source_bundle_sha256 != local_source_bundle_sha256:
+            raise ControllerError(
+                "LOCAL_SOURCE_BUNDLE_MISMATCH",
+                "checkpoint local source package binding differs from the archive",
+            )
         if roster is not None and result.selection_mode == "CLIENT_SELECTED":
             validated = validate_roster(roster)
             if (
@@ -560,6 +605,7 @@ class ResearchController:
                             for binding in result.input_bindings
                             if binding.consumed_by_attempt_id == attempt.attempt_id
                         ),
+                        local_source_documents=local_source_documents,
                         specialist_method=(
                             profile_selection["specialist_method"]
                             if profile_selection is not None
@@ -1474,8 +1520,11 @@ class ResearchController:
         local_source_map: dict[str, str] = {}
         for row in output["sources"]:
             local = str(row["source_id"])
-            local_source_map[local] = _safe_id(
-                "source", f"{attempt.attempt_id}:{local}"
+            known = self._known_source_ref(result, branch, local)
+            local_source_map[local] = (
+                known
+                if known in known_sources
+                else _safe_id("source", f"{attempt.attempt_id}:{local}")
             )
         for row in output["sources"]:
             row["source_id"] = local_source_map[str(row["source_id"])]
@@ -1761,19 +1810,26 @@ class ResearchController:
         run_id: str,
         *,
         roster: Mapping[str, Any] | None = None,
+        local_source_bundle: Mapping[str, Any] | None = None,
     ) -> ControllerResult:
         if roster is not None:
-            return self._new_client_selected_result(payload, run_id, roster)
+            return self._new_client_selected_result(
+                payload, run_id, roster, local_source_bundle=local_source_bundle
+            )
         seed_ids = tuple(
             _safe_id("source", f"seed:{index + 1}")
             for index, _ in enumerate(payload.get("seed_urls", []))
+        )
+        local_ids = tuple(
+            str(item["source_id"])
+            for item in (local_source_bundle.get("sources", []) if local_source_bundle else [])
         )
         principal = DynamicBranch(
             branch_id="branch:principal",
             parent_branch_id=None,
             capability="DISCOVERY",
             objective=payload["question"],
-            source_ids=seed_ids,
+            source_ids=seed_ids + local_ids,
             rationale="Start with the minimum sufficient single source-first worker.",
             origin_event_id=None,
             idempotency_key=_safe_id("branch-key", f"{run_id}:principal"),
@@ -1783,6 +1839,11 @@ class ResearchController:
             request=payload,
             provider_kind=self.provider_kind,
             test_mode=self.test_mode,
+            local_source_bundle_sha256=(
+                str(local_source_bundle["bundle_sha256"])
+                if local_source_bundle is not None
+                else None
+            ),
             branches=[principal],
         )
         self._active_result = result
@@ -1806,6 +1867,8 @@ class ResearchController:
                     "exact_gap": "Seed must be retrieved and retained before it can support a disposition.",
                     "branch_id": principal.branch_id,
                     "origin_event_id": None,
+                    "declared_audit_source": True,
+                    "declaration_kind": "seed_url",
                 }
             )
             source_event_id = self._emit(
@@ -1818,14 +1881,81 @@ class ResearchController:
                 },
             )
             result.sources[-1]["origin_event_id"] = source_event_id
+        self._register_local_sources(
+            result, principal.branch_id, local_source_bundle
+        )
         self._checkpoint(result)
         return result
+
+    def _register_local_sources(
+        self,
+        result: ControllerResult,
+        branch_id: str,
+        bundle: Mapping[str, Any] | None,
+    ) -> None:
+        if bundle is None:
+            return
+        rows = bundle.get("sources", [])
+        for index, row in enumerate(rows, start=1):
+            if not isinstance(row, Mapping) or not isinstance(
+                row.get("retained_artifact"), Mapping
+            ):
+                raise ControllerError(
+                    "LOCAL_SOURCE_BUNDLE_INVALID", "local source provenance is incomplete"
+                )
+            retained = deepcopy(dict(row["retained_artifact"]))
+            source_id = str(row["source_id"])
+            if retained.get("source_id") != source_id:
+                raise ControllerError(
+                    "LOCAL_SOURCE_BUNDLE_INVALID", "local source artifact identity differs"
+                )
+            source = {
+                "source_id": source_id,
+                "parent_source_id": None,
+                "kind": "material",
+                "url": None,
+                "title": f"Owner-provided local source {index}",
+                "publisher": "Owner-provided file",
+                "authority": "primary_repository",
+                "scope": "about_source_content",
+                "observed_at": row["captured_at"],
+                "access_state": "retrieved",
+                "artifact_ref": {
+                    "path": retained["canonical_path"],
+                    "sha256": retained["canonical_sha256"],
+                },
+                "exact_gap": None,
+                "branch_id": branch_id,
+                "origin_event_id": None,
+                "origin_bytes_verified": True,
+                "payload_kind": "host_local_source_snapshot",
+                "observed_urls": [],
+                "version_of_source_id": None,
+                "declared_audit_source": True,
+                "declaration_kind": "local_source",
+                "local_source_sha256": row["source_sha256"],
+                "local_source_captured_at": row["captured_at"],
+            }
+            result.retained_artifacts.append(retained)
+            result.sources.append(source)
+            source["origin_event_id"] = self._emit(
+                "source_retrieved",
+                {
+                    "source_id": source_id,
+                    "origin": "host_local_source",
+                    "artifact": source["artifact_ref"],
+                    "source_sha256": row["source_sha256"],
+                    "captured_at": row["captured_at"],
+                },
+            )
 
     def _new_client_selected_result(
         self,
         payload: dict[str, Any],
         run_id: str,
         roster: Mapping[str, Any],
+        *,
+        local_source_bundle: Mapping[str, Any] | None = None,
     ) -> ControllerResult:
         """Materialize an exact client roster before any provider call."""
 
@@ -1835,13 +1965,17 @@ class ResearchController:
             _safe_id("source", f"seed:{index + 1}")
             for index, _ in enumerate(payload.get("seed_urls", []))
         )
+        local_ids = tuple(
+            str(item["source_id"])
+            for item in (local_source_bundle.get("sources", []) if local_source_bundle else [])
+        )
         root = DynamicBranch(
             branch_id=ROSTER_ROOT_BRANCH_ID,
             parent_branch_id=None,
             capability="DISCOVERY",
             objective=payload["question"],
             status="PENDING",
-            source_ids=seed_ids,
+            source_ids=seed_ids + local_ids,
             rationale=(
                 "Synthetic logical root for a CLIENT_SELECTED roster; "
                 "no provider session is scheduled."
@@ -1861,6 +1995,11 @@ class ResearchController:
             ),
             selection_mode="CLIENT_SELECTED",
             roster_sha256=validated["roster_sha256"],
+            local_source_bundle_sha256=(
+                str(local_source_bundle["bundle_sha256"])
+                if local_source_bundle is not None
+                else None
+            ),
             executed_topology=topology,
             branches=[root],
         )
@@ -1892,6 +2031,8 @@ class ResearchController:
                     "exact_gap": "Seed must be retrieved and retained before it can support a disposition.",
                     "branch_id": root.branch_id,
                     "origin_event_id": None,
+                    "declared_audit_source": True,
+                    "declaration_kind": "seed_url",
                 }
             )
             source_event_id = self._emit(
@@ -1904,6 +2045,8 @@ class ResearchController:
                 },
             )
             result.sources[-1]["origin_event_id"] = source_event_id
+
+        self._register_local_sources(result, root.branch_id, local_source_bundle)
 
         non_sub = validated.get("panel_non_substitutability_reason")
         for member in validated["members"]:
@@ -1933,7 +2076,7 @@ class ResearchController:
                 capability=capability,
                 objective=f"{member['mission']} Focus: {focus}{terminator}",
                 status="PENDING",
-                source_ids=seed_ids,
+                source_ids=seed_ids + local_ids,
                 rationale=(
                     f"Client-selected roster member {member['member_id']} "
                     f"({member['profile_id']}@{member['profile_version']})."
@@ -2595,6 +2738,16 @@ class ResearchController:
                 ),
                 None,
             )
+            duplicate = source_index.get(source_id) or duplicate
+            if (
+                duplicate is not None
+                and duplicate.get("source_id") == source_id
+                and duplicate.get("declaration_kind") == "local_source"
+            ):
+                # The embedded source is already host-retained and verified.
+                # A worker may repeat its known ID to cite it, but must not
+                # create a shadow node or downgrade/overwrite its provenance.
+                continue
             version_of_source_id: str | None = None
             content_duplicate = None
             if retained is not None:
@@ -2625,7 +2778,27 @@ class ResearchController:
             else:
                 duplicate = duplicate or content_duplicate
             if duplicate is not None:
-                result.source_aliases[source_id] = duplicate["source_id"]
+                if source_id != duplicate["source_id"]:
+                    result.source_aliases[source_id] = duplicate["source_id"]
+                if (
+                    proposed.get("access_state") == "inaccessible"
+                    and duplicate.get("declared_audit_source") is True
+                    and duplicate.get("access_state") != "retrieved"
+                ):
+                    duplicate["access_state"] = "inaccessible"
+                    duplicate["exact_gap"] = proposed.get("exact_gap") or (
+                        "The declared audit source could not be retrieved."
+                    )
+                    duplicate["observed_at"] = proposed.get("observed_at")
+                    self._emit(
+                        "declared_source_inaccessible",
+                        {
+                            "source_id": duplicate["source_id"],
+                            "provider_source_id": proposed["source_id"],
+                            "url": duplicate.get("url"),
+                            "exact_gap": duplicate["exact_gap"],
+                        },
+                    )
                 if (
                     retained is not None
                     and proposed["kind"] in {"material", "corroborating", "contradictory"}
