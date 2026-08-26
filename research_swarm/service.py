@@ -310,6 +310,101 @@ def _append_claim_bindings(
         lines.append(f"{indent}{status}")
 
 
+def _failed_branch_rows(result: Mapping[str, Any]) -> list[dict[str, str]]:
+    rows: list[dict[str, str]] = []
+    raw = result.get("failed_branches")
+    if not isinstance(raw, list):
+        return rows
+    for item in raw:
+        if not isinstance(item, Mapping):
+            continue
+        code = str(item.get("code") or "").strip()
+        if not code:
+            continue
+        rows.append(
+            {
+                "code": code,
+                "branch_id": str(item.get("branch_id") or "").strip() or "(unknown)",
+                "attempt_id": str(item.get("attempt_id") or "").strip(),
+                "message": str(item.get("message") or "").strip(),
+            }
+        )
+    return rows
+
+
+def _troubleshooting_anchor(code: str) -> str:
+    # Match CommonMark/GitHub anchors for headings like ### `CODE_NAME`.
+    return code.strip().lower()
+
+
+def _failed_branch_notice(rows: list[Mapping[str, str]]) -> str:
+    if not rows:
+        return ""
+    codes = sorted({str(row["code"]) for row in rows})
+    listed = ", ".join(f"`{code}`" for code in codes)
+    return (
+        f"{len(rows)} branch(es) failed ({listed}). "
+        "See `final/issue-packet.md` and `docs/TROUBLESHOOTING.md`."
+    )
+
+
+def _build_issue_packet_markdown(
+    run_id: str,
+    rows: list[Mapping[str, str]],
+    *,
+    archive_path: Path | None = None,
+) -> str:
+    codes = sorted({str(row["code"]) for row in rows})
+    lines = [
+        "# Issue packet",
+        "",
+        f"Run: `{run_id}`",
+        "",
+        f"{len(rows)} failed branch(es). Codes: "
+        + ", ".join(f"`{code}`" for code in codes)
+        + ".",
+        "",
+        "This run still sealed its ledger. Failed branches are reported here so "
+        "clients do not need to open the multi-MB controller result.",
+        "",
+        "## Failed branches",
+        "",
+    ]
+    for row in rows:
+        code = str(row["code"])
+        anchor = _troubleshooting_anchor(code)
+        lines.append(f"- `{row['branch_id']}` — `{code}`")
+        if row.get("attempt_id"):
+            lines.append(f"  - attempt: `{row['attempt_id']}`")
+        if row.get("message"):
+            lines.append(f"  - message: {row['message']}")
+        lines.append(
+            f"  - docs: [`docs/TROUBLESHOOTING.md#{anchor}`]"
+            f"(../docs/TROUBLESHOOTING.md#{anchor})"
+        )
+    repro_target = (
+        str(archive_path)
+        if archive_path is not None
+        else f"<path-to-run-dir-for-{run_id}>"
+    )
+    lines.extend(
+        [
+            "",
+            "## Reproduce / reprocess (no new provider spend)",
+            "",
+            "```",
+            f"python scripts/reprocess_reference_run.py --run {repro_target}",
+            "```",
+            "",
+            "Reprocessing re-merges the ledger under current engine rules. It does "
+            "not invent severity: it reports the same codes and excludes "
+            "non-representable branches from the frozen contract subset.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def _ledger_sources_section(result: Mapping[str, Any]) -> str:
     urls: list[str] = []
     for source in result.get("sources") or []:
@@ -1760,6 +1855,8 @@ class ResearchService:
                                 "Frozen contract not emitted; bound sibling evidence was "
                                 f"preserved. {code}: {exc}"
                             )
+        failed_rows = _failed_branch_rows(result_dict)
+        failure_notice = _failed_branch_notice(failed_rows)
         if contract_document is not None:
             synthesis = contract_document["synthesis"]
             recommendation = synthesis["recommendation"]
@@ -1810,6 +1907,19 @@ class ResearchService:
             )
             result_dict["report"] = report
 
+        if failure_notice:
+            # Lead with the same short notice clients see on get_research /
+            # MCP so a human opening report.md does not miss failed branches.
+            if report.startswith("# Research result\n\n"):
+                report = (
+                    "# Research result\n\n"
+                    f"{failure_notice}\n\n"
+                    + report[len("# Research result\n\n") :]
+                )
+            else:
+                report = f"{failure_notice}\n\n{report}"
+            result_dict["report"] = report
+
         # Final artifacts are indexed before sealing so list_artifacts/read_artifact
         # cover every terminal outcome without scanning arbitrary paths.
         self.catalog.add_artifact(
@@ -1840,6 +1950,23 @@ class ResearchService:
                 relative_path="final/shared-research-contract.v1.json",
                 client_id=self.client_id,
             )
+        issue_packet_written = False
+        if failed_rows:
+            issue_packet = _build_issue_packet_markdown(
+                run_id,
+                failed_rows,
+                archive_path=archive.path,
+            )
+            self.catalog.add_artifact(
+                run_id,
+                "issue-packet-md",
+                issue_packet,
+                "text/markdown",
+                owner_id=self.owner_id,
+                relative_path="final/issue-packet.md",
+                client_id=self.client_id,
+            )
+            issue_packet_written = True
         profile_selections = self.catalog.list_profile_selections(
             run_id,
             self.owner_id,
@@ -1861,6 +1988,7 @@ class ResearchService:
                 "controller-result-v1",
                 "report-md",
                 *(["shared-research-contract-v1"] if contract_document is not None else []),
+                *(["issue-packet-md"] if issue_packet_written else []),
             ],
         }
         self.catalog.add_artifact(
@@ -2431,6 +2559,15 @@ class ResearchService:
             response["result"] = value["result"]
             if isinstance(value["result"], Mapping):
                 self._apply_provider_context(response, value["result"])
+                failed_rows = _failed_branch_rows(value["result"])
+                if failed_rows:
+                    # Top-level so MCP/get_research clients see failures without
+                    # opening the multi-MB result body.
+                    response["failed_branch_count"] = len(failed_rows)
+                    response["failed_branch_codes"] = sorted(
+                        {row["code"] for row in failed_rows}
+                    )
+                    response["failed_branch_notice"] = _failed_branch_notice(failed_rows)
         if "provider_kind" not in response:
             self._apply_provider_context(response, self._configured_provider_context())
         if value.get("input_required") is not None:

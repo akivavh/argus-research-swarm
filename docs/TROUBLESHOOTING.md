@@ -15,6 +15,7 @@ frozen contract and the report **without paying for a new run** — see
 | Artifact | What it tells you |
 |---|---|
 | `final/run-receipt.v1.json` | `contract_emitted`, terminal state |
+| `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
 | `runtime/checkpoint.v1.json` | live state while the run is executing |
@@ -82,6 +83,74 @@ audit trail, never silently dropped. On old runs: reprocess.
 A rooted branch adjudicated more than one root-level claim (novel claims must
 name a parent). Current versions isolate the offending branch and preserve the
 siblings; older versions failed the whole run closed. On old runs: reprocess.
+
+### `BLOCKED_PROVIDER_ISOLATION`
+
+Fail-closed when the sealed Grok home is not sterile (active skills, wrong
+binary/auth, discovery drift). That part is **correct by design**.
+
+**False positive observed on concurrent wave retries:** several branches share
+one `GrokCLIProvider` and one sterile `GROK_HOME`. Each `invoke()` re-ran
+`grok inspect` without serializing against that home. Overlapping cold-start
+inspects after leader/socket quiescence briefly annotated disabled skills
+without both `disabled` and `compatibilityStatus == "disabled"`, which the
+gate treats as “a non-sterile skill remains active”. Attempts failed *before*
+`provider/attempt-*` directories were created; siblings that did not overlap still
+passed the same preflight.
+
+**Fix (current engine):** serialize isolation prepare + inspect + the invoke
+re-check on one provider (`_isolation_gate`); release the gate before paid
+inference so wave concurrency remains; retry once under the same gate on the
+known flaky “non-sterile skill remains active” annotation. A skill that is
+truly active still fails closed.
+
+If you still see this with a clean home and no concurrency: inspect skills
+under the isolation root and disable anything active, then resume or reprocess.
+
+### `CLAIM_PARENT_MISSING`
+
+A claim names a `parent_claim_id` that is not in the run ledger. The offending
+branch fails alone; siblings are preserved. Usual causes: worker invented a
+parent id, or a rooted follow-up cited a claim from another branch that never
+merged. Fix the packet / parent wiring; on old runs, reprocess to keep the
+intact siblings.
+
+## Legitimate non-FAILED terminals
+
+These are **not** engine crashes. The run seals `COMPLETED` (or
+`WAITING_FOR_INPUT` while paused). Clients must read the notice fields, not
+only `state`.
+
+### `WAITING_FOR_INPUT`
+
+The run paused for owner/client input. Not a failure. Resume with
+`provide_research_input` / `resume_research` when the questionnaire is answered.
+
+### `FOLLOWUP_REQUIRED` stop reason (`COMPLETED`)
+
+Stop reason text like *“Novel actionable gaps remain and are preserved as
+FOLLOWUP_REQUIRED.”* means follow-ups were recorded on the ledger and the run
+finished honestly. **Follow-ups do not suppress the frozen contract.** If
+`contract_emitted` is still `false`, look for a separate cause (below).
+
+### `contract_emitted=false` with `COMPLETED` (especially `CLIENT_SELECTED`)
+
+When compilation cannot bind every evidence packet to a source
+(`UNBOUND_CLAIM_NOT_REPRESENTABLE` / related warnings), CLIENT_SELECTED runs
+stay `COMPLETED`, keep the ledger, and skip the frozen contract stamp rather
+than failing the whole panel. That is **despite** follow-ups, not because of
+them. Reprocess may emit a representable subset if current rules can bind the
+packets; otherwise the warning remains and `final/report.md` states that no
+contract was emitted.
+
+## Failed-branch surface
+
+Any terminal run with non-empty `failed_branches` also writes
+`final/issue-packet.md` (codes, branches, reprocess command, TROUBLESHOOTING
+anchors). `get_research` / MCP responses expose top-level
+`failed_branch_count`, `failed_branch_codes`, and `failed_branch_notice`.
+`report.md` opens with the same notice line. No invented severity — only what
+happened, with pointers to this file.
 
 ## Reprocessing a failed run
 

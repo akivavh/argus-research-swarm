@@ -1385,6 +1385,10 @@ class GrokCLIProvider:
                 "the unisolated provider switch is restricted to fully injected test runners",
             )
         self._preflight: dict[str, Any] | None = None
+        # Serialize isolation prepare + inspect against one shared Grok home.
+        # Inference (_run_command for the model) stays outside this gate so
+        # wave concurrency is preserved after the sterile check passes.
+        self._isolation_gate = threading.RLock()
 
     def _authorize_invocation(self, invocation: ProviderInvocation) -> dict[str, Any]:
         expected_tools = (
@@ -1507,40 +1511,43 @@ class GrokCLIProvider:
     def _ensure_isolation_context(
         self, tool_contract: str = TOOL_CONTRACT_WEB
     ) -> GrokIsolationContext | None:
-        if self._isolation_context is not None:
-            prepared_env = self._isolation_context.child_env()
+        with self._isolation_gate:
+            if self._isolation_context is not None:
+                prepared_env = self._isolation_context.child_env()
+                prepared_env.update(self._provider_env_controls(tool_contract))
+                self._isolation_context = replace(
+                    self._isolation_context, env=prepared_env
+                )
+                self.executable = str(self._isolation_context.executable)
+                self.cwd = self._isolation_context.cwd
+                return self._isolation_context
+            if self._allow_unisolated_test_provider:
+                return None
+            root_value = os.environ.get("RESEARCH_SWARM_GROK_ISOLATION_ROOT")
+            auth_value = os.environ.get("RESEARCH_SWARM_GROK_AUTH_PATH")
+            if not root_value or not auth_value or self.cwd is None:
+                raise ProviderError(
+                    "BLOCKED_PROVIDER_ISOLATION",
+                    "live Grok requires a sealed isolation root, auth reference, and sterile cwd",
+                )
+            try:
+                prepared = prepare_isolated_grok(
+                    root=Path(root_value),
+                    cwd=self.cwd,
+                    executable=self.executable,
+                    auth_path=Path(auth_value),
+                )
+            except GrokIsolationError as exc:
+                raise ProviderError(exc.code, str(exc)) from exc
+            # These process controls are part of the sealed context so version,
+            # inspect, plugin inventory, model catalog, invocation and trace export
+            # all execute under byte-for-byte equivalent discovery inputs.
+            prepared_env = prepared.child_env()
             prepared_env.update(self._provider_env_controls(tool_contract))
-            self._isolation_context = replace(self._isolation_context, env=prepared_env)
+            self._isolation_context = replace(prepared, env=prepared_env)
             self.executable = str(self._isolation_context.executable)
             self.cwd = self._isolation_context.cwd
             return self._isolation_context
-        if self._allow_unisolated_test_provider:
-            return None
-        root_value = os.environ.get("RESEARCH_SWARM_GROK_ISOLATION_ROOT")
-        auth_value = os.environ.get("RESEARCH_SWARM_GROK_AUTH_PATH")
-        if not root_value or not auth_value or self.cwd is None:
-            raise ProviderError(
-                "BLOCKED_PROVIDER_ISOLATION",
-                "live Grok requires a sealed isolation root, auth reference, and sterile cwd",
-            )
-        try:
-            prepared = prepare_isolated_grok(
-                root=Path(root_value),
-                cwd=self.cwd,
-                executable=self.executable,
-                auth_path=Path(auth_value),
-            )
-        except GrokIsolationError as exc:
-            raise ProviderError(exc.code, str(exc)) from exc
-        # These process controls are part of the sealed context so version,
-        # inspect, plugin inventory, model catalog, invocation and trace export
-        # all execute under byte-for-byte equivalent discovery inputs.
-        prepared_env = prepared.child_env()
-        prepared_env.update(self._provider_env_controls(tool_contract))
-        self._isolation_context = replace(prepared, env=prepared_env)
-        self.executable = str(self._isolation_context.executable)
-        self.cwd = self._isolation_context.cwd
-        return self._isolation_context
 
     @staticmethod
     def _provider_env_controls(
@@ -1749,14 +1756,23 @@ class GrokCLIProvider:
         ])
         return command
 
-    def invoke(self, invocation: ProviderInvocation) -> ProviderResult:
-        # Governance authorization is the first operation.  A missing, stale,
-        # or mismatched stage token therefore blocks before even local Grok
-        # preflight subprocesses, and necessarily before provider inference.
-        authorization = self._authorize_invocation(invocation)
-        preflight = self.preflight()
-        context = self._ensure_isolation_context(invocation.tool_contract)
-        if context is not None:
+    def _recheck_isolation_for_invoke(
+        self,
+        context: GrokIsolationContext,
+        preflight: Mapping[str, Any],
+    ) -> None:
+        """Re-seal isolation under ``_isolation_gate`` before paid inference.
+
+        Concurrent ``grok inspect`` against one shared sterile home can briefly
+        report disabled skills without both ``disabled`` and
+        ``compatibilityStatus == "disabled"``. Fail-closed for a truly active
+        skill remains correct; this path serializes the check and retries once
+        on that known flaky annotation so retry waves do not false-fail.
+        """
+
+        sealed_isolation = preflight.get("isolation")
+        attempts = 2
+        for attempt_index in range(attempts):
             try:
                 current_isolation = preflight_grok_isolation(
                     context,
@@ -1766,8 +1782,14 @@ class GrokCLIProvider:
                     ),
                 )
             except GrokIsolationError as exc:
+                if (
+                    attempt_index + 1 < attempts
+                    and exc.code == "BLOCKED_PROVIDER_ISOLATION"
+                    and "non-sterile skill remains active" in str(exc)
+                ):
+                    time.sleep(0.05)
+                    continue
                 raise ProviderError(exc.code, str(exc)) from exc
-            sealed_isolation = preflight.get("isolation")
             if not isinstance(sealed_isolation, Mapping) or not (
                 _same_grok_isolation_security_state(
                     sealed_isolation, current_isolation
@@ -1777,6 +1799,19 @@ class GrokCLIProvider:
                     "BLOCKED_PROVIDER_ISOLATION",
                     "the Grok binary/config/discovery inventory changed after preflight",
                 )
+            return
+
+    def invoke(self, invocation: ProviderInvocation) -> ProviderResult:
+        # Governance authorization is the first operation.  A missing, stale,
+        # or mismatched stage token therefore blocks before even local Grok
+        # preflight subprocesses, and necessarily before provider inference.
+        authorization = self._authorize_invocation(invocation)
+        with self._isolation_gate:
+            preflight = self.preflight()
+            context = self._ensure_isolation_context(invocation.tool_contract)
+            if context is not None:
+                self._recheck_isolation_for_invoke(context, preflight)
+            env = self._base_env(invocation.tool_contract)
         started = _utc_now()
         monotonic_started = time.monotonic_ns()
         if invocation.tool_contract == TOOL_CONTRACT_NONE:
@@ -1816,7 +1851,6 @@ class GrokCLIProvider:
                 }
             ),
         )
-        env = self._base_env(invocation.tool_contract)
         try:
             completed = self._run_command(command, env=env)
         except subprocess.TimeoutExpired as exc:
@@ -2446,6 +2480,12 @@ class GrokCLIProvider:
 
         if self._preflight is not None:
             return deepcopy(self._preflight)
+        with self._isolation_gate:
+            if self._preflight is not None:
+                return deepcopy(self._preflight)
+            return self._build_preflight()
+
+    def _build_preflight(self) -> dict[str, Any]:
         context = self._ensure_isolation_context()
         isolation: dict[str, Any] | None = None
         if context is not None:
