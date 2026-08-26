@@ -1097,9 +1097,11 @@ class ResearchController:
         attempt.finished_at = _utc_now()
         attempt.outcome = {
             "code": exc.code,
-            "message": str(exc),
+            "message": exc.message,
             "ambiguous": exc.ambiguous,
         }
+        if exc.details is not None:
+            attempt.outcome["details"] = exc.details
         branch.status = "BLOCKED"
         branch.stop_reason = (
             "Provider execution could not be safely reconciled; retry would risk "
@@ -1114,10 +1116,12 @@ class ResearchController:
             "branch_id": branch.branch_id,
             "attempt_id": attempt.attempt_id,
             "code": exc.code,
-            "message": str(exc),
+            "message": exc.message,
         }
+        if exc.details is not None:
+            failure["details"] = exc.details
         result.failed_branches.append(failure)
-        result.error = {"code": "PARTIAL_PROVIDER_FAILURE", "message": str(exc)}
+        result.error = {"code": "PARTIAL_PROVIDER_FAILURE", "message": exc.message}
         self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
         self._checkpoint(result)
 

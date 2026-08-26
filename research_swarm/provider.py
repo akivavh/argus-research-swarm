@@ -38,6 +38,7 @@ from .contracts.policy import (
 from .grok_isolation import (
     GrokIsolationContext,
     GrokIsolationError,
+    isolation_env_probe,
     preflight_grok_isolation,
     prepare_isolated_grok,
 )
@@ -320,6 +321,36 @@ def physical_attempt_slug(attempt_id: str) -> str:
     return f"attempt-{hashlib.sha256(attempt_id.encode('utf-8')).hexdigest()[:24]}"
 
 
+def _isolation_gate_tags(invocation: ProviderInvocation) -> dict[str, Any]:
+    branch_id = None
+    if invocation.branch:
+        branch_id = invocation.branch.get("branch_id")
+    return {
+        "run_id": invocation.run_id,
+        "attempt_id": invocation.attempt_id,
+        "session_id": invocation.session_id,
+        "branch_id": branch_id,
+    }
+
+
+def _append_isolation_gate_event(trace_parent: Path, event: dict[str, Any]) -> None:
+    gate_log = trace_parent / "isolation-gate-events.jsonl"
+    gate_log.parent.mkdir(parents=True, exist_ok=True)
+    line = (
+        json.dumps(event, ensure_ascii=False, separators=(",", ":"), default=str) + "\n"
+    )
+    with gate_log.open("a", encoding="utf-8") as handle:
+        handle.write(line)
+
+
+def _record_isolation_gate_failure(provider_dir: Path, payload: dict[str, Any]) -> None:
+    provider_dir.mkdir(parents=True, exist_ok=True)
+    _write_once(
+        provider_dir / "isolation-gate-failure.json",
+        _canonical_bytes(payload),
+    )
+
+
 WORKER_OUTPUT_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -533,10 +564,27 @@ WORKER_OUTPUT_SCHEMA: dict[str, Any] = {
 
 
 class ProviderError(RuntimeError):
-    def __init__(self, code: str, message: str, *, ambiguous: bool = False) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        ambiguous: bool = False,
+        details: dict[str, Any] | None = None,
+    ) -> None:
         self.code = code
+        self.message = message
         self.ambiguous = ambiguous
+        self.details = details
         super().__init__(f"{code}: {message}")
+
+
+def _provider_error_from_isolation(exc: GrokIsolationError) -> ProviderError:
+    return ProviderError(
+        exc.code,
+        exc.message,
+        details=exc.details,
+    )
 
 
 class ArtifactFetchError(ProviderError):
@@ -1542,7 +1590,7 @@ class GrokCLIProvider:
                     auth_path=Path(auth_value),
                 )
             except GrokIsolationError as exc:
-                raise ProviderError(exc.code, str(exc)) from exc
+                raise _provider_error_from_isolation(exc) from exc
             # These process controls are part of the sealed context so version,
             # inspect, plugin inventory, model catalog, invocation and trace export
             # all execute under byte-for-byte equivalent discovery inputs.
@@ -1798,7 +1846,7 @@ class GrokCLIProvider:
                 ),
             )
         except GrokIsolationError as exc:
-            raise ProviderError(exc.code, str(exc)) from exc
+            raise _provider_error_from_isolation(exc) from exc
         if not isinstance(sealed_isolation, Mapping) or not (
             _same_grok_isolation_security_state(
                 sealed_isolation, current_isolation
@@ -1807,6 +1855,16 @@ class GrokCLIProvider:
             raise ProviderError(
                 "BLOCKED_PROVIDER_ISOLATION",
                 "the Grok binary/config/discovery inventory changed after preflight",
+                details={
+                    "failure_kind": "isolation_drift",
+                    "env_probe": isolation_env_probe(context),
+                    "sealed_isolation": dict(sealed_isolation)
+                    if isinstance(sealed_isolation, Mapping)
+                    else None,
+                    "current_isolation": dict(current_isolation)
+                    if isinstance(current_isolation, Mapping)
+                    else None,
+                },
             )
 
     def invoke(self, invocation: ProviderInvocation) -> ProviderResult:
@@ -1814,13 +1872,98 @@ class GrokCLIProvider:
         # or mismatched stage token therefore blocks before even local Grok
         # preflight subprocesses, and necessarily before provider inference.
         authorization = self._authorize_invocation(invocation)
+        trace_parent = invocation.trace_dir
+        temporary: tempfile.TemporaryDirectory[str] | None = None
+        if trace_parent is None:
+            temporary = tempfile.TemporaryDirectory(prefix="research-swarm-grok-")
+            trace_parent = Path(temporary.name)
+        trace_parent.mkdir(parents=True, exist_ok=True)
+        attempt_slug = physical_attempt_slug(invocation.attempt_id)
+        provider_dir = trace_parent / attempt_slug
+        gate_tags = _isolation_gate_tags(invocation)
+        env_probes: dict[str, Any] | None = None
+        preflight: dict[str, Any] | None = None
+        env: dict[str, str]
+        gate_failure_recorded = False
+
+        def gate_event(phase: str, **extra: Any) -> None:
+            _append_isolation_gate_event(
+                trace_parent,
+                {
+                    "phase": phase,
+                    "attempt_slug": attempt_slug,
+                    **gate_tags,
+                    **extra,
+                },
+            )
+
+        def record_gate_failure(
+            phase: str,
+            exc: ProviderError,
+            *,
+            env_probes_snapshot: dict[str, Any] | None = None,
+        ) -> None:
+            nonlocal gate_failure_recorded
+            if gate_failure_recorded:
+                return
+            gate_failure_recorded = True
+            payload: dict[str, Any] = {
+                "schema_version": "grok-isolation-gate-failure.v1",
+                "phase": phase,
+                **gate_tags,
+                "code": exc.code,
+                "message": exc.message,
+                "ambiguous": exc.ambiguous,
+            }
+            if exc.details is not None:
+                payload["details"] = exc.details
+            if env_probes_snapshot is not None:
+                payload["env_probes"] = env_probes_snapshot
+            _record_isolation_gate_failure(provider_dir, payload)
+            gate_event("gate_failure", failure_phase=phase, code=exc.code)
+
         with self._isolation_gate:
-            preflight = self.preflight()
-            context = self._ensure_isolation_context(invocation.tool_contract)
+            gate_event("gate_acquire")
+            try:
+                context = self._ensure_isolation_context(invocation.tool_contract)
+            except ProviderError as exc:
+                if exc.code == "BLOCKED_PROVIDER_ISOLATION":
+                    record_gate_failure("ensure_context", exc)
+                raise
             env = self._invocation_env(invocation)
+            env_probes: dict[str, Any] | None = None
+            if context is not None:
+                base_env = self._base_env(invocation.tool_contract)
+                env_probes = {
+                    "base": isolation_env_probe(
+                        replace(context, env=base_env),
+                        diagnostic_tags={**gate_tags, "env_kind": "base"},
+                    ),
+                    "invocation": isolation_env_probe(
+                        replace(context, env=env),
+                        diagnostic_tags={**gate_tags, "env_kind": "invocation"},
+                    ),
+                }
+                gate_event("env_probes", env_probes=env_probes)
+            try:
+                preflight = self.preflight()
+            except ProviderError as exc:
+                if exc.code == "BLOCKED_PROVIDER_ISOLATION":
+                    record_gate_failure(
+                        "preflight", exc, env_probes_snapshot=env_probes
+                    )
+                raise
             if context is not None:
                 invocation_context = replace(context, env=env)
-                self._recheck_isolation_for_invoke(invocation_context, preflight)
+                try:
+                    self._recheck_isolation_for_invoke(invocation_context, preflight)
+                except ProviderError as exc:
+                    if exc.code == "BLOCKED_PROVIDER_ISOLATION":
+                        record_gate_failure(
+                            "recheck", exc, env_probes_snapshot=env_probes
+                        )
+                    raise
+            gate_event("gate_release", status="passed")
         started = _utc_now()
         monotonic_started = time.monotonic_ns()
         if invocation.tool_contract == TOOL_CONTRACT_NONE:
@@ -1830,14 +1973,6 @@ class GrokCLIProvider:
                 max_total_bytes=self.resource_envelope.max_trace_uncompressed_bytes,
             )
         prompt = _build_prompt(invocation)
-        trace_parent = invocation.trace_dir
-        temporary: tempfile.TemporaryDirectory[str] | None = None
-        if trace_parent is None:
-            temporary = tempfile.TemporaryDirectory(prefix="research-swarm-grok-")
-            trace_parent = Path(temporary.name)
-        trace_parent.mkdir(parents=True, exist_ok=True)
-        attempt_slug = physical_attempt_slug(invocation.attempt_id)
-        provider_dir = trace_parent / attempt_slug
         provider_dir.mkdir(parents=True, exist_ok=True)
         prompt_path = provider_dir / "prompt.md"
         _write_once(prompt_path, prompt.encode("utf-8"))
@@ -2507,7 +2642,7 @@ class GrokCLIProvider:
                     ),
                 )
             except GrokIsolationError as exc:
-                raise ProviderError(exc.code, str(exc)) from exc
+                raise _provider_error_from_isolation(exc) from exc
         try:
             completed = self._run_command(
                 [self.executable, "models"],
@@ -2566,13 +2701,23 @@ class GrokCLIProvider:
                     ),
                 )
             except GrokIsolationError as exc:
-                raise ProviderError(exc.code, str(exc)) from exc
+                raise _provider_error_from_isolation(exc) from exc
             if not _same_grok_isolation_security_state(
                 isolation, post_capability_isolation
             ):
                 raise ProviderError(
                     "BLOCKED_PROVIDER_ISOLATION",
                     "the Grok config/discovery inventory changed during model/capability preflight",
+                    details={
+                        "failure_kind": "preflight_drift",
+                        "env_probe": isolation_env_probe(context),
+                        "sealed_isolation": dict(isolation)
+                        if isinstance(isolation, Mapping)
+                        else None,
+                        "current_isolation": dict(post_capability_isolation)
+                        if isinstance(post_capability_isolation, Mapping)
+                        else None,
+                    },
                 )
             # Retain the final exact raw-output seal after every zero-inference
             # probe; the semantic state above must remain identical.
