@@ -24,6 +24,7 @@ def test_windows_detached_supervisor_keeps_live_authority_and_isolation_paths(
         "RESEARCH_SWARM_OWNER_ID": "owner",
         "RESEARCH_SWARM_CLIENT_ID": "codex",
         "RESEARCH_SWARM_LIVE_ATTEMPT_TOKEN": str(tmp_path / "token.json"),
+        "RESEARCH_SWARM_REQUIRE_LIVE_TOKEN": "1",
         "RESEARCH_SWARM_GROK_ISOLATION_ROOT": str(tmp_path / "grok-home"),
         "RESEARCH_SWARM_GROK_AUTH_PATH": str(tmp_path / "auth.json"),
         "RESEARCH_SWARM_ACTIVE_ALIGNMENT_PATH": str(tmp_path / "alignment.json"),

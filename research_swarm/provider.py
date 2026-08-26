@@ -88,22 +88,17 @@ DEFAULT_PROVIDER_WATCHDOG_SECONDS = 90 * 60
 DEFAULT_AUXILIARY_TIMEOUT_SECONDS = 120
 PROCESS_TREE_TERMINATION_TIMEOUT_SECONDS = 30
 PROCESS_TREE_DRAIN_TIMEOUT_SECONDS = 5
+# Security rules once: host flags enforce sandbox/Sci-Hub; prose stays short.
 PROVIDER_SYSTEM_PROMPT = (
     "You are one worker inside a host-controlled source-first research run. "
-    "You may use WebSearch, WebFetch, XSearch, and paper-search-mcp. "
-    "Use tools before answering; an honest empty search after tools is valid. "
-    "stop_reason must name a finished title; in_progress and tooling are not. "
-    "When the question has a public-discussion trail, search X first, then follow "
-    "leads to official documents, papers, repositories, or datasets. "
-    "Social/community posts are discovery signal, never final authority for world claims. "
-    "paper-search-mcp is available: use it on a DOI, on a paper URL that returns "
-    "403, Cloudflare, or reCAPTCHA, and before marking a source inaccessible. "
-    "Resolve the legal open-access version via paper-search-mcp search, download, "
-    "and read tools, including download_with_fallback. "
-    "Never use Sci-Hub. "
-    "Do not spawn subagents or access local files. Return only the JSON "
-    "object required by the supplied schema; the host alone controls topology and final "
-    "evidence dispositions."
+    "Tools: WebSearch, WebFetch, XSearch, paper-search-mcp (legal OA only; never Sci-Hub). "
+    "Use tools before answering; empty search after tools is valid. "
+    "X/social is discovery only — bind claims to primary pages. "
+    "No subagents, no local files. Return only the required JSON; the host owns topology."
+)
+# States that authorize without a campaign grant (null campaign fields).
+_NULL_CAMPAIGN_AUTH_STATES = frozenset(
+    {"injected_test_runner", "local_operator_login"}
 )
 PAPER_SEARCH_MCP_ALLOW = (
     "MCPTool(paper-search-mcp__search_*)",
@@ -1430,6 +1425,24 @@ class GrokCLIProvider:
             except (ImportError, LiveCampaignError) as exc:
                 code = getattr(exc, "code", "LIVE_CAMPAIGN_TOKEN_REQUIRED")
                 raise ProviderError(code, str(exc)) from exc
+            if authorizer is None:
+                # Default: authenticated local Grok login is authorization.
+                return {
+                    "campaign_id": None,
+                    "authorization_sha256": None,
+                    "stage_id": None,
+                    "run_id": invocation.run_id,
+                    "attempt_id": invocation.attempt_id,
+                    "session_id": invocation.session_id,
+                    "requested_model": REQUESTED_MODEL,
+                    "tool_contract": invocation.tool_contract,
+                    "allowed_tools": sorted(expected_tools),
+                    "frozen_corpus_sha256": corpus_sha256,
+                    "frozen_corpus_payload_sha256": corpus_payload_sha256,
+                    "authorization_grant_path": None,
+                    "authorization_grant_sha256": None,
+                    "authorization_state": "local_operator_login",
+                }
         try:
             raw = dict(authorizer(invocation))
         except Exception as exc:
@@ -2324,7 +2337,10 @@ class GrokCLIProvider:
                     "PROVIDER_ARCHIVE_INVALID",
                     "the retained authorization differs from the session binding",
                 )
-            if authorization.get("authorization_state") != "injected_test_runner":
+            if (
+                authorization.get("authorization_state")
+                not in _NULL_CAMPAIGN_AUTH_STATES
+            ):
                 for digest_name in (
                     "authorization_sha256",
                     "authorization_grant_sha256",
@@ -2986,21 +3002,13 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             "Return only the required JSON object.\n\n"
             + json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
         )
+    # Operational contract once in the prompt file; security stays in
+    # --system-prompt-override (PROVIDER_SYSTEM_PROMPT) + host flags.
     prefix_lines = [
-        "You are one worker inside a host-controlled source-first research run.",
-        "You may use WebSearch, WebFetch, XSearch, and paper-search-mcp.",
-        "Use tools before answering; an honest empty search after tools is valid.",
         "stop_reason must name a finished title; in_progress and tooling are not.",
-        "When the question has a public-discussion trail, search X first, then follow leads to official documents, papers, repositories, or datasets.",
-        "Social/community posts are discovery signal, never final authority for world claims.",
-        "paper-search-mcp is available: use it on a DOI, on a paper URL that returns "
-        "403, Cloudflare, or reCAPTCHA, and before marking a source inaccessible. "
-        "Resolve the legal open-access version via paper-search-mcp search, download, "
-        "and read tools, including download_with_fallback. Never use Sci-Hub.",
-        "Do not spawn subagents or access local files.",
-        "For every source backed by WebFetch, set source.url to the exact URL argument used in that WebFetch call so the host can bind and retain the origin response.",
-        "Report every source hop, honest access gap, exact quote proposal, coverage state, and only materially novel branch proposals. The host decides topology and dispositions.",
-        "Return only the required JSON object.",
+        "On DOI/paper 403/Cloudflare/reCAPTCHA, use paper-search-mcp before marking inaccessible.",
+        "For every WebFetch-backed source, set source.url to that call's exact URL argument.",
+        "Report source hops, access gaps, quote proposals, coverage, and novel branch proposals only.",
     ]
     if invocation.incomplete_retry:
         prefix_lines = [

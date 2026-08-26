@@ -2287,7 +2287,11 @@ class ResearchService:
 
         injected = set(authorization) == injected_fields
         if injected:
-            if authorization.get("authorization_state") != "injected_test_runner":
+            # Null-grant shapes: test fixture or default local Grok login (no token).
+            if authorization.get("authorization_state") not in {
+                "injected_test_runner",
+                "local_operator_login",
+            }:
                 raise ServiceError(
                     "PROVIDER_ARCHIVE_INVALID",
                     "provider injected authorization state is invalid",
@@ -2687,6 +2691,7 @@ class ResearchService:
             "RESEARCH_SWARM_OWNER_ID",
             "RESEARCH_SWARM_CLIENT_ID",
             "RESEARCH_SWARM_LIVE_ATTEMPT_TOKEN",
+            "RESEARCH_SWARM_REQUIRE_LIVE_TOKEN",
             "RESEARCH_SWARM_GROK_ISOLATION_ROOT",
             "RESEARCH_SWARM_GROK_AUTH_PATH",
             "RESEARCH_SWARM_ACTIVE_ALIGNMENT_PATH",

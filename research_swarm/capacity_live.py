@@ -1,7 +1,7 @@
 """Explicit live adapter for the sealed local 1→2→4→8 capacity benchmark.
 
 Importing this module and constructing a runner perform no provider work.  The
-CLI exposes the runner only behind ``benchmark-capacity --execute-live``.  Each
+CLI discovers the runner from ``benchmark-capacity`` when installed.  Each
 invocation retains the complete Grok attempt directory outside normal run
 archives and independently re-hashes the provider receipt and trace before a
 level can be considered green by :class:`research_swarm.catalog.Catalog`.
