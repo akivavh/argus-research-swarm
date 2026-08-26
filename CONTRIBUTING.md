@@ -1,0 +1,78 @@
+# Contributing to Argus Research Swarm
+
+Argus is a source-first research runtime. Contributions are welcome when they
+preserve its central contract:
+
+1. Every material claim binds a retained source.
+2. Honest absence is better than invented certainty.
+
+That applies to code, documentation, bug reports, and tests. If something was
+not verified, describe the gap instead of presenting an inference as fact.
+
+## Set up the repository
+
+You need Python 3.11–3.14 and
+[`uv`](https://docs.astral.sh/uv/getting-started/installation/). From a clone of
+your fork:
+
+```bash
+uv sync --extra test
+```
+
+This creates the project environment and installs the test dependency declared
+in `pyproject.toml`. The lockfile is committed; do not hand-edit it.
+
+## Run the tests
+
+The complete suite is:
+
+```bash
+uv run pytest -q
+```
+
+The repository currently collects about 400 tests. Focused pytest invocations
+are useful while developing, but they are not a substitute for the complete
+suite: every pull request must pass `uv run pytest -q` before review and in CI.
+Run it after your final edit, including documentation or workflow changes.
+
+When behavior changes, add or update a test that demonstrates the observable
+contract. Keep fixtures offline and deterministic; live provider spend is not a
+test prerequisite.
+
+## Prepare a pull request
+
+- Keep the change focused and explain the user-visible outcome.
+- State what you verified and include the exact test command and result.
+- Call out unresolved gaps or platform-specific behavior explicitly.
+- Do not weaken worker isolation, provenance checks, or fail-closed behavior to
+  make a test pass.
+- Do not commit run archives, credentials, authorization tokens, or private
+  source material.
+
+## Report a bug or failed run
+
+For a terminal run with failed branches, use the
+[failed-run template](.github/ISSUE_TEMPLATE/failed_run.md). Include its
+`run_id`, the codes from `failed_branches`, and attach
+`final/issue-packet.md`. That packet already contains branch identities, a
+reproduction command, and links to the relevant remediation notes.
+
+Before filing, read [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). It lists
+each known engine error, its cause, and whether the run can be reprocessed
+without another provider call. Do not paste the complete
+`final/controller-result.v1.json`; it can be several megabytes. The templates
+show how to extract only the relevant fields.
+
+Use the general
+[bug-report template](.github/ISSUE_TEMPLATE/bug_report.md) for incorrect
+behavior that did not produce a terminal failed run. Security vulnerabilities
+must be reported privately as described in [SECURITY.md](SECURITY.md), never in
+a public issue.
+
+## Documentation and evidence
+
+Documentation should distinguish observed behavior, project policy, inference,
+and unknowns. Link claims about the runtime to the relevant command, test,
+artifact, or documentation section. External factual claims should point to a
+primary source when one is available. If the evidence does not settle the
+claim, preserve that absence plainly.
