@@ -1,9 +1,12 @@
 """Administrative U3 campaign gate for real provider validation.
 
-The public MCP surface never imports this module.  A live Grok subprocess is
-only authorized after an exact campaign, owner alignment, installed runtime,
-clean zero-call preflight, dependency state, and stage-scoped attempt token all
-read back successfully.  Earlier U1/U2 receipts are inputs, never mutations.
+The public MCP surface never imports this module.  By default a local operator
+authenticated to the Grok CLI may invoke the provider without an attempt token
+(login is authorization).  Shared/server deployments opt in with
+``RESEARCH_SWARM_REQUIRE_LIVE_TOKEN=1``, which requires the live-campaign
+prepare → preflight → authorize path and a bound attempt token.  Campaign
+stages still bind each physical attempt to a stage-scoped token when that flow
+is used.  Earlier U1/U2 receipts are inputs, never mutations.
 """
 
 from __future__ import annotations
@@ -2706,7 +2709,9 @@ class LiveCampaignStore:
         if not selected:
             raise LiveCampaignError(
                 "LIVE_CAMPAIGN_TOKEN_REQUIRED",
-                "a stage-scoped live attempt token is required",
+                live_campaign_token_required_message(
+                    "a stage-scoped live attempt token is required for this campaign authorize call"
+                ),
             )
         authorizer = LiveCampaignAttemptAuthorizer(selected)
         if authorizer.root != self.root:
@@ -3350,14 +3355,46 @@ class LiveCampaignAttemptAuthorizer:
         }
 
 
-def invocation_authorizer_from_environment() -> LiveCampaignAttemptAuthorizer:
+def require_live_token_enabled() -> bool:
+    """True when shared/server deploys opt in to attempt-token gating."""
+
+    value = os.environ.get("RESEARCH_SWARM_REQUIRE_LIVE_TOKEN", "").strip().lower()
+    return value in {"1", "true", "yes", "on"}
+
+
+def live_campaign_token_required_message(detail: str | None = None) -> str:
+    """Error text that teaches the hardened-mode authorization path."""
+
+    path = (
+        "Authorize via: research-swarm live-campaign prepare → preflight → "
+        "authorize-stage (or authorize), then set RESEARCH_SWARM_LIVE_ATTEMPT_TOKEN "
+        "to the issued token path. Opt out of this gate by unsetting "
+        "RESEARCH_SWARM_REQUIRE_LIVE_TOKEN (local login is the default authorization)."
+    )
+    if detail:
+        return f"{detail.rstrip('.')}. {path}"
+    return path
+
+
+def invocation_authorizer_from_environment() -> LiveCampaignAttemptAuthorizer | None:
+    """Return a campaign authorizer, or None when local login is enough.
+
+    Default: no token required — the authenticated Grok CLI is the authority.
+    When ``RESEARCH_SWARM_REQUIRE_LIVE_TOKEN`` is enabled, a missing token raises
+    ``LIVE_CAMPAIGN_TOKEN_REQUIRED`` with the authorization path in the message.
+    """
+
     token = os.environ.get("RESEARCH_SWARM_LIVE_ATTEMPT_TOKEN")
-    if not token:
+    if token:
+        return LiveCampaignAttemptAuthorizer(token)
+    if require_live_token_enabled():
         raise LiveCampaignError(
             "LIVE_CAMPAIGN_TOKEN_REQUIRED",
-            "RESEARCH_SWARM_LIVE_ATTEMPT_TOKEN is required for a live provider invocation",
+            live_campaign_token_required_message(
+                "RESEARCH_SWARM_REQUIRE_LIVE_TOKEN=1 requires RESEARCH_SWARM_LIVE_ATTEMPT_TOKEN"
+            ),
         )
-    return LiveCampaignAttemptAuthorizer(token)
+    return None
 
 
 __all__ = [
@@ -3377,6 +3414,8 @@ __all__ = [
     "attempt_token_sha256",
     "authorization_sha256",
     "invocation_authorizer_from_environment",
+    "live_campaign_token_required_message",
+    "require_live_token_enabled",
     "live_campaign_sha256",
     "preflight_receipt_sha256",
     "stage_receipt_sha256",

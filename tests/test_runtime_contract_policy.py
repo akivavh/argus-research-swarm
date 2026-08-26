@@ -316,20 +316,21 @@ def test_grok_command_pins_exact_alias_and_default_tools_without_reasoning_flag(
 
 def test_web_prompt_names_xsearch_and_does_not_veto_it(tmp_path: Path) -> None:
     prompt = _build_prompt(invocation(tmp_path))
-    assert "You may use WebSearch, WebFetch, XSearch, and paper-search-mcp." in prompt
-    assert "search X first" in prompt
-    assert "legal open-access version via paper-search-mcp" in prompt
-    assert "Never use Sci-Hub." in prompt
     assert "Use only WebSearch and WebFetch" not in prompt
     assert "stop_reason must name a finished title; in_progress and tooling are not." in prompt
-    assert "in_progress and tooling are not." in PROVIDER_SYSTEM_PROMPT
+    assert "paper-search-mcp" in prompt
+    # Security prose lives once on the system override, not repeated in the prompt file.
+    assert "sci-hub" not in prompt.lower()
+    assert "never Sci-Hub" in PROVIDER_SYSTEM_PROMPT
+    assert "XSearch" in PROVIDER_SYSTEM_PROMPT
     command = GrokCLIProvider().build_command(
         invocation(tmp_path), tmp_path / "prompt.md"
     )
     override = command[command.index("--system-prompt-override") + 1]
     assert "XSearch" in override
     assert "Use only WebSearch and WebFetch" not in override
-    assert "in_progress and tooling are not." in override
+    assert "in_progress and tooling are not." in prompt
+    assert override.count("never Sci-Hub") == 1
 
 
 def test_incomplete_retry_prefix_is_web_only_and_keeps_json_payload(
@@ -471,7 +472,10 @@ def test_worker_prompt_omits_duplicate_seed_urls_and_branch_stop_reason(
     assert payload["request"]["seed_urls"] == [extra, invalid]
     assert bound.request["seed_urls"] == [overlapping, extra, invalid]
     assert "stop_reason" in bound.branch
-    assert "Return only the required JSON object." in prompt
+    # JSON-return rule lives once on PROVIDER_SYSTEM_PROMPT, not in the prompt file.
+    assert "Return only the required JSON" in PROVIDER_SYSTEM_PROMPT
+    assert "Return only the required JSON object." not in prompt
+    assert "stop_reason must name a finished title" in prompt
 
 
 def test_worker_prompt_drops_seed_urls_when_all_are_already_known(tmp_path: Path) -> None:
@@ -1197,7 +1201,28 @@ def test_provider_rechecks_isolation_after_models_and_help(
     ]
 
 
-def test_live_provider_requires_campaign_token_before_any_grok_subprocess(
+def test_live_provider_defaults_to_local_login_auth_without_campaign_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[list[str]] = []
+
+    def forbidden(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        raise AssertionError("Grok must not run without sealed isolation")
+
+    monkeypatch.delenv("RESEARCH_SWARM_LIVE_ATTEMPT_TOKEN", raising=False)
+    monkeypatch.delenv("RESEARCH_SWARM_REQUIRE_LIVE_TOKEN", raising=False)
+    monkeypatch.delenv("RESEARCH_SWARM_GROK_ISOLATION_ROOT", raising=False)
+    monkeypatch.delenv("RESEARCH_SWARM_GROK_AUTH_PATH", raising=False)
+    provider = GrokCLIProvider(runner=forbidden, catalog_runner=forbidden)
+    with pytest.raises(ProviderError) as captured:
+        provider.invoke(invocation(tmp_path))
+    # Login authorizes; isolation still required before any subprocess.
+    assert captured.value.code == "BLOCKED_PROVIDER_ISOLATION"
+    assert calls == []
+
+
+def test_live_provider_requires_campaign_token_when_require_live_token_enabled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[list[str]] = []
@@ -1207,10 +1232,13 @@ def test_live_provider_requires_campaign_token_before_any_grok_subprocess(
         raise AssertionError("Grok must not run without a campaign token")
 
     monkeypatch.delenv("RESEARCH_SWARM_LIVE_ATTEMPT_TOKEN", raising=False)
+    monkeypatch.setenv("RESEARCH_SWARM_REQUIRE_LIVE_TOKEN", "1")
     provider = GrokCLIProvider(runner=forbidden, catalog_runner=forbidden)
     with pytest.raises(ProviderError) as captured:
         provider.invoke(invocation(tmp_path))
     assert captured.value.code == "LIVE_CAMPAIGN_TOKEN_REQUIRED"
+    assert "live-campaign prepare" in str(captured.value)
+    assert "RESEARCH_SWARM_LIVE_ATTEMPT_TOKEN" in str(captured.value)
     assert calls == []
 
 

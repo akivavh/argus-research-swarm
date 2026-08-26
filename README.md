@@ -46,6 +46,16 @@ A sealed contract freezes the terminal artifact. Absence is recorded in the ledg
 
 Python 3.11–3.14, [`uv`](https://docs.astral.sh/uv/), and an authenticated Grok CLI. The runtime asks for `grok-4.6`; the locally observed backend is recorded separately and is not a silent fallback.
 
+## Security model
+
+1. **Login = authorization.** An authenticated local Grok CLI may run live attempts; no separate spend token by default.
+2. **Shared hosts opt in.** Set `RESEARCH_SWARM_REQUIRE_LIVE_TOKEN=1` so only campaign-issued tokens can spend the operator's credentials.
+3. **Workers are sandboxed.** Sterile home, `--sandbox read-only`, no local files, no subagents; Sci-Hub is denied in the paper-search MCP allowlist.
+4. **Web tools are constrained.** SSRF/private-IP and fetch policy stay host-enforced; prompts do not substitute for mechanisms.
+5. **Provenance always.** Material claims need retained sources or an explicit gap; social is discovery only.
+6. **MCP is not admin.** Live-campaign and capacity calibration stay CLI/admin surfaces, never MCP tools.
+7. **Test fixtures stay gated.** `RESEARCH_SWARM_TEST_MODE` and barriers are for trusted test runners only.
+
 ## Install
 
 ```bash

@@ -809,7 +809,7 @@ def _cli_capacity_result(level: int, pack: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def test_capacity_benchmark_cli_requires_explicit_live_confirmation_and_runner(
+def test_capacity_benchmark_cli_discovers_runner_without_confirmation_flag(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -824,8 +824,9 @@ def test_capacity_benchmark_cli_requires_explicit_live_confirmation_and_runner(
     pack_path = tmp_path / "pack.json"
     pack_path.write_text(json.dumps(_cli_capacity_pack()), encoding="utf-8")
     assert main(["benchmark-capacity", "--benchmark-pack", str(pack_path)]) == 2
-    assert json.loads(capsys.readouterr().out)["error"]["code"] == "LIVE_CONFIRMATION_REQUIRED"
-    assert discoveries == []
+    assert json.loads(capsys.readouterr().out)["error"]["code"] == "LIVE_RUNNER_NOT_CONFIGURED"
+    assert discoveries == [None]
+    # --execute-live remains accepted for script compatibility.
     assert main(
         [
             "benchmark-capacity",
@@ -835,10 +836,10 @@ def test_capacity_benchmark_cli_requires_explicit_live_confirmation_and_runner(
         ]
     ) == 2
     assert json.loads(capsys.readouterr().out)["error"]["code"] == "LIVE_RUNNER_NOT_CONFIGURED"
-    assert discoveries == [None]
+    assert discoveries == [None, None]
 
 
-def test_capacity_benchmark_cli_auto_discovers_adapter_only_after_live_gate(
+def test_capacity_benchmark_cli_auto_discovers_adapter(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -866,7 +867,6 @@ def test_capacity_benchmark_cli_auto_discovers_adapter_only_after_live_gate(
             "benchmark-capacity",
             "--benchmark-pack",
             str(pack_path),
-            "--execute-live",
         ],
         capacity_catalog=catalog,
     ) == 0
@@ -893,7 +893,6 @@ def test_capacity_benchmark_cli_uses_injected_admin_runner_only(
             "benchmark-capacity",
             "--benchmark-pack",
             str(pack_path),
-            "--execute-live",
         ],
         capacity_runner=runner,
         capacity_catalog=catalog,

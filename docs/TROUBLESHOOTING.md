@@ -23,13 +23,21 @@ frozen contract and the report **without paying for a new run** — see
 
 ### `LIVE_CAMPAIGN_TOKEN_REQUIRED`
 
-**Not a bug — the money gate.** Live provider execution (real Grok calls) requires
-the owner's authorization: the live-campaign flow (`live-campaign prepare` →
-`preflight` → `authorize`) issues a token the runtime checks before firing paid
-attempts. Any client can build rosters and create runs; only sessions holding
-the owner's token can execute live. If you hit this as a non-owner client, ask
-the owner to authorize the campaign — the engine failing closed here is by
-design.
+**Hardened / shared-server mode only.** By default, an authenticated local Grok
+CLI login is authorization for live attempts — no separate token ceremony.
+
+Set `RESEARCH_SWARM_REQUIRE_LIVE_TOKEN=1` (or `true` / `yes` / `on`) when the
+process serves shared or remote clients and the operator's Grok credentials must
+not be spendable by every caller. Then live attempts require
+`RESEARCH_SWARM_LIVE_ATTEMPT_TOKEN` from the owner path:
+
+`research-swarm live-campaign prepare` → `preflight` → `authorize-stage` (or
+`authorize`), then export the issued token path.
+
+If you see this error without intending hardened mode, unset
+`RESEARCH_SWARM_REQUIRE_LIVE_TOKEN`. If you are a non-owner client on a shared
+deployment, ask the owner to authorize the campaign — failing closed there is
+by design.
 
 ### `INITIAL_PHASE_EMPTY`
 

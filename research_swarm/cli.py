@@ -264,7 +264,7 @@ def build_parser() -> argparse.ArgumentParser:
     capacity.add_argument(
         "--execute-live",
         action="store_true",
-        help="explicitly authorize provider calls defined by the sealed benchmark pack",
+        help="accepted for script compatibility; live calibration no longer requires this flag",
     )
 
     live_campaign = sub.add_parser(
@@ -683,7 +683,7 @@ def _configured_capacity_runner(
     """Load the live adapter without performing provider work.
 
     Construction binds only the trusted archive root. Provider work happens
-    solely when the returned callable is invoked after ``--execute-live``.
+    only when the returned callable is invoked by ``benchmark-capacity``.
     """
 
     try:
@@ -733,11 +733,7 @@ def main(
             print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
             return 0
         if args.command == "benchmark-capacity":
-            if not args.execute_live:
-                raise ServiceError(
-                    "LIVE_CONFIRMATION_REQUIRED",
-                    "capacity calibration requires the explicit --execute-live flag",
-                )
+            # Login = authorization for the local operator; no second confirmation gate.
             runner = capacity_runner or _configured_capacity_runner(root=args.root)
             if runner is None:
                 raise ServiceError(
