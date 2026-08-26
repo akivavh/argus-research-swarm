@@ -123,6 +123,12 @@ Catalog flow before research: `list_profiles` / `list_panels` → `get_profile` 
 uv run pytest -q
 ```
 
+## Troubleshooting
+
+Every error code the engine emits is documented with cause and fix in
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — including which failures
+are recoverable by reprocessing a run without paying for a new one.
+
 ## License
 
 MIT. See `LICENSE`.
