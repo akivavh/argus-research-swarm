@@ -472,7 +472,10 @@ def test_worker_prompt_omits_duplicate_seed_urls_and_branch_stop_reason(
     assert payload["request"]["seed_urls"] == [extra, invalid]
     assert bound.request["seed_urls"] == [overlapping, extra, invalid]
     assert "stop_reason" in bound.branch
-    assert "Return only the required JSON object." in prompt
+    # JSON-return rule lives once on PROVIDER_SYSTEM_PROMPT, not in the prompt file.
+    assert "Return only the required JSON" in PROVIDER_SYSTEM_PROMPT
+    assert "Return only the required JSON object." not in prompt
+    assert "stop_reason must name a finished title" in prompt
 
 
 def test_worker_prompt_drops_seed_urls_when_all_are_already_known(tmp_path: Path) -> None:

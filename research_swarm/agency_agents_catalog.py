@@ -28,9 +28,13 @@ UPSTREAM_TAG = "pin-ebe9c99acb5c96f9468de368d8bead775387d1a7"
 LICENSE_ID = "MIT"
 SOURCE_OVERLAY = """# Research method adapted from agency-agents
 
-Reusable METHOD only — not a persona or roster. Do not invent teammates,
-write files, install tools, or take account actions. Social is discovery;
-bind claims to primary pages (or record an explicit gap).
+This file is a reusable research METHOD, not a persona and not a roster.
+Do not invent teammates, write files, install tools, or take account actions.
+Social and community posts are discovery signals, never sufficient authority
+for a claim about the world. Trace signal → lead → primary official document,
+paper, repository, or dataset. If a public trail exists, start with XSearch,
+then WebSearch and WebFetch to the primary page. Every material claim needs a
+retained source or an explicit gap.
 """
 
 EXPECTED_LICENSE_SHA256 = (
@@ -410,7 +414,8 @@ def _adapted_claude(spec: Mapping[str, Any]) -> str:
         + "\n"
         + spec["method_body"].strip()
         + "\n\n## Stop\n"
-        + "- Stop when every material claim has a retained source or an explicit gap.\n"
+        + "- Stop when every material claim is bound to retained evidence or an explicit gap.\n"
+        + "- Do not pad with personality, votes or uncited certainty.\n"
     )
 
 
