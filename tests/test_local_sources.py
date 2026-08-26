@@ -100,10 +100,41 @@ def test_undeclared_local_source_fails_before_run_or_launch(tmp_path: Path) -> N
     assert service.list_runs()["runs"] == []
 
 
-@pytest.mark.parametrize("name", ["audit.canvas", "audit.md", "audit.json", "audit.pdf"])
-def test_each_audit_filename_extension_requires_declaration(name: str) -> None:
+@pytest.mark.parametrize(
+    "name",
+    [
+        "audit.canvas",
+        "audit.md",
+        "audit.json",
+        "audit.pdf",
+        "report.md",
+        "controller-result.v1.json",
+        "run-receipt.v1.json",
+        "issue-packet.md",
+    ],
+)
+def test_bare_filename_in_prose_is_not_a_local_locator(name: str) -> None:
+    parsed = validate_research_request(_request(f"Return the path of {name}"))
+
+    assert parsed.local_sources == ()
+
+
+@pytest.mark.parametrize(
+    "locator",
+    [
+        r"C:\workspace\audit.md",
+        r"C:audit.md",
+        r"\\server\share\audit.json",
+        "docs/audit.pdf",
+        "../audit.canvas",
+        "final/report.md",
+        "file:///tmp/audit.md",
+        "file:///C:/workspace/audit.md",
+    ],
+)
+def test_real_undeclared_local_locator_still_fails_closed(locator: str) -> None:
     with pytest.raises(IntakeError) as failure:
-        validate_research_request(_request(f"Audit {name}"))
+        validate_research_request(_request(f"Audit {locator}"))
 
     assert failure.value.code == "UNDECLARED_LOCAL_SOURCE"
 

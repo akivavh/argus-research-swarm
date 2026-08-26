@@ -24,9 +24,11 @@ frozen contract and the report **without paying for a new run** — see
 
 ### `UNDECLARED_LOCAL_SOURCE`
 
-Intake found a local path in the request text — an absolute path, or a filename
-ending in `.canvas`, `.md`, `.json`, or `.pdf` — that was not declared in
-`local_sources`. The run is not created and no provider call is made.
+Intake found a real local locator in the request text — drive-qualified,
+absolute, `file://`, or a supported audit path containing separators — that was
+not declared in `local_sources`. A bare filename in prose is not a locator;
+runtime outputs such as `report.md` are therefore safe to request by name. The
+run is not created and no provider call is made.
 
 Use the exact correction printed in the error, for example:
 
@@ -124,20 +126,23 @@ siblings; older versions failed the whole run closed. On old runs: reprocess.
 Fail-closed when the sealed Grok home is not sterile (active skills, wrong
 binary/auth, discovery drift). That part is **correct by design**.
 
-**False positive observed on concurrent wave retries:** several branches share
-one `GrokCLIProvider` and one sterile `GROK_HOME`. Each `invoke()` re-ran
-`grok inspect` without serializing against that home. Overlapping cold-start
-inspects after leader/socket quiescence briefly annotated disabled skills
-without both `disabled` and `compatibilityStatus == "disabled"`, which the
-gate treats as “a non-sterile skill remains active”. Attempts failed *before*
-`provider/attempt-*` directories were created; siblings that did not overlap still
-passed the same preflight.
+**False positive observed on concurrent PANEL waves:** several branches share
+one `GrokCLIProvider`, one sterile `GROK_HOME`, and historically one
+`GROK_LEADER_SOCKET`. Serializing `grok inspect` alone is insufficient because
+the lock is released before paid inference. A later branch can then inspect
+through the still-live leader of a sibling and observe that leader's transient
+skill state without both `disabled` and `compatibilityStatus == "disabled"`.
+The gate correctly treats that observation as “a non-sterile skill remains
+active”, but it belongs to another physical invocation rather than the sealed
+configuration being checked. No finite retry count closes the window while
+the sibling inference remains active.
 
-**Fix (current engine):** serialize isolation prepare + inspect + the invoke
-re-check on one provider (`_isolation_gate`); release the gate before paid
-inference so wave concurrency remains; retry once under the same gate on the
-known flaky “non-sterile skill remains active” annotation. A skill that is
-truly active still fails closed.
+**Fix (current engine):** the sterile home/config remains shared and sealed,
+while every physical invocation receives a deterministic private leader
+socket. Its isolation re-check, inference, reconciliation, and trace export
+use that same endpoint. PANEL inference remains concurrent without sharing
+live discovery/session state, and a genuinely active skill still fails closed
+on the first check.
 
 If you still see this with a clean home and no concurrency: inspect skills
 under the isolation root and disable anything active, then resume or reprocess.

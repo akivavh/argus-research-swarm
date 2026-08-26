@@ -103,8 +103,10 @@ research-swarm verify RUN_ID
 The request form is `"local_sources": ["C:\\path\\to\\audit.canvas"]`; the CLI
 flag `--local-source` is repeatable. Supported audit formats include `.canvas`,
 `.md`, `.json`, and `.pdf` (PDF text extraction is not OCR). If request text
-mentions an absolute local path or one of those filenames without declaring it,
-intake fails with `UNDECLARED_LOCAL_SOURCE` before a run or provider call exists.
+mentions a real local locator (drive-qualified, absolute, `file://`, or a path
+with separators) without declaring it, intake fails with
+`UNDECLARED_LOCAL_SOURCE` before a run or provider call exists. Bare filenames
+in prose, including runtime outputs such as `report.md`, are not locators.
 
 Other CLI verbs: `provide-input`, `resume`, `continue`, `cancel`, `read-artifact`.
 

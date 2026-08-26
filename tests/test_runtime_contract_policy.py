@@ -5,14 +5,20 @@ import hashlib
 import json
 import subprocess
 import tarfile
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from research_swarm.grok_isolation import GrokBinaryPin, GrokIsolationContext
+from research_swarm.grok_isolation import (
+    GrokBinaryPin,
+    GrokIsolationContext,
+    GrokIsolationError,
+)
 from research_swarm.contracts.policy import (
     PolicyViolation,
     canonical_url,
@@ -1022,7 +1028,11 @@ def test_isolation_preflight_catalog_invoke_and_trace_share_exact_env_and_cwd(
             hashlib.sha256(b"fixture web_search web_fetch").hexdigest(),
         ),
         auth_configured=True,
-        env={"SEALED_PARENT": "yes", "GROK_HOME": str(sterile_home)},
+        env={
+            "SEALED_PARENT": "yes",
+            "GROK_HOME": str(sterile_home),
+            "GROK_LEADER_SOCKET": str(sterile_home / "leader.sock"),
+        },
     )
     observed: list[tuple[str, Path, dict[str, str]]] = []
 
@@ -1112,11 +1122,29 @@ def test_isolation_preflight_catalog_invoke_and_trace_share_exact_env_and_cwd(
         "trace",
     }
     assert sum(1 for kind, _, _ in observed if kind == "isolation") == 3
-    reference_env = observed[0][2]
     assert all(cwd == sterile_cwd for _, cwd, _ in observed)
-    assert all(env == reference_env for _, _, env in observed)
-    assert reference_env["GROK_WEB_FETCH"] == "1"
-    assert reference_env["GROK_TOOL_SEARCH"] == "0"
+    isolation_envs = [env for kind, _, env in observed if kind == "isolation"]
+    catalog_envs = [env for kind, _, env in observed if kind == "catalog"]
+    invocation_env = next(env for kind, _, env in observed if kind == "invoke")
+    trace_env = next(env for kind, _, env in observed if kind == "trace")
+    assert isolation_envs[:2] == [catalog_envs[0], catalog_envs[0]]
+    assert all(env == catalog_envs[0] for env in catalog_envs)
+    assert isolation_envs[-1] == invocation_env == trace_env
+    assert (
+        invocation_env["GROK_LEADER_SOCKET"]
+        != catalog_envs[0]["GROK_LEADER_SOCKET"]
+    )
+    assert {
+        key: value
+        for key, value in invocation_env.items()
+        if key != "GROK_LEADER_SOCKET"
+    } == {
+        key: value
+        for key, value in catalog_envs[0].items()
+        if key != "GROK_LEADER_SOCKET"
+    }
+    assert invocation_env["GROK_WEB_FETCH"] == "1"
+    assert invocation_env["GROK_TOOL_SEARCH"] == "0"
     authorization = json.loads(
         (
             value.trace_dir
@@ -1201,7 +1229,7 @@ def test_provider_rechecks_isolation_after_models_and_help(
     ]
 
 
-def test_provider_retries_flaky_non_sterile_skill_annotation_under_isolation_gate(
+def test_concurrent_invocations_use_private_grok_leader_lifecycles(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     executable = tmp_path / "grok-fixture.exe"
@@ -1222,29 +1250,25 @@ def test_provider_retries_flaky_non_sterile_skill_annotation_under_isolation_gat
             hashlib.sha256(b"fixture web_search web_fetch").hexdigest(),
         ),
         auth_configured=True,
-        env={"GROK_HOME": str(sterile_home)},
+        env={
+            "GROK_HOME": str(sterile_home),
+            "GROK_LEADER_SOCKET": str(sterile_home / "leader.sock"),
+        },
     )
-    isolation_calls: list[str] = []
+    isolation_sockets: list[str] = []
+    active_leaders: set[str] = set()
+    observed_lock = threading.Lock()
 
     def isolation_preflight(active_context, **_: Any) -> dict[str, Any]:
         assert active_context.home == context.home
-        isolation_calls.append("call")
-        if len(isolation_calls) <= 2:
-            return {
-                "schema_version": "grok-isolation-preflight.v1",
-                "status": "PASS",
-                "binary": {"sha256": context.binary_pin.sha256},
-                "sterile_config_sha256": "a" * 64,
-                "inventory": {"mcp_server_count": 0},
-                "sha256": "a" * 64,
-            }
-        if len(isolation_calls) == 3:
-            from research_swarm.grok_isolation import GrokIsolationError
-
-            raise GrokIsolationError(
-                "BLOCKED_PROVIDER_ISOLATION",
-                "a non-sterile skill remains active",
-            )
+        socket = active_context.child_env()["GROK_LEADER_SOCKET"]
+        with observed_lock:
+            isolation_sockets.append(socket)
+            if socket in active_leaders:
+                raise GrokIsolationError(
+                    "BLOCKED_PROVIDER_ISOLATION",
+                    "a non-sterile skill remains active",
+                )
         return {
             "schema_version": "grok-isolation-preflight.v1",
             "status": "PASS",
@@ -1257,13 +1281,18 @@ def test_provider_retries_flaky_non_sterile_skill_annotation_under_isolation_gat
     monkeypatch.setattr(
         "research_swarm.provider.preflight_grok_isolation", isolation_preflight
     )
-    monkeypatch.setattr("research_swarm.provider.time.sleep", lambda *_: None)
 
     def catalog(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
         return catalog_result(command)
 
-    def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+    inference_barrier = threading.Barrier(2)
+    observed_envs: list[tuple[str, str]] = []
+
+    def runner(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        socket = str(kwargs["env"]["GROK_LEADER_SOCKET"])
         if len(command) > 1 and command[1] == "trace":
+            with observed_lock:
+                observed_envs.append(("trace", socket))
             trace_path = Path(command[command.index("--output") + 1])
             raw = io.BytesIO()
             with tarfile.open(fileobj=raw, mode="w:gz") as archive:
@@ -1279,6 +1308,17 @@ def test_provider_retries_flaky_non_sterile_skill_annotation_under_isolation_gat
                 archive.addfile(info, io.BytesIO(content))
             trace_path.write_bytes(raw.getvalue())
             return subprocess.CompletedProcess(command, 0, "{}", "")
+        with observed_lock:
+            observed_envs.append(("invoke", socket))
+            active_leaders.add(socket)
+        # Both paid-inference boundaries are live together.  If the provider
+        # serializes the entire invocation this barrier times out; if it shares
+        # a leader endpoint the assertions below fail.
+        try:
+            inference_barrier.wait(timeout=5)
+        finally:
+            with observed_lock:
+                active_leaders.remove(socket)
         return subprocess.CompletedProcess(command, 0, json.dumps(empty_output()), "")
 
     provider = GrokCLIProvider(
@@ -1301,10 +1341,33 @@ def test_provider_retries_flaky_non_sterile_skill_annotation_under_isolation_gat
             "authorization_grant_sha256": "d" * 64,
         },
     )
-    result = provider.invoke(invocation(tmp_path / "provider"))
-    assert "session_binding" in result.receipt.provider_artifact_paths
-    # preflight (2) + flaky invoke recheck (1) + successful retry (1)
-    assert len(isolation_calls) == 4
+    provider.preflight()
+    assert len(isolation_sockets) == 2
+    bootstrap_socket = isolation_sockets[0]
+    isolation_sockets.clear()
+
+    first = invocation(tmp_path / "provider-1")
+    second = replace(
+        invocation(tmp_path / "provider-2"),
+        attempt_id="attempt:2",
+        branch={
+            **first.branch,
+            "branch_id": "branch:second",
+        },
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(provider.invoke, (first, second)))
+
+    assert all(
+        "session_binding" in item.receipt.provider_artifact_paths for item in results
+    )
+    assert len(isolation_sockets) == 2
+    assert len(set(isolation_sockets)) == 2
+    assert bootstrap_socket not in isolation_sockets
+    invoke_sockets = {socket for kind, socket in observed_envs if kind == "invoke"}
+    trace_sockets = {socket for kind, socket in observed_envs if kind == "trace"}
+    assert invoke_sockets == set(isolation_sockets)
+    assert trace_sockets == invoke_sockets
 
 
 def test_live_provider_defaults_to_local_login_auth_without_campaign_token(
