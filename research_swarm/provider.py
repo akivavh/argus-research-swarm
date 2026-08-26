@@ -134,11 +134,15 @@ FROZEN_CORPUS_SYSTEM_PROMPT = (
 )
 
 # Grok's ``inspect --json`` enumerates disabled plugins from hash-backed maps,
-# so their order can vary between otherwise identical processes. The raw
-# hashes remain in each receipt for audit, but security-state comparisons use
-# every validated field except those order-sensitive raw-output seals.
+# so their order can vary between otherwise identical processes. It also
+# deploys its pinned bundled skills while a new home initializes. Raw hashes
+# and bundle counters remain in each receipt for audit, but neither represents
+# external security-state drift.
 _ISOLATION_RAW_OUTPUT_FIELDS = frozenset(
     {"sha256", "inspect_output_sha256", "installed_plugin_list_output_sha256"}
+)
+_ISOLATION_RUNTIME_INVENTORY_FIELDS = frozenset(
+    {"bundled_skill_count", "active_bundled_skill_count"}
 )
 
 
@@ -149,6 +153,10 @@ def _same_grok_isolation_security_state(
         projected = deepcopy(dict(value))
         for field_name in _ISOLATION_RAW_OUTPUT_FIELDS:
             projected.pop(field_name, None)
+        inventory = projected.get("inventory")
+        if isinstance(inventory, dict):
+            for field_name in _ISOLATION_RUNTIME_INVENTORY_FIELDS:
+                inventory.pop(field_name, None)
         return projected
 
     return _canonical_bytes(projection(first)) == _canonical_bytes(projection(second))

@@ -589,6 +589,24 @@ def _normalized_path(value: str | os.PathLike[str]) -> str:
     return os.path.normcase(os.path.abspath(os.fspath(value)))
 
 
+def _is_bundled_grok_skill(context: GrokIsolationContext, row: Any) -> bool:
+    """Return whether inspect attributes a skill to Grok's sealed bundle."""
+
+    if not isinstance(row, dict):
+        return False
+    source = row.get("source")
+    if not isinstance(source, dict) or source.get("type") != "bundled":
+        return False
+    path = source.get("path")
+    if not isinstance(path, str) or not path.strip():
+        return False
+    bundled_root = _normalized_path(context.home / "bundled" / "skills")
+    try:
+        return os.path.commonpath((_normalized_path(path), bundled_root)) == bundled_root
+    except ValueError:
+        return False
+
+
 def _require_sequence(value: Any, label: str) -> list[Any]:
     if not isinstance(value, list):
         raise GrokIsolationError(
@@ -669,23 +687,33 @@ def _validate_inspect(
         )
 
     skills = _require_sequence(report.get("skills"), "skills")
-    active_skills = [
-        row
-        for row in skills
-        if not isinstance(row, dict)
-        or row.get("disabled") is not True
-        or row.get("compatibilityStatus") != "disabled"
-    ]
-    if active_skills:
+    bundled_skills: list[dict[str, Any]] = []
+    inactive_external_skills: list[dict[str, Any]] = []
+    unexpected_active_skills: list[Any] = []
+    for row in skills:
+        if _is_bundled_grok_skill(context, row):
+            bundled_skills.append(row)
+            continue
+        if (
+            isinstance(row, dict)
+            and row.get("disabled") is True
+            and row.get("compatibilityStatus") == "disabled"
+        ):
+            inactive_external_skills.append(row)
+            continue
+        unexpected_active_skills.append(row)
+    if unexpected_active_skills:
         raise _isolation_error(
             context,
             "BLOCKED_PROVIDER_ISOLATION",
-            "a non-sterile skill remains active",
+            "an external skill remains active",
             failure_kind="active_skill",
-            active_rows=[_sanitize_inventory_row(row) for row in active_skills],
+            active_rows=[_sanitize_inventory_row(row) for row in unexpected_active_skills],
             skill_inventory={
                 "total": len(skills),
-                "active_count": len(active_skills),
+                "bundled_count": len(bundled_skills),
+                "inactive_external_count": len(inactive_external_skills),
+                "unexpected_active_count": len(unexpected_active_skills),
             },
             inspect_excerpt={
                 "skills": [
@@ -865,7 +893,13 @@ def _validate_inspect(
     agents = _require_sequence(report.get("agents"), "agents")
     return {
         "disabled_instruction_count": len(instructions),
-        "disabled_skill_count": len(skills),
+        "disabled_skill_count": len(inactive_external_skills),
+        "bundled_skill_count": len(bundled_skills),
+        "active_bundled_skill_count": sum(
+            row.get("disabled") is not True
+            or row.get("compatibilityStatus") != "disabled"
+            for row in bundled_skills
+        ),
         "discovered_inactive_plugin_count": len(plugins),
         "discovered_inactive_plugin_hook_count": inactive_plugin_hook_count,
         "isolated_installed_plugin_count": 0,

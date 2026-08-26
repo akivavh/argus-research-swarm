@@ -123,29 +123,32 @@ siblings; older versions failed the whole run closed. On old runs: reprocess.
 
 ### `BLOCKED_PROVIDER_ISOLATION`
 
-Fail-closed when the sealed Grok home is not sterile (active skills, wrong
-binary/auth, discovery drift). That part is **correct by design**.
+Fail-closed when the sealed Grok home has active external content, the wrong
+binary/auth, or discovery drift.
 
-**False positive observed on concurrent PANEL waves:** several branches share
-one `GrokCLIProvider`, one sterile `GROK_HOME`, and historically one
-`GROK_LEADER_SOCKET`. Serializing `grok inspect` alone is insufficient because
-the lock is released before paid inference. A later branch can then inspect
-through the still-live leader of a sibling and observe that leader's transient
-skill state without both `disabled` and `compatibilityStatus == "disabled"`.
-The gate correctly treats that observation as “a non-sterile skill remains
-active”, but it belongs to another physical invocation rather than the sealed
-configuration being checked. No finite retry count closes the window while
-the sibling inference remains active.
+**Observed root cause of the former skill false positive:** Grok initializes a
+new home by deploying its own packaged skills under
+`<GROK_HOME>/bundled/skills`. `grok inspect --json` reports those rows with
+`source.type == "bundled"` and may omit both `disabled: true` and
+`compatibilityStatus: "disabled"` because they are part of the pinned runtime,
+not user contamination. Timing during that deployment made early PANEL
+branches pass and later branches fail, which was previously misdiagnosed as a
+concurrent leader/socket race. Locks, retries, and private sockets did not
+address the actual classification error.
 
-**Fix (current engine):** the sterile home/config remains shared and sealed,
-while every physical invocation receives a deterministic private leader
-socket. Its isolation re-check, inference, reconciliation, and trace export
-use that same endpoint. PANEL inference remains concurrent without sharing
-live discovery/session state, and a genuinely active skill still fails closed
-on the first check.
+**Current gate policy:** an active skill is trusted only when inspect marks it
+as `source.type == "bundled"` and its source path is inside the sealed
+`<GROK_HOME>/bundled/skills` tree. Bundled skills are inventoried but are not
+deleted or disabled, and their deployment counters are excluded from the
+post-preflight security-state comparison. The pinned binary hash authenticates
+that runtime bundle. Every active user, project, external, malformed, or
+out-of-tree skill still blocks with `BLOCKED_PROVIDER_ISOLATION`; disabled
+external skills remain inventory and remain part of the drift comparison.
 
-If you still see this with a clean home and no concurrency: inspect skills
-under the isolation root and disable anything active, then resume or reprocess.
+For a current failure, inspect the attempt's
+`provider/<attempt>/isolation-gate-failure.json`. `details.active_rows` lists
+the exact external rows rejected by the gate, and `env_probes` records the
+home and invocation endpoint used for the decision.
 
 ### `CLAIM_PARENT_MISSING`
 

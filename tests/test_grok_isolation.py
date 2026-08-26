@@ -356,6 +356,8 @@ def test_preflight_accepts_only_disabled_discovery_and_empty_runtime_registry(
     assert receipt["status"] == "PASS"
     assert receipt["inventory"]["disabled_instruction_count"] == 1
     assert receipt["inventory"]["disabled_skill_count"] == 1
+    assert receipt["inventory"]["bundled_skill_count"] == 0
+    assert receipt["inventory"]["active_bundled_skill_count"] == 0
     assert receipt["inventory"]["discovered_inactive_plugin_count"] == 1
     assert receipt["inventory"]["isolated_installed_plugin_count"] == 0
     assert receipt["inventory"]["mcp_server_count"] == 1
@@ -427,6 +429,86 @@ def test_inspect_active_surfaces_fail_closed(
         preflight_grok_isolation(context, runner=LocalPreflightRunner(context, inspect=report))
     assert blocked.value.code == "BLOCKED_PROVIDER_ISOLATION"
     assert expected_fragment.lower() in str(blocked.value).lower()
+
+
+def test_active_bundled_grok_skills_are_expected_runtime_inventory(
+    tmp_path: Path,
+) -> None:
+    context = context_fixture(tmp_path)
+    report = deepcopy(sterile_inspect(context))
+    report["skills"].extend(
+        [
+            {
+                "name": "build-with-ai",
+                "source": {
+                    "type": "bundled",
+                    "path": str(
+                        context.home
+                        / "bundled"
+                        / "skills"
+                        / "build-with-ai"
+                        / "SKILL.md"
+                    ),
+                },
+            },
+            {
+                "name": "code-review",
+                "source": {
+                    "type": "bundled",
+                    "path": str(
+                        context.home
+                        / "bundled"
+                        / "skills"
+                        / "code-review"
+                        / "SKILL.md"
+                    ),
+                },
+            },
+        ]
+    )
+
+    receipt = preflight_grok_isolation(
+        context, runner=LocalPreflightRunner(context, inspect=report)
+    )
+
+    assert receipt["status"] == "PASS"
+    assert receipt["inventory"]["disabled_skill_count"] == 1
+    assert receipt["inventory"]["bundled_skill_count"] == 2
+    assert receipt["inventory"]["active_bundled_skill_count"] == 2
+
+
+@pytest.mark.parametrize(
+    ("source_type", "relative_path"),
+    [
+        ("user", Path("skills") / "injected" / "SKILL.md"),
+        ("bundled", Path("outside-bundle") / "spoofed" / "SKILL.md"),
+    ],
+)
+def test_active_non_bundled_skill_still_fails_closed(
+    tmp_path: Path, source_type: str, relative_path: Path
+) -> None:
+    context = context_fixture(tmp_path)
+    report = deepcopy(sterile_inspect(context))
+    report["skills"].append(
+        {
+            "name": "injected",
+            "source": {
+                "type": source_type,
+                "path": str(context.home / relative_path),
+            },
+        }
+    )
+
+    with pytest.raises(GrokIsolationError) as blocked:
+        preflight_grok_isolation(
+            context, runner=LocalPreflightRunner(context, inspect=report)
+        )
+
+    assert blocked.value.code == "BLOCKED_PROVIDER_ISOLATION"
+    assert "external skill remains active" in str(blocked.value)
+    assert blocked.value.details is not None
+    assert blocked.value.details["failure_kind"] == "active_skill"
+    assert blocked.value.details["active_rows"][0]["name"] == "injected"
 
 
 def test_discovered_but_disabled_mcp_server_is_inventoried_not_active(
