@@ -163,6 +163,8 @@ def _request_from_args(args: argparse.Namespace) -> dict[str, Any]:
         request["time_window"] = _json_value(args.time_window, label="time window")
     if args.seed_url:
         request["seed_urls"] = args.seed_url
+    if args.local_source:
+        request["local_sources"] = args.local_source
     return request
 
 
@@ -177,6 +179,11 @@ def _add_request_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--social-scope", action="append")
     parser.add_argument("--time-window", help="JSON object, @path, or - for stdin")
     parser.add_argument("--seed-url", action="append")
+    parser.add_argument(
+        "--local-source",
+        action="append",
+        help="host-readable file path to freeze and embed; repeat for multiple files",
+    )
     parser.add_argument(
         "--mode",
         choices=("AUTO", "SINGLE", "BATCH", "BATCHES", "PANEL"),

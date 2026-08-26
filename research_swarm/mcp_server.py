@@ -195,6 +195,10 @@ def create_server(
         source_ref for something you read elsewhere. Inference is allowed and
         useful; presenting it as the owner's own words is not, because the run
         cannot tell the two apart and neither can the reader of the report.
+
+        Workers deliberately cannot read the owner's disk. Put every local audit
+        file path in request.local_sources; the host freezes and embeds its text
+        while withholding filesystem paths from workers.
         """
 
         return current_service().start_research(

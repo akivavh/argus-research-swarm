@@ -1452,7 +1452,8 @@ class ProfileRegistry:
             if path.read_bytes() != content:
                 raise ProfileRegistryError(f"immutable registry collision: {path}")
             return
-        temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+        # Keep the sibling temp name short enough for Windows MAX_PATH roots.
+        temporary = path.with_name(f".{uuid.uuid4().hex}.tmp")
         try:
             with temporary.open("xb") as handle:
                 handle.write(content)

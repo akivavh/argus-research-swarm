@@ -30,6 +30,11 @@ from .archive import (
     utc_now,
 )
 from .intake import validate_research_request
+from .local_sources import (
+    FrozenLocalSourceBundle,
+    load_local_source_bundle,
+    write_local_source_bundle,
+)
 from .models import (
     AccessDeniedError,
     ArchiveError,
@@ -742,8 +747,15 @@ class Catalog:
         continuation_of: str | None = None,
         run_id: str | None = None,
         roster: Mapping[str, Any] | None = None,
+        local_source_bundle: FrozenLocalSourceBundle | None = None,
     ) -> RunRecord:
         normalized = validate_research_request(request)
+        expected_local_paths = tuple(normalized.local_sources)
+        actual_local_paths = tuple(
+            item.request_path for item in (local_source_bundle.sources if local_source_bundle else ())
+        )
+        if actual_local_paths != expected_local_paths:
+            raise CatalogError("local source bundle does not match request.local_sources")
         if not owner_id or not client_id:
             raise CatalogError("owner_id and client_id are required")
         run_id = run_id or _ulid()
@@ -761,7 +773,11 @@ class Catalog:
             manifest["roster_sha256"] = str(roster["roster_sha256"])
         else:
             manifest["selection_mode"] = "LEGACY_DYNAMIC"
+        if local_source_bundle is not None:
+            manifest["local_source_count"] = len(local_source_bundle.sources)
+            manifest["local_source_set_sha256"] = local_source_bundle.source_set_sha256
         archive.create(normalized, manifest)
+        write_local_source_bundle(archive, local_source_bundle)
         if roster is not None:
             archive.write_atomic("roster.v1.json", dict(roster))
         now = utc_now()
@@ -810,8 +826,13 @@ class Catalog:
         continuation_of: str | None = None,
         operation: str = "start_research",
         roster: Mapping[str, Any] | None = None,
+        local_source_loader: Callable[[], FrozenLocalSourceBundle | None] | None = None,
     ) -> RunRecord:
         normalized = validate_research_request(request)
+        if bool(normalized.local_sources) != bool(local_source_loader):
+            raise CatalogError(
+                "request.local_sources must be frozen by the host during run creation"
+            )
         if not owner_id or not client_id or not idempotency_key:
             raise CatalogError("owner_id, client_id, and idempotency_key are required")
         if operation not in {"start_research", "continue_research"}:
@@ -895,8 +916,12 @@ class Catalog:
                             owner_id,
                             origin_client_id,
                             continuation_of,
+                            expected_local_sources=normalized.local_sources,
                         )
                     else:
+                        local_source_bundle = (
+                            local_source_loader() if local_source_loader is not None else None
+                        )
                         existing = self.create_run(
                             normalized.to_dict(),
                             owner_id,
@@ -904,6 +929,7 @@ class Catalog:
                             continuation_of,
                             run_id,
                             roster=roster,
+                            local_source_bundle=local_source_bundle,
                         )
         with self._transaction() as connection:
             connection.execute(
@@ -926,6 +952,7 @@ class Catalog:
         idempotency_key: str,
         continuation_of: str,
         roster: Mapping[str, Any] | None = None,
+        local_source_loader: Callable[[], FrozenLocalSourceBundle | None] | None = None,
     ) -> RunRecord:
         return self.start_run(
             request,
@@ -935,6 +962,7 @@ class Catalog:
             continuation_of=continuation_of,
             operation="continue_research",
             roster=roster,
+            local_source_loader=local_source_loader,
         )
 
     def _adopt_orphaned_archive(
@@ -944,6 +972,7 @@ class Catalog:
         owner_id: str,
         client_id: str,
         continuation_of: str | None,
+        expected_local_sources: Sequence[str] = (),
     ) -> RunRecord:
         archive = self.archive(run_id)
         request_path = archive.path / "request.v1.json"
@@ -954,6 +983,15 @@ class Catalog:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         if canonical_json(archived_request) != canonical_json(expected_request):
             raise IdempotencyConflict("orphaned archive request does not match its reservation")
+        local_bundle = load_local_source_bundle(archive.path)
+        archived_local_sources = tuple(
+            str(item.get("request_path"))
+            for item in (local_bundle.get("sources", []) if local_bundle else [])
+        )
+        if archived_local_sources != tuple(expected_local_sources):
+            raise IdempotencyConflict(
+                "orphaned archive local source package does not match its reservation"
+            )
         if manifest.get("owner_id") != owner_id or manifest.get("client_id") != client_id:
             raise IdempotencyConflict("orphaned archive identity does not match its reservation")
         now = utc_now()

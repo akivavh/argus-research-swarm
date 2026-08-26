@@ -226,6 +226,13 @@ def validate_request_mapping(payload: Mapping[str, Any]) -> None:
         raise PolicyViolation(
             "INVALID_RESEARCH_VISIBILITY", "visibility must be shared or private"
         )
+    local_sources = payload.get("local_sources", [])
+    if not isinstance(local_sources, list) or any(
+        not isinstance(path, str) or not path.strip() for path in local_sources
+    ):
+        raise PolicyViolation(
+            "INVALID_RESEARCH_REQUEST", "local_sources must be an array of file paths"
+        )
 
 
 def canonical_url(value: str) -> str:
