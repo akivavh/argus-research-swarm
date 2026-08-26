@@ -252,6 +252,7 @@ def test_prepare_is_process_scoped_immutable_and_does_not_run_grok(tmp_path: Pat
     # Idempotent with the same bytes, fail-closed if an existing config drifts.
     same = context_fixture(tmp_path)
     assert same.config_sha256 == context.config_sha256
+    assert same.env["GROK_LEADER_SOCKET"] != context.env["GROK_LEADER_SOCKET"]
     (context.home / "config.toml").write_text("different", encoding="utf-8")
     with pytest.raises(GrokIsolationError) as drift:
         context_fixture(tmp_path)

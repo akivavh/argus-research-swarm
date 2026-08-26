@@ -43,15 +43,29 @@ _WINDOWS_AUDIT_ABSOLUTE = re.compile(
     r"(?<![\w:])(?:[A-Za-z]:[\\/]|\\\\)[^<>\r\n\"'`|]*?\.(?:canvas|md|json|pdf)\b",
     re.IGNORECASE,
 )
+_WINDOWS_DRIVE_AUDIT = re.compile(
+    r"(?<![\w:])[A-Za-z]:[^\s<>\"'`|]*?\.(?:canvas|md|json|pdf)\b",
+    re.IGNORECASE,
+)
 _POSIX_AUDIT_ABSOLUTE = re.compile(
     r"(?<![\w:])/(?!/)[^<>\r\n\"'`]*?\.(?:canvas|md|json|pdf)\b",
     re.IGNORECASE,
 )
 _WINDOWS_ABSOLUTE = re.compile(r"(?<![\w:])(?:[A-Za-z]:[\\/]|\\\\)[^\s<>\"'`|]+")
 _POSIX_ABSOLUTE = re.compile(r"(?<![\w:])/[^\s<>\"'`]+")
-_AUDIT_FILENAME = re.compile(
-    r"(?<![\w:/.-])[^\s<>\"'`()\[\]{},;:]+\.(?:canvas|md|json|pdf)\b",
+_RELATIVE_AUDIT_PATH = re.compile(
+    r"(?<![\w:])(?:\.{1,2}[\\/])?(?:[^\s<>\"'`()\[\]{},;:]+[\\/])+"
+    r"[^\s<>\"'`()\[\]{},;:]+\.(?:canvas|md|json|pdf)\b",
     re.IGNORECASE,
+)
+_FILE_URI = re.compile(r"(?<![\w:])file://[^\s<>\"'`]+", re.IGNORECASE)
+_RUNTIME_ARTIFACT_FILENAMES = frozenset(
+    {
+        "report.md",
+        "controller-result.v1.json",
+        "run-receipt.v1.json",
+        "issue-packet.md",
+    }
 )
 
 
@@ -460,11 +474,13 @@ def _local_path_mentions(text: str) -> list[str]:
     remainder = "".join(unquoted)
     claimed_spans: list[tuple[int, int]] = []
     for pattern in (
+        _FILE_URI,
         _WINDOWS_AUDIT_ABSOLUTE,
+        _WINDOWS_DRIVE_AUDIT,
         _POSIX_AUDIT_ABSOLUTE,
         _WINDOWS_ABSOLUTE,
         _POSIX_ABSOLUTE,
-        _AUDIT_FILENAME,
+        _RELATIVE_AUDIT_PATH,
     ):
         for match in pattern.finditer(remainder):
             if any(match.start() < end and start < match.end() for start, end in claimed_spans):
@@ -477,14 +493,34 @@ def _local_path_mentions(text: str) -> list[str]:
 
 
 def _looks_like_local_path(value: str) -> bool:
-    if not value or "://" in value:
+    if not value:
+        return False
+    if value.casefold().startswith("file://"):
+        return True
+    if "://" in value:
         return False
     windows = PureWindowsPath(value)
+    if windows.drive:
+        return True
+    if (
+        _is_bare_filename(value)
+        and _path_name(value) in _RUNTIME_ARTIFACT_FILENAMES
+    ):
+        return False
+    if _is_bare_filename(value):
+        # A filename without location syntax is prose, not a host locator.
+        # The explicit runtime-output branch above documents the common case;
+        # the rule intentionally covers every other bare filename as well.
+        return False
     posix = PurePosixPath(value)
     return bool(
         windows.is_absolute()
         or posix.is_absolute()
-        or (posix.suffix.casefold() in _AUDIT_EXTENSIONS and posix.stem not in {"", "."})
+        or (
+            posix.suffix.casefold() in _AUDIT_EXTENSIONS
+            and posix.stem not in {"", "."}
+            and ("/" in value or "\\" in value)
+        )
     )
 
 

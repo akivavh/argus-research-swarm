@@ -1577,6 +1577,27 @@ class GrokCLIProvider:
         env.update(self._provider_env_controls(tool_contract))
         return env
 
+    def _invocation_env(self, invocation: ProviderInvocation) -> dict[str, str]:
+        """Bind one physical invocation to its own Grok leader endpoint.
+
+        A leader owns live discovery/session state.  Sharing its socket across
+        concurrent PANEL branches lets a later ``grok inspect`` observe the
+        still-running leader of an earlier branch, including transient skill
+        annotations.  The sealed home/config remains shared and immutable, but
+        each physical attempt gets an independent leader lifecycle.
+        """
+
+        env = self._base_env(invocation.tool_contract)
+        context = self._isolation_context
+        if context is None:
+            return env
+        identity = "\0".join(
+            (invocation.run_id, invocation.attempt_id, invocation.session_id)
+        ).encode("utf-8")
+        endpoint = hashlib.sha256(identity).hexdigest()[:24]
+        env["GROK_LEADER_SOCKET"] = str(context.home / f"leader-{endpoint}.sock")
+        return env
+
     def _run_command(
         self,
         command: Sequence[str],
@@ -1765,45 +1786,28 @@ class GrokCLIProvider:
         context: GrokIsolationContext,
         preflight: Mapping[str, Any],
     ) -> None:
-        """Re-seal isolation under ``_isolation_gate`` before paid inference.
-
-        Concurrent ``grok inspect`` against one shared sterile home can briefly
-        report disabled skills without both ``disabled`` and
-        ``compatibilityStatus == "disabled"``. Fail-closed for a truly active
-        skill remains correct; this path serializes the check and retries once
-        on that known flaky annotation so retry waves do not false-fail.
-        """
+        """Re-seal isolation on the invocation's private leader endpoint."""
 
         sealed_isolation = preflight.get("isolation")
-        attempts = 2
-        for attempt_index in range(attempts):
-            try:
-                current_isolation = preflight_grok_isolation(
-                    context,
-                    runner=self._isolation_preflight_runner,
-                    timeout_seconds=min(
-                        self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS
-                    ),
-                )
-            except GrokIsolationError as exc:
-                if (
-                    attempt_index + 1 < attempts
-                    and exc.code == "BLOCKED_PROVIDER_ISOLATION"
-                    and "non-sterile skill remains active" in str(exc)
-                ):
-                    time.sleep(0.05)
-                    continue
-                raise ProviderError(exc.code, str(exc)) from exc
-            if not isinstance(sealed_isolation, Mapping) or not (
-                _same_grok_isolation_security_state(
-                    sealed_isolation, current_isolation
-                )
-            ):
-                raise ProviderError(
-                    "BLOCKED_PROVIDER_ISOLATION",
-                    "the Grok binary/config/discovery inventory changed after preflight",
-                )
-            return
+        try:
+            current_isolation = preflight_grok_isolation(
+                context,
+                runner=self._isolation_preflight_runner,
+                timeout_seconds=min(
+                    self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS
+                ),
+            )
+        except GrokIsolationError as exc:
+            raise ProviderError(exc.code, str(exc)) from exc
+        if not isinstance(sealed_isolation, Mapping) or not (
+            _same_grok_isolation_security_state(
+                sealed_isolation, current_isolation
+            )
+        ):
+            raise ProviderError(
+                "BLOCKED_PROVIDER_ISOLATION",
+                "the Grok binary/config/discovery inventory changed after preflight",
+            )
 
     def invoke(self, invocation: ProviderInvocation) -> ProviderResult:
         # Governance authorization is the first operation.  A missing, stale,
@@ -1813,9 +1817,10 @@ class GrokCLIProvider:
         with self._isolation_gate:
             preflight = self.preflight()
             context = self._ensure_isolation_context(invocation.tool_contract)
+            env = self._invocation_env(invocation)
             if context is not None:
-                self._recheck_isolation_for_invoke(context, preflight)
-            env = self._base_env(invocation.tool_contract)
+                invocation_context = replace(context, env=env)
+                self._recheck_isolation_for_invoke(invocation_context, preflight)
         started = _utc_now()
         monotonic_started = time.monotonic_ns()
         if invocation.tool_contract == TOOL_CONTRACT_NONE:

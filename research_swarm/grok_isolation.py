@@ -376,7 +376,12 @@ def prepare_isolated_grok(
     child_env["PAPER_SEARCH_MCP_SCI_HUB"] = "0"
     child_env["PAPER_SEARCH_MCP_UNPAYWALL_EMAIL"] = unpaywall_email
     child_env["GROK_HOME"] = str(home)
-    child_env["GROK_LEADER_SOCKET"] = str(home / "leader.sock")
+    # Live discovery/session annotations belong to a leader process, not the
+    # sealed home.  A fresh endpoint per prepared context prevents concurrent
+    # providers from connecting to each other's leader while retaining the
+    # same immutable config and auth boundary.
+    leader_token = uuid.uuid4().hex[:24]
+    child_env["GROK_LEADER_SOCKET"] = str(home / f"leader-{leader_token}.sock")
     # HOME/USERPROFILE reduce non-Grok discovery on Unix-like platforms.  The
     # compatibility gates remain mandatory because Windows home discovery does
     # not rely exclusively on these variables.
