@@ -49,5 +49,21 @@ sin salida, 2026-08-28.
 
 ## Relanzar el loop
 
-Pendiente al final del turno, sobre un frozen set de un solo issue, si
-queda presupuesto. Si el canario tarda o falla, se anota; no se fuerza.
+Hecho. Frozen set de un solo issue (#9, el único abierto), ledger en
+`D:\TEMP\akiva\loop-22-verify\ledger.json`, `--runner grok --max-turns 2`.
+
+Turno 1 (`fix`, 12:51–13:16Z): el hijo commiteó y mergeó PR #24
+(`controller.py`, `provider.py`, `contracts/compiler.py`). Paths:
+
+`research_swarm/contracts/compiler.py`, `research_swarm/controller.py`,
+`research_swarm/provider.py`, más tests. `affects_run_output: true`,
+`expensive_gate: required`, `terminal: null`. Eso es lo que #22 pedía y
+la corrida anterior no hizo.
+
+Turno 2 (`kind: canary`): el gate caro **sí se pidió**. El hijo Grok del
+canary no dejó una corrida `rs_*` entre 13:16 y 13:20Z (list_runs no
+tiene ninguna en esa ventana). No se forzó un segundo canario.
+
+`stop_reason: max_turns` tras esos dos turnos. El canario como *corrida
+en vivo del motor* queda anotado: se pidió, no se verificó un `rs_*`
+nuevo. No se fuerza.
