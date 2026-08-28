@@ -196,3 +196,79 @@ def test_batches_lot_worker_does_not_see_sibling_known_sources() -> None:
         assert row["lot_count"] == 2
         assert row["run_source_count"] == 2
         assert row["assigned_source_count"] == 1
+
+
+SIBLING_CLAIM_MARKER = "SIBLING-CLAIM-MUST-NOT-CROSS"
+
+
+def test_batches_lot_retry_does_not_receive_sibling_claims() -> None:
+    """Later lot attempts must not see conclusions merged from a sibling.
+
+    CLIENT_SELECTED plans every lot in one wave, so the first attempt of each
+    lot starts with empty known_claims even today. The leak is the retry:
+    after lot B merges, lot A's INITIAL_PHASE_EMPTY retry currently receives
+    B's claims and dispositions — an instruction channel by completion order.
+    """
+
+    roster, tracer = _batches_roster("lot-a", "lot-b")
+    bundle = _bundle(
+        [
+            ("a.md", "Lot A body."),
+            ("b.md", "Lot B body."),
+        ]
+    )
+    retry_claims: list[dict[str, object]] | None = None
+    retry_dispositions: list[dict[str, object]] | None = None
+    synthesis_claim_texts: list[str] = []
+
+    def worker(invocation):
+        nonlocal retry_claims, retry_dispositions, synthesis_claim_texts
+        branch_id = str(invocation.branch["branch_id"])
+        if branch_id == BATCHES_SYNTHESIS_BRANCH_ID:
+            synthesis_claim_texts = [
+                str(item.get("text") or "") for item in invocation.known_claims
+            ]
+            return output(
+                claims=[claim("synthesis", None, "Lots stay isolated.", None)],
+            )
+        if "lot-a" in branch_id and not invocation.incomplete_retry:
+            return output(claims=[], stop_reason="in_progress")
+        if "lot-a" in branch_id and invocation.incomplete_retry:
+            retry_claims = [dict(item) for item in invocation.known_claims]
+            retry_dispositions = [dict(item) for item in invocation.current_dispositions]
+            return output(
+                claims=[claim("c-lot-a-retry", None, "Lot A recovered.", None)],
+            )
+        return output(
+            claims=[claim("c-lot-b", None, SIBLING_CLAIM_MARKER, None)],
+        )
+
+    result = ResearchController(
+        ScriptedProvider(worker),
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {(tracer["profile_id"], tracer["version"]): tracer}
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 2},
+    ).execute(
+        {
+            "question": "Digest the corpus.",
+            "deliverable": "A source-bound digest.",
+            "mode": "BATCHES",
+            "local_sources": ["a.md", "b.md"],
+            "lots": [
+                {"lot_id": "session-a", "local_sources": ["a.md"]},
+                {"lot_id": "session-b", "local_sources": ["b.md"]},
+            ],
+        },
+        "run-partition-shape-retry-isolation",
+        roster=roster,
+        local_source_bundle=bundle,
+    )
+    assert result.state == "COMPLETED"
+    assert retry_claims == []
+    assert retry_dispositions == []
+    dumped = json.dumps(retry_claims)
+    assert SIBLING_CLAIM_MARKER not in dumped
+    assert any(SIBLING_CLAIM_MARKER in text for text in synthesis_claim_texts)
+    assert any("Lot A recovered." in text for text in synthesis_claim_texts)
