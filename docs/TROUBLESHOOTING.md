@@ -22,6 +22,19 @@ frozen contract and the report **without paying for a new run** — see
 
 ## Error codes
 
+### `MISSING_ISOLATION_CONFIG`
+
+Intake refused to create a run because `RESEARCH_SWARM_GROK_ISOLATION_ROOT`
+and/or `RESEARCH_SWARM_GROK_AUTH_PATH` are unset. The error names the missing
+variable. No run is created and no provider call is made.
+
+`RESEARCH_SWARM_GROK_ISOLATION_ROOT` is a writable directory the engine seals
+as the worker home. `RESEARCH_SWARM_GROK_AUTH_PATH` is a reference to the Grok
+credential file; those bytes are never read. MCP clients that register only
+`command` + `args` do not supply these unless the launching process already
+has them. Set both, then `research-swarm doctor` to confirm binary, auth
+reference, and writability.
+
 ### `UNDECLARED_LOCAL_SOURCE`
 
 Intake found a real local locator in the request text — drive-qualified,

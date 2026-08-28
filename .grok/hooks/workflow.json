@@ -1,0 +1,54 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "search_replace|Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_tests.py\"",
+            "timeout": 15,
+            "statusMessage": "no apagar el gate"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/verify_gate.py\"",
+            "timeout": 1800,
+            "statusMessage": "la suite decide"
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/verify_gate.py\"",
+            "timeout": 1800,
+            "statusMessage": "la suite decide"
+          }
+        ]
+      }
+    ],
+    "StopCancelled": [
+      {
+        "matcher": "max_turns|no_progress",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/log_gate_ceded.py\"",
+            "timeout": 15,
+            "statusMessage": "el gate cedio"
+          }
+        ]
+      }
+    ]
+  }
+}

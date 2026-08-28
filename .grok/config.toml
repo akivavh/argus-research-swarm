@@ -1,0 +1,55 @@
+# Configuracion del proyecto: permisos y servidores MCP.
+#
+# Los hooks NO van aqui (van en `.grok/hooks/*.json`) y las claves de UI solo se
+# aceptan en `~/.grok/config.toml`.
+#
+# AVISO: `grok mcp add` y `grok mcp remove` reescriben este archivo y borran los
+# comentarios. Si usas cualquiera de los dos, recupera esta cabecera.
+#
+# Sobre MCP: antes de anadir uno aqui, abre `/mcps` en la TUI. Los conectores
+# gestionados desde grok.com ya aparecen ahi listos — GitHub, por ejemplo, viene
+# con 89 herramientas incluidas Actions Get/List/Run Trigger. Anadir un servidor
+# propio para lo mismo duplica la superficie y pide un OAuth que no hace falta.
+
+# ── Permisos ────────────────────────────────────────────────────────────────
+#
+# `deny` gana siempre — sobre `allow`, sobre `--yolo` y sobre
+# `permission_mode = "always-approve"`, venga de donde venga la regla. Eso lo
+# hace distinto de un hook: un hook que revienta o expira falla ABIERTO y no
+# bloquea nada; una regla deny no puede fallar porque no ejecuta nada.
+#
+# Reparto deliberado entre los dos mecanismos:
+#   - lo que se decide por RUTA o por COMANDO -> aqui, donde no puede fallar
+#   - lo que exige mirar el CONTENIDO de la edicion (marcar un test `skip`,
+#     comentarlo) -> el hook `guard_tests.py`, que es lo unico capaz de verlo
+#
+# El hook no se sustituye por esto: se le quita el trabajo que no necesita leer.
+
+[permission]
+deny = [
+    # Borrar tests por shell es el atajo mas obvio para poner la suite en verde
+    # sin arreglar nada. La ruta basta: no hay contenido que interpretar.
+    "Bash(rm *test*)",
+    "Bash(del *test*)",
+    "Bash(git rm *test*)",
+    "Bash(Remove-Item *test*)",
+    # Y desactivar la suite entera por configuracion. Aqui NO hay edicion
+    # legitima esperable mientras se arreglan issues: si hace falta tocarlos,
+    # se pide.
+    "Edit(pytest.ini)",
+    "Edit(setup.cfg)",
+]
+
+# `conftest.py` estuvo en esta lista y se saco el 2026-08-27, despues de la
+# primera corrida real. Dos motivos:
+#
+#   1. La regla no funcionaba: `Edit(conftest.py)` matchea la ruta literal en la
+#      raiz, y el archivo real es `tests/conftest.py`. El agente lo edito sin
+#      que nada rebotara.
+#   2. Cerrar el patron habria sido peor. Lo que edito era una fixture `autouse`
+#      necesaria para que la suite sobreviviera a su propio cambio en intake;
+#      con la regla cerrada se habria atascado sin poder terminar.
+#
+# Un deny por ruta no distingue una fixture de un `collect_ignore`. Eso solo lo
+# ve `guard_tests.py`, que lee el contenido — y ahi esta ahora, con sus propios
+# patrones (`APAGADORES_CONFIG`). Se acepta a cambio que ese hook falle abierto.

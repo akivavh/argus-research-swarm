@@ -10,6 +10,23 @@ from tests.roster_fixtures import ensure_minimal_roster_profile
 
 
 @pytest.fixture(autouse=True)
+def _isolation_env_for_tests(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Give every test a sealed isolation root and auth reference.
+
+    Intake now refuses a start without these variables. Tests that assert the
+    missing-config path unset them explicitly.
+    """
+
+    root = tmp_path_factory.mktemp("grok-isolation")
+    auth = tmp_path_factory.mktemp("grok-auth") / "auth.json"
+    auth.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("RESEARCH_SWARM_GROK_ISOLATION_ROOT", str(root))
+    monkeypatch.setenv("RESEARCH_SWARM_GROK_AUTH_PATH", str(auth))
+
+
+@pytest.fixture(autouse=True)
 def _seed_minimal_client_roster_profile(monkeypatch: pytest.MonkeyPatch) -> None:
     """Ensure CLIENT_SELECTED fixtures can resolve test-generic-kernel."""
 

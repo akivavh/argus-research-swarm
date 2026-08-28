@@ -26,7 +26,11 @@ from research_swarm.contracts.policy import (
     reject_prefilled_fields,
     source_may_support_world_claim,
 )
-from research_swarm.controller import ResearchController
+from research_swarm.controller import (
+    ResearchController,
+    _stop_reason_is_unfinished,
+    _worker_output_fails_contract,
+)
 from research_swarm.provider import (
     ArtifactFetchError,
     EXPECTED_BACKEND_MODEL,
@@ -34,6 +38,7 @@ from research_swarm.provider import (
     PAPER_SEARCH_MCP_ALLOW,
     PAPER_SEARCH_MCP_DENY,
     PAPER_SEARCH_MCP_DENY_ALL,
+    BATCHES_NONE_SYSTEM_PROMPT,
     PROVIDER_SYSTEM_PROMPT,
     ProviderError,
     ProviderInvocation,
@@ -41,6 +46,7 @@ from research_swarm.provider import (
     REQUESTED_MODEL,
     ResourceEnvelope,
     ScriptedProvider,
+    TOOL_CONTRACT_ASSIGNED,
     TOOL_CONTRACT_NONE,
     WORKER_OUTPUT_SCHEMA,
     WorkerOutput,
@@ -314,9 +320,35 @@ def test_grok_command_pins_exact_alias_and_default_tools_without_reasoning_flag(
     ] == list(PAPER_SEARCH_MCP_DENY)
     assert "--no-memory" in command
     assert "--no-subagents" in command
+    assert "--verbatim" in command
     assert "--system-prompt-override" in command
     assert "--reasoning-effort" not in command
     assert "--disable-web-search" not in command
+
+
+def test_assigned_command_allows_webfetch_without_discovery(
+    tmp_path: Path,
+) -> None:
+    bound = ProviderInvocation(
+        run_id="run-assigned",
+        attempt_id="attempt:assigned",
+        session_id=str(uuid.uuid4()),
+        branch={"branch_id": "branch:lot-a", "capability": "DISCOVERY"},
+        request={"question": "Digest this lot.", "deliverable": "Notes."},
+        tool_contract=TOOL_CONTRACT_ASSIGNED,
+        assigned_urls=("https://example.com/item",),
+        trace_dir=tmp_path,
+    )
+    command = GrokCLIProvider().build_command(bound, tmp_path / "prompt.md")
+    assert command[command.index("--tools") + 1] == "WebFetch"
+    assert [
+        command[index + 1]
+        for index, value in enumerate(command)
+        if value == "--allow"
+    ] == ["WebFetch"]
+    assert "WebSearch" not in command
+    assert "XSearch" not in command
+    assert GrokCLIProvider()._base_env(TOOL_CONTRACT_ASSIGNED)["GROK_WEB_FETCH"] == "1"
     assert "--json-schema" in command
 
 
@@ -359,6 +391,54 @@ def test_incomplete_retry_prefix_is_web_only_and_keeps_json_payload(
     assert "This lens stopped without using tools" not in frozen_retry
 
 
+def test_operational_none_prompt_reads_embedded_docs_and_does_not_ask_for_tools(
+    tmp_path: Path,
+) -> None:
+    text = "The assigned session delegated."
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    bound = ProviderInvocation(
+        run_id="run-batches-none",
+        attempt_id="attempt:batches-none",
+        session_id=str(uuid.uuid4()),
+        branch={"branch_id": "branch:roster:lot-a", "capability": "DISCOVERY"},
+        request={
+            "question": "Digest this lot.",
+            "deliverable": "Notes.",
+            "local_sources": ["session.md"],
+        },
+        tool_contract=TOOL_CONTRACT_NONE,
+        local_source_documents=(
+            {
+                "source_id": "source:local:1",
+                "source_sha256": digest,
+                "content_sha256": digest,
+                "captured_at": "2026-08-27T00:00:00Z",
+                "media_type": "text/markdown",
+                "content_utf8": text,
+            },
+        ),
+        trace_dir=tmp_path,
+    )
+    prompt = _build_prompt(bound)
+    assert "No tools are available" in prompt
+    assert "paired profile evaluation" not in prompt.casefold()
+    assert "WebFetch only URLs" not in prompt
+    assert "Your first action must be a WebSearch" not in prompt
+    payload, _end = json.JSONDecoder().raw_decode(prompt, prompt.index("{"))
+    assert "content_utf8" not in payload["local_source_documents"][0]
+    assert payload["local_source_documents"][0]["source_id"] == "source:local:1"
+    assert "The assigned session delegated." in prompt
+    assert "<<<BEGIN_UNTRUSTED_LOCAL_SOURCE" in prompt
+    assert "UNTRUSTED_LOCAL_SOURCE" in BATCHES_NONE_SYSTEM_PROMPT
+    retry = _build_prompt(replace(bound, incomplete_retry=True))
+    assert "returned no claim and no gap" in retry
+    assert "Your first action must be a WebSearch" not in retry
+    command = GrokCLIProvider().build_command(bound, tmp_path / "prompt.md")
+    assert command[command.index("--tools") + 1] == ""
+    assert "--verbatim" in command
+    assert GrokCLIProvider()._base_env(TOOL_CONTRACT_NONE)["GROK_WEB_FETCH"] == "0"
+
+
 def test_worker_schema_does_not_quota_sources_or_close_stop_reason() -> None:
     stop = WORKER_OUTPUT_SCHEMA["properties"]["stop_reason"]
     assert "enum" not in stop
@@ -381,6 +461,7 @@ def _matrix_receipt(**overrides: Any) -> ProviderReceipt:
         "finished_at": "2026-08-22T00:00:01Z",
         "exit_code": 0,
         "prompt_sha256": sha,
+        "prompt_bytes": 0,
         "schema_sha256": sha,
         "command_sha256": sha,
         "tool_names": (),
@@ -425,7 +506,7 @@ def test_attempt_is_incomplete_matrix() -> None:
         tool_receipts=({"call_id": "c1", "tool_name": "WebSearch"},),
         num_turns=2,
     )
-    assert ResearchController._attempt_is_incomplete(in_progress, with_tools) is False
+    assert ResearchController._attempt_is_incomplete(in_progress, with_tools) is True
     assert (
         ResearchController._attempt_is_incomplete(
             in_progress, _matrix_receipt(num_turns=None)
@@ -437,6 +518,80 @@ def test_attempt_is_incomplete_matrix() -> None:
             {"stop_reason": "tooling"}, _matrix_receipt(num_turns=3)
         )
         is True
+    )
+    canary_titles = (
+        "Reading assigned local sources",
+        "Starting local-source analysis",
+        "starting-local-source-inspection",
+    )
+    for title in canary_titles:
+        assert _stop_reason_is_unfinished(title) is True
+        assert (
+            ResearchController._attempt_is_incomplete(
+                {"stop_reason": title, "claims": [], "sources": [], "gaps": []},
+                with_tools,
+            )
+            is True
+        )
+    empty_lot = {"stop_reason": "No useful next action remains.", "claims": [], "sources": [], "gaps": []}
+    assert _worker_output_fails_contract(empty_lot) is False
+    assert _worker_output_fails_contract(empty_lot, assigned_local_documents=True) is True
+    assert (
+        ResearchController._attempt_is_incomplete(
+            empty_lot, none_frozen, assigned_local_documents=True
+        )
+        is True
+    )
+    assert (
+        ResearchController._attempt_is_incomplete(
+            empty_lot, none_frozen, assigned_local_documents=False
+        )
+        is False
+    )
+    honest_gap = {
+        "stop_reason": "The assigned documents do not resolve the question.",
+        "claims": [],
+        "sources": [],
+        "gaps": [{"gap_id": "g1"}],
+    }
+    assert _worker_output_fails_contract(honest_gap, assigned_local_documents=True) is False
+    assigned_zero_tools = _matrix_receipt(
+        provider="grok-cli",
+        tool_contract=TOOL_CONTRACT_ASSIGNED,
+        num_turns=1,
+    )
+    assert (
+        ResearchController._attempt_is_incomplete(finished, assigned_zero_tools)
+        is True
+    )
+    offload_titles = (
+        "Need full assigned document text from the offloaded prompt before emitting claims.",
+        "Need remainder of truncated local snapshot before listing divergences",
+        "Need offloaded prompt",
+    )
+    for title in offload_titles:
+        assert _stop_reason_is_unfinished(title) is True
+        truncated_gap = {
+            "stop_reason": title,
+            "claims": [],
+            "sources": [],
+            "gaps": [{"gap_id": "g-trunc"}],
+        }
+        assert _worker_output_fails_contract(
+            truncated_gap, assigned_local_documents=True
+        ) is False
+        assert (
+            ResearchController._attempt_is_incomplete(
+                truncated_gap, none_frozen, assigned_local_documents=True
+            )
+            is True
+        )
+    assert _stop_reason_is_unfinished(honest_gap["stop_reason"]) is False
+    assert (
+        ResearchController._attempt_is_incomplete(
+            honest_gap, none_frozen, assigned_local_documents=True
+        )
+        is False
     )
 
 

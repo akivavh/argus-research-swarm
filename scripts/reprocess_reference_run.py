@@ -88,13 +88,13 @@ def main(argv: list[str] | None = None) -> int:
     receipt_row = next(
         row for row in result.provider_receipts if row.get("attempt_id") == args.attempt_id
     )
-    receipt = ProviderReceipt(
-        **{
-            key: (tuple(value) if key in {"tool_names", "tool_receipts"} else value)
-            for key, value in receipt_row.items()
-            if key != "schema_version"
-        }
-    )
+    receipt_fields = {
+        key: (tuple(value) if key in {"tool_names", "tool_receipts"} else value)
+        for key, value in receipt_row.items()
+        if key != "schema_version"
+    }
+    receipt_fields.setdefault("prompt_bytes", 0)
+    receipt = ProviderReceipt(**receipt_fields)
     provider_result = ProviderResult(output=output, receipt=receipt, artifacts=())
 
     controller = ResearchController(ScriptedProvider([]), RetentionStore(run_dir))

@@ -572,6 +572,9 @@ class ResearchRequest:
     # Paths are control-plane declarations only. The host freezes their bytes
     # into the run archive; provider prompts must never receive these strings.
     local_sources: tuple[str, ...] = ()
+    # BATCHES only: declared causal groups. The worker ceiling is a constraint
+    # on each lot, not the rule that cuts them.
+    lots: tuple[Mapping[str, Any], ...] = ()
     # Who the research is for, each line tagged with who asserted it. A client
     # may infer the owner's profile; it may not sign the owner's name to it.
     owner_context: tuple[Mapping[str, str], ...] = ()
@@ -601,6 +604,8 @@ class ResearchRequest:
         }
         if self.local_sources:
             value["local_sources"] = list(self.local_sources)
+        if self.lots:
+            value["lots"] = [dict(row) for row in self.lots]
         return value
 
 

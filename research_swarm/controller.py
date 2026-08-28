@@ -34,6 +34,13 @@ from .contracts.policy import (
     validate_request_mapping,
 )
 from .contracts.shared_v1 import ledger_event_hash
+from .lots import (
+    BATCHES_SYNTHESIS_BRANCH_ID,
+    assign_lots_to_members,
+    build_partition_shape,
+    documents_for_lot,
+    seed_urls_for_lot,
+)
 from .provider import (
     Provider,
     ProviderArtifact,
@@ -42,6 +49,7 @@ from .provider import (
     ProviderReceipt,
     ProviderResult,
     REQUESTED_MODEL,
+    TOOL_CONTRACT_ASSIGNED,
     TOOL_CONTRACT_NONE,
     WEB_TOOLS,
     WorkerOutput,
@@ -70,6 +78,13 @@ from .routing import choose_route
 TERMINAL_STATES = frozenset({"COMPLETED", "BLOCKED", "FAILED", "CANCELLED"})
 ROSTER_ROOT_BRANCH_ID = "branch:roster-root"
 INITIAL_PHASE_EMPTY_STOP_REASONS = frozenset({"in_progress", "tooling"})
+# Canary rs_01M1256SB3TCKM0VX120Z9KD1Q: the schema leaves stop_reason open
+# (the model writes phrases, not the two literals). Treat progress titles as
+# unfinished without closing the field on an enum the provider can ignore.
+_UNFINISHED_STOP_PREFIXES = ("in progress", "starting", "reading assigned", "inspecting")
+# Canary rs_01M12GCEZA0SZJD406Z4CY8RKC: Grok offloaded a 150-207 KB prompt
+# and the worker named that truncation as a gap. That is not a finished lot.
+_UNFINISHED_STOP_TOKENS = ("offload", "truncat")
 
 
 def _dataclass_init_kwargs(cls: type, row: Mapping[str, Any]) -> dict[str, Any]:
@@ -79,6 +94,59 @@ def _dataclass_init_kwargs(cls: type, row: Mapping[str, Any]) -> dict[str, Any]:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _normalize_stop_reason(stop: str) -> str:
+    return " ".join(
+        stop.strip().casefold().replace("_", " ").replace("-", " ").split()
+    )
+
+
+def _stop_reason_is_unfinished(stop: str) -> bool:
+    """True when stop_reason names a plan or in-progress title, not a finished one.
+
+    Exact literals stay (in_progress, tooling). The canary also wrote
+    'Starting local-source analysis' and cousins; those must retry too.
+    """
+
+    raw = str(stop or "").strip()
+    if not raw:
+        return False
+    if raw in INITIAL_PHASE_EMPTY_STOP_REASONS:
+        return True
+    normalized = _normalize_stop_reason(raw)
+    if normalized in {"in progress", "tooling"}:
+        return True
+    if any(token in normalized for token in _UNFINISHED_STOP_TOKENS):
+        return True
+    return any(normalized.startswith(prefix) for prefix in _UNFINISHED_STOP_PREFIXES)
+
+
+def _worker_output_fails_contract(
+    output: Mapping[str, Any],
+    *,
+    assigned_local_documents: bool = False,
+) -> bool:
+    """True when a finished-looking lens left no ingestible contract payload.
+
+    A retrieved source with neither a claim nor a gap spent the lens and
+    wrote nothing a downstream run can ingest. An honest empty search has
+    no retrieved sources. A BATCHES worker that was handed
+    local_source_documents is not a search: zero claims and zero gaps
+    means it did not look at its lot.
+    """
+
+    claims = output.get("claims") or []
+    gaps = output.get("gaps") or []
+    if claims or gaps:
+        return False
+    if assigned_local_documents:
+        return True
+    sources = output.get("sources") or []
+    return any(
+        isinstance(row, Mapping) and row.get("access_state") == "retrieved"
+        for row in sources
+    )
 
 
 def _receipt_tool_count(receipt: Any) -> int:
@@ -547,6 +615,15 @@ class ResearchController:
         retained_index = {
             artifact["source_id"]: artifact for artifact in result.retained_artifacts
         }
+        lot_by_member: dict[str, Mapping[str, Any]] = {}
+        if (
+            is_batch_mode(result.route_mode)
+            and payload.get("lots")
+            and result.roster_bindings
+        ):
+            lot_by_member = assign_lots_to_members(
+                payload["lots"], list(result.roster_bindings.values())
+            )
 
         try:
             self._recover_checkpoint(result, branch_index)
@@ -591,13 +668,58 @@ class ResearchController:
                     attempt = self._planned_attempt(result, branch)
                     self._consume_branch_inputs(result, branch, attempt)
                     profile_selection = self._profile_selection_for_attempt(result, attempt)
+                    assigned_docs = local_source_documents
+                    assigned_urls: tuple[str, ...] = ()
+                    tool_contract = None
+                    failed_branches: tuple[Mapping[str, Any], ...] = ()
+                    partition_shape: Mapping[str, Any] | None = None
+                    known_sources = tuple(result.sources)
+                    if is_batch_mode(result.route_mode):
+                        member = result.roster_bindings.get(branch.branch_id)
+                        if branch.branch_id == BATCHES_SYNTHESIS_BRANCH_ID:
+                            assigned_docs = ()
+                            assigned_urls = ()
+                            tool_contract = TOOL_CONTRACT_NONE
+                            failed_branches = tuple(result.failed_branches)
+                        elif member is not None:
+                            lot = lot_by_member.get(str(member.get("member_id")))
+                            assigned_docs = (
+                                documents_for_lot(lot, local_source_bundle or {})
+                                if lot is not None
+                                else ()
+                            )
+                            assigned_urls = seed_urls_for_lot(lot) if lot is not None else ()
+                            tool_contract = (
+                                TOOL_CONTRACT_ASSIGNED
+                                if assigned_urls
+                                else TOOL_CONTRACT_NONE
+                            )
+                            if lot is not None:
+                                run_source_count = len(
+                                    (local_source_bundle or {}).get("sources") or []
+                                )
+                                partition_shape = build_partition_shape(
+                                    lot=lot,
+                                    lots=tuple(payload.get("lots") or ()),
+                                    assigned_source_count=len(assigned_docs),
+                                    run_source_count=run_source_count,
+                                )
+                                assigned_ids = {
+                                    str(item.get("source_id"))
+                                    for item in assigned_docs
+                                }
+                                known_sources = tuple(
+                                    source
+                                    for source in result.sources
+                                    if str(source.get("source_id")) in assigned_ids
+                                )
                     invocation = ProviderInvocation(
                         run_id=run_id,
                         attempt_id=attempt.attempt_id,
                         session_id=attempt.session_id,
                         branch=branch.to_dict(),
                         request=payload,
-                        known_sources=tuple(result.sources),
+                        known_sources=known_sources,
                         known_claims=tuple(result.claims),
                         current_dispositions=tuple(self._latest_dispositions(result)),
                         research_inputs=tuple(
@@ -605,7 +727,15 @@ class ResearchController:
                             for binding in result.input_bindings
                             if binding.consumed_by_attempt_id == attempt.attempt_id
                         ),
-                        local_source_documents=local_source_documents,
+                        local_source_documents=assigned_docs,
+                        assigned_urls=assigned_urls,
+                        failed_branches=failed_branches,
+                        partition_shape=partition_shape,
+                        **(
+                            {"tool_contract": tool_contract}
+                            if tool_contract is not None
+                            else {}
+                        ),
                         specialist_method=(
                             profile_selection["specialist_method"]
                             if profile_selection is not None
@@ -644,7 +774,7 @@ class ResearchController:
                 self._checkpoint(result)
                 outcomes = self._invoke_wave(wave)
                 provider_failures = False
-                for branch, attempt, _ in wave:
+                for branch, attempt, invocation in wave:
                     outcome = outcomes[attempt.attempt_id]
                     try:
                         if isinstance(outcome, ProviderError):
@@ -659,6 +789,7 @@ class ResearchController:
                             attempt,
                             outcome,
                             retained_index,
+                            invocation,
                         )
                         self._checkpoint(result)
                         self._fault(
@@ -759,10 +890,17 @@ class ResearchController:
                         result.state = "COMPLETED"
                         result.stop_reason = self._derive_stop_reason(result)
                         if result.failed_branches and result.selection_mode == "CLIENT_SELECTED":
-                            result.warnings.append(
-                                f"{len(result.failed_branches)} CLIENT_SELECTED member(s) "
-                                "failed; successful siblings were preserved."
-                            )
+                            if is_batch_mode(result.route_mode):
+                                result.warnings.append(
+                                    f"{len(result.failed_branches)} BATCHES lot(s) "
+                                    "failed; successful lots were preserved and "
+                                    "synthesis ran on what remained."
+                                )
+                            else:
+                                result.warnings.append(
+                                    f"{len(result.failed_branches)} CLIENT_SELECTED member(s) "
+                                    "failed; successful siblings were preserved."
+                                )
                         requested_notes = sum(
                             1
                             for item in result.followups
@@ -1126,25 +1264,40 @@ class ResearchController:
         self._checkpoint(result)
 
     @staticmethod
-    def _attempt_is_incomplete(output: Mapping[str, Any], receipt: ProviderReceipt) -> bool:
+    def _attempt_is_incomplete(
+        output: Mapping[str, Any],
+        receipt: ProviderReceipt,
+        *,
+        assigned_local_documents: bool = False,
+    ) -> bool:
         """True when the lens did not finish a retrieval title.
 
-        Frozen NONE never retries: that path has no tools by contract.
-        Scripted fixtures that omit num_turns stay COMPLETED. Grok-cli
+        Frozen NONE never retries for missing tools: that path has no tools
+        by contract. A BATCHES NONE worker handed local_source_documents
+        still fails if it emits neither a claim nor a gap — that is not an
+        honest empty search. Scripted fixtures that omit num_turns stay
+        COMPLETED unless the assigned-document contract fails. Grok-cli
         with zero tools is incomplete even if stop_reason looks finished.
-        Tools used with empty sources is a genuine empty search, not this.
+        A plan-like stop_reason is incomplete even after tools. ASSIGNED
+        always has URLs, so zero tools is incomplete the same as WEB.
         """
 
+        if _worker_output_fails_contract(
+            output, assigned_local_documents=assigned_local_documents
+        ):
+            return True
+        stop = str(output.get("stop_reason") or "").strip()
+        if assigned_local_documents and _stop_reason_is_unfinished(stop):
+            return True
         if receipt.tool_contract == TOOL_CONTRACT_NONE:
             return False
         tools = _receipt_tool_count(receipt)
-        stop = str(output.get("stop_reason") or "").strip()
         num_turns = receipt.num_turns
         if tools == 0 and num_turns is not None and num_turns <= 1:
             return True
         if tools == 0 and receipt.provider == "grok-cli":
             return True
-        if stop in INITIAL_PHASE_EMPTY_STOP_REASONS and tools == 0:
+        if _stop_reason_is_unfinished(stop):
             return True
         return False
 
@@ -1165,6 +1318,20 @@ class ResearchController:
             return True
         return branch.parent_branch_id is not None
 
+    @staticmethod
+    def _batches_lots_are_terminal(result: ControllerResult) -> bool:
+        """True when every BATCHES lot member has left the runnable set."""
+
+        for branch in result.branches:
+            if branch.branch_id in {
+                ROSTER_ROOT_BRANCH_ID,
+                BATCHES_SYNTHESIS_BRANCH_ID,
+            }:
+                continue
+            if branch.status not in {"MERGED", "STOPPED", "BLOCKED"}:
+                return False
+        return True
+
     def _branch_is_runnable(
         self, result: ControllerResult, branch: DynamicBranch
     ) -> bool:
@@ -1180,6 +1347,9 @@ class ResearchController:
 
         if branch.branch_id == ROSTER_ROOT_BRANCH_ID:
             return False
+        if branch.branch_id == BATCHES_SYNTHESIS_BRANCH_ID:
+            if not self._batches_lots_are_terminal(result):
+                return False
         if branch.status in {"PENDING", "LEASED"}:
             return True
         if branch.status != "RUNNING" or not self._empty_retry_applies(result, branch):
@@ -1215,6 +1385,8 @@ class ResearchController:
         attempt: DynamicAttempt,
         output: Mapping[str, Any],
         receipt: ProviderReceipt,
+        *,
+        assigned_local_documents: bool = False,
     ) -> None:
         stop_reason = str(output.get("stop_reason") or "")
         attempt.status = "FAILED"
@@ -1233,7 +1405,17 @@ class ResearchController:
         ):
             result.provider_receipts.append(receipt.to_dict())
         result.attempt_outputs.setdefault(attempt.attempt_id, deepcopy(dict(output)))
-        message = "Lens stopped without using tools; this is not a finished title."
+        if assigned_local_documents:
+            message = (
+                "Lens had assigned local sources and returned no claim and no gap; "
+                "this is not a finished title."
+            )
+            retry_step = (
+                "Read the assigned documents in the prompt and emit claims or gaps."
+            )
+        else:
+            message = "Lens stopped without using tools; this is not a finished title."
+            retry_step = "Use tools before returning JSON."
         attempt.outcome = {
             "staged": False,
             "summary": output.get("summary"),
@@ -1256,7 +1438,7 @@ class ResearchController:
             # not a legal successor; the retry queue accepts this RUNNING
             # branch while its last attempt is INITIAL_PHASE_EMPTY.
             branch.stop_reason = None
-            branch.next_possible_step = "Use tools before returning JSON."
+            branch.next_possible_step = retry_step
             self._checkpoint(result)
             return
         branch.status = "BLOCKED"
@@ -1264,9 +1446,7 @@ class ResearchController:
             f"Initial-phase empty output (stop_reason={stop_reason!r}); "
             "this is not a finished title."
         )
-        branch.next_possible_step = (
-            "Resume this lens so it retrieves sources before stopping."
-        )
+        branch.next_possible_step = retry_step
         result.failed_branches.append(
             {
                 "branch_id": branch.branch_id,
@@ -1388,6 +1568,7 @@ class ResearchController:
         attempt: DynamicAttempt,
         provider_result: ProviderResult,
         retained_index: dict[str, dict[str, Any]],
+        invocation: ProviderInvocation | None = None,
     ) -> None:
         receipt = provider_result.receipt
         try:
@@ -1444,8 +1625,20 @@ class ResearchController:
                     "artifact": retained_index[source_id],
                 },
             )
-        if self._attempt_is_incomplete(output, receipt):
-            self._fail_initial_phase_empty(result, branch, attempt, output, receipt)
+        assigned_local_documents = bool(
+            invocation.local_source_documents if invocation is not None else ()
+        )
+        if self._attempt_is_incomplete(
+            output, receipt, assigned_local_documents=assigned_local_documents
+        ):
+            self._fail_initial_phase_empty(
+                result,
+                branch,
+                attempt,
+                output,
+                receipt,
+                assigned_local_documents=assigned_local_documents,
+            )
             return
         attempt.status = "COMPLETED"
         attempt.resolved_model = receipt.resolved_model
@@ -2102,6 +2295,27 @@ class ResearchController:
             result.branches.append(child)
             result.roster_bindings[branch_id] = deepcopy(dict(member))
 
+        if is_batch_mode(topology):
+            synthesis = DynamicBranch(
+                branch_id=BATCHES_SYNTHESIS_BRANCH_ID,
+                parent_branch_id=root.branch_id,
+                capability="DOMAIN_ADJUDICATION",
+                objective=(
+                    "Reason over every lot's findings: unify agreements and "
+                    "name contradictions. Do not concatenate lot summaries."
+                ),
+                status="PENDING",
+                source_ids=seed_ids + local_ids,
+                rationale="BATCHES synthesis phase; does not receive lot material.",
+                origin_event_id=None,
+                idempotency_key=_safe_id("branch-key", f"{run_id}:batches-synthesis"),
+            )
+            synthesis.origin_event_id = self._emit(
+                "branch_created",
+                {**synthesis.to_dict(), "role": "synthesis"},
+            )
+            result.branches.append(synthesis)
+
         result.route_decisions.append(
             {
                 "sequence": 1,
@@ -2231,6 +2445,8 @@ class ResearchController:
             role=(
                 "principal"
                 if branch.parent_branch_id is None
+                else "synthesis"
+                if branch.branch_id == BATCHES_SYNTHESIS_BRANCH_ID
                 else "batch"
                 if is_batch_mode(result.route_mode)
                 else "panel"
@@ -2270,6 +2486,8 @@ class ResearchController:
         QUALIFIED/PREFERRED registry match.
         """
 
+        if branch.branch_id == BATCHES_SYNTHESIS_BRANCH_ID:
+            return
         if result.selection_mode == "CLIENT_SELECTED":
             self._bind_roster_profile(result, branch, attempt)
             return

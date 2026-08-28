@@ -131,12 +131,27 @@ def output(
     summary: str = "fixture result",
     stop_reason: str = "No novel useful next action remains.",
 ) -> dict[str, Any]:
+    source_rows = list(sources or [])
+    gap_rows = list(gaps or [])
+    if claims is None:
+        claim_rows = [
+            claim(
+                f"claim-{row['source_id']}",
+                row["source_id"],
+                f"Fixture bound {row['source_id']}.",
+                "fixture quote",
+            )
+            for row in source_rows
+            if row.get("access_state") == "retrieved"
+        ]
+    else:
+        claim_rows = list(claims)
     return {
         "summary": summary,
-        "sources": sources or [],
-        "claims": claims or [],
+        "sources": source_rows,
+        "claims": claim_rows,
         "branch_proposals": proposals or [],
-        "gaps": gaps or [],
+        "gaps": gap_rows,
         "coverage": coverage or [],
         "stop_reason": stop_reason,
     }

@@ -203,6 +203,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("capabilities")
+    sub.add_parser(
+        "doctor",
+        help="check Grok binary, auth reference, and isolation-root writability",
+    )
 
     start = sub.add_parser("start")
     _add_request_arguments(start)
@@ -723,6 +727,12 @@ def main(
         return 0
 
     try:
+        if args.command == "doctor":
+            from .grok_isolation import diagnose_operator_isolation
+
+            result = diagnose_operator_isolation()
+            print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
+            return 0 if result.get("status") == "PASS" else 2
         if args.command == "interface-verification":
             result = _dispatch_interface_verification(args)
             print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
