@@ -214,6 +214,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="per-worker byte ceiling; default is MAX_LOCAL_SOURCE_TOTAL_BYTES",
     )
+    loop = sub.add_parser(
+        "loop",
+        help="run the self-improvement loop until its own stop condition fires",
+    )
+    loop.add_argument("--issues-json", required=True, help="frozen issue snapshot JSON or @path")
+    loop.add_argument("--max-turns", type=int, required=True)
+    loop.add_argument("--stagnation-k", type=int, default=2)
+    loop.add_argument(
+        "--ledger",
+        type=Path,
+        default=Path(".grok/loop-ledger.v1.json"),
+    )
+    loop.add_argument("--work-dir", type=Path, default=None)
+    loop.add_argument("--runner", choices=("demo", "grok"), default="demo")
     sub.add_parser(
         "doctor",
         help="check Grok binary, auth reference, and isolation-root writability",
@@ -738,6 +752,26 @@ def main(
         return 0
 
     try:
+        if args.command == "loop":
+            from .self_loop import LoopError, run_loop
+
+            payload = _json_value(args.issues_json, label="frozen issues")
+            issues = payload.get("issues")
+            if not isinstance(issues, list):
+                raise ServiceError("INVALID_JSON", "issues-json must contain an issues array")
+            try:
+                result = run_loop(
+                    ledger_path=args.ledger,
+                    issues=issues,
+                    max_turns=args.max_turns,
+                    stagnation_k=args.stagnation_k,
+                    work_dir=args.work_dir,
+                    runner=args.runner,
+                )
+            except LoopError as exc:
+                raise ServiceError(exc.code, str(exc)) from exc
+            print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
+            return 0
         if args.command == "map-corpus":
             from .corpus_map import map_corpus
 
