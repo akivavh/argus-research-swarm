@@ -693,6 +693,8 @@ class ResearchController:
                     failed_branches: tuple[Mapping[str, Any], ...] = ()
                     partition_shape: Mapping[str, Any] | None = None
                     known_sources = tuple(result.sources)
+                    known_claims = tuple(result.claims)
+                    current_dispositions = tuple(self._latest_dispositions(result))
                     if is_batch_mode(result.route_mode):
                         member = result.roster_bindings.get(branch.branch_id)
                         if branch.branch_id == BATCHES_SYNTHESIS_BRANCH_ID:
@@ -713,6 +715,10 @@ class ResearchController:
                                 if assigned_urls
                                 else TOOL_CONTRACT_NONE
                             )
+                            # Lot workers differ only by their lot. Sibling
+                            # conclusions on a retry would be an instruction channel.
+                            known_claims = ()
+                            current_dispositions = ()
                             if lot is not None:
                                 run_source_count = len(
                                     (local_source_bundle or {}).get("sources") or []
@@ -739,8 +745,8 @@ class ResearchController:
                         branch=branch.to_dict(),
                         request=payload,
                         known_sources=known_sources,
-                        known_claims=tuple(result.claims),
-                        current_dispositions=tuple(self._latest_dispositions(result)),
+                        known_claims=known_claims,
+                        current_dispositions=current_dispositions,
                         research_inputs=tuple(
                             binding.to_dict()
                             for binding in result.input_bindings
