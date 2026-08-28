@@ -391,6 +391,27 @@ def test_incomplete_retry_prefix_is_web_only_and_keeps_json_payload(
     assert "This lens stopped without using tools" not in frozen_retry
 
 
+def test_source_parent_missing_retry_prefix_names_the_graph_contract(
+    tmp_path: Path,
+) -> None:
+    retry_prompt = _build_prompt(
+        replace(
+            invocation(tmp_path),
+            incomplete_retry=True,
+            contract_retry_code="SOURCE_PARENT_MISSING",
+        )
+    )
+    assert retry_prompt.startswith(
+        "This lens cited a source parent that is not registered. "
+        "That is not a mergeable title.\n"
+        "Every source parent must be a source_id in this JSON or already in the run ledger.\n"
+        "Do not invent search handles or seed ids as parents.\n"
+    )
+    assert "Your first action must be a WebSearch" not in retry_prompt
+    payload = json.loads(retry_prompt.split("\n\n", 1)[1])
+    assert payload["request"]["question"] == "What does the official documentation state?"
+
+
 def test_operational_none_prompt_reads_embedded_docs_and_does_not_ask_for_tools(
     tmp_path: Path,
 ) -> None:
