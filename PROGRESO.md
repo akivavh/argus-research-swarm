@@ -2,68 +2,63 @@
 
 ## Estado
 
-Issue #13: el loop. Comando `research-swarm loop`. No se deja corriendo.
+Runner `grok` implementado y **ejercido en vivo** con un turno trivial.
+`--runner grok` ya no lanza `GROK_RUNNER_NOT_LIVE_TESTED`.
+El loop **no se dejó corriendo**. #9 y #11 no se tocaron.
 
-## Qué tiene que ser cierto (R3)
+## Desde dónde se lanza (criterio 1)
 
-Hay un comando que encadena turnos. La parada está escrita. No se
-satisface escribiendo tests. Tras dos iteraciones reales, el loop para
-solo.
+Medido en este turno, no razonado:
 
-## Decisiones
+- El padre de esta sesión es `GROK_SESSION_ID=01a046c1-2a49-7790-bac7-a9dc385bfedd`.
+- Hijo 1: `--session-id 5e19af27-b841-450d-9e10-d1ea35625808`, cwd temporal,
+  `GROK_SESSION_ID` limpiado. `stopReason=end_turn`, texto `OK`, ~$0.01.
+- Hijo 2: mismo cwd, **heredando** el env del padre, `--session-id`
+  `f9179174-2800-4f5f-9afa-58b7d0391d23`. El hijo reportó ese id, no el
+  del padre. `--session-id` gana sobre el env.
+- Hijo 3: `grok_runner()` de verdad,
+  `session_id=f64be6fb-da04-4ec4-803f-81a82389b867`, `stop_reason=end_turn`,
+  `ceded=false`, `text=OK`.
 
-1. **Qué termina el loop (las tres, en este orden).**
-   - `max_turns` (obligatorio en el CLI): techo de presupuesto. Sin él
-     es un bucle con tarjeta de crédito.
-   - `frozen_set_exhausted`: el conjunto de issues se fija al arrancar
-     y no puede crecer (`FROZEN_SET_MUTATION`). Cada issue termina en
-     `awaiting_akiva` o `blocked_instrument` — el loop no cierra issues.
-   - `stagnation`: k canarios seguidos en fail. Es el oráculo caro; la
-     suite verde no cuenta como mejora.
+**No se midió `-c` a propósito:** `grok --help` dice que `-c` continúa
+la sesión más reciente del cwd. Desde dentro de un turno, esa sesión
+es el padre. El runner **nunca** pasa `-c`.
 
-   "Cero errores" no es observable. El conjunto congelado sí lo es.
+Conclusión: el loop **puede** lanzarse desde dentro de un turno de Grok
+si cada hijo lleva `--session-id` nuevo y no usa `-c`. Aun así, el
+sitio natural es **fuera** (Akiva/Claude en una shell): el `Stop` del
+hijo en el repo corre `verify_gate.py` (~67s) y no hay que mezclarlo
+con el `Stop` del padre. El runner limpia `GROK_SESSION_ID` y
+`GROK_AGENT` del env del hijo.
 
-2. **Qué gate cuándo.** Suite (barato) en cada turno. Canario (caro)
-   cuando los paths tocan código que produce una corrida
-   (`RUN_AFFECTING_PREFIXES`). Equivocarse hacia el caro: si tocó
-   `controller.py` y no corrió canario, el estado queda
-   `required_not_run` y el siguiente turno **es** el canario. Escribir
-   `tests/` no activa el caro ni cierra el issue.
+Cómo se prueba:
 
-3. **De dónde sale el objetivo.** Del snapshot de issues al arrancar,
-   no de `gh issue list` en vivo (eso crecería). Orden: número menor
-   primero, salvo R8 (instrumentar) o un canario pendiente. El loop no
-   inventa issues.
+```
+research-swarm loop --runner grok --max-turns 2 --issues-json @frozen.json
+```
 
-4. **Atasco (R8).** Dos `fix` seguidos, mismo issue, mismo fingerprint,
-   expensive fail → el siguiente turno es `instrument`, no un tercer
-   arreglo. Si los canarios no mejoran, `stagnation` para.
+desde una shell, no con `-c` sobre esta sesión. `--max-turns` es el
+techo. No dejarlo sin techo.
 
-5. **Aislamiento.** `isolation: worktree` solo si el turno toca
-   `research_swarm/self_loop.py`. El resto va en la rama. El worktree
-   cuesta; un loop que no se reescribe no lo paga.
+## Qué recoge el runner (criterio 2)
 
-## Prueba en seco
-
-`research-swarm loop --issues-json @… --max-turns 8 --runner demo`
-
-Dos iteraciones reales (escribió `turn-1.txt` y `turn-2.txt`, importó
-el módulo). Paró con `stop_reason=frozen_set_exhausted`. Nadie lo mató.
+De stdout JSON: `stopReason` / `sessionId` / `text`.
+`end_turn` → no ceded. `max_turns` / `no_progress` → ceded.
+De `git status --porcelain` en el `--cwd` del hijo: paths.
+De `.grok/gate-ceded.jsonl` si existe en ese cwd.
 
 ## Tests (R7)
 
-`tests/test_self_loop.py` — primero `ModuleNotFoundError`. 11 passed.
-Suite: 486 passed, 12 skipped. Gate verde.
-
-No cambia el output de una corrida del swarm → la suite basta para
-mergear (AGENTS.md).
+Cuatro tests nuevos de argv / parse / spawn inyectado. 15 en
+`test_self_loop.py`. Suite 490 passed, 12 skipped.
 
 ## Huecos
 
-- **Runner `grok` no está estrenado en vivo.** `--runner grok` falla
-  con `GROK_RUNNER_NOT_LIVE_TESTED`. El dry-run usa `demo`. Lanzar
-  grok desatendido 8 horas lo decide Akiva.
-- **USD no está cableado.** El techo es turnos, no dólares.
-- **El canario no se invoca solo en el demo.** El motor exige el
-  campo; quien lance con grok tiene que cumplir el caro de verdad.
-- Las 13 unidades que no caben (#14) no se tocaron.
+- No se lanzó el loop sobre #9/#11 (es el trabajo DEL loop).
+- No se midió `-c` anidado (se evitó a propósito).
+- Un hijo con `--cwd` en este repo dispara el hook Stop (suite).
+  El probe en vivo usó un cwd temporal para no pagar 67s dos veces
+  en el padre. El camino con hooks del proyecto no se estrenó en
+  este probe.
+- `porcelain` no distingue sucio del padre vs sucio del hijo si
+  ambos comparten el mismo checkout.

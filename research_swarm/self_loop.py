@@ -8,6 +8,9 @@ expensive gate is a live canary, required when run-producing code changed.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -340,14 +343,182 @@ def run_loop(
         _write_ledger(ledger_path, ledger)
 
 
+def grok_turn_argv(
+    *,
+    objective: str,
+    session_id: str,
+    cwd: Path,
+    max_turns: int | None = None,
+) -> list[str]:
+    """Child turns never pass -c: that continues the most recent session in cwd."""
+
+    argv = [
+        "grok",
+        "--always-approve",
+        "--output-format",
+        "json",
+        "--verbatim",
+        "--session-id",
+        session_id,
+        "--cwd",
+        str(cwd),
+        "-p",
+        objective,
+    ]
+    if max_turns is not None:
+        argv.extend(["--max-turns", str(max_turns)])
+    return argv
+
+
+def _parse_json_object(raw: str) -> dict[str, Any]:
+    text = raw.strip()
+    try:
+        loaded = json.loads(text)
+        if isinstance(loaded, dict):
+            return loaded
+    except json.JSONDecodeError:
+        pass
+    start = text.find("{")
+    end = text.rfind("}")
+    if start >= 0 and end > start:
+        loaded = json.loads(text[start : end + 1])
+        if isinstance(loaded, dict):
+            return loaded
+    raise LoopError("GROK_OUTPUT_UNPARSEABLE", text[:200])
+
+
+def _paths_from_porcelain(porcelain: str) -> list[str]:
+    paths: list[str] = []
+    for line in porcelain.splitlines():
+        if not line.strip():
+            continue
+        rest = line[3:] if len(line) >= 4 else line.strip()
+        if " -> " in rest:
+            rest = rest.split(" -> ", 1)[1]
+        paths.append(rest.replace("\\", "/").strip())
+    return paths
+
+
+def collect_turn_outcome(
+    stdout: str,
+    *,
+    porcelain: str,
+    ceded_after: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    payload = _parse_json_object(stdout)
+    stop = str(payload.get("stopReason") or payload.get("stop_reason") or "")
+    ceded = stop in {"max_turns", "no_progress"} or bool(ceded_after)
+    paths = _paths_from_porcelain(porcelain)
+    cheap = "ceded" if ceded else ("pass" if stop in {"end_turn", ""} else "fail")
+    return {
+        "session_id": payload.get("sessionId") or payload.get("session_id"),
+        "stop_reason": stop or None,
+        "ceded": ceded,
+        "cheap_gate": cheap,
+        "expensive_gate": "not_required",
+        "paths": paths,
+        "text": payload.get("text"),
+        "hypothesis_fingerprint": None,
+        "terminal": None,
+    }
+
+
+def _default_spawn(argv: list[str], env: dict[str, str], cwd: str) -> str:
+    completed = subprocess.run(
+        argv,
+        env=env,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if completed.returncode != 0 and not (completed.stdout or "").strip():
+        raise LoopError(
+            "GROK_TURN_FAILED",
+            (completed.stderr or completed.stdout or "")[-500:],
+        )
+    return completed.stdout or ""
+
+
+def _default_porcelain(cwd: Path | None = None) -> str:
+    completed = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=None if cwd is None else str(cwd),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if completed.returncode != 0:
+        return ""
+    return completed.stdout or ""
+
+
+def _default_ceded(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    rows: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            rows.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return rows
+
+
+def grok_runner(
+    *,
+    issue: Mapping[str, Any],
+    kind: str,
+    work_dir: Path,
+    turn_index: int,
+    spawn: Callable[[list[str], dict[str, str], str], str] | None = None,
+    porcelain_fn: Callable[[], str] | None = None,
+    ceded_fn: Callable[[], list[dict[str, Any]]] | None = None,
+    cwd: Path | None = None,
+    session_id: str | None = None,
+    max_turns: int | None = None,
+    objective: str | None = None,
+) -> dict[str, Any]:
+    """Launch one Grok turn in a new session. Never continues the parent."""
+
+    del kind, turn_index
+    work_dir.mkdir(parents=True, exist_ok=True)
+    root = cwd or Path.cwd()
+    sid = session_id or str(uuid.uuid4())
+    prompt = objective or (
+        f"Issue #{issue.get('number')}: {issue.get('title')}\n\n"
+        f"{issue.get('body') or ''}\n\n"
+        "Cheap gate: the suite. If you touch run-producing code, a live canary "
+        "is required. Do not close the issue."
+    )
+    argv = grok_turn_argv(
+        objective=prompt,
+        session_id=sid,
+        cwd=root,
+        max_turns=max_turns,
+    )
+    env = {key: value for key, value in os.environ.items() if key not in {"GROK_SESSION_ID", "GROK_AGENT"}}
+    raw = (spawn or _default_spawn)(argv, env, str(root))
+    porcelain = porcelain_fn() if porcelain_fn is not None else _default_porcelain(root)
+    ceded_path = root / ".grok" / "gate-ceded.jsonl"
+    ceded_rows = ceded_fn() if ceded_fn is not None else _default_ceded(ceded_path)
+    outcome = collect_turn_outcome(raw, porcelain=porcelain, ceded_after=ceded_rows)
+    if outcome["ceded"]:
+        outcome["terminal"] = None
+    elif outcome["cheap_gate"] == "pass" and not affects_run_output(outcome["paths"]):
+        outcome["terminal"] = "awaiting_akiva"
+    return outcome
+
+
 def _bound_runner(name: str, work: Path) -> Callable[..., dict[str, Any]]:
     if name == "demo":
         return lambda **kwargs: demo_runner(**kwargs)
     if name == "grok":
-        raise LoopError(
-            "GROK_RUNNER_NOT_LIVE_TESTED",
-            "the grok runner is declared but not the dry-run path; use demo",
-        )
+        return lambda **kwargs: grok_runner(**kwargs)
     raise LoopError("UNKNOWN_RUNNER", name)
 
 
