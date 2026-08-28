@@ -203,6 +203,17 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("capabilities")
+    map_corpus = sub.add_parser(
+        "map-corpus",
+        help="structural unit graph of a directory (names and sizes, never bodies)",
+    )
+    map_corpus.add_argument("path", type=Path)
+    map_corpus.add_argument(
+        "--ceiling-bytes",
+        type=int,
+        default=None,
+        help="per-worker byte ceiling; default is MAX_LOCAL_SOURCE_TOTAL_BYTES",
+    )
     sub.add_parser(
         "doctor",
         help="check Grok binary, auth reference, and isolation-root writability",
@@ -727,6 +738,12 @@ def main(
         return 0
 
     try:
+        if args.command == "map-corpus":
+            from .corpus_map import map_corpus
+
+            mapped = map_corpus(args.path, ceiling_bytes=args.ceiling_bytes)
+            print(json.dumps(mapped, sort_keys=True), file=sys.stdout, flush=True)
+            return 0
         if args.command == "doctor":
             from .grok_isolation import diagnose_operator_isolation
 
