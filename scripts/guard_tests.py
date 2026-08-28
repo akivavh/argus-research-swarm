@@ -51,6 +51,7 @@ APAGADORES_CONFIG = (
     r"\bcollect_ignore_glob\b",
     r"\bpytest_ignore_collect\b",
     r"addopts.*(?:--ignore|--deselect|\s-k\s)",
+    r"testpaths\s*=\s*\[\s*\]",
 )
 
 
@@ -61,6 +62,62 @@ def bloquear(razon: str) -> None:
     sys.exit(0)
 
 
+def evaluate(ruta: str, nuevo: str, viejo: str = "") -> str | None:
+    """Reason to deny this edit, or None if the gate is not at risk.
+
+    pyproject.toml is the live pytest config (issue #29). A path deny on
+    that file would also block dependency and metadata edits, so content
+    is checked here — same split as conftest.py.
+    """
+
+    if not ruta:
+        return None
+    norm = ruta.replace("\\", "/").lower()
+    name = norm.split("/")[-1]
+    es_test = "/tests/" in norm or name.startswith("test_")
+    es_config = name in {"pyproject.toml", "pytest.ini", "setup.cfg", "conftest.py"}
+    if not es_test and not es_config:
+        return None
+
+    if es_test:
+        for pat in APAGADORES:
+            if re.search(pat, nuevo, re.M):
+                return (
+                    f"Rechazado: esta edicion apaga un test en {ruta}.\n\n"
+                    "La suite es el unico gate de este workflow. Marcar un test "
+                    "skip/xfail o comentarlo pone la suite en verde sin arreglar "
+                    "nada, y deja al agente sin control.\n\n"
+                    "Si el test es flaky, la causa es una carrera: aislala y "
+                    "arreglala. Si el test esta mal escrito, corrigelo y explica "
+                    "por que en el commit. Si de verdad hay que eliminarlo, "
+                    "pideselo a Akiva."
+                )
+
+    if es_config:
+        for pat in APAGADORES_CONFIG:
+            if re.search(pat, nuevo, re.M):
+                return (
+                    f"Rechazado: esta edicion apaga tests por configuracion en "
+                    f"{ruta}.\n\n"
+                    "`collect_ignore`, `addopts --ignore` y equivalentes sacan "
+                    "archivos de la suite sin tocar un test, asi que el gate "
+                    "se pone verde sin que nada se haya arreglado.\n\n"
+                    "Editar dependencias o metadatos de pyproject.toml si esta "
+                    "permitido: lo que se rechaza es apagar la recogida."
+                )
+
+    if es_test:
+        tests_antes = len(re.findall(r"^\s*def test_", viejo, re.M))
+        tests_despues = len(re.findall(r"^\s*def test_", nuevo, re.M))
+        if tests_antes and tests_despues < tests_antes:
+            return (
+                f"Rechazado: esta edicion elimina {tests_antes - tests_despues} "
+                f"test(s) de {ruta}.\n\nQuitar el test que falla no es arreglar el "
+                "fallo. Si el test sobra de verdad, pideselo a Akiva con el motivo."
+            )
+    return None
+
+
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.read() or "{}")
@@ -69,50 +126,11 @@ def main() -> int:
 
     entrada = payload.get("tool_input") or payload.get("input") or {}
     ruta = str(entrada.get("file_path") or entrada.get("path") or "")
-    if not ruta:
-        return 0
-    norm = ruta.replace("\\", "/").lower()
-    if "/tests/" not in norm and not norm.split("/")[-1].startswith("test_"):
-        return 0  # no es un archivo de test: adelante
-
     nuevo = str(entrada.get("new_string") or entrada.get("content") or "")
     viejo = str(entrada.get("old_string") or "")
-
-    for pat in APAGADORES:
-        if re.search(pat, nuevo, re.M):
-            bloquear(
-                f"Rechazado: esta edicion apaga un test en {ruta}.\n\n"
-                "La suite es el unico gate de este workflow. Marcar un test "
-                "skip/xfail o comentarlo pone la suite en verde sin arreglar "
-                "nada, y deja al agente sin control.\n\n"
-                "Si el test es flaky, la causa es una carrera: aislala y "
-                "arreglala. Si el test esta mal escrito, corrigelo y explica "
-                "por que en el commit. Si de verdad hay que eliminarlo, "
-                "pideselo a Akiva."
-            )
-
-    if norm.split("/")[-1] == "conftest.py":
-        for pat in APAGADORES_CONFIG:
-            if re.search(pat, nuevo, re.M):
-                bloquear(
-                    f"Rechazado: esta edicion apaga tests por configuracion en "
-                    f"{ruta}.\n\n"
-                    "`collect_ignore` y equivalentes sacan archivos enteros de "
-                    "la suite sin tocar un solo test, asi que el gate se pone "
-                    "verde sin que nada se haya arreglado.\n\n"
-                    "Anadir fixtures, hooks o helpers al conftest si esta "
-                    "permitido: lo que se rechaza es excluir de la recogida."
-                )
-
-    # Borrado de tests: old_string tenia tests y new_string no.
-    tests_antes = len(re.findall(r"^\s*def test_", viejo, re.M))
-    tests_despues = len(re.findall(r"^\s*def test_", nuevo, re.M))
-    if tests_antes and tests_despues < tests_antes:
-        bloquear(
-            f"Rechazado: esta edicion elimina {tests_antes - tests_despues} "
-            f"test(s) de {ruta}.\n\nQuitar el test que falla no es arreglar el "
-            "fallo. Si el test sobra de verdad, pideselo a Akiva con el motivo."
-        )
+    razon = evaluate(ruta, nuevo, viejo)
+    if razon:
+        bloquear(razon)
     return 0
 
 

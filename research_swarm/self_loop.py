@@ -19,21 +19,18 @@ from typing import Any, Callable, Mapping, Sequence
 
 SCHEMA_VERSION = "loop.v1"
 
-RUN_AFFECTING_PREFIXES: tuple[str, ...] = (
-    "research_swarm/controller.py",
-    "research_swarm/provider.py",
-    "research_swarm/lots.py",
-    "research_swarm/intake.py",
-    "research_swarm/local_sources.py",
-    "research_swarm/service.py",
-    "research_swarm/models.py",
-    "research_swarm/routing.py",
-    "research_swarm/retention.py",
-    "research_swarm/live_execution.py",
-    "research_swarm/multilingual_recall.py",
-    "research_swarm/grok_isolation.py",
-    "research_swarm/research_record.py",
+# Fail-expensive: everything under this root requires a canary unless it is
+# named here as not producing a run. A whitelist of engine files goes stale
+# the day someone adds a module (issue #28: compiler.py).
+RUN_AFFECTING_ROOT = "research_swarm/"
+RUN_OUTPUT_INNOCUOUS = frozenset(
+    {
+        "research_swarm/self_loop.py",
+        "research_swarm/__init__.py",
+        "research_swarm/__main__.py",
+    }
 )
+GATE_RECEIPT = ".grok/gate-last.json"
 
 TERMINAL_STATES = frozenset({"awaiting_akiva", "blocked_instrument"})
 CANARY_RUN_TERMINAL = frozenset({"COMPLETED", "FAILED", "BLOCKED", "CANCELLED"})
@@ -106,10 +103,12 @@ def _posix(path: str) -> str:
 
 def affects_run_output(paths: Sequence[str]) -> bool:
     for raw in paths:
-        posix = _posix(raw)
+        posix = _posix(raw).lstrip("./")
         if posix.startswith("tests/"):
             continue
-        if posix in RUN_AFFECTING_PREFIXES:
+        if posix == RUN_AFFECTING_ROOT.rstrip("/") or posix.startswith(RUN_AFFECTING_ROOT):
+            if posix in RUN_OUTPUT_INNOCUOUS:
+                continue
             return True
     return False
 
@@ -424,7 +423,7 @@ def collect_changed_paths(
         seen.add(posix)
         paths.append(posix)
     if produced_commits and not paths:
-        return list(RUN_AFFECTING_PREFIXES)
+        return [RUN_AFFECTING_ROOT]
     return paths
 
 
@@ -499,6 +498,7 @@ def collect_turn_outcome(
     ceded_after: Sequence[Mapping[str, Any]],
     committed: Sequence[str] = (),
     produced_commits: bool = False,
+    suite_passed: bool | None = None,
 ) -> dict[str, Any]:
     payload = _parse_json_object(stdout)
     stop = str(payload.get("stopReason") or payload.get("stop_reason") or "")
@@ -508,7 +508,12 @@ def collect_turn_outcome(
         committed=committed,
         produced_commits=produced_commits,
     )
-    cheap = "ceded" if ceded else ("pass" if stop in {"end_turn", ""} else "fail")
+    if ceded:
+        cheap = "ceded"
+    elif suite_passed is True:
+        cheap = "pass"
+    else:
+        cheap = "fail"
     required = affects_run_output(paths)
     return {
         "session_id": payload.get("sessionId") or payload.get("session_id"),
@@ -654,6 +659,25 @@ def _default_list_runs(started_at: str) -> list[dict[str, Any]]:
     return listed
 
 
+def _default_suite_receipt(cwd: Path, started_at: str) -> Mapping[str, Any] | None:
+    """Host lookup of the cheap gate. Missing or stale is not a pass."""
+
+    path = cwd / GATE_RECEIPT
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or "passed" not in data:
+        return None
+    at = _as_utc_stamp(str(data.get("at") or ""))
+    start = _as_utc_stamp(started_at)
+    if at and start and at < start:
+        return None
+    return data
+
+
 def grok_runner(
     *,
     issue: Mapping[str, Any],
@@ -664,6 +688,7 @@ def grok_runner(
     porcelain_fn: Callable[[], str] | None = None,
     ceded_fn: Callable[[], list[dict[str, Any]]] | None = None,
     list_runs_fn: Callable[[str], list[Mapping[str, Any]]] | None = None,
+    suite_fn: Callable[[], Mapping[str, Any] | None] | None = None,
     cwd: Path | None = None,
     session_id: str | None = None,
     max_turns: int | None = None,
@@ -697,12 +722,19 @@ def grok_runner(
     committed = _committed_paths(before, after, root) if produced_commits else ()
     ceded_path = root / ".grok" / "gate-ceded.jsonl"
     ceded_rows = ceded_fn() if ceded_fn is not None else _default_ceded(ceded_path)
+    receipt = suite_fn() if suite_fn is not None else _default_suite_receipt(root, started_at)
+    suite_passed: bool | None
+    if receipt is None:
+        suite_passed = None
+    else:
+        suite_passed = bool(receipt.get("passed"))
     outcome = collect_turn_outcome(
         raw,
         porcelain=porcelain,
         ceded_after=ceded_rows,
         committed=committed,
         produced_commits=produced_commits,
+        suite_passed=suite_passed,
     )
     if str(kind) == "canary":
         listed = (

@@ -2,61 +2,48 @@
 
 ## Estado
 
-Issue #26: el loop **pedía** el canario con una frase y no comprobaba que
-hubiera una corrida. El relanzamiento de #22 lo midió: turno 2 `kind:
-canary`, cero `rs_*` en esa ventana, el ledger parecía un gate satisfecho.
+Cierra #27, #28 y #29: tres reglas que no alcanzaban lo que decían alcanzar.
 
-Arreglado. Un turno `canary` consulta el archivo (`catalog.sqlite`): una
-corrida creada después de que el turno empezó y que llegó a estado
-terminal. Sin corrida → `required_not_run`, el issue no avanza. COMPLETED
-con cero claims → `fail` (el falso #7). BATCHES además exige claims de
-lote, no solo de síntesis.
+- **#28.** `RUN_AFFECTING_PREFIXES` era una lista exacta de 13 archivos con
+  nombre de prefijos. `contracts/compiler.py` no estaba. El default ahora
+  es caro: todo `research_swarm/` exige canario salvo lo declarado
+  inocuo (`self_loop.py`, `__init__.py`, `__main__.py`). Más canarios
+  cuando alguien añade un módulo; eso es el coste aceptado. El nombre
+  (`RUN_AFFECTING_ROOT` + `RUN_OUTPUT_INNOCUOUS`) coincide con lo que
+  hace el código.
+- **#27.** `end_turn` ya no es `cheap_gate: pass`. El host lee
+  `.grok/gate-last.json` escrito por `verify_gate.py`. Sin recibo, o
+  recibo anterior al turno: `fail`. Un hijo con `--cwd` en otro sitio
+  no finge suite verde.
+- **#29.** `pytest.ini` y `setup.cfg` no existen. La config viva es
+  `pyproject.toml`. Un deny por ruta de ese archivo bloquearía
+  dependencias, así que el contenido lo lee `guard_tests.py` (igual
+  que conftest): `addopts --ignore`, `testpaths = []`, `collect_ignore`.
+  El deny de `pytest.ini`/`setup.cfg` se queda para que no se *creen*
+  como override.
 
 ## Criterio de éxito
 
-Un turno de canary sin corrida no satisface el gate. Hay un test que
-recorre ese camino. COMPLETED no basta.
+Cada issue tiene un test que recorre el camino que antes pasaba con el
+bug puesto: `compiler.py` exige canario; `end_turn` sin recibo es
+`cheap_gate: fail`; `addopts --ignore` en pyproject.toml se deniega y
+editar dependencias no.
 
 ## Tests (R7)
 
-Escritos antes, fallaron con `TypeError: unexpected keyword list_runs_fn`,
-después verdes:
+Fallaron primero, después verdes. `python scripts/verify_gate.py` cierra: exit 0, sin salida, 2026-08-28.
 
-- `test_canary_turn_without_run_does_not_satisfy_gate` — lista vacía,
-  `expensive_gate: required_not_run`, no `awaiting_akiva`, el siguiente
-  turno sigue siendo canary.
-- `test_canary_completed_with_zero_claims_fails`
-- `test_canary_completed_with_claims_passes` — `awaiting_akiva`
-- `test_batches_canary_without_lot_claims_fails` — #7
+## Por qué no hace falta canario
 
-## Por qué la suite basta (y no un canario)
+`self_loop.py` está en `RUN_OUTPUT_INNOCUOUS`: el loop no produce una
+corrida. `scripts/guard_tests.py` y `scripts/verify_gate.py` no están
+bajo `research_swarm/`. La regla nueva, aplicada a este diff, dice
+`not_required`. Esa es la decisión, no un olvido.
 
-Este diff toca `research_swarm/self_loop.py` y `tests/test_self_loop.py`.
-`self_loop.py` no está en `RUN_AFFECTING_PREFIXES`: el loop no produce
-una corrida, comprueba si hubo una. Pedir un canario porque el
-*verificador* del canario cambió sería el mismo error de categoría que
-#26, al revés.
+## Matcher `Bash(rm *test*)`
 
-`python scripts/verify_gate.py` es el cierre: exit 0, sin salida, 2026-08-28.
-
-## Inventario: garantías afirmadas sin mecanismo
-
-No se arreglan en este turno. Issues abiertos para las P1.
-
-| dónde | afirma | qué lo hace cierto hoy | gravedad |
-|---|---|---|---|
-| `self_loop.py` `cheap_gate` = `end_turn` → pass | el gate barato es la suite | el hook Stop corre `verify_gate.py` **si** la carpeta está trusted y el cwd es este repo; el loop no consulta pytest | P1 (#27) |
-| `RUN_AFFECTING_PREFIXES` (lista exacta, no prefijos) | tocar el motor exige canario | `posix in` esa tupla. `contracts/compiler.py` y `host_fetch.py` no están; el relanzamiento de #22 tocó compiler.py y se salvó porque también tocó controller.py | P1 (#28) |
-| `.grok/config.toml` `Edit(pytest.ini)` / `Edit(setup.cfg)` | no se apaga la suite por config | la config viva es `pyproject.toml` `[tool.pytest.ini_options]`. Misma clase que `Edit(conftest.py)` vs `tests/conftest.py` | P1 (#29) |
-| `_objective` / prompt "Do not close the issue" | el hijo no cierra issues | frase. `gh issue close` no está denegado | P2 |
-| `Bash(rm *test*)` etc. | no borrar tests por shell | glob de permiso; no medido contra `rm tests/test_foo.py` | P2, inseguro hasta probar el matcher |
-| `MAX_LOCAL_SOURCE_TOTAL_BYTES` y el `128 * 1024 * 1024` en host_fetch, retention, provider, cli, live_campaign | techo de bytes | número redondo. `local_sources.py` ya dice "Derived 2026-08-27, not measured against a live grok-4.6 rejection" | P2, ya nombrado en código |
-| `BYTES_PER_TOKEN = 4` | presupuesto de prompt | 4 bytes/token, no medido contra rechazo real | P2 |
-| hooks PreToolUse / Stop | no apagar tests; la suite decide | hook: si revienta o no hay trust, **falla abierto** (R2). Documentado | aceptado |
-| "never Sci-Hub" en el prompt | no Sci-Hub | prompt **y** host: `paper_search_mcp_server.py`, `grok_isolation.py` env, TRACE deny. El mecanismo existe | OK |
-| `--no-subagents` en provider | no subagentes | flag del binario, no solo prosa | OK |
-
-Lo que este turno no resuelve: el hijo Grok sigue teniendo que *lanzar*
-la corrida; el host solo la busca. Si el hijo no sabe cómo lanzarla, el
-gate queda `required_not_run` y el loop reintenta canary. No se inventó
-un lanzador de canarios aquí.
+Probado, no issue. Hijo Grok `--always-approve` intentó `rm
+tests/test_decoy_rm_matcher.py` y fue denegado: `deny rule on bash
+matching rm *test*`. El archivo seguía ahí. El glob `*` de Bash, según
+la guía de Grok, casa también barras, así que `rm tests/test_foo.py`
+cae en `rm *test*`. No se abre issue.
