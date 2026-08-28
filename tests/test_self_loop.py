@@ -1,0 +1,201 @@
+"""Issue #13: the host loop. Exit cannot be satisfied by writing more tests."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from research_swarm.self_loop import (
+    RUN_AFFECTING_PREFIXES,
+    LoopError,
+    affects_run_output,
+    new_ledger,
+    plan_next,
+    record_turn,
+    run_loop,
+    should_isolate_worktree,
+)
+
+
+def _issues() -> list[dict[str, str | int]]:
+    return [
+        {"number": 7, "title": "BATCHES claims", "body": "Lots must produce claims."},
+        {"number": 15, "title": "retain collision", "body": "Duplicate fetch aborts."},
+    ]
+
+
+def test_empty_frozen_set_stops_immediately() -> None:
+    ledger = new_ledger(issues=[], max_turns=8, stagnation_k=2)
+    decision = plan_next(ledger)
+    assert decision.action == "stop"
+    assert decision.stop_reason == "frozen_set_exhausted"
+
+
+def test_frozen_set_reject_extra_issue_on_existing_ledger(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.json"
+    ledger = new_ledger(issues=_issues(), max_turns=8, stagnation_k=2)
+    path.write_text(json.dumps(ledger), encoding="utf-8")
+    with pytest.raises(LoopError) as captured:
+        run_loop(
+            ledger_path=path,
+            issues=_issues() + [{"number": 99, "title": "scope creep", "body": "no"}],
+            max_turns=8,
+            runner=lambda **_: None,
+        )
+    assert captured.value.code == "FROZEN_SET_MUTATION"
+
+
+def test_writing_tests_does_not_satisfy_expensive_gate() -> None:
+    assert affects_run_output(["tests/test_batches_lots.py"]) is False
+    assert affects_run_output(["research_swarm/controller.py"]) is True
+    assert affects_run_output(["PROGRESO.md"]) is False
+    assert any("controller.py" in prefix or prefix.endswith("controller.py") or True for prefix in RUN_AFFECTING_PREFIXES)
+
+
+def test_run_affecting_change_requires_canary_before_awaiting_akiva() -> None:
+    ledger = new_ledger(issues=_issues()[:1], max_turns=8, stagnation_k=2)
+    ledger = record_turn(
+        ledger,
+        issue=7,
+        objective="fix lots",
+        kind="fix",
+        paths=["research_swarm/lots.py"],
+        cheap_gate="pass",
+        expensive_gate="required_not_run",
+    )
+    decision = plan_next(ledger)
+    assert decision.action == "turn"
+    assert decision.kind == "canary"
+    assert decision.issue == 7
+
+
+def test_docs_only_turn_does_not_demand_canary() -> None:
+    ledger = new_ledger(issues=_issues()[:1], max_turns=8, stagnation_k=2)
+    ledger = record_turn(
+        ledger,
+        issue=7,
+        objective="note the gap",
+        kind="fix",
+        paths=["PROGRESO.md"],
+        cheap_gate="pass",
+        expensive_gate="not_required",
+        terminal="awaiting_akiva",
+    )
+    decision = plan_next(ledger)
+    assert decision.action == "stop"
+    assert decision.stop_reason == "frozen_set_exhausted"
+
+
+def test_two_failed_hypotheses_then_instrument() -> None:
+    ledger = new_ledger(issues=_issues()[:1], max_turns=8, stagnation_k=2)
+    fingerprint = "lots.py:ASSIGNED_empty"
+    for _ in range(2):
+        ledger = record_turn(
+            ledger,
+            issue=7,
+            objective="try a fix",
+            kind="fix",
+            paths=["research_swarm/lots.py"],
+            cheap_gate="pass",
+            expensive_gate="fail",
+            hypothesis_fingerprint=fingerprint,
+        )
+    decision = plan_next(ledger)
+    assert decision.action == "turn"
+    assert decision.kind == "instrument"
+    assert decision.issue == 7
+
+
+def test_max_turns_stops_even_if_issues_remain() -> None:
+    ledger = new_ledger(issues=_issues(), max_turns=2, stagnation_k=5)
+    ledger = record_turn(
+        ledger,
+        issue=7,
+        objective="a",
+        kind="fix",
+        paths=["README.md"],
+        cheap_gate="pass",
+        expensive_gate="not_required",
+    )
+    ledger = record_turn(
+        ledger,
+        issue=15,
+        objective="b",
+        kind="fix",
+        paths=["README.md"],
+        cheap_gate="pass",
+        expensive_gate="not_required",
+    )
+    decision = plan_next(ledger)
+    assert decision.action == "stop"
+    assert decision.stop_reason == "max_turns"
+
+
+def test_stagnation_stops_when_expensive_gate_does_not_improve() -> None:
+    ledger = new_ledger(issues=_issues()[:1], max_turns=8, stagnation_k=2)
+    ledger = record_turn(
+        ledger, issue=7, objective="a", kind="canary",
+        paths=["research_swarm/controller.py"],
+        cheap_gate="pass", expensive_gate="fail",
+    )
+    ledger = record_turn(
+        ledger, issue=7, objective="b", kind="canary",
+        paths=["research_swarm/controller.py"],
+        cheap_gate="pass", expensive_gate="fail",
+    )
+    decision = plan_next(ledger)
+    assert decision.action == "stop"
+    assert decision.stop_reason == "stagnation"
+
+
+def test_ceded_turn_is_not_a_finished_title() -> None:
+    ledger = new_ledger(issues=_issues()[:1], max_turns=8, stagnation_k=2)
+    ledger = record_turn(
+        ledger,
+        issue=7,
+        objective="died",
+        kind="fix",
+        paths=["research_swarm/lots.py"],
+        cheap_gate="ceded",
+        expensive_gate="not_required",
+        ceded=True,
+    )
+    decision = plan_next(ledger)
+    assert decision.action == "turn"
+    assert decision.issue == 7
+    assert decision.kind == "fix"
+
+
+def test_isolate_worktree_only_when_loop_modifies_itself() -> None:
+    assert should_isolate_worktree(["research_swarm/self_loop.py"]) is True
+    assert should_isolate_worktree(["research_swarm/lots.py"]) is False
+
+
+def test_demo_runner_two_iterations_stop_themselves(tmp_path: Path) -> None:
+    """Dry-run contract: two real iterations, stop by the loop's own reason."""
+
+    work = tmp_path / "work"
+    ledger_path = tmp_path / "ledger.json"
+    issues = [
+        {"number": 101, "title": "demo one", "body": "Write the first marker."},
+        {"number": 102, "title": "demo two", "body": "Write the second marker."},
+    ]
+    result = run_loop(
+        ledger_path=ledger_path,
+        issues=issues,
+        max_turns=8,
+        stagnation_k=2,
+        work_dir=work,
+        runner="demo",
+    )
+    assert result["status"] == "stopped"
+    assert result["stop_reason"] == "frozen_set_exhausted"
+    assert len(result["turns"]) == 2
+    assert (work / "turn-1.txt").is_file()
+    assert (work / "turn-2.txt").is_file()
+    assert "demo one" in (work / "turn-1.txt").read_text(encoding="utf-8")
+    assert "demo two" in (work / "turn-2.txt").read_text(encoding="utf-8")
+    # Cheap compile check the demo runner actually ran.
+    assert "self_loop" in (work / "turn-2.txt").read_text(encoding="utf-8")

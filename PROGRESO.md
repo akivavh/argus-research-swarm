@@ -2,39 +2,68 @@
 
 ## Estado
 
-PR #16 mergeado (`70834f7`): BATCHES lots, contratos, valla, recall,
-forma del lote, retain #15. Canario post-arreglo
-`rs_01M13WBFRK5M9BD8PARQNEQ8Y8` COMPLETED, 54 claims.
-
-Este turno: issue #14, mapa estructural. No se abre #13.
+Issue #13: el loop. Comando `research-swarm loop`. No se deja corriendo.
 
 ## Qué tiene que ser cierto (R3)
 
-Se mapea un directorio por nombres, tamaños y fechas, sin leer cuerpos.
-Cada unidad trae peso. Las que superan el techo se listan en
-`over_ceiling` y no se parten. La partición propuesta es JSON editable.
+Hay un comando que encadena turnos. La parada está escrita. No se
+satisface escribiendo tests. Tras dos iteraciones reales, el loop para
+solo.
 
-## #14 — lo que el mapa muestra en el corpus real
+## Decisiones
 
-`research-swarm map-corpus <dir>`
+1. **Qué termina el loop (las tres, en este orden).**
+   - `max_turns` (obligatorio en el CLI): techo de presupuesto. Sin él
+     es un bucle con tarjeta de crédito.
+   - `frozen_set_exhausted`: el conjunto de issues se fija al arrancar
+     y no puede crecer (`FROZEN_SET_MUTATION`). Cada issue termina en
+     `awaiting_akiva` o `blocked_instrument` — el loop no cierra issues.
+   - `stagnation`: k canarios seguidos en fail. Es el oráculo caro; la
+     suite verde no cuenta como mejora.
 
-Corpus (1.394 archivos, 166.706.138 bytes):
+   "Cero errores" no es observable. El conjunto congelado sí lo es.
 
-- 680 unidades
-- techo worker: 1.134.464 bytes
-- **13 unidades sobre el techo** (12 `claude_session`, 1 `file`)
-- la más pesada: `claude:69497080-1a5d-48ec-baec-663e3ba81a1b` —
-  32.605.565 bytes, 196 archivos, excess 31.471.101
-- 31 lotes propuestos, todos ≤ techo
-- `prs/_indice.json` sale en `over_ceiling`, no se trocea
+2. **Qué gate cuándo.** Suite (barato) en cada turno. Canario (caro)
+   cuando los paths tocan código que produce una corrida
+   (`RUN_AFFECTING_PREFIXES`). Equivocarse hacia el caro: si tocó
+   `controller.py` y no corrió canario, el estado queda
+   `required_not_run` y el siguiente turno **es** el canario. Escribir
+   `tests/` no activa el caro ni cierra el issue.
 
-No hay respuesta en este turno para esas sesiones. El mapa las hace
-visibles; qué hacer con ellas es de Akiva.
+3. **De dónde sale el objetivo.** Del snapshot de issues al arrancar,
+   no de `gh issue list` en vivo (eso crecería). Orden: número menor
+   primero, salvo R8 (instrumentar) o un canario pendiente. El loop no
+   inventa issues.
+
+4. **Atasco (R8).** Dos `fix` seguidos, mismo issue, mismo fingerprint,
+   expensive fail → el siguiente turno es `instrument`, no un tercer
+   arreglo. Si los canarios no mejoran, `stagnation` para.
+
+5. **Aislamiento.** `isolation: worktree` solo si el turno toca
+   `research_swarm/self_loop.py`. El resto va en la rama. El worktree
+   cuesta; un loop que no se reescribe no lo paga.
+
+## Prueba en seco
+
+`research-swarm loop --issues-json @… --max-turns 8 --runner demo`
+
+Dos iteraciones reales (escribió `turn-1.txt` y `turn-2.txt`, importó
+el módulo). Paró con `stop_reason=frozen_set_exhausted`. Nadie lo mató.
 
 ## Tests (R7)
 
-`tests/test_corpus_map.py` — primero `ModuleNotFoundError`. 8 passed,
-incluido el corpus real. Gate verde. 475 passed, 12 skipped.
+`tests/test_self_loop.py` — primero `ModuleNotFoundError`. 11 passed.
+Suite: 486 passed, 12 skipped. Gate verde.
 
-Este cambio no altera lo que produce una corrida (comando de
-planificación). La suite basta para mergear, per AGENTS.md.
+No cambia el output de una corrida del swarm → la suite basta para
+mergear (AGENTS.md).
+
+## Huecos
+
+- **Runner `grok` no está estrenado en vivo.** `--runner grok` falla
+  con `GROK_RUNNER_NOT_LIVE_TESTED`. El dry-run usa `demo`. Lanzar
+  grok desatendido 8 horas lo decide Akiva.
+- **USD no está cableado.** El techo es turnos, no dólares.
+- **El canario no se invoca solo en el demo.** El motor exige el
+  campo; quien lance con grok tiene que cumplir el caro de verdad.
+- Las 13 unidades que no caben (#14) no se tocaron.
