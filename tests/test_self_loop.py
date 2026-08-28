@@ -11,6 +11,8 @@ from research_swarm.self_loop import (
     RUN_AFFECTING_PREFIXES,
     LoopError,
     affects_run_output,
+    collect_turn_outcome,
+    grok_turn_argv,
     new_ledger,
     plan_next,
     record_turn,
@@ -199,3 +201,77 @@ def test_demo_runner_two_iterations_stop_themselves(tmp_path: Path) -> None:
     assert "demo two" in (work / "turn-2.txt").read_text(encoding="utf-8")
     # Cheap compile check the demo runner actually ran.
     assert "self_loop" in (work / "turn-2.txt").read_text(encoding="utf-8")
+
+
+def test_grok_argv_uses_fresh_session_id_and_never_continues() -> None:
+    argv = grok_turn_argv(
+        objective="Reply OK",
+        session_id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        cwd=Path("/tmp/loop"),
+        max_turns=4,
+    )
+    assert "-c" not in argv
+    assert "--continue" not in argv
+    assert argv[argv.index("--session-id") + 1] == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    assert argv[argv.index("-p") + 1] == "Reply OK"
+    assert "--always-approve" in argv
+    assert argv[argv.index("--output-format") + 1] == "json"
+
+
+def test_end_turn_is_not_ceded() -> None:
+    payload = json.dumps(
+        {
+            "text": "OK",
+            "stopReason": "end_turn",
+            "sessionId": "sid-1",
+            "num_turns": 1,
+        }
+    )
+    outcome = collect_turn_outcome(
+        payload,
+        porcelain=" M research_swarm/lots.py\n",
+        ceded_after=[],
+    )
+    assert outcome["ceded"] is False
+    assert outcome["cheap_gate"] == "pass"
+    assert outcome["stop_reason"] == "end_turn"
+    assert outcome["session_id"] == "sid-1"
+    assert "research_swarm/lots.py" in outcome["paths"]
+
+
+def test_max_turns_is_ceded_from_stop_reason_or_log() -> None:
+    payload = json.dumps({"text": "partial", "stopReason": "max_turns", "sessionId": "sid-2"})
+    outcome = collect_turn_outcome(payload, porcelain="", ceded_after=[{"razon": "max_turns"}])
+    assert outcome["ceded"] is True
+    assert outcome["cheap_gate"] == "ceded"
+    assert outcome["stop_reason"] == "max_turns"
+
+
+def test_grok_runner_uses_injected_spawn(tmp_path: Path) -> None:
+    from research_swarm.self_loop import grok_runner
+
+    calls: list[list[str]] = []
+
+    def spawn(argv: list[str], env: dict[str, str], cwd: str) -> str:
+        calls.append(argv)
+        assert "GROK_SESSION_ID" not in env
+        assert "-c" not in argv
+        return json.dumps(
+            {"text": "OK", "stopReason": "end_turn", "sessionId": argv[argv.index("--session-id") + 1]}
+        )
+
+    (tmp_path / "touched.md").write_text("x\n", encoding="utf-8")
+    outcome = grok_runner(
+        issue={"number": 13, "title": "loop", "body": "ok"},
+        kind="fix",
+        work_dir=tmp_path,
+        turn_index=1,
+        spawn=spawn,
+        porcelain_fn=lambda: " M touched.md\n",
+        ceded_fn=lambda: [],
+        cwd=tmp_path,
+    )
+    assert calls
+    assert outcome["ceded"] is False
+    assert outcome["cheap_gate"] == "pass"
+    assert "touched.md" in outcome["paths"][0] or outcome["paths"] == ["touched.md"]
