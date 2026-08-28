@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -12,6 +14,7 @@ from research_swarm.self_loop import (
     LoopError,
     affects_run_output,
     collect_turn_outcome,
+    grok_runner,
     grok_turn_argv,
     new_ledger,
     plan_next,
@@ -276,3 +279,123 @@ def test_grok_runner_uses_injected_spawn(tmp_path: Path) -> None:
     assert outcome["ceded"] is False
     assert outcome["cheap_gate"] == "pass"
     assert "touched.md" in outcome["paths"][0] or outcome["paths"] == ["touched.md"]
+
+
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "loop-test",
+        "GIT_AUTHOR_EMAIL": "loop@test",
+        "GIT_COMMITTER_NAME": "loop-test",
+        "GIT_COMMITTER_EMAIL": "loop@test",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    return subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+
+
+def _init_repo(root: Path) -> Path:
+    repo = root / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-b", "main")
+    _git(repo, "config", "user.name", "loop-test")
+    _git(repo, "config", "user.email", "loop@test")
+    _git(repo, "config", "commit.gpgsign", "false")
+    controller = repo / "research_swarm" / "controller.py"
+    controller.parent.mkdir()
+    controller.write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", "research_swarm/controller.py")
+    _git(repo, "commit", "-m", "init")
+    return repo
+
+
+def _end_turn_stdout() -> str:
+    return json.dumps(
+        {"text": "OK", "stopReason": "end_turn", "sessionId": "sid-commit"}
+    )
+
+
+def test_committing_run_affecting_turn_requires_expensive_gate(tmp_path: Path) -> None:
+    """Issue #22: paths must survive the turn committing and merging.
+
+    The live loop read `git status --porcelain` after the merge, so a clean
+    tree recorded paths=[] and expensive_gate=not_required. This turn does
+    the same: commit on a branch, merge to main, working tree clean.
+    """
+
+    repo = _init_repo(tmp_path)
+
+    def spawn(argv: list[str], env: dict[str, str], cwd: str) -> str:
+        del argv, env
+        work = Path(cwd)
+        _git(work, "checkout", "-b", "feat")
+        (work / "research_swarm" / "controller.py").write_text("x = 2\n", encoding="utf-8")
+        _git(work, "add", "research_swarm/controller.py")
+        _git(work, "commit", "-m", "touch controller")
+        _git(work, "checkout", "main")
+        _git(work, "merge", "--no-edit", "-m", "merge feat", "feat")
+        return _end_turn_stdout()
+
+    outcome = grok_runner(
+        issue={"number": 22, "title": "paths after commit", "body": "ok"},
+        kind="fix",
+        work_dir=tmp_path / "work",
+        turn_index=1,
+        spawn=spawn,
+        ceded_fn=lambda: [],
+        cwd=repo,
+    )
+    status = _git(repo, "status", "--porcelain")
+    assert status.stdout.strip() == ""
+    assert "research_swarm/controller.py" in outcome["paths"]
+    assert outcome["expensive_gate"] == "required"
+
+    ledger = record_turn(
+        new_ledger(issues=[{"number": 22, "title": "paths", "body": "ok"}], max_turns=4, stagnation_k=2),
+        issue=22,
+        objective="fix",
+        kind="fix",
+        paths=outcome["paths"],
+        cheap_gate=outcome["cheap_gate"],
+        expensive_gate=outcome["expensive_gate"],
+        terminal=outcome.get("terminal"),
+    )
+    turn = ledger["turns"][0]
+    assert turn["affects_run_output"] is True
+    assert turn["expensive_gate"] in {"required", "required_not_run"}
+    assert turn.get("terminal") != "awaiting_akiva"
+    decision = plan_next(ledger)
+    assert decision.action == "turn"
+    assert decision.kind == "canary"
+    assert decision.issue == 22
+
+
+def test_commits_with_unreadable_paths_are_suspicious(tmp_path: Path) -> None:
+    """A turn that produced commits and reports zero paths touched everything."""
+
+    repo = _init_repo(tmp_path)
+
+    def spawn(argv: list[str], env: dict[str, str], cwd: str) -> str:
+        del argv, env
+        _git(Path(cwd), "commit", "--allow-empty", "-m", "empty")
+        return _end_turn_stdout()
+
+    outcome = grok_runner(
+        issue={"number": 22, "title": "empty commit", "body": "ok"},
+        kind="fix",
+        work_dir=tmp_path / "work",
+        turn_index=1,
+        spawn=spawn,
+        ceded_fn=lambda: [],
+        cwd=repo,
+    )
+    assert outcome["paths"]
+    assert outcome["expensive_gate"] == "required"
+    assert affects_run_output(outcome["paths"]) is True

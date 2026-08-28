@@ -239,7 +239,7 @@ def plan_next(ledger: Mapping[str, Any]) -> LoopDecision:
                 objective=_objective(issue, "fix"),
             )
         if (
-            last.get("expensive_gate") == "required_not_run"
+            last.get("expensive_gate") in {"required_not_run", "required"}
             and int(last["issue"]) in pickable
         ):
             issue = _issue(ledger, int(last["issue"]))
@@ -400,23 +400,56 @@ def _paths_from_porcelain(porcelain: str) -> list[str]:
     return paths
 
 
+def collect_changed_paths(
+    *,
+    porcelain: str,
+    committed: Sequence[str] = (),
+    produced_commits: bool = False,
+) -> list[str]:
+    """Paths the turn itself produced. Survive commit and merge.
+
+    An empty list after the turn moved HEAD is suspicious: the loop cannot
+    tell what was touched, so the safe reading is that it touched everything
+    run-affecting.
+    """
+
+    paths: list[str] = []
+    seen: set[str] = set()
+    for raw in [*_paths_from_porcelain(porcelain), *(str(item) for item in committed)]:
+        posix = _posix(raw).strip()
+        if not posix or posix in seen:
+            continue
+        seen.add(posix)
+        paths.append(posix)
+    if produced_commits and not paths:
+        return list(RUN_AFFECTING_PREFIXES)
+    return paths
+
+
 def collect_turn_outcome(
     stdout: str,
     *,
     porcelain: str,
     ceded_after: Sequence[Mapping[str, Any]],
+    committed: Sequence[str] = (),
+    produced_commits: bool = False,
 ) -> dict[str, Any]:
     payload = _parse_json_object(stdout)
     stop = str(payload.get("stopReason") or payload.get("stop_reason") or "")
     ceded = stop in {"max_turns", "no_progress"} or bool(ceded_after)
-    paths = _paths_from_porcelain(porcelain)
+    paths = collect_changed_paths(
+        porcelain=porcelain,
+        committed=committed,
+        produced_commits=produced_commits,
+    )
     cheap = "ceded" if ceded else ("pass" if stop in {"end_turn", ""} else "fail")
+    required = affects_run_output(paths)
     return {
         "session_id": payload.get("sessionId") or payload.get("session_id"),
         "stop_reason": stop or None,
         "ceded": ceded,
         "cheap_gate": cheap,
-        "expensive_gate": "not_required",
+        "expensive_gate": "required" if required else "not_required",
         "paths": paths,
         "text": payload.get("text"),
         "hypothesis_fingerprint": None,
@@ -442,18 +475,41 @@ def _default_spawn(argv: list[str], env: dict[str, str], cwd: str) -> str:
     return completed.stdout or ""
 
 
-def _default_porcelain(cwd: Path | None = None) -> str:
-    completed = subprocess.run(
-        ["git", "status", "--porcelain"],
-        cwd=None if cwd is None else str(cwd),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+def _git_text(args: Sequence[str], cwd: Path | None) -> str | None:
+    try:
+        completed = subprocess.run(
+            ["git", *args],
+            cwd=None if cwd is None else str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError:
+        return None
     if completed.returncode != 0:
-        return ""
+        return None
     return completed.stdout or ""
+
+
+def _default_porcelain(cwd: Path | None = None) -> str:
+    text = _git_text(["status", "--porcelain"], cwd)
+    return text or ""
+
+
+def _rev_parse_head(cwd: Path | None) -> str | None:
+    text = _git_text(["rev-parse", "HEAD"], cwd)
+    if text is None:
+        return None
+    value = text.strip()
+    return value or None
+
+
+def _committed_paths(before: str, after: str, cwd: Path | None) -> list[str]:
+    text = _git_text(["diff", "--name-only", f"{before}..{after}"], cwd)
+    if text is None:
+        return []
+    return [_posix(line.strip()) for line in text.splitlines() if line.strip()]
 
 
 def _default_ceded(path: Path) -> list[dict[str, Any]]:
@@ -503,11 +559,21 @@ def grok_runner(
         max_turns=max_turns,
     )
     env = {key: value for key, value in os.environ.items() if key not in {"GROK_SESSION_ID", "GROK_AGENT"}}
+    before = _rev_parse_head(root)
     raw = (spawn or _default_spawn)(argv, env, str(root))
     porcelain = porcelain_fn() if porcelain_fn is not None else _default_porcelain(root)
+    after = _rev_parse_head(root)
+    produced_commits = before is not None and after is not None and before != after
+    committed = _committed_paths(before, after, root) if produced_commits else ()
     ceded_path = root / ".grok" / "gate-ceded.jsonl"
     ceded_rows = ceded_fn() if ceded_fn is not None else _default_ceded(ceded_path)
-    outcome = collect_turn_outcome(raw, porcelain=porcelain, ceded_after=ceded_rows)
+    outcome = collect_turn_outcome(
+        raw,
+        porcelain=porcelain,
+        ceded_after=ceded_rows,
+        committed=committed,
+        produced_commits=produced_commits,
+    )
     if outcome["ceded"]:
         outcome["terminal"] = None
     elif outcome["cheap_gate"] == "pass" and not affects_run_output(outcome["paths"]):
