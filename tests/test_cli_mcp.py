@@ -1540,7 +1540,12 @@ def test_nonrepresentable_terminal_run_is_reported_receipted_and_sealed(tmp_path
     assert str(terminal.state) == "COMPLETED"
     assert catalog.verify_run(run.run_id, "owner", "codex").valid
     artifacts = {item["artifact_id"] for item in catalog.list_artifacts(run.run_id, "owner", "codex")}
-    assert artifacts == {"controller-result-v1", "report-md", "run-receipt-v1"}
+    assert artifacts == {
+        "controller-result-v1",
+        "research-record-v1",
+        "report-md",
+        "run-receipt-v1",
+    }
     receipt = json.loads(
         service.read_artifact(run.run_id, "run-receipt-v1")["data_base64"].encode("ascii")
         and base64.b64decode(service.read_artifact(run.run_id, "run-receipt-v1")["data_base64"])
@@ -2178,7 +2183,12 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
                     assert polled.structured_content["state"] == "COMPLETED"
                     artifacts = await session.call_tool("list_artifacts", {"run_id": run_id})
                     ids = {item["artifact_id"] for item in artifacts.structured_content["artifacts"]}
-                    assert {"controller-result-v1", "report-md", "run-receipt-v1"} <= ids
+                    assert {
+                        "controller-result-v1",
+                        "research-record-v1",
+                        "report-md",
+                        "run-receipt-v1",
+                    } <= ids
 
     async def third_client(run_id: str) -> None:
         params = StdioServerParameters(

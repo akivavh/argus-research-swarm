@@ -19,6 +19,7 @@ from research_swarm.contracts.compiler import (
 )
 from research_swarm.contracts.shared_v1 import ContractValidationError
 from research_swarm.controller import ROSTER_ROOT_BRANCH_ID, ResearchController
+from research_swarm.lots import BATCHES_SYNTHESIS_BRANCH_ID
 from research_swarm.models import CatalogError
 from research_swarm.provider import ProviderInvocation, ScriptedProvider
 from research_swarm.retention import RetentionStore
@@ -1492,6 +1493,8 @@ def test_client_selected_batches_runs_homogeneous_wave() -> None:
     barrier = threading.Barrier(2, timeout=5)
 
     def worker(invocation: Any) -> dict[str, Any]:
+        if invocation.branch["branch_id"] == BATCHES_SYNTHESIS_BRANCH_ID:
+            return output(summary="Lots synthesized.")
         barrier.wait()
         return output(
             sources=[
@@ -1519,15 +1522,24 @@ def test_client_selected_batches_runs_homogeneous_wave() -> None:
     assert result.state == "COMPLETED"
     assert result.executed_topology == "BATCHES"
     assert result.route_mode == "BATCHES"
-    assert len(provider.invocations) == 2
-    child_attempts = [
-        item for item in result.attempts if item.branch_id != ROSTER_ROOT_BRANCH_ID
+    assert len(provider.invocations) == 3
+    lot_attempts = [
+        item
+        for item in result.attempts
+        if item.branch_id
+        not in {ROSTER_ROOT_BRANCH_ID, BATCHES_SYNTHESIS_BRANCH_ID}
     ]
-    assert len(child_attempts) == 2
-    assert all(item.topology_mode == "BATCHES" for item in child_attempts)
-    assert all(item.role == "professional" for item in child_attempts)
-    started = sorted(item.started_at for item in child_attempts)
-    finished = sorted(item.finished_at for item in child_attempts)
+    assert len(lot_attempts) == 2
+    assert all(item.topology_mode == "BATCHES" for item in lot_attempts)
+    assert all(item.role == "professional" for item in lot_attempts)
+    synthesis = next(
+        item
+        for item in result.attempts
+        if item.branch_id == BATCHES_SYNTHESIS_BRANCH_ID
+    )
+    assert synthesis.role == "synthesis"
+    started = sorted(item.started_at for item in lot_attempts)
+    finished = sorted(item.finished_at for item in lot_attempts)
     assert started[0] <= started[1] <= finished[0]
 
 
@@ -2185,26 +2197,26 @@ def test_client_selected_genuine_empty_search_is_completed_absence(
     )
 
 
-def test_client_selected_in_progress_after_tools_is_genuine_empty(
+def test_client_selected_in_progress_after_tools_is_not_a_finished_title(
     tmp_path: Path,
 ) -> None:
-    genuine_empty = {
+    plan = {
         "output": output(stop_reason="in_progress"),
         "tool_names": ["WebSearch"],
         "num_turns": 2,
     }
     result, _provider = _execute_two_member_panel(
         tmp_path,
-        suffix="genuine-empty-in-progress",
+        suffix="plan-after-tools",
         script={
             "branch:roster:librarian": [
                 _librarian_envelope(
-                    "https://example.com/genuine-empty-in-progress-lib",
+                    "https://example.com/plan-after-tools-lib",
                     "The official policy names the current pipeline architecture.",
                     source_id="lib-lead",
                 )
             ],
-            "branch:roster:red-team": [genuine_empty],
+            "branch:roster:red-team": [plan, plan],
         },
     )
     red_branch = next(
@@ -2212,11 +2224,13 @@ def test_client_selected_in_progress_after_tools_is_genuine_empty(
         for branch in result.branches
         if branch.branch_id == "branch:roster:red-team"
     )
-    assert red_branch.status == "STOPPED"
-    assert _red_team_attempts(result)[0].status == "COMPLETED"
-    assert any(
-        row.get("claim_text") == "This lens used tools and found no sources."
-        for row in result.absence_ledger
+    assert red_branch.status == "BLOCKED"
+    red_attempts = _red_team_attempts(result)
+    assert len(red_attempts) == 2
+    assert all(attempt.status == "FAILED" for attempt in red_attempts)
+    assert all(
+        (attempt.outcome or {}).get("code") == "INITIAL_PHASE_EMPTY"
+        for attempt in red_attempts
     )
 
 

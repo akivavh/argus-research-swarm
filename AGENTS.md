@@ -7,3 +7,186 @@
 - Los JSON de runs / artefactos (3-7 MB) SOLO se consultan con python -c
   imprimiendo campos concretos. Nunca con Read completo.
 - Si necesitas más de un archivo grande, pide confirmación explícita primero.
+
+---
+
+## La ley
+
+Once reglas. Cada una dice por qué mecanismo se exige, cuando lo tiene. Una
+regla sin mecanismo es una intención, no un control — y este repositorio existe
+porque esa diferencia importa.
+
+Las que están respaldadas por un mecanismo de Grok o del repo se marcan como
+tales. Las demás son política de este proyecto: se siguen igual, pero no se
+presentan como si el producto las impusiera.
+
+### Orden y entendimiento
+
+**R1 · El orden lo fija la ley, no el agente.**
+Si hay un gate roto, va primero. Ningún trabajo posterior se puede verificar
+mientras el instrumento que lo mide sea poco fiable.
+
+**R2 · Carpeta trusted o los hooks se saltan en silencio.**
+Los hooks de `.grok/hooks/` solo corren si la carpeta está en
+`~/.grok/trusted_folders.toml` (`grok --trust` o `/hooks-trust`). Sin trust no
+fallan ni avisan: simplemente no existen. Comprueba con `grok inspect --json`
+que aparecen con `source: project` antes de fiarte de ellos.
+
+**R3 · Se trabaja contra criterios de éxito, no contra pasos imperativos.**
+Antes de escribir código, di en una frase qué tiene que ser cierto al final.
+Si no puedes escribirla, todavía no entiendes la tarea.
+
+Para un cambio grande o de alcance dudoso, usa **plan mode** (`/plan`): fuera de
+`plan.md` las ediciones **se rechazan incluso bajo `--yolo`**. Es un bloqueo real
+de escritura, no una intención — la única forma en este producto de garantizar
+que no se toque código antes de acordar el plan.
+
+**R4 · Issue ambiguo → preguntar antes de escribir.**
+Elegir una interpretación y avanzar produce trabajo que hay que tirar. Preguntar
+cuesta un turno.
+
+### Investigación y código
+
+**R5 · Lo que vaya a un issue, un commit o una decisión, entra por el MCP del
+swarm.** *(política de este proyecto, no del producto)*
+`web_search` y `web_fetch` están encendidos y puedes usarlos para orientarte —
+leer una página de error, mirar una firma de API. La distinción no es la
+herramienta, es qué se apoya en el resultado: una corrida del swarm deja
+fuentes, claims y contrato verificables; una búsqueda deja una afirmación tuya.
+Para orientarte, cualquiera de las dos. Para sostener una decisión, el swarm.
+
+**R6 · Un subagente cuando el trabajo lo justifique.** *(criterio, no umbral)*
+Los casos son: research que leería muchos archivos, tareas independientes en
+paralelo, una revisión con perspectiva fresca, verificación antes de commit, o
+una tarea lateral que inundaría el contexto principal. Para un arreglo rápido o
+pasos secuenciales dependientes, el prompt principal sale más barato.
+
+Lo que sí es regla dura del producto: **la profundidad máxima es 1**. Un
+subagente no puede lanzar otro; la llamada falla con error de profundidad.
+
+**R7 · Test primero, luego pasarlo.**
+Un test que se escribe después de la corrección tiende a describir lo que el
+código hace, no lo que debería hacer.
+
+**R8 · Tras dos hipótesis fallidas se instrumenta.**
+Deja de proponer causas y mide. En este repositorio, tres arreglos por hipótesis
+fallaron contra un race de aislamiento; un instrumento lo resolvió al primer
+intento.
+
+### Cierre
+
+**R9 · La suite decide si está terminado. Tu resumen no es evidencia.**
+Mecanismo: el hook `Stop` corre `scripts/verify_gate.py`. Si la suite no está
+verde devuelve `{"decision":"block"}` y el turno no termina. No puedes
+saltártelo, y decir "está listo" no cambia lo que devuelve.
+
+**R10 · Un flaky se demuestra arreglado con 20 corridas verdes.**
+`VERIFY_REPEAT=20 python scripts/verify_gate.py`. Una corrida verde no dice nada
+sobre un test intermitente. Y un flaky NO se arregla marcándolo `skip`, `xfail`
+ni borrándolo: el hook `PreToolUse` (`scripts/guard_tests.py`) rechaza esas
+ediciones. Se arregla la carrera que lo causa.
+
+**R11 · Un turno muerto por `max_turns` o `no_progress` no cuenta como
+terminado.**
+En esos casos dispara `StopCancelled`, no `Stop`: **el gate nunca llegó a
+correr**. Queda registrado en `.grok/gate-ceded.jsonl`. Si el turno acabó así,
+el trabajo no está verificado — se relanza.
+
+**Y de ahí sale cómo se lanza el trabajo largo.** Un `--max-turns` alto como
+bucle es contraproducente: cuanto más alto, más probable que el turno muera por
+límite en vez de terminar — y ese final **salta el gate**. La forma documentada
+es la contraria:
+
+```bash
+grok --yolo --output-format json -p "<objetivo acotado>"
+grok -c --yolo --output-format json -p "sigue"     # encadena turnos
+```
+
+Turnos cortos encadenados con `-c` / `--resume`. Cada uno cierra con su `Stop`,
+o sea con la suite corrida. Un turno gigante apuesta todo a no chocar con el
+límite.
+
+**El orden importa y no es cosmético.** `-p` es `--single <PROMPT>`: el objetivo
+es *su valor*, no un argumento posicional posterior. Si escribes
+`grok -p --yolo … "<objetivo>"`, el parser encuentra `--yolo` donde esperaba el
+texto y aborta en un segundo con `error: a value is required for '--single
+<PROMPT>'`. Verificado en 1.0.5 el 2026-08-27, tras fallar así el primer intento
+de corrida real.
+
+Notas de la CLI, medidas el 2026-08-27 sobre 1.0.5:
+
+- `--yolo` **no aparece en `--help`**: es un alias oculto de `--always-approve`.
+  Funciona (`grok --yolo --help` sale con 0), pero lo que está documentado es el
+  nombre largo.
+- Plan mode **sí existe en headless**, como `--permission-mode plan`. No es solo
+  de la TUI, así que R3 se puede exigir también en una corrida no interactiva.
+- `--max-turns` solo tiene efecto en headless (`-p` / `--single`); en la TUI se
+  ignora.
+
+---
+
+## Cómo se verifica cada cosa
+
+| Qué | Con qué |
+|---|---|
+| Qué configuración está en efecto | `grok inspect --json` (incluye `configWarnings`) |
+| Si la suite está verde | `python scripts/verify_gate.py` — sin salida = verde |
+| Si un flaky quedó arreglado | `VERIFY_REPEAT=20 python scripts/verify_gate.py` |
+| Si el gate cedió alguna vez | `.grok/gate-ceded.jsonl` |
+| Una corrida del swarm | sus artefactos, no el reporte de quien la lanzó |
+
+## Cómo lee el gate el resultado de la suite
+
+No por el código de salida de pytest: en esta máquina pytest termina con error
+aunque los tests pasen, porque su limpieza de temporales aborta. El gate decide
+en tres niveles: el resumen de pytest; si no hay resumen, la barra de progreso
+(`.` pasa, `s` skip, `F` falla, `E` error) siempre que haya llegado al 100%; y
+si no hay ninguno de los dos, **no puede afirmar que la suite pase** y bloquea
+con la salida cruda. No saberlo no es lo mismo que estar verde.
+
+## Autoridad sobre git (Akiva, 2026-08-28)
+
+Commiteas, empujas y mergeas tu propio trabajo. No hace falta pedir permiso
+turno a turno.
+
+Lo que sigue impidiéndote hacer daño no es una frase de este documento, es el
+hook global `block-dangerous-git.sh` en `pre_tool_use`: bloquea force-push,
+push directo a `main` y destrucción de historial, y deja pasar
+`add/commit/branch/worktree` y `push -u origin feat/...`. Por eso el merge va
+por PR, no empujando a `main`.
+
+Antes de esta fecha yo te lo prohibía en cada goal. Era una restricción mía sin
+respaldo: el mecanismo ya estaba bien puesto y sobraba la prosa.
+
+**Lo que el permiso no cambia.** Un commit lo audita el diff; que la suite esté
+verde no dice que el trabajo sirva. El 2026-08-27 reportaste el issue #7 como
+resuelto en tres turnos distintos, con la suite verde cada vez, mientras BATCHES
+devolvía cero claims sobre material real en cuatro canarios seguidos. Cada
+arreglo era cierto y ninguno bastaba.
+
+De ahí la regla: **no mergees un cambio cuyo efecto sólo esté demostrado por
+tests que escribiste tú.** Si el cambio afecta a lo que produce una corrida,
+antes va un canario. Si no lo afecta —un refactor, un mensaje de error, una
+regla de intake— la suite basta y mergeas.
+
+Cerrar issues sigue siendo de Akiva: cerrar es declarar el problema resuelto, y
+ese juicio no lo hace quien lo arregló.
+
+## Lo único prohibido
+
+Apagar el gate. Marcar un test `skip`/`xfail`, comentarlo o borrarlo pone la
+suite en verde sin arreglar nada, y a partir de ahí el trabajo deja de ser
+verificable. El resto —escribir, borrar, refactorizar, correr comandos,
+instalar, delegar— está permitido sin pedir permiso.
+
+Se exige por dos mecanismos con alcances distintos, a propósito:
+
+- **`[permission] deny`** en `.grok/config.toml` — bloquea borrar tests por
+  shell y editar la configuración de pytest. **No puede fallar**: gana sobre
+  `allow` y sobre `--yolo`, y no ejecuta nada que pueda reventar.
+- **el hook `guard_tests.py`** — es el único que puede mirar *dentro* de una
+  edición y ver un `skip` o un test comentado. Pero un hook que revienta o
+  expira **falla abierto**, así que no se le confía lo que la regla nativa ya
+  cubre.
+
+Si de verdad hay que eliminar un test, pídeselo a Akiva con el motivo.

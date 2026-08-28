@@ -12,6 +12,7 @@ from datetime import date, datetime
 from typing import Any
 from urllib.parse import urlsplit
 import ipaddress
+import os
 
 from .contracts.policy import (
     OWNER_CONTEXT_PROVENANCE,
@@ -36,6 +37,7 @@ ALLOWED_FIELDS = frozenset(
         "time_window",
         "seed_urls",
         "local_sources",
+        "lots",
         "owner_context",
         "mode",
         "visibility",
@@ -194,6 +196,35 @@ def _seed_urls(value: Any) -> tuple[str, ...]:
     return tuple(output)
 
 
+ISOLATION_ROOT_ENV = "RESEARCH_SWARM_GROK_ISOLATION_ROOT"
+AUTH_PATH_ENV = "RESEARCH_SWARM_GROK_AUTH_PATH"
+
+
+def require_isolation_config() -> None:
+    """Reject a start before a run exists when live isolation env is missing.
+
+    ``RESEARCH_SWARM_GROK_ISOLATION_ROOT`` is a writable directory the engine
+    seals as the worker home. ``RESEARCH_SWARM_GROK_AUTH_PATH`` is a reference
+    to the Grok credential file; those bytes are never read here.
+    """
+
+    missing = [
+        name
+        for name in (ISOLATION_ROOT_ENV, AUTH_PATH_ENV)
+        if not os.environ.get(name, "").strip()
+    ]
+    if not missing:
+        return
+    names = ", ".join(missing)
+    raise IntakeError(
+        f"{names} must be set before a run is created. "
+        f"{ISOLATION_ROOT_ENV} is a writable directory the engine seals; "
+        f"{AUTH_PATH_ENV} is a reference to the Grok credential file "
+        "whose bytes are never read.",
+        code="MISSING_ISOLATION_CONFIG",
+    )
+
+
 def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> ResearchRequest:
     """Validate and normalize an owner-authored request.
 
@@ -235,6 +266,16 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
 
     local_sources = declared_local_source_paths(value.get("local_sources"))
     reject_undeclared_local_source_mentions(value, local_sources)
+    seed_urls = _seed_urls(value.get("seed_urls"))
+    from .lots import normalize_lots
+
+    lots = normalize_lots(
+        value.get("lots"),
+        declared_local_sources=local_sources,
+        declared_seed_urls=seed_urls,
+        mode=mode,
+    )
+    require_isolation_config()
 
     return ResearchRequest(
         question=_text(value.get("question"), "question"),
@@ -242,8 +283,9 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         constraints=_string_tuple(value.get("constraints"), "constraints"),
         social_scope=_string_tuple(value.get("social_scope"), "social_scope"),
         time_window=_time_window(value.get("time_window")),
-        seed_urls=_seed_urls(value.get("seed_urls")),
+        seed_urls=seed_urls,
         local_sources=local_sources,
+        lots=lots,
         owner_context=_owner_context(value.get("owner_context")),
         mode=mode,
         visibility=visibility,

@@ -734,16 +734,55 @@ class ResearchService:
     ) -> dict[str, Any]:
         parsed = _request(request)
         request_dict = _request_dict(parsed)
-        local_source_loader = None
-        if parsed.local_sources:
-            from .local_sources import freeze_local_sources
-
-            local_source_loader = lambda: freeze_local_sources(parsed.local_sources)
         validated_roster = self._start_roster(
             roster,
             request=request_dict,
             allow_controller_owned_topology=allow_controller_owned_topology,
         )
+        local_source_loader = None
+        if parsed.local_sources:
+            from .local_sources import MAX_LOCAL_SOURCE_TOTAL_BYTES, freeze_local_sources
+            from .lots import assign_lots_to_members, reject_lots_over_budget
+            from .models import is_batch_mode
+
+            topology = (
+                str(validated_roster.get("topology"))
+                if validated_roster is not None
+                else parsed.mode.value
+            )
+            if parsed.lots and not is_batch_mode(topology):
+                raise ServiceError(
+                    "LOTS_ONLY_FOR_BATCHES",
+                    "lots are only valid for BATCHES; PANEL replicates the full corpus",
+                )
+            if is_batch_mode(topology) and not parsed.lots:
+                raise ServiceError(
+                    "LOTS_REQUIRED",
+                    "BATCHES requires declared lots so each causal group stays whole.",
+                )
+            max_total = MAX_LOCAL_SOURCE_TOTAL_BYTES
+            if parsed.lots:
+                max_total = len(parsed.lots) * MAX_LOCAL_SOURCE_TOTAL_BYTES
+                if validated_roster is not None:
+                    assign_lots_to_members(
+                        parsed.lots, validated_roster.get("members") or []
+                    )
+
+            def load_local_sources() -> Any:
+                frozen = freeze_local_sources(
+                    parsed.local_sources, max_total_bytes=max_total
+                )
+                if parsed.lots and frozen is not None:
+                    reject_lots_over_budget(
+                        parsed.lots,
+                        {
+                            item.request_path: item.canonical_byte_count
+                            for item in frozen.sources
+                        },
+                    )
+                return frozen
+
+            local_source_loader = load_local_sources
         try:
             record = self.catalog.start_run(
                 request_dict,
@@ -1919,81 +1958,24 @@ class ResearchService:
         inaccessible_audit_notice = _inaccessible_audit_source_notice(
             inaccessible_audit_sources
         )
+        from .research_record import (
+            RECORD_ARTIFACT_ID,
+            RECORD_RELATIVE_PATH,
+            build_research_record,
+            render_report,
+        )
+
         if contract_document is not None:
-            synthesis = contract_document["synthesis"]
-            recommendation = synthesis["recommendation"]
-            report = (
-                f"# Research result\n\n{recommendation['summary']}\n\n"
-                f"Decision: `{recommendation['decision']}`\n\n"
-                f"Confidence: {synthesis['confidence']:.3f}\n\n"
-                f"Stop reason: {synthesis['stop_reason']}\n"
-                f"{self._owner_context_section(result_dict)}"
-                f"{self._ledger_findings_section(result_dict)}"
-                f"{_ledger_sources_section(result_dict)}"
-                f"{self._absence_section(result_dict)}"
-                f"{self._followup_notes_section(result_dict)}"
-            )
             result_dict["shared_research_contract"] = contract_document
-            result_dict["report"] = report
-        elif (
-            state == "COMPLETED"
-            and result_dict.get("selection_mode") == "CLIENT_SELECTED"
-        ):
-            report = (
-                "# Research result\n\n"
-                "The panel finished. The sealed contract was not stamped because "
-                "some evidence packets cannot bind a source. The ledger below is "
-                "still the result.\n\n"
-                "No frozen SharedResearchContract was emitted for this terminal run.\n"
-                f"{self._owner_context_section(result_dict)}"
-                f"{self._ledger_findings_section(result_dict)}"
-                f"{_ledger_sources_section(result_dict)}"
-                f"{self._absence_section(result_dict)}"
-                f"{self._followup_notes_section(result_dict)}"
-            )
-            result_dict["report"] = report
-        else:
-            error = result_dict.get("error")
-            detail = (
-                str(error.get("message", ""))
-                if isinstance(error, Mapping)
-                else str(result_dict.get("stop_reason") or result_dict.get("reason") or "No evidence-backed synthesis was representable.")
-            )
-            report = (
-                f"# Research result\n\nState: `{state}`\n\n{detail}\n\n"
-                "No frozen SharedResearchContract was emitted for this terminal run.\n"
-                f"{self._owner_context_section(result_dict)}"
-                f"{_ledger_sources_section(result_dict)}"
-                f"{self._absence_section(result_dict)}"
-                f"{self._followup_notes_section(result_dict)}"
-            )
-            result_dict["report"] = report
-
-        if failure_notice:
-            # Lead with the same short notice clients see on get_research /
-            # MCP so a human opening report.md does not miss failed branches.
-            if report.startswith("# Research result\n\n"):
-                report = (
-                    "# Research result\n\n"
-                    f"{failure_notice}\n\n"
-                    + report[len("# Research result\n\n") :]
-                )
-            else:
-                report = f"{failure_notice}\n\n{report}"
-            result_dict["report"] = report
-
-        if inaccessible_audit_notice:
-            # A declared target changes the meaning of the whole audit. Put the
-            # gap above synthesis and branch notices, never in end notes only.
-            if report.startswith("# Research result\n\n"):
-                report = (
-                    "# Research result\n\n"
-                    f"{inaccessible_audit_notice}\n\n"
-                    + report[len("# Research result\n\n") :]
-                )
-            else:
-                report = f"{inaccessible_audit_notice}\n\n{report}"
-            result_dict["report"] = report
+        record = build_research_record(
+            result_dict,
+            state=state,
+            contract_document=contract_document,
+            failure_notice=failure_notice,
+            inaccessible_audit_notice=inaccessible_audit_notice,
+        )
+        report = render_report(record)
+        result_dict["report"] = report
 
         # Final artifacts are indexed before sealing so list_artifacts/read_artifact
         # cover every terminal outcome without scanning arbitrary paths.
@@ -2004,6 +1986,15 @@ class ResearchService:
             "application/json",
             owner_id=self.owner_id,
             relative_path="final/controller-result.v1.json",
+            client_id=self.client_id,
+        )
+        self.catalog.add_artifact(
+            run_id,
+            RECORD_ARTIFACT_ID,
+            json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
+            "application/json",
+            owner_id=self.owner_id,
+            relative_path=RECORD_RELATIVE_PATH,
             client_id=self.client_id,
         )
         self.catalog.add_artifact(
@@ -2069,6 +2060,7 @@ class ResearchService:
             "profile_selections": profile_selections,
             "terminal_artifact_ids": [
                 "controller-result-v1",
+                RECORD_ARTIFACT_ID,
                 "report-md",
                 *(["shared-research-contract-v1"] if contract_document is not None else []),
                 *(["issue-packet-md"] if issue_packet_written else []),
@@ -2358,7 +2350,13 @@ class ResearchService:
         every other artifact hash still matches.
         """
 
-        from .provider import KNOWN_WEB_TOOL_CONTRACTS
+        from .provider import (
+            ASSIGNED_TOOLS,
+            KNOWN_WEB_TOOL_CONTRACTS,
+            TOOL_CONTRACT_ASSIGNED,
+            TOOL_CONTRACT_NONE,
+            TOOL_CONTRACT_WEB,
+        )
 
         def object_artifact(kind: str) -> dict[str, Any]:
             try:
@@ -2432,30 +2430,42 @@ class ResearchService:
             ) from exc
 
         tool_contract = receipt.get("tool_contract")
-        if tool_contract not in {"WEB", "NONE"}:
+        if tool_contract not in {
+            TOOL_CONTRACT_WEB,
+            TOOL_CONTRACT_NONE,
+            TOOL_CONTRACT_ASSIGNED,
+        }:
             raise ServiceError(
                 "PROVIDER_ARTIFACT_BINDING_MISMATCH",
                 "provider receipt tool contract is invalid",
             )
         frozen_corpus_sha256 = receipt.get("frozen_corpus_sha256")
         frozen_payload_sha256 = receipt.get("frozen_corpus_payload_sha256")
-        if tool_contract == "WEB":
+
+        def _sha256(value: object) -> bool:
+            return isinstance(value, str) and bool(re.fullmatch(r"[a-f0-9]{64}", value))
+
+        if tool_contract in {TOOL_CONTRACT_WEB, TOOL_CONTRACT_ASSIGNED}:
             if frozen_corpus_sha256 is not None or frozen_payload_sha256 is not None:
                 raise ServiceError(
                     "PROVIDER_ARTIFACT_BINDING_MISMATCH",
-                    "WEB provider receipt cannot carry a frozen corpus binding",
+                    f"{tool_contract} provider receipt cannot carry a frozen corpus binding",
                 )
-            expected_contracts = KNOWN_WEB_TOOL_CONTRACTS
-        else:
-            if not all(
-                isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value)
-                for value in (frozen_corpus_sha256, frozen_payload_sha256)
-            ):
-                raise ServiceError(
-                    "PROVIDER_ARTIFACT_BINDING_MISMATCH",
-                    "NONE provider receipt requires both frozen corpus hashes",
-                )
+            expected_contracts = (
+                KNOWN_WEB_TOOL_CONTRACTS
+                if tool_contract == TOOL_CONTRACT_WEB
+                else (ASSIGNED_TOOLS,)
+            )
+        elif frozen_corpus_sha256 is None and frozen_payload_sha256 is None:
+            # Operational BATCHES NONE: no frozen corpus, no tools.
             expected_contracts = (frozenset(),)
+        elif _sha256(frozen_corpus_sha256) and _sha256(frozen_payload_sha256):
+            expected_contracts = (frozenset(),)
+        else:
+            raise ServiceError(
+                "PROVIDER_ARTIFACT_BINDING_MISMATCH",
+                "NONE provider receipt requires both frozen corpus hashes or neither",
+            )
 
         expected_identity = {
             "run_id": run_id,

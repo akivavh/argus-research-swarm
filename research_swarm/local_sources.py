@@ -21,8 +21,25 @@ from .models import IntakeError
 
 
 LOCAL_SOURCE_BUNDLE_PATH = "sources/local-sources.v1.json"
-MAX_LOCAL_SOURCE_BYTES = 128 * 1024 * 1024
-MAX_LOCAL_SOURCE_TOTAL_BYTES = 128 * 1024 * 1024
+
+# Derived 2026-08-27, not measured against a live grok-4.6 rejection.
+# grok-4.6 publishes a 500_000-token context (xAI model card, 2026-08-12).
+# Conservative 4 UTF-8 bytes/token. Reserve 200_000 tokens for reasoning,
+# tools, and output (the published long-context pricing breakpoint). The
+# remaining 300_000 tokens are the worker prompt budget. Offline scaffold
+# measurement the same day: `_build_prompt` of an empty-ledger SINGLE
+# invocation is ~1-2 KiB; PROMPT_SCAFFOLD_RESERVE_BYTES (64 KiB) covers
+# request, branch, known_sources, known_claims, current_dispositions,
+# owner_input_bindings, and specialist_method at intake.
+GROK_46_CONTEXT_TOKENS = 500_000
+GROK_46_RESERVED_NON_LOCAL_TOKENS = 200_000
+BYTES_PER_TOKEN = 4
+MAX_WORKER_PROMPT_BYTES = (
+    GROK_46_CONTEXT_TOKENS - GROK_46_RESERVED_NON_LOCAL_TOKENS
+) * BYTES_PER_TOKEN
+PROMPT_SCAFFOLD_RESERVE_BYTES = 64 * 1024
+MAX_LOCAL_SOURCE_TOTAL_BYTES = MAX_WORKER_PROMPT_BYTES - PROMPT_SCAFFOLD_RESERVE_BYTES
+MAX_LOCAL_SOURCE_BYTES = MAX_LOCAL_SOURCE_TOTAL_BYTES
 _AUDIT_EXTENSIONS = frozenset({".canvas", ".md", ".json", ".pdf"})
 _MEDIA_TYPES = {
     ".canvas": "application/json",
@@ -162,7 +179,11 @@ def reject_undeclared_local_source_mentions(
         )
 
 
-def freeze_local_sources(paths: Sequence[str]) -> FrozenLocalSourceBundle | None:
+def freeze_local_sources(
+    paths: Sequence[str],
+    *,
+    max_total_bytes: int | None = None,
+) -> FrozenLocalSourceBundle | None:
     """Read each source once on the host and freeze its exact bytes and text."""
 
     if not paths:
@@ -170,6 +191,9 @@ def freeze_local_sources(paths: Sequence[str]) -> FrozenLocalSourceBundle | None
     # Delayed import avoids a provider/local-source import cycle.
     from .retention import RetentionError, canonicalise
 
+    total_cap = (
+        MAX_LOCAL_SOURCE_TOTAL_BYTES if max_total_bytes is None else max_total_bytes
+    )
     frozen: list[FrozenLocalSource] = []
     total_bytes = 0
     for index, declaration in enumerate(paths, start=1):
@@ -178,11 +202,13 @@ def freeze_local_sources(paths: Sequence[str]) -> FrozenLocalSourceBundle | None
             if not resolved.is_file():
                 raise OSError("path is not a regular file")
             before = resolved.stat()
-            remaining = MAX_LOCAL_SOURCE_TOTAL_BYTES - total_bytes
+            remaining = total_cap - total_bytes
             read_limit = min(MAX_LOCAL_SOURCE_BYTES, remaining)
             if before.st_size > read_limit:
                 raise IntakeError(
-                    f"local_sources[{index - 1}] exceeds the {read_limit}-byte remaining limit",
+                    f"local_sources[{index - 1}] exceeds the worker prompt budget: "
+                    f"{before.st_size} bytes declared, limit {read_limit} bytes, "
+                    f"excess {before.st_size - read_limit} bytes",
                     code="LOCAL_SOURCE_TOO_LARGE",
                 )
             with resolved.open("rb") as handle:
@@ -205,13 +231,17 @@ def freeze_local_sources(paths: Sequence[str]) -> FrozenLocalSourceBundle | None
             )
         if len(raw) > MAX_LOCAL_SOURCE_BYTES:
             raise IntakeError(
-                f"local_sources[{index - 1}] exceeds the {MAX_LOCAL_SOURCE_BYTES}-byte limit",
+                f"local_sources[{index - 1}] exceeds the worker prompt budget: "
+                f"{len(raw)} bytes declared, limit {MAX_LOCAL_SOURCE_BYTES} bytes, "
+                f"excess {len(raw) - MAX_LOCAL_SOURCE_BYTES} bytes",
                 code="LOCAL_SOURCE_TOO_LARGE",
             )
         total_bytes += len(raw)
-        if total_bytes > MAX_LOCAL_SOURCE_TOTAL_BYTES:
+        if total_bytes > total_cap:
             raise IntakeError(
-                f"local_sources exceed the {MAX_LOCAL_SOURCE_TOTAL_BYTES}-byte total limit",
+                f"local_sources exceed the host freeze budget: "
+                f"{total_bytes} bytes declared, limit {total_cap} bytes, "
+                f"excess {total_bytes - total_cap} bytes",
                 code="LOCAL_SOURCE_TOO_LARGE",
             )
         suffix = resolved.suffix.casefold()
@@ -568,6 +598,25 @@ def _mask_declared_path_literals(text: str, declared_paths: Sequence[str]) -> st
     for literal in sorted(literals, key=len, reverse=True):
         output = _replace_bounded_literal(output, literal, " ")
     return output
+
+
+def mask_declared_local_source_paths(value: Any, declared_paths: Sequence[str]) -> Any:
+    """Strip declared locators from a worker payload without pairing source ids.
+
+    BATCHES workers receive a lot, not the whole corpus. Other lots' paths must
+    still disappear from the prompt; they have no source_id in this projection.
+    """
+
+    if isinstance(value, str):
+        return _mask_declared_path_literals(value, declared_paths)
+    if isinstance(value, list):
+        return [mask_declared_local_source_paths(item, declared_paths) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: mask_declared_local_source_paths(child, declared_paths)
+            for key, child in value.items()
+        }
+    return value
 
 
 def redact_declared_local_source_mentions(

@@ -13,8 +13,8 @@ One swarm, four modes, source-first:
 | Mode | Role |
 | --- | --- |
 | **SINGLE** | One lens, one report |
-| **BATCHES** | One task, split in parallel |
-| **PANEL** | Verification on a frozen topology |
+| **BATCHES** | One task, split into declared lots in parallel; a synthesis step reasons over all lots |
+| **PANEL** | Same material, different lenses on a frozen topology |
 | **AUTO** | Discovery: the run grows itself |
 
 Social posts and community content can open a lead. They are never enough authority for a claim about the world. If a reference cannot be followed, the run keeps the gap, the cause, and the next possible step. It does not invent a close.
@@ -78,6 +78,20 @@ uv tool install .
 
 The archive lives at `%LOCALAPPDATA%\ResearchSwarm` on Windows, or `$XDG_DATA_HOME/research-swarm` / `~/.local/share/research-swarm` elsewhere. Override with `RESEARCH_SWARM_ROOT`.
 
+## Setup
+
+Live Grok workers need two environment variables. MCP clients such as Codex
+register the server as `command` + `args` only; they do not inherit a custom
+`env` block unless you add one. Export these in the process that launches
+`research-swarm mcp` (or in the shell before `research-swarm start`):
+
+| Variable | What it is |
+| --- | --- |
+| `RESEARCH_SWARM_GROK_ISOLATION_ROOT` | A writable directory the engine seals as the worker home. It is not your interactive Grok config. |
+| `RESEARCH_SWARM_GROK_AUTH_PATH` | A **reference** to the Grok credential file. Authentication bytes are never copied or serialized; Grok's credential manager consumes the path. |
+
+Without both, intake rejects the request with `MISSING_ISOLATION_CONFIG` before a run exists. `research-swarm doctor` checks the binary, the auth reference, and that the isolation root is writable.
+
 Mutating operations require a fresh `idempotency_key`. Closing the stdio process does not stop a run. A terminal run is sealed and immobilized; blocked and failed runs are archived too.
 
 ## Command line
@@ -109,6 +123,18 @@ mentions a real local locator (drive-qualified, absolute, `file://`, or a path
 with separators) without declaring it, intake fails with
 `UNDECLARED_LOCAL_SOURCE` before a run or provider call exists. Bare filenames
 in prose, including runtime outputs such as `report.md`, are not locators.
+
+**BATCHES** splits a large task into **declared lots** — causal groups the
+launcher understands (a session plus the subagents it spawned, a PR plus its
+thread). Each worker receives only its lot. The worker ceiling is a constraint:
+a lot that does not fit fails at intake naming that lot; the engine does not
+carve it by bytes. Workers use the ASSIGNED tool contract: they may fetch URLs
+listed on the lot, and cannot search. After every lot finishes, a synthesis
+worker reasons over the combined ledger — unifying agreements and naming
+contradictions — instead of concatenating summaries.
+
+**PANEL** is the opposite split: every lens sees the **same** material on a
+frozen topology.
 
 Other CLI verbs: `provide-input`, `resume`, `continue`, `cancel`, `read-artifact`.
 
