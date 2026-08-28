@@ -1605,7 +1605,38 @@ class ResearchController:
         # Retain bytes before marking the attempt terminal so a RetentionError
         # cannot leave COMPLETED without finished_at/outcome (checkpoint poison).
         before = set(retained_index)
-        self._merge_artifacts(artifacts, result, retained_index)
+        try:
+            self._merge_artifacts(artifacts, result, retained_index)
+        except (ControllerError, RetentionError) as exc:
+            if result.selection_mode != "CLIENT_SELECTED":
+                raise
+            wrapped = (
+                exc
+                if isinstance(exc, ControllerError)
+                else ControllerError(getattr(exc, "code", "RETENTION_FAILED"), str(exc))
+            )
+            attempt.status = "COMPLETED"
+            attempt.resolved_model = receipt.resolved_model
+            attempt.receipt = receipt.to_dict()
+            attempt.finished_at = _utc_now()
+            attempt.trace = {
+                "sha256": receipt.trace_sha256,
+                "path": receipt.trace_path,
+                "tool_names": list(receipt.tool_names),
+            }
+            attempt.tool_receipts = tuple(deepcopy(receipt.tool_receipts))
+            if not any(
+                item.get("attempt_id") == receipt.attempt_id
+                for item in result.provider_receipts
+            ):
+                result.provider_receipts.append(receipt.to_dict())
+            attempt.outcome = {
+                "staged": False,
+                "summary": None,
+                "stop_reason": None,
+            }
+            self._block_member_merge_failure(result, branch, attempt, wrapped)
+            return
         for tool_receipt in receipt.tool_receipts:
             self._emit(
                 "tool_called",
@@ -2856,12 +2887,30 @@ class ResearchController:
             source.get("access_state") == "inaccessible" for source in output["sources"]
         )
         failed_only = bool(output.get("coverage")) and all(
-            item.get("state") in {"inaccessible", "failed", "excluded", "duplicate"}
+            item.get("state")
+            in {"inaccessible", "failed", "excluded", "duplicate", "drift"}
             for item in output["coverage"]
         )
         if not has_material and not has_claim and (blocked_only or failed_only or not output.get("branch_proposals")):
             return "STOPPED"
         return "MERGED"
+
+    @staticmethod
+    def _coverage_item(
+        *,
+        item_id: str,
+        state: str,
+        reason: str,
+        url: str | None,
+        origin_source_id: str | None,
+    ) -> dict[str, Any]:
+        return {
+            "item_id": item_id,
+            "state": state,
+            "reason": reason,
+            "url": url,
+            "origin_source_id": origin_source_id,
+        }
 
     def _trace_dir(self) -> Path | None:
         if self.retention is None:
@@ -2882,8 +2931,35 @@ class ResearchController:
             result.warnings.append("Provider returned source bytes but no retention store was configured.")
             return
         for artifact in artifacts:
+            incoming_sha = hashlib.sha256(artifact.raw_bytes).hexdigest()
+            existing = retained_index.get(artifact.source_id)
+            if existing is not None and incoming_sha == existing.get("raw_sha256"):
+                result.coverage.append(
+                    self._coverage_item(
+                        item_id=(
+                            f"{artifact.source_id}:call:"
+                            f"{artifact.tool_call_id or incoming_sha[:12]}"
+                        ),
+                        state="duplicate",
+                        reason=(
+                            "Same source_id and identical bytes; extra fetch "
+                            "converged instead of aborting the merge."
+                        ),
+                        url=artifact.url,
+                        origin_source_id=artifact.source_id,
+                    )
+                )
+                continue
+            to_retain = artifact
+            drifted_from = None
+            if existing is not None:
+                drifted_from = artifact.source_id
+                to_retain = replace(
+                    artifact,
+                    source_id=f"{artifact.source_id}:drift:{incoming_sha[:12]}",
+                )
             try:
-                retained = self.retention.retain(artifact)
+                retained = self.retention.retain(to_retain)
             except RetentionError as exc:
                 # One non-UTF-8 HTML page must not abort a multi-specialist panel;
                 # claims that needed those bytes stay without retained support.
@@ -2894,19 +2970,38 @@ class ResearchController:
                     "PDF_EXTRACTION_FAILED",
                 }:
                     result.warnings.append(
-                        f"Skipped unretainable artifact {artifact.source_id}: {exc}"
+                        f"Skipped unretainable artifact {to_retain.source_id}: {exc}"
                     )
                     continue
                 raise
-            current = retained_index.get(retained.source_id)
             value = retained.to_dict()
-            if current is not None and current != value:
-                raise ControllerError(
-                    "SOURCE_ID_COLLISION", f"artifact drift for {retained.source_id}"
+            if drifted_from is not None:
+                value["version_of_source_id"] = drifted_from
+                result.coverage.append(
+                    self._coverage_item(
+                        item_id=retained.source_id,
+                        state="drift",
+                        reason=(
+                            f"Same source_id {drifted_from} with different bytes; "
+                            "kept as a version instead of aborting the run."
+                        ),
+                        url=artifact.url,
+                        origin_source_id=drifted_from,
+                    )
                 )
-            if current is None:
-                retained_index[retained.source_id] = value
-                result.retained_artifacts.append(value)
+                result.warnings.append(
+                    f"Recorded byte drift for {drifted_from} as {retained.source_id}."
+                )
+            current = retained_index.get(retained.source_id)
+            if current is not None:
+                if current.get("raw_sha256") == value.get("raw_sha256"):
+                    continue
+                result.warnings.append(
+                    f"Dropped a second retain of {retained.source_id} after drift."
+                )
+                continue
+            retained_index[retained.source_id] = value
+            result.retained_artifacts.append(value)
 
     def _merge_sources(
         self,
@@ -3625,7 +3720,14 @@ class ResearchController:
 
     @staticmethod
     def _finalize_coverage(result: ControllerResult) -> None:
-        terminal = {"processed", "duplicate", "inaccessible", "excluded", "failed"}
+        terminal = {
+            "processed",
+            "duplicate",
+            "inaccessible",
+            "excluded",
+            "failed",
+            "drift",
+        }
         counts = {state: 0 for state in sorted(terminal)}
         seen: set[str] = set()
         for row in result.coverage:

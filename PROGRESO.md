@@ -2,103 +2,78 @@
 
 ## Estado
 
-Issue #11 investigado. El mapa escribible entre workers **no se implementó**.
-Se implementó la otra frontera: la forma del lote, no el contenido de los
-hermanos.
+Issue #15. El instrumento ya no aborta el run cuando dos fetches
+comparten `source_id`.
 
-**Run de este turno:** `rs_01M13HHHCP8SVGVG9PSTYZEHK3`
-PANEL (multi-agent architect, RAG, statistician).
-**FAILED** en merge: `SOURCE_ID_COLLISION` / artifact drift en
-`source:attempt:branch:roster:m-rag:1:src:spark-rdd-guide`.
-m-mas COMPLETED (39 claims). m-rag y m-stat FAILED; sus claims no entraron
-al ledger. Las decisiones citan solo ids de m-mas.
+**Evidencia en casa:** `rs_01M13HHHCP8SVGVG9PSTYZEHK3`.
+No fue drift de contenido. Fue **colisión de id / retain duplicado**.
+
+Rama: `feat/batches-partitions-and-worker-contracts`.
+Commit previo del lote de 7 turnos: `e563f43`. Este turno va en el
+siguiente commit.
 
 ## Qué tiene que ser cierto (R3)
 
-Un worker BATCHES sabe que su lote es k de n, ve solo las fuentes de su lote,
-y no trata las demás como ausentes del mundo. No hay mapa que un hermano
-pueda escribir. Dos workers con la misma instrucción siguen diferiendo solo
-por el lote (y por números de forma declarados, no por quién terminó primero).
+Dos WebFetch al mismo `source_id` con los mismos bytes convergen.
+Bytes distintos quedan como versión `…:drift:…`, estado de cobertura
+`drift`, y el run sigue. Un miembro CLIENT_SELECTED que falle al
+retener no tira las lentes que ya completaron.
 
-## Decisiones, cada una con claim id
+## Qué ocurrió en el run (criterio 1)
 
-Corrida: `rs_01M13HHHCP8SVGVG9PSTYZEHK3`.
+En `provider/attempt-727067878ba6cccba36157a3/receipt.json` hay **dos**
+WebFetch con:
 
-1. **No hay mapa escribible de cobertura entre workers (frontera A rechazada).**
-   `claim:attempt:branch:roster:m-mas:1:c:no-writable-coverage-map`
-   (not_observed en Hadoop, Spark, LangGraph, AutoGen, CrewAI, Anthropic,
-   Magentic-One, blackboard, HTTP, Git, IPFS).
-   `…:c:spark-rejects-rw-shared` — Spark: variables RW compartidas entre
-   tasks serían ineficientes.
-   `…:c:spark-closures-undefined` — mutar estado global desde closures no
-   está definido; puede “funcionar” en local por accidente.
-   `…:c:blackboard-shares-conclusions` — LbMAS escribe soluciones en el
-   board, no hechos de retrieval.
-   `…:c:autogen-broadcast-instruction` — GroupChat es canal de conclusiones.
-   `…:c:hypothesis-unconfirmed` — “coverage facts sí, conclusiones no”
-   sigue siendo hipótesis, no invariante publicado.
+- `artifact_source_id`: `src:spark-rdd-guide`
+- `artifact_sha256`: `1b605c22f5fed33500566154094609c544c5dbe7d57e3133a7188e62cb49349f`
 
-2. **La cache de retrieval es del host, de solo lectura (frontera B, no
-   implementada en este turno).**
-   `…:c:hadoop-distributedcache-readonly`,
-   `…:c:spark-broadcast-readonly`,
-   `…:c:cache-conclusion-free` (RFC 9111),
-   `…:c:git-cas-same-hash`.
-   “This URL was retrieved” puede ser conclusion-free si es presencia de
-   cache-key / blob (`…:c:url-retrieved-can-be-conclusion-free`).
-   **No se implementó.** El run no midió ahorro
-   (`…:c:metrics-could-not-tell-dup-fetch`). Implementar un CAS HTTP ahora
-   sería adivinar el coste. El hueco que sí deja este run: el host **abortó**
-   el merge por artifact drift en un fetch duplicado de Spark — eso es B
-   sin hacer, como `lr` en #10.
+Mismos bytes. En disco, mas y rag dejaron copias idénticas:
 
-3. **Sí: forma del reparto, no contenido del hermano (frontera C).**
-   `…:c:partition-shape` — Hadoop InputSplit; LangGraph Send.
-   `…:c:hadoop-independent-splits` — un mapper ve su split, no un mapa de
-   hermanos.
-   `…:c:missing-siblings-not-world-gap-hadoop` — tratar otros splits como
-   hueco del mundo está fuera del contrato del mapper.
-   `…:c:anthropic-task-shape` — Anthropic documenta límites de tarea y
-   *no* compartir findings mid-flight.
-   `…:c:anthropic-duplicate-without-boundaries` — la duplicación que ellos
-   midieron sale de instrucciones vagas, no de falta de un mapa.
-   `…:c:langgraph-send-private-state`.
+- `sources/raw/source-attempt-branch-roster-m-mas-1-s-spark-rdd-14b04584a323.html`
+- `sources/raw/source-attempt-branch-roster-m-rag-1-src-spark-r-066fc86db366.html`
 
-4. **Coordinar no es gratis; no hay número que pague un mapa.**
-   `…:c:metrics-could-not-tell-dup-fetch`.
-   Anthropic sí da tokens (~15×) y un +90.2% de eval
-   (`…:c:metrics-anthropic-tokens`), pero no compara overhead de
-   coordinación vs fetch duplicado. Sin ese número no se justifica B ni A
-   por ahorro.
+sha256 raw y canonical coinciden. El mensaje decía “artifact drift”
+porque `_merge_artifacts` comparaba el dict entero (`tool_call_id`
+distinto) y lanzaba `SOURCE_ID_COLLISION`. Eso no es un desacuerdo
+sobre la página.
 
-5. **Orden de hermanos no puede ser canal de instrucciones.**
-   `…:c:langgraph-parallel-unordered` — updates de un superstep paralelo
-   pueden no ordenarse.
-   `…:c:spark-accumulators-driver-read` — re-ejecutar una stage puede
-   aplicar un update más de una vez.
-   Por eso `lot_index` sale del orden *declarado* de `lots`, no de quién
-   terminó primero.
+El crash fue **dentro de m-rag** (dos artifacts, un id namespaced),
+durante `_stage_provider_result`, **antes** de `_block_member_merge_failure`.
+Por eso m-mas (COMPLETED, ~45 claims en stdout) no llegó al
+`research-record.v1.json`.
 
-## Qué se implementó (solo C)
+## Decisiones
 
-- `build_partition_shape` + overlay en el prompt del lote BATCHES.
-- `known_sources` del lote filtrado a las fuentes asignadas (los ids de
-  hermanos no aparecen: eso es lo que hizo a m2/m3 reportar “faltan 4 y 5”).
-- Síntesis y PANEL no reciben `partition_shape`.
+1. **Convergencia si mismos bytes.** No es un fallo del roster. Dos
+   tool_call al mismo documento canónico es relevancia. Se conserva el
+   primer retain; el segundo entra en coverage `duplicate`.
+
+2. **Drift real (mismos id, bytes distintos) se registra, no aborta.**
+   Segunda copia bajo `{source_id}:drift:{sha12}` con
+   `version_of_source_id`. Coverage `drift`. La identidad citada sigue
+   siendo el primer fetch.
+
+3. **Atomicidad del merge: no aquí.** CLIENT_SELECTED ya aislaba fallos
+   de merge (como un lote BATCHES que falla). El agujero era el retain
+   en staging, que escapaba a `execute()` y sellaba `FAILED`. Staging
+   ahora aísla `ControllerError`/`RetentionError` en CLIENT_SELECTED.
+   LEGACY_DYNAMIC sigue fail-closed: no hay roster de hermanos que
+   conservar.
 
 ## Tests (R7)
 
-`tests/test_partition_shape.py` — primero `ImportError`; ahora 5 tests.
-Suite: 464 passed, 12 skipped. `verify_gate.py` stdout vacío.
+`tests/test_source_collision.py` — los tres fallaban con `FAILED`:
 
-## Huecos que este run no cierra
+- `test_identical_duplicate_artifacts_converge` (el caso del run)
+- `test_same_id_different_bytes_records_drift_without_aborting`
+- `test_sibling_lens_is_kept_when_duplicate_fetch_used_to_abort`
 
-- **SOURCE_ID_COLLISION en este mismo run.** m-rag y m-stat no llegaron al
-  ledger. Un fetch duplicado de la guía Spark tumbó el merge. Eso es la
-  frontera B sin CAS-por-URL; no se tapó.
-- Cuerpo OSDI'04 MapReduce no extraíble (`…:c:mapreduce-abstract-host-runtime`).
-- DecentMem no abierto (`…:c:x-signal-only`).
-- CrewAI memory-scope no abierto (`…:c:crewai-sequential-context`).
-- Nadie midió $ o ms de dos workers pidiendo la misma URL
-  (`…:c:metrics-could-not-tell-dup-fetch`).
-- #13 no se tocó.
+Gate: `verify_gate.py` stdout vacío. 467 passed, 12 skipped.
+
+## Huecos
+
+- Identidad content-addressed **entre** ramas (mas y rag usaron ids
+  locales distintos para el mismo Spark). Eso no tumbó el run; es
+  presupuesto duplicado (#11), no este crash.
+- No se re-corrió el canario BATCHES de 320 lotes en este turno.
+- #13 y #14 no se tocaron.
