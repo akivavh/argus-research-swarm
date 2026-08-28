@@ -14,6 +14,8 @@ frozen contract and the report **without paying for a new run** — see
 
 | Artifact | What it tells you |
 |---|---|
+| `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
+| `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
 | `final/run-receipt.v1.json` | `contract_emitted`, terminal state |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |

@@ -52,6 +52,7 @@ def test_frozen_set_reject_extra_issue_on_existing_ledger(tmp_path: Path) -> Non
 def test_writing_tests_does_not_satisfy_expensive_gate() -> None:
     assert affects_run_output(["tests/test_batches_lots.py"]) is False
     assert affects_run_output(["research_swarm/controller.py"]) is True
+    assert affects_run_output(["research_swarm/research_record.py"]) is True
     assert affects_run_output(["PROGRESO.md"]) is False
     assert any("controller.py" in prefix or prefix.endswith("controller.py") or True for prefix in RUN_AFFECTING_PREFIXES)
 

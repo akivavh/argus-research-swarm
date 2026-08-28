@@ -62,7 +62,11 @@ def create_server(
             "research-request.v1). Grok is research-only and cannot invent the "
             "roster. Use start_research for a new run, then poll get_research no "
             "faster than poll_after_ms. While a run is active, treat its ledger as "
-            "the canonical research record; label any host analysis separately. "
+            "the canonical research record; when it is terminal, consume "
+            "research_record (final/research-record.v1.json), not report.md. "
+            "continue_research ingests that record as prior_research_record. "
+            "report.md is a projection of the same record. Label any host analysis "
+            "separately. "
             "Social content is a discovery signal, not final authority. Mutating "
             "tools require a fresh, stable idempotency_key for the intended operation. "
             "When the run is about the owner personally, put every line describing "
@@ -207,7 +211,7 @@ def create_server(
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     def get_research(run_id: str) -> dict[str, Any]:
-        """Get current run state, progress, gaps, and final result when available."""
+        """Get current run state, progress, gaps, and the canonical research_record when terminal."""
 
         return current_service().get_research(run_id)
 
@@ -239,7 +243,11 @@ def create_server(
         roster: dict[str, Any] | None = None,
         roster_sha256: str | None = None,
     ) -> dict[str, Any]:
-        """Create a new durable run linked to a prior run as continuation_of."""
+        """Create a new durable run linked to a prior run as continuation_of.
+
+        A terminal prior run's research-record.v1 is ingested as worker input.
+        Do not copy findings from report.md; the structured record is the product.
+        """
 
         return current_service().continue_research(
             run_id,

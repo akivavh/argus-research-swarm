@@ -370,6 +370,7 @@ class ControllerResult:
     error: dict[str, str] | None = None
     created_at: str = field(default_factory=_utc_now)
     completed_at: str | None = None
+    prior_research_record: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -417,6 +418,7 @@ class ControllerResult:
             "error": deepcopy(self.error),
             "created_at": self.created_at,
             "completed_at": self.completed_at,
+            "prior_research_record": deepcopy(self.prior_research_record),
         }
 
     def checkpoint(self) -> dict[str, Any]:
@@ -428,6 +430,7 @@ class ControllerResult:
         payload.setdefault("selection_mode", "LEGACY_DYNAMIC")
         payload.setdefault("roster_sha256", None)
         payload.setdefault("local_source_bundle_sha256", None)
+        payload.setdefault("prior_research_record", None)
         payload.setdefault("roster_bindings", {})
         branches = []
         for row in payload.get("branches", []):
@@ -466,6 +469,7 @@ class ControllerResult:
         payload = deepcopy(dict(value))
         payload.setdefault("selection_mode", "LEGACY_DYNAMIC")
         payload.setdefault("roster_sha256", None)
+        payload.setdefault("prior_research_record", None)
         payload.setdefault("roster_bindings", {})
         branches = []
         for row in payload.get("branches") or []:
@@ -544,6 +548,7 @@ class ResearchController:
         input_bindings: tuple[Mapping[str, Any], ...] = (),
         roster: Mapping[str, Any] | None = None,
         local_source_bundle: Mapping[str, Any] | None = None,
+        prior_research_record: Mapping[str, Any] | None = None,
     ) -> ControllerResult:
         payload = _request_mapping(request)
         declared_local_sources = tuple(payload.get("local_sources", []))
@@ -575,6 +580,11 @@ class ResearchController:
                 )
             local_source_documents = ()
             local_source_bundle_sha256 = None
+        incoming_prior = (
+            dict(prior_research_record)
+            if isinstance(prior_research_record, Mapping)
+            else None
+        )
         result = (
             ControllerResult.from_checkpoint(checkpoint)
             if checkpoint is not None
@@ -583,6 +593,7 @@ class ResearchController:
                 run_id,
                 roster=roster,
                 local_source_bundle=local_source_bundle,
+                prior_research_record=incoming_prior,
             )
         )
         result.request.setdefault("local_sources", [])
@@ -593,6 +604,14 @@ class ResearchController:
                 "LOCAL_SOURCE_BUNDLE_MISMATCH",
                 "checkpoint local source package binding differs from the archive",
             )
+        if incoming_prior is not None:
+            if result.prior_research_record is None:
+                result.prior_research_record = incoming_prior
+            elif result.prior_research_record != incoming_prior:
+                raise ControllerError(
+                    "PRIOR_RECORD_MISMATCH",
+                    "checkpoint prior_research_record differs from the archive ingest",
+                )
         if roster is not None and result.selection_mode == "CLIENT_SELECTED":
             validated = validate_roster(roster)
             if (
@@ -753,6 +772,7 @@ class ResearchController:
                             for previous in result.attempts
                         ),
                         incomplete_retry=bool(attempt.retry_of_attempt_id),
+                        prior_research_record=result.prior_research_record,
                     )
                     wave.append((branch, attempt, invocation))
                     self._emit("attempt_planned", attempt.to_dict())
@@ -2039,10 +2059,15 @@ class ResearchController:
         *,
         roster: Mapping[str, Any] | None = None,
         local_source_bundle: Mapping[str, Any] | None = None,
+        prior_research_record: Mapping[str, Any] | None = None,
     ) -> ControllerResult:
         if roster is not None:
             return self._new_client_selected_result(
-                payload, run_id, roster, local_source_bundle=local_source_bundle
+                payload,
+                run_id,
+                roster,
+                local_source_bundle=local_source_bundle,
+                prior_research_record=prior_research_record,
             )
         seed_ids = tuple(
             _safe_id("source", f"seed:{index + 1}")
@@ -2070,6 +2095,11 @@ class ResearchController:
             local_source_bundle_sha256=(
                 str(local_source_bundle["bundle_sha256"])
                 if local_source_bundle is not None
+                else None
+            ),
+            prior_research_record=(
+                dict(prior_research_record)
+                if isinstance(prior_research_record, Mapping)
                 else None
             ),
             branches=[principal],
@@ -2184,6 +2214,7 @@ class ResearchController:
         roster: Mapping[str, Any],
         *,
         local_source_bundle: Mapping[str, Any] | None = None,
+        prior_research_record: Mapping[str, Any] | None = None,
     ) -> ControllerResult:
         """Materialize an exact client roster before any provider call."""
 
@@ -2226,6 +2257,11 @@ class ResearchController:
             local_source_bundle_sha256=(
                 str(local_source_bundle["bundle_sha256"])
                 if local_source_bundle is not None
+                else None
+            ),
+            prior_research_record=(
+                dict(prior_research_record)
+                if isinstance(prior_research_record, Mapping)
                 else None
             ),
             executed_topology=topology,

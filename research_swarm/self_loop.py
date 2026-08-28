@@ -32,6 +32,7 @@ RUN_AFFECTING_PREFIXES: tuple[str, ...] = (
     "research_swarm/live_execution.py",
     "research_swarm/multilingual_recall.py",
     "research_swarm/grok_isolation.py",
+    "research_swarm/research_record.py",
 )
 
 TERMINAL_STATES = frozenset({"awaiting_akiva", "blocked_instrument"})
