@@ -6,14 +6,39 @@ this JSON; they do not parse ``final/report.md``.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 
 RECORD_SCHEMA_VERSION = "research-record.v1"
 RECORD_ARTIFACT_ID = "research-record-v1"
 RECORD_RELATIVE_PATH = "final/research-record.v1.json"
+INGEST_SCHEMA_VERSION = "prior-research-record.v1"
+PRIOR_RECORD_RELATIVE_PATH = "runtime/prior-research-record.v1.json"
+# Stays inside PROMPT_SCAFFOLD_RESERVE_BYTES so a continuation does not
+# recreate the 150-207 KB offload canary.
+MAX_INGEST_BYTES = 32 * 1024
+_CLAIM_FIELDS = (
+    "claim_id",
+    "text",
+    "source_id",
+    "relation",
+    "exact_gap",
+    "owner_branch_id",
+)
+_SOURCE_FIELDS = ("source_id", "url", "access_state", "title", "kind")
+_FOLLOWUP_FIELDS = ("claim_id", "state", "exact_action")
+_GAP_FIELDS = ("claim_id", "text")
+
+
+class ResearchRecordError(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        self.message = message
+        super().__init__(f"{code}: {message}")
 
 
 def build_research_record(
@@ -124,6 +149,141 @@ def build_research_record(
         "stop_reason": result.get("stop_reason"),
         "reason": result.get("reason"),
     }
+
+
+def _compact_rows(
+    rows: object, fields: tuple[str, ...]
+) -> list[dict[str, Any]]:
+    compacted: list[dict[str, Any]] = []
+    if not isinstance(rows, list):
+        return compacted
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        item = {
+            field: row.get(field)
+            for field in fields
+            if row.get(field) is not None
+        }
+        if item:
+            compacted.append(item)
+    return compacted
+
+
+def compact_ingest(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Project the canonical record into a bounded payload a later run can ingest."""
+
+    synthesis = None
+    raw_synthesis = record.get("synthesis")
+    if isinstance(raw_synthesis, Mapping):
+        recommendation = raw_synthesis.get("recommendation")
+        if isinstance(recommendation, Mapping):
+            synthesis = {
+                key: recommendation[key]
+                for key in ("decision", "summary")
+                if key in recommendation
+            }
+            if "confidence" in raw_synthesis:
+                synthesis["confidence"] = raw_synthesis["confidence"]
+            if "stop_reason" in raw_synthesis:
+                synthesis["stop_reason"] = raw_synthesis["stop_reason"]
+            if not synthesis:
+                synthesis = None
+    claims = _compact_rows(record.get("claims"), _CLAIM_FIELDS)
+    sources = _compact_rows(record.get("sources"), _SOURCE_FIELDS)
+    epistemic = record.get("epistemic") if isinstance(record.get("epistemic"), Mapping) else {}
+    payload: dict[str, Any] = {
+        "schema_version": INGEST_SCHEMA_VERSION,
+        "prior_run_id": record.get("run_id"),
+        "state": record.get("state"),
+        "selection_mode": record.get("selection_mode"),
+        "contract_emitted": bool(record.get("contract_emitted")),
+        "claims": claims,
+        "sources": sources,
+        "epistemic": dict(epistemic),
+        "limitations": [
+            deepcopy(dict(row))
+            for row in record.get("limitations") or []
+            if isinstance(row, Mapping)
+        ],
+        "gaps": _compact_rows(record.get("gaps"), _GAP_FIELDS),
+        "followups": _compact_rows(record.get("followups"), _FOLLOWUP_FIELDS),
+        "synthesis": synthesis,
+        "failed_branch_notice": str(record.get("failed_branch_notice") or ""),
+        "truncated": False,
+        "omitted_claim_count": 0,
+    }
+
+    def encoded_size(value: Mapping[str, Any]) -> int:
+        return len(
+            json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        )
+
+    omitted = 0
+    while encoded_size(payload) > MAX_INGEST_BYTES and payload["claims"]:
+        payload["claims"].pop()
+        omitted += 1
+        payload["truncated"] = True
+        payload["omitted_claim_count"] = omitted
+    while encoded_size(payload) > MAX_INGEST_BYTES and payload["sources"]:
+        payload["sources"].pop()
+        payload["truncated"] = True
+    while encoded_size(payload) > MAX_INGEST_BYTES and payload["limitations"]:
+        payload["limitations"].pop()
+        payload["truncated"] = True
+    return payload
+
+
+def load_canonical_record(run_root: str | Path) -> dict[str, Any] | None:
+    path = Path(run_root) / RECORD_RELATIVE_PATH
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ResearchRecordError(
+            "PRIOR_RECORD_INVALID",
+            f"{RECORD_RELATIVE_PATH} is unreadable: {exc}",
+        ) from exc
+    if not isinstance(payload, dict):
+        raise ResearchRecordError(
+            "PRIOR_RECORD_INVALID",
+            f"{RECORD_RELATIVE_PATH} must be a JSON object",
+        )
+    if payload.get("schema_version") != RECORD_SCHEMA_VERSION:
+        raise ResearchRecordError(
+            "PRIOR_RECORD_INVALID",
+            f"{RECORD_RELATIVE_PATH} schema_version must be {RECORD_SCHEMA_VERSION}",
+        )
+    return payload
+
+
+def load_prior_research_record(run_root: str | Path) -> dict[str, Any] | None:
+    path = Path(run_root) / PRIOR_RECORD_RELATIVE_PATH
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ResearchRecordError(
+            "PRIOR_RECORD_INVALID",
+            f"{PRIOR_RECORD_RELATIVE_PATH} is unreadable: {exc}",
+        ) from exc
+    if not isinstance(payload, dict):
+        raise ResearchRecordError(
+            "PRIOR_RECORD_INVALID",
+            f"{PRIOR_RECORD_RELATIVE_PATH} must be a JSON object",
+        )
+    if payload.get("schema_version") != INGEST_SCHEMA_VERSION:
+        raise ResearchRecordError(
+            "PRIOR_RECORD_INVALID",
+            f"{PRIOR_RECORD_RELATIVE_PATH} schema_version must be {INGEST_SCHEMA_VERSION}",
+        )
+    return payload
+
+
+def write_prior_research_record(archive: Any, ingest: Mapping[str, Any]) -> None:
+    archive.write_atomic(PRIOR_RECORD_RELATIVE_PATH, dict(ingest))
 
 
 def render_report(record: Mapping[str, Any]) -> str:

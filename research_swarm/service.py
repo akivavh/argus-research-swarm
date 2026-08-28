@@ -810,6 +810,15 @@ class ResearchService:
     def get_research(self, run_id: str) -> dict[str, Any]:
         catalog, record, satellite = self._resolve_run(run_id)
         response = self._run_response(record, catalog=catalog, satellite=satellite)
+        if response["state"] in TERMINAL_STATES:
+            from .research_record import load_canonical_record
+
+            try:
+                canonical = load_canonical_record(catalog.archive(run_id).path)
+            except Exception as exc:
+                raise self._translate(exc) from exc
+            if canonical is not None:
+                response["research_record"] = canonical
         if response["state"] not in TERMINAL_STATES:
             owner_id, client_id = self._catalog_scope(satellite)
             try:
@@ -913,7 +922,7 @@ class ResearchService:
         roster: Mapping[str, Any] | None = None,
         roster_sha256: str | None = None,
     ) -> dict[str, Any]:
-        self._get(run_id)
+        prior_run = self._get(run_id)
         parsed = _request(request)
         local_source_loader = None
         if parsed.local_sources:
@@ -959,6 +968,17 @@ class ResearchService:
         response = self._run_response(record)
         response["roster_sha256"] = validated_roster["roster_sha256"]
         response["selection_mode"] = validated_roster["selection_mode"]
+        ingest = self._prior_ingest(prior_run)
+        if ingest is not None:
+            from .research_record import (
+                PRIOR_RECORD_RELATIVE_PATH,
+                write_prior_research_record,
+            )
+
+            archive = self.catalog.archive(response["run_id"])
+            dest = archive.path / PRIOR_RECORD_RELATIVE_PATH
+            if not dest.is_file() and not archive.sealed:
+                write_prior_research_record(archive, ingest)
         if response["state"] not in TERMINAL_STATES:
             self._launcher(response["run_id"])
         return response
@@ -1583,6 +1603,9 @@ class ResearchService:
         from .local_sources import load_local_source_bundle
 
         local_source_bundle = load_local_source_bundle(archive.path)
+        from .research_record import load_prior_research_record
+
+        prior_research_record = load_prior_research_record(archive.path)
         if str(record_data.get("state")) != "RUNNING":
             record = self.catalog.update_run(
                 run_id,
@@ -1678,6 +1701,7 @@ class ResearchService:
                     input_bindings=input_bindings,
                     roster=self.catalog.load_roster(run_id),
                     local_source_bundle=local_source_bundle,
+                    prior_research_record=prior_research_record,
                 )
             except _CooperativeCancel:
                 result = {
@@ -2628,6 +2652,26 @@ class ResearchService:
             )
         except Exception as exc:
             raise self._translate(exc) from exc
+
+    def _prior_ingest(self, prior: Any) -> dict[str, Any] | None:
+        from .research_record import compact_ingest, load_canonical_record
+
+        value = _plain(prior)
+        if str(value.get("state") or "").upper() not in TERMINAL_STATES:
+            return None
+        try:
+            canonical = load_canonical_record(
+                self.catalog.archive(str(value["run_id"])).path
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        if canonical is None:
+            raise ServiceError(
+                "PRIOR_RECORD_MISSING",
+                "continue_research on a terminal run requires "
+                "final/research-record.v1.json",
+            )
+        return compact_ingest(canonical)
 
     def _run_response(
         self,
