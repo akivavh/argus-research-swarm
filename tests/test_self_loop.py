@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from research_swarm.self_loop import (
-    RUN_AFFECTING_PREFIXES,
     LoopError,
     affects_run_output,
     collect_turn_outcome,
@@ -58,7 +57,15 @@ def test_writing_tests_does_not_satisfy_expensive_gate() -> None:
     assert affects_run_output(["research_swarm/controller.py"]) is True
     assert affects_run_output(["research_swarm/research_record.py"]) is True
     assert affects_run_output(["PROGRESO.md"]) is False
-    assert any("controller.py" in prefix or prefix.endswith("controller.py") or True for prefix in RUN_AFFECTING_PREFIXES)
+
+
+def test_new_engine_module_requires_canary() -> None:
+    """Issue #28: default is expensive. compiler.py was the measured miss."""
+
+    assert affects_run_output(["research_swarm/contracts/compiler.py"]) is True
+    assert affects_run_output(["research_swarm/host_fetch.py"]) is True
+    assert affects_run_output(["research_swarm/self_loop.py"]) is False
+    assert affects_run_output(["research_swarm/__init__.py"]) is False
 
 
 def test_run_affecting_change_requires_canary_before_awaiting_akiva() -> None:
@@ -223,6 +230,47 @@ def test_grok_argv_uses_fresh_session_id_and_never_continues() -> None:
     assert argv[argv.index("--output-format") + 1] == "json"
 
 
+def test_grok_runner_without_suite_receipt_fails_cheap_gate(tmp_path: Path) -> None:
+    """Issue #27: a child cwd with no gate receipt is not a green suite."""
+
+    def spawn(argv: list[str], env: dict[str, str], cwd: str) -> str:
+        del argv, env, cwd
+        return json.dumps(
+            {"text": "OK", "stopReason": "end_turn", "sessionId": "sid-other-cwd"}
+        )
+
+    outcome = grok_runner(
+        issue={"number": 27, "title": "cheap gate", "body": "ok"},
+        kind="fix",
+        work_dir=tmp_path / "work",
+        turn_index=1,
+        spawn=spawn,
+        porcelain_fn=lambda: "",
+        ceded_fn=lambda: [],
+        cwd=tmp_path,
+    )
+    assert outcome["cheap_gate"] == "fail"
+
+
+def test_end_turn_without_suite_evidence_is_not_a_pass() -> None:
+    """Issue #27: stopReason end_turn is not evidence the suite ran."""
+
+    payload = json.dumps(
+        {
+            "text": "OK",
+            "stopReason": "end_turn",
+            "sessionId": "sid-no-suite",
+        }
+    )
+    outcome = collect_turn_outcome(
+        payload,
+        porcelain="",
+        ceded_after=[],
+    )
+    assert outcome["ceded"] is False
+    assert outcome["cheap_gate"] == "fail"
+
+
 def test_end_turn_is_not_ceded() -> None:
     payload = json.dumps(
         {
@@ -236,6 +284,7 @@ def test_end_turn_is_not_ceded() -> None:
         payload,
         porcelain=" M research_swarm/lots.py\n",
         ceded_after=[],
+        suite_passed=True,
     )
     assert outcome["ceded"] is False
     assert outcome["cheap_gate"] == "pass"
@@ -274,6 +323,7 @@ def test_grok_runner_uses_injected_spawn(tmp_path: Path) -> None:
         spawn=spawn,
         porcelain_fn=lambda: " M touched.md\n",
         ceded_fn=lambda: [],
+        suite_fn=lambda: {"passed": True},
         cwd=tmp_path,
     )
     assert calls
@@ -499,6 +549,7 @@ def test_canary_completed_with_claims_passes(tmp_path: Path) -> None:
         spawn=spawn,
         porcelain_fn=lambda: "",
         ceded_fn=lambda: [],
+        suite_fn=lambda: {"passed": True},
         cwd=tmp_path,
         list_runs_fn=lambda started_at: [
             {

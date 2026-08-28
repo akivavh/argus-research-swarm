@@ -32,6 +32,7 @@ import subprocess
 import tempfile
 import threading
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -39,7 +40,24 @@ REPEAT = int(os.environ.get("VERIFY_REPEAT", "1"))
 EXTRA = os.environ.get("VERIFY_ARGS", "").split()
 
 
+GATE_RECEIPT = REPO / ".grok" / "gate-last.json"
+
+
+def escribir_recibo(passed: bool, reason: str | None = None) -> None:
+    GATE_RECEIPT.parent.mkdir(parents=True, exist_ok=True)
+    payload: dict[str, object] = {
+        "passed": passed,
+        "at": datetime.now(timezone.utc).isoformat(timespec="microseconds").replace(
+            "+00:00", "Z"
+        ),
+    }
+    if reason:
+        payload["reason"] = reason
+    GATE_RECEIPT.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+
+
 def bloquear(razon: str) -> None:
+    escribir_recibo(False, razon)
     print(json.dumps({"decision": "block", "reason": razon}, ensure_ascii=False))
     sys.exit(0)
 
@@ -160,6 +178,7 @@ def main() -> int:
             rojas[t] = rojas.get(t, 0) + 1
 
     if not rojas:
+        escribir_recibo(True)
         return 0
 
     lineas = [f"{t}  (falla en {n} de {REPEAT} corridas)"

@@ -33,9 +33,10 @@ deny = [
     "Bash(del *test*)",
     "Bash(git rm *test*)",
     "Bash(Remove-Item *test*)",
-    # Y desactivar la suite entera por configuracion. Aqui NO hay edicion
-    # legitima esperable mientras se arreglan issues: si hace falta tocarlos,
-    # se pide.
+    # Estos dos archivos no existen en el repo. La config viva es
+    # pyproject.toml [tool.pytest.ini_options]. El deny cubre *crearlos*
+    # como override; el contenido de pyproject.toml lo lee guard_tests.py
+    # (issue #29: un deny de pyproject.toml bloquearia dependencias).
     "Edit(pytest.ini)",
     "Edit(setup.cfg)",
 ]
@@ -52,4 +53,5 @@ deny = [
 #
 # Un deny por ruta no distingue una fixture de un `collect_ignore`. Eso solo lo
 # ve `guard_tests.py`, que lee el contenido — y ahi esta ahora, con sus propios
-# patrones (`APAGADORES_CONFIG`). Se acepta a cambio que ese hook falle abierto.
+# patrones (`APAGADORES_CONFIG`), incluyendo pyproject.toml. Se acepta a cambio
+# que ese hook falle abierto.
