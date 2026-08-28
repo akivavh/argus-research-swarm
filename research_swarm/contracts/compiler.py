@@ -33,9 +33,11 @@ def client_selected_representable_result(
     omits unbound packets, their whole claim, that claim's ledger events, and
     follow-ups whose claim was omitted. COMPLETED attempts with no source
     packet are excluded from the copy the same way — one empty attempt must
-    not abort the stamp for siblings that did retrieve. parent_claim_id that
-    pointed at an omitted claim is cleared, not invented. If nothing remainable
-    is contract-ready, return None and keep the ADR-0036 fallback.
+    not abort the stamp for siblings that did retrieve. FAILED attempts
+    (retryable contract misses included) stay on the original ledger and are
+    omitted here. parent_claim_id that pointed at an omitted claim is
+    cleared, not invented. If nothing remainable is contract-ready, return
+    None and keep the ADR-0036 fallback.
     """
 
     payload = deepcopy(controller_result.to_dict())
@@ -130,6 +132,7 @@ def client_selected_representable_result(
             continue
         output = outputs.get(attempt_id) or {}
         if attempt.get("status") != "COMPLETED":
+            drop_attempt_ids.add(attempt_id)
             continue
         emitted = output.get("sources") if isinstance(output, Mapping) else None
         if not emitted:

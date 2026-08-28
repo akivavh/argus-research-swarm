@@ -1062,6 +1062,7 @@ class ProviderInvocation:
     trace_dir: Path | None = None
     resume: bool = False
     incomplete_retry: bool = False
+    contract_retry_code: str | None = None
     prior_research_record: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
@@ -3584,7 +3585,15 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
         )
         payload.update(auto_collection_payload(redacted_question))
     if invocation.incomplete_retry:
-        if invocation.tool_contract == TOOL_CONTRACT_NONE:
+        if invocation.contract_retry_code == "SOURCE_PARENT_MISSING":
+            prefix_lines = [
+                "This lens cited a source parent that is not registered. "
+                "That is not a mergeable title.",
+                "Every source parent must be a source_id in this JSON or already in the run ledger.",
+                "Do not invent search handles or seed ids as parents.",
+                *prefix_lines,
+            ]
+        elif invocation.tool_contract == TOOL_CONTRACT_NONE:
             prefix_lines = [
                 "This lens had assigned local_source_documents and returned no claim and no gap. "
                 "That is not a finished title.",

@@ -101,6 +101,33 @@ def _librarian_envelope(
     }
 
 
+def _orphan_envelope(
+    url: str,
+    *,
+    parent: str = "src:search:fernandes",
+    source_id: str = "orphan",
+    claim_id: str = "orphan-claim",
+    quote: str = "Orphan cites a ghost parent.",
+) -> dict[str, Any]:
+    return {
+        "output": output(
+            sources=[
+                source(
+                    source_id,
+                    url,
+                    parent=parent,
+                    kind="material",
+                    authority="primary_repository",
+                    access_state="retrieved",
+                )
+            ],
+            claims=[claim(claim_id, source_id, quote, quote)],
+        ),
+        "artifacts": [artifact(source_id, url, quote)],
+        "num_turns": 2,
+    }
+
+
 def _hollow_envelope(stop_reason: str = "in_progress") -> dict[str, Any]:
     return {"output": output(stop_reason=stop_reason)}
 
@@ -603,89 +630,108 @@ def test_client_selected_continues_after_one_member_provider_failure() -> None:
     )
 
 
-def test_client_selected_panel_preserves_siblings_when_one_source_parent_is_missing() -> None:
-    librarian = candidate_profile(
-        profile_id="fixture-librarian-orphan-parent",
-        capability="DISCOVERY",
-        state="CANDIDATE",
+def test_client_selected_panel_preserves_siblings_when_one_source_parent_is_missing(
+    tmp_path: Path,
+) -> None:
+    sibling_url = "https://example.com/counter"
+    result, provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="orphan-parent",
+        script={
+            "branch:roster:librarian": [
+                _orphan_envelope("https://example.test/orphan"),
+                _orphan_envelope("https://example.test/orphan-retry"),
+            ],
+            "branch:roster:red-team": [
+                _librarian_envelope(
+                    sibling_url,
+                    "Sibling paper remains the official policy.",
+                    source_id="lead-2",
+                    claim_id="sibling-claim",
+                )
+            ],
+        },
     )
-    red_team = candidate_profile(
-        profile_id="fixture-red-team-orphan-parent",
-        capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
-    )
-    roster = build_roster(
-        roster_id="offline-orphan-parent-panel",
-        topology="PANEL",
-        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
-        members=[
-            _member_from_snapshot(librarian, member_id="librarian"),
-            _member_from_snapshot(red_team, member_id="red-team"),
-        ],
-        selection_reason="Offline proof that a dangling parent does not abort the panel.",
-        panel_non_substitutability_reason=(
-            "Bibliographic discovery and adversarial check are non-substitutable."
-        ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
-    )
-    provider = ScriptedProvider(
-        [
-            output(
-                sources=[
-                    source(
-                        "orphan",
-                        "https://example.test/orphan",
-                        parent="src:search:fernandes",
-                        kind="material",
-                        authority="primary_repository",
-                        access_state="retrieved",
-                    )
-                ]
-            ),
-            output(
-                sources=[
-                    source(
-                        "lead-2",
-                        "https://example.com/counter",
-                        kind="material",
-                        authority="primary_repository",
-                        scope="about_the_world",
-                        access_state="retrieved",
-                    )
-                ]
-            ),
-        ]
-    )
-    result = ResearchController(
-        provider,
-        profile_selection_sink=profile_sink,
-        profile_lookup=_lookup(
-            {
-                (librarian["profile_id"], librarian["version"]): librarian,
-                (red_team["profile_id"], red_team["version"]): red_team,
-            }
-        ),
-        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 2},
-    ).execute(request(mode="AUTO"), "run-client-selected-orphan-parent", roster=roster)
 
     assert result.state == "COMPLETED"
     assert len(result.failed_branches) == 1
     assert result.failed_branches[0]["code"] == "SOURCE_PARENT_MISSING"
-    blocked = next(
+    librarian_attempts = [
         attempt
         for attempt in result.attempts
-        if attempt.attempt_id == result.failed_branches[0]["attempt_id"]
-    )
-    assert blocked.status == "COMPLETED"
+        if attempt.branch_id == "branch:roster:librarian"
+    ]
+    assert [attempt.status for attempt in librarian_attempts] == ["FAILED", "FAILED"]
+    assert librarian_attempts[1].retry_of_attempt_id == librarian_attempts[0].attempt_id
+    blocked = librarian_attempts[1]
     assert blocked.outcome["staged"] is False
     assert blocked.outcome["branch_status"] == "BLOCKED"
+    assert blocked.outcome["code"] == "SOURCE_PARENT_MISSING"
     assert blocked.outcome["merge_error"]["code"] == "SOURCE_PARENT_MISSING"
-    assert sum(1 for attempt in result.attempts if attempt.status == "COMPLETED") == 2
-    assert any(source["url"] == "https://example.com/counter" for source in result.sources)
+    assert sum(1 for attempt in result.attempts if attempt.status == "COMPLETED") == 1
+    assert any(source["url"] == sibling_url for source in result.sources)
     assert any(
         "CLIENT_SELECTED member(s) failed" in warning for warning in result.warnings
     )
+    librarian_invocations = [
+        invocation
+        for invocation in provider.invocations
+        if invocation.branch["branch_id"] == "branch:roster:librarian"
+    ]
+    assert len(librarian_invocations) == 2
+    assert librarian_invocations[0].incomplete_retry is False
+    assert librarian_invocations[1].incomplete_retry is True
+    assert librarian_invocations[1].contract_retry_code == "SOURCE_PARENT_MISSING"
+
+
+def test_client_selected_missing_parent_retry_then_valid_merges(tmp_path: Path) -> None:
+    retry_url = "https://example.com/orphan-repaired"
+    quote = "The repaired source is bound to a registered parent."
+    result, provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="orphan-retry-then-valid",
+        script={
+            "branch:roster:librarian": [
+                _orphan_envelope("https://example.test/orphan-first"),
+                _librarian_envelope(
+                    retry_url,
+                    quote,
+                    source_id="repaired",
+                    claim_id="repaired-claim",
+                ),
+            ],
+            "branch:roster:red-team": [
+                _librarian_envelope(
+                    "https://example.com/sibling-ok",
+                    "Sibling paper remains the official policy.",
+                    source_id="lead-2",
+                    claim_id="sibling-claim",
+                )
+            ],
+        },
+    )
+
+    assert result.state == "COMPLETED"
+    assert not any(
+        row.get("code") == "SOURCE_PARENT_MISSING" for row in result.failed_branches
+    )
+    librarian_attempts = [
+        attempt
+        for attempt in result.attempts
+        if attempt.branch_id == "branch:roster:librarian"
+    ]
+    assert [attempt.status for attempt in librarian_attempts] == ["FAILED", "COMPLETED"]
+    assert librarian_attempts[0].outcome["code"] == "SOURCE_PARENT_MISSING"
+    assert librarian_attempts[1].retry_of_attempt_id == librarian_attempts[0].attempt_id
+    assert any(source["url"] == retry_url for source in result.sources)
+    assert any(item["text"] == quote for item in result.claims)
+    librarian_invocations = [
+        invocation
+        for invocation in provider.invocations
+        if invocation.branch["branch_id"] == "branch:roster:librarian"
+    ]
+    assert librarian_invocations[1].incomplete_retry is True
+    assert librarian_invocations[1].contract_retry_code == "SOURCE_PARENT_MISSING"
 
 
 def test_client_selected_merge_unbound_attempt_is_dropped_from_contract_subset(
@@ -698,36 +744,8 @@ def test_client_selected_merge_unbound_attempt_is_dropped_from_contract_subset(
         suffix="merge-unbound-subset",
         script={
             "branch:roster:librarian": [
-                {
-                    "output": output(
-                        sources=[
-                            source(
-                                "orphan",
-                                "https://example.test/orphan-bound",
-                                parent="src:search:fernandes",
-                                kind="material",
-                                authority="primary_repository",
-                                access_state="retrieved",
-                            )
-                        ],
-                        claims=[
-                            claim(
-                                "orphan-claim",
-                                "orphan",
-                                "Orphan cites a ghost parent.",
-                                "Orphan cites a ghost parent.",
-                            )
-                        ],
-                    ),
-                    "artifacts": [
-                        artifact(
-                            "orphan",
-                            "https://example.test/orphan-bound",
-                            "Orphan cites a ghost parent.",
-                        )
-                    ],
-                    "num_turns": 2,
-                }
+                _orphan_envelope("https://example.test/orphan-bound"),
+                _orphan_envelope("https://example.test/orphan-bound-retry"),
             ],
             "branch:roster:red-team": [
                 {
@@ -844,74 +862,45 @@ def test_client_selected_panel_clears_invented_seed_parent_and_keeps_child(
     assert graph_row["parent_source_id"] is None
 
 
-def test_client_selected_panel_still_blocks_numbered_seed_parent_missing() -> None:
-    librarian = candidate_profile(
-        profile_id="fixture-librarian-numbered-seed",
-        capability="DISCOVERY",
-        state="CANDIDATE",
+def test_client_selected_panel_still_blocks_numbered_seed_parent_missing(
+    tmp_path: Path,
+) -> None:
+    result, _ = _execute_two_member_panel(
+        tmp_path,
+        suffix="numbered-seed-parent",
+        script={
+            "branch:roster:librarian": [
+                _orphan_envelope(
+                    "https://example.test/orphan-numbered",
+                    parent="source:seed:1",
+                ),
+                _orphan_envelope(
+                    "https://example.test/orphan-numbered-retry",
+                    parent="source:seed:1",
+                    source_id="orphan-retry",
+                    claim_id="orphan-retry-claim",
+                ),
+            ],
+            "branch:roster:red-team": [
+                _librarian_envelope(
+                    "https://example.com/counter-numbered",
+                    "Sibling paper remains the official policy.",
+                    source_id="lead-2",
+                    claim_id="sibling-claim",
+                )
+            ],
+        },
     )
-    red_team = candidate_profile(
-        profile_id="fixture-red-team-numbered-seed",
-        capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
-    )
-    roster = build_roster(
-        roster_id="offline-numbered-seed-parent-panel",
-        topology="PANEL",
-        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
-        members=[
-            _member_from_snapshot(librarian, member_id="librarian"),
-            _member_from_snapshot(red_team, member_id="red-team"),
-        ],
-        selection_reason="Numbered seed parents remain a missing-node failure.",
-        panel_non_substitutability_reason=(
-            "Bibliographic discovery and adversarial check are non-substitutable."
-        ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
-    )
-    provider = ScriptedProvider(
-        [
-            output(
-                sources=[
-                    source(
-                        "orphan",
-                        "https://example.test/orphan-numbered",
-                        parent="source:seed:1",
-                        kind="material",
-                        authority="primary_repository",
-                        access_state="retrieved",
-                    )
-                ]
-            ),
-            output(
-                sources=[
-                    source(
-                        "lead-2",
-                        "https://example.com/counter-numbered",
-                        kind="material",
-                        authority="primary_repository",
-                        scope="about_the_world",
-                        access_state="retrieved",
-                    )
-                ]
-            ),
-        ]
-    )
-    result = ResearchController(
-        provider,
-        profile_selection_sink=profile_sink,
-        profile_lookup=_lookup(
-            {
-                (librarian["profile_id"], librarian["version"]): librarian,
-                (red_team["profile_id"], red_team["version"]): red_team,
-            }
-        ),
-        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 2},
-    ).execute(request(mode="AUTO"), "run-client-selected-numbered-seed", roster=roster)
 
     assert result.state == "COMPLETED"
     assert result.failed_branches[0]["code"] == "SOURCE_PARENT_MISSING"
+    librarian_attempts = [
+        attempt
+        for attempt in result.attempts
+        if attempt.branch_id == "branch:roster:librarian"
+    ]
+    assert [attempt.status for attempt in librarian_attempts] == ["FAILED", "FAILED"]
+    assert librarian_attempts[1].retry_of_attempt_id == librarian_attempts[0].attempt_id
 
 
 def test_client_selected_panel_accepts_cross_branch_registered_parent(

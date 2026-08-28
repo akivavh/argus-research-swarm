@@ -78,6 +78,7 @@ from .routing import choose_route
 TERMINAL_STATES = frozenset({"COMPLETED", "BLOCKED", "FAILED", "CANCELLED"})
 ROSTER_ROOT_BRANCH_ID = "branch:roster-root"
 INITIAL_PHASE_EMPTY_STOP_REASONS = frozenset({"in_progress", "tooling"})
+CONTRACT_RETRY_CODES = frozenset({"INITIAL_PHASE_EMPTY", "SOURCE_PARENT_MISSING"})
 # Canary rs_01M1256SB3TCKM0VX120Z9KD1Q: the schema leaves stop_reason open
 # (the model writes phrases, not the two literals). Treat progress titles as
 # unfinished without closing the field on an enum the provider can ignore.
@@ -778,6 +779,20 @@ class ResearchController:
                             for previous in result.attempts
                         ),
                         incomplete_retry=bool(attempt.retry_of_attempt_id),
+                        contract_retry_code=(
+                            next(
+                                (
+                                    str((previous.outcome or {}).get("code"))
+                                    for previous in result.attempts
+                                    if previous.attempt_id == attempt.retry_of_attempt_id
+                                    and (previous.outcome or {}).get("code")
+                                    in CONTRACT_RETRY_CODES
+                                ),
+                                None,
+                            )
+                            if attempt.retry_of_attempt_id
+                            else None
+                        ),
                         prior_research_record=result.prior_research_record,
                     )
                     wave.append((branch, attempt, invocation))
@@ -1364,10 +1379,10 @@ class ResearchController:
         """True when this branch may enter the next provider wave.
 
         PENDING/LEASED are the normal queue. A RUNNING branch is requeued only
-        when its last attempt failed INITIAL_PHASE_EMPTY once and the mode
-        allows that retry: the catalog already recorded RUNNING, so the retry
-        must not write PENDING. Do not requeue a RUNNING attempt still in
-        flight, or a RUNNING branch whose last attempt already COMPLETED
+        when its last attempt failed a retryable output contract once and the
+        mode allows that retry: the catalog already recorded RUNNING, so the
+        retry must not write PENDING. Do not requeue a RUNNING attempt still
+        in flight, or a RUNNING branch whose last attempt already COMPLETED
         (those wait for merge).
         """
 
@@ -1394,15 +1409,15 @@ class ResearchController:
         last = attempts[-1]
         if last.status != "FAILED":
             return False
-        if (last.outcome or {}).get("code") != "INITIAL_PHASE_EMPTY":
+        if (last.outcome or {}).get("code") not in CONTRACT_RETRY_CODES:
             return False
-        empty_failures = sum(
+        contract_failures = sum(
             1
             for attempt in attempts
             if attempt.status == "FAILED"
-            and (attempt.outcome or {}).get("code") == "INITIAL_PHASE_EMPTY"
+            and (attempt.outcome or {}).get("code") in CONTRACT_RETRY_CODES
         )
-        return empty_failures < 2
+        return contract_failures < 2
 
     def _fail_initial_phase_empty(
         self,
@@ -1455,7 +1470,7 @@ class ResearchController:
             if existing.branch_id == branch.branch_id
             and existing.attempt_id != attempt.attempt_id
             and existing.status == "FAILED"
-            and (existing.outcome or {}).get("code") == "INITIAL_PHASE_EMPTY"
+            and (existing.outcome or {}).get("code") in CONTRACT_RETRY_CODES
         )
         retryable = self._empty_retry_applies(result, branch) and empty_failures < 2
         branch.updated_at = _utc_now()
@@ -1499,9 +1514,44 @@ class ResearchController:
 
         Grok already finished this attempt. Failing the whole CLIENT_SELECTED
         panel — or an AUTO wave on AMBIGUOUS_ROOT_CLAIM_ADJUDICATION —
-        would throw away the other members' titles.
+        would throw away the other members' titles. SOURCE_PARENT_MISSING is
+        retried once: a malformed graph is an output-contract miss, not a
+        completed empty title.
         """
 
+        prior = attempt.outcome or {}
+        contract_failures = sum(
+            1
+            for existing in result.attempts
+            if existing.branch_id == branch.branch_id
+            and existing.attempt_id != attempt.attempt_id
+            and existing.status == "FAILED"
+            and (existing.outcome or {}).get("code") in CONTRACT_RETRY_CODES
+        )
+        if (
+            exc.code == "SOURCE_PARENT_MISSING"
+            and self._empty_retry_applies(result, branch)
+            and contract_failures < 1
+        ):
+            attempt.status = "FAILED"
+            attempt.outcome = {
+                "staged": False,
+                "summary": prior.get("summary"),
+                "stop_reason": prior.get("stop_reason"),
+                "code": exc.code,
+                "message": str(exc),
+            }
+            result.staged_results.pop(attempt.attempt_id, None)
+            branch.stop_reason = None
+            branch.next_possible_step = (
+                "Emit sources whose parents exist in this JSON or the run ledger."
+            )
+            branch.updated_at = _utc_now()
+            self._checkpoint(result)
+            return
+
+        if exc.code == "SOURCE_PARENT_MISSING":
+            attempt.status = "FAILED"
         branch.status = "BLOCKED"
         branch.stop_reason = (
             "Member output could not be merged into the shared ledger; "
@@ -1511,12 +1561,12 @@ class ResearchController:
             "Inspect the named missing parent or collision, then rerun this lens."
         )
         branch.updated_at = _utc_now()
-        prior = attempt.outcome or {}
         attempt.outcome = {
             "staged": False,
             "summary": prior.get("summary"),
             "stop_reason": prior.get("stop_reason"),
             "branch_status": branch.status,
+            "code": exc.code,
             "merge_error": {"code": exc.code, "message": str(exc)},
         }
         result.failed_branches.append(
@@ -2532,7 +2582,7 @@ class ResearchController:
                 if (
                     last_on_branch is not None
                     and last_on_branch.status == "FAILED"
-                    and (last_on_branch.outcome or {}).get("code") == "INITIAL_PHASE_EMPTY"
+                    and (last_on_branch.outcome or {}).get("code") in CONTRACT_RETRY_CODES
                 )
                 else None
             ),
