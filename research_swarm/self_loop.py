@@ -36,6 +36,8 @@ RUN_AFFECTING_PREFIXES: tuple[str, ...] = (
 )
 
 TERMINAL_STATES = frozenset({"awaiting_akiva", "blocked_instrument"})
+CANARY_RUN_TERMINAL = frozenset({"COMPLETED", "FAILED", "BLOCKED", "CANCELLED"})
+BATCHES_SYNTHESIS_OWNER = "branch:batches-synthesis"
 
 
 class LoopError(ValueError):
@@ -426,6 +428,70 @@ def collect_changed_paths(
     return paths
 
 
+def _as_utc_stamp(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text.endswith("Z") and "." not in text:
+        return text[:-1] + ".000000Z"
+    return text
+
+
+def judge_canary(
+    runs: Sequence[Mapping[str, Any]],
+    *,
+    started_at: str,
+) -> dict[str, Any]:
+    """A canary is a lookup, not a prompt.
+
+    The run must be created at or after the turn started and reach a
+    terminal state. COMPLETED with zero claims is the #7 false victory,
+    not a pass. BATCHES still requires claims from a lot, not synthesis.
+    """
+
+    start = _as_utc_stamp(started_at)
+    candidates: list[Mapping[str, Any]] = []
+    for run in runs:
+        created = _as_utc_stamp(str(run.get("created_at") or ""))
+        if not created or (start and created < start):
+            continue
+        state = str(run.get("state") or "").upper()
+        if state in CANARY_RUN_TERMINAL:
+            candidates.append(run)
+    if not candidates:
+        return {
+            "expensive_gate": "required_not_run",
+            "run_id": None,
+            "reason": "no_run",
+        }
+    chosen = max(candidates, key=lambda row: _as_utc_stamp(str(row.get("created_at") or "")))
+    run_id = str(chosen.get("run_id") or "") or None
+    state = str(chosen.get("state") or "").upper()
+    if state != "COMPLETED":
+        return {
+            "expensive_gate": "fail",
+            "run_id": run_id,
+            "reason": f"state_{state.lower()}",
+        }
+    claims = int(chosen.get("claim_count") or 0)
+    topology = str(chosen.get("executed_topology") or "").upper()
+    if topology in {"BATCH", "BATCHES"}:
+        lot_claims = int(chosen.get("lot_claim_count") or 0)
+        if lot_claims < 1:
+            return {
+                "expensive_gate": "fail",
+                "run_id": run_id,
+                "reason": "zero_lot_claims",
+            }
+    elif claims < 1:
+        return {
+            "expensive_gate": "fail",
+            "run_id": run_id,
+            "reason": "zero_claims",
+        }
+    return {"expensive_gate": "pass", "run_id": run_id, "reason": "completed_with_claims"}
+
+
 def collect_turn_outcome(
     stdout: str,
     *,
@@ -526,6 +592,68 @@ def _default_ceded(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def _claim_fields(result_json: str | None) -> tuple[int, int, str]:
+    if not result_json:
+        return 0, 0, ""
+    try:
+        result = json.loads(result_json)
+    except json.JSONDecodeError:
+        return 0, 0, ""
+    if not isinstance(result, dict):
+        return 0, 0, ""
+    claims = result.get("claims") or []
+    if not isinstance(claims, list):
+        claims = []
+    lot = sum(
+        1
+        for row in claims
+        if isinstance(row, Mapping)
+        and str(row.get("owner_branch_id") or "") != BATCHES_SYNTHESIS_OWNER
+    )
+    return len(claims), lot, str(result.get("executed_topology") or "")
+
+
+def _default_list_runs(started_at: str) -> list[dict[str, Any]]:
+    """Same lookup a human does: rows in catalog.sqlite created after the turn."""
+
+    from .catalog import default_archive_root
+
+    db_path = default_archive_root() / "catalog.sqlite"
+    if not db_path.is_file():
+        return []
+    import sqlite3
+
+    try:
+        connection = sqlite3.connect(f"file:{db_path.resolve().as_posix()}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return []
+    try:
+        try:
+            rows = connection.execute(
+                "SELECT run_id, state, created_at, result_json FROM runs "
+                "WHERE created_at >= ? ORDER BY created_at DESC LIMIT 20",
+                (started_at,),
+            ).fetchall()
+        except sqlite3.Error:
+            return []
+    finally:
+        connection.close()
+    listed: list[dict[str, Any]] = []
+    for run_id, state, created_at, result_json in rows:
+        claims, lot, topology = _claim_fields(result_json)
+        listed.append(
+            {
+                "run_id": run_id,
+                "state": state,
+                "created_at": created_at,
+                "claim_count": claims,
+                "lot_claim_count": lot,
+                "executed_topology": topology,
+            }
+        )
+    return listed
+
+
 def grok_runner(
     *,
     issue: Mapping[str, Any],
@@ -535,6 +663,7 @@ def grok_runner(
     spawn: Callable[[list[str], dict[str, str], str], str] | None = None,
     porcelain_fn: Callable[[], str] | None = None,
     ceded_fn: Callable[[], list[dict[str, Any]]] | None = None,
+    list_runs_fn: Callable[[str], list[Mapping[str, Any]]] | None = None,
     cwd: Path | None = None,
     session_id: str | None = None,
     max_turns: int | None = None,
@@ -542,7 +671,7 @@ def grok_runner(
 ) -> dict[str, Any]:
     """Launch one Grok turn in a new session. Never continues the parent."""
 
-    del kind, turn_index
+    del turn_index
     work_dir.mkdir(parents=True, exist_ok=True)
     root = cwd or Path.cwd()
     sid = session_id or str(uuid.uuid4())
@@ -559,6 +688,7 @@ def grok_runner(
         max_turns=max_turns,
     )
     env = {key: value for key, value in os.environ.items() if key not in {"GROK_SESSION_ID", "GROK_AGENT"}}
+    started_at = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
     before = _rev_parse_head(root)
     raw = (spawn or _default_spawn)(argv, env, str(root))
     porcelain = porcelain_fn() if porcelain_fn is not None else _default_porcelain(root)
@@ -574,6 +704,25 @@ def grok_runner(
         committed=committed,
         produced_commits=produced_commits,
     )
+    if str(kind) == "canary":
+        listed = (
+            list_runs_fn(started_at)
+            if list_runs_fn is not None
+            else _default_list_runs(started_at)
+        )
+        verdict = judge_canary(listed, started_at=started_at)
+        outcome["expensive_gate"] = verdict["expensive_gate"]
+        outcome["canary_run_id"] = verdict.get("run_id")
+        outcome["canary_reason"] = verdict.get("reason")
+        if (
+            verdict["expensive_gate"] == "pass"
+            and not outcome["ceded"]
+            and outcome["cheap_gate"] == "pass"
+        ):
+            outcome["terminal"] = "awaiting_akiva"
+        else:
+            outcome["terminal"] = None
+        return outcome
     if outcome["ceded"]:
         outcome["terminal"] = None
     elif outcome["cheap_gate"] == "pass" and not affects_run_output(outcome["paths"]):
