@@ -16,6 +16,7 @@ from research_swarm.self_loop import (
     collect_turn_outcome,
     grok_runner,
     grok_turn_argv,
+    judge_canary,
     new_ledger,
     plan_next,
     record_turn,
@@ -399,3 +400,134 @@ def test_commits_with_unreadable_paths_are_suspicious(tmp_path: Path) -> None:
     assert outcome["paths"]
     assert outcome["expensive_gate"] == "required"
     assert affects_run_output(outcome["paths"]) is True
+
+
+def test_canary_turn_without_run_does_not_satisfy_gate(tmp_path: Path) -> None:
+    """Issue #26: asking in the prompt is not a passed expensive gate.
+
+    The #22 relaunch planned kind=canary, the child returned end_turn, and
+    no rs_* run existed in that window. The ledger still looked like a
+    canary turn happened. The host must look up the archive.
+    """
+
+    def spawn(argv: list[str], env: dict[str, str], cwd: str) -> str:
+        del argv, env, cwd
+        return json.dumps(
+            {"text": "OK", "stopReason": "end_turn", "sessionId": "sid-canary"}
+        )
+
+    outcome = grok_runner(
+        issue={"number": 26, "title": "canary lookup", "body": "ok"},
+        kind="canary",
+        work_dir=tmp_path / "work",
+        turn_index=2,
+        spawn=spawn,
+        porcelain_fn=lambda: "",
+        ceded_fn=lambda: [],
+        cwd=tmp_path,
+        list_runs_fn=lambda started_at: [],
+    )
+    assert outcome["expensive_gate"] == "required_not_run"
+    assert outcome.get("terminal") != "awaiting_akiva"
+
+    ledger = record_turn(
+        new_ledger(
+            issues=[{"number": 26, "title": "canary lookup", "body": "ok"}],
+            max_turns=4,
+            stagnation_k=2,
+        ),
+        issue=26,
+        objective="canary",
+        kind="canary",
+        paths=outcome["paths"],
+        cheap_gate=outcome["cheap_gate"],
+        expensive_gate=outcome["expensive_gate"],
+        terminal=outcome.get("terminal"),
+    )
+    turn = ledger["turns"][0]
+    assert turn["expensive_gate"] == "required_not_run"
+    assert ledger["issue_state"]["26"] != "awaiting_akiva"
+    decision = plan_next(ledger)
+    assert decision.action == "turn"
+    assert decision.kind == "canary"
+    assert decision.issue == 26
+
+
+def test_canary_completed_with_zero_claims_fails(tmp_path: Path) -> None:
+    """COMPLETED is not a pass. Issue #7's canaries did this four times."""
+
+    def spawn(argv: list[str], env: dict[str, str], cwd: str) -> str:
+        del argv, env, cwd
+        return json.dumps(
+            {"text": "ran", "stopReason": "end_turn", "sessionId": "sid-empty"}
+        )
+
+    outcome = grok_runner(
+        issue={"number": 26, "title": "empty claims", "body": "ok"},
+        kind="canary",
+        work_dir=tmp_path / "work",
+        turn_index=2,
+        spawn=spawn,
+        porcelain_fn=lambda: "",
+        ceded_fn=lambda: [],
+        cwd=tmp_path,
+        list_runs_fn=lambda started_at: [
+            {
+                "run_id": "rs_01EMPTYCLAIMS0000000000000",
+                "state": "COMPLETED",
+                "created_at": "2099-01-01T00:00:00Z",
+                "claim_count": 0,
+            }
+        ],
+    )
+    assert outcome["expensive_gate"] == "fail"
+    assert outcome.get("terminal") != "awaiting_akiva"
+
+
+def test_canary_completed_with_claims_passes(tmp_path: Path) -> None:
+    def spawn(argv: list[str], env: dict[str, str], cwd: str) -> str:
+        del argv, env, cwd
+        return json.dumps(
+            {"text": "ran", "stopReason": "end_turn", "sessionId": "sid-pass"}
+        )
+
+    outcome = grok_runner(
+        issue={"number": 26, "title": "claims present", "body": "ok"},
+        kind="canary",
+        work_dir=tmp_path / "work",
+        turn_index=2,
+        spawn=spawn,
+        porcelain_fn=lambda: "",
+        ceded_fn=lambda: [],
+        cwd=tmp_path,
+        list_runs_fn=lambda started_at: [
+            {
+                "run_id": "rs_01HASCLAIMS000000000000000",
+                "state": "COMPLETED",
+                "created_at": "2099-01-01T00:00:00Z",
+                "claim_count": 4,
+            }
+        ],
+    )
+    assert outcome["expensive_gate"] == "pass"
+    assert outcome.get("terminal") == "awaiting_akiva"
+
+
+def test_batches_canary_without_lot_claims_fails() -> None:
+    """#7: COMPLETED BATCHES with no lot claims is not a pass."""
+
+    verdict = judge_canary(
+        [
+            {
+                "run_id": "rs_01ZEROLOTCLAIMS0000000000",
+                "state": "COMPLETED",
+                "created_at": "2099-01-01T00:00:00Z",
+                "claim_count": 1,
+                "lot_claim_count": 0,
+                "executed_topology": "BATCHES",
+            }
+        ],
+        started_at="2020-01-01T00:00:00Z",
+    )
+    assert verdict["expensive_gate"] == "fail"
+    assert verdict["reason"] == "zero_lot_claims"
