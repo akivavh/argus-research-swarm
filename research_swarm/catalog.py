@@ -29,6 +29,7 @@ from .archive import (
     sha256_bytes,
     utc_now,
 )
+from .engine_identity import capture_engine_identity, write_engine_identity
 from .intake import validate_research_request
 from .local_sources import (
     FrozenLocalSourceBundle,
@@ -777,6 +778,7 @@ class Catalog:
             manifest["local_source_count"] = len(local_source_bundle.sources)
             manifest["local_source_set_sha256"] = local_source_bundle.source_set_sha256
         archive.create(normalized, manifest)
+        write_engine_identity(archive, capture_engine_identity())
         write_local_source_bundle(archive, local_source_bundle)
         if roster is not None:
             archive.write_atomic("roster.v1.json", dict(roster))

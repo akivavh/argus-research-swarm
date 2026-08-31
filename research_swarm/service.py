@@ -1920,6 +1920,15 @@ class ResearchService:
         """Write terminal artifacts and seal before publishing terminal state."""
 
         archive = self.catalog.archive(run_id)
+        from .engine_identity import (
+            capture_engine_identity,
+            load_engine_identity,
+            receipt_engine,
+        )
+
+        engine = receipt_engine(
+            load_engine_identity(archive) or capture_engine_identity()
+        )
         result_dict = dict(result)
         contract_document: dict[str, Any] | None = None
         self._index_controller_evidence(run_id, result_dict)
@@ -2067,6 +2076,7 @@ class ResearchService:
             "schema_version": "run-receipt.v1",
             "run_id": run_id,
             "state": state,
+            "engine": engine,
             "requested_model": "grok-4.6",
             "model_fallback": False,
             "contract_emitted": contract_document is not None,
