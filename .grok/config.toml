@@ -43,6 +43,8 @@ deny = [
     # El deny cubre el comando. El keyword de GitHub en el cuerpo del PR lo
     # cubre scripts/guard_issue_close.py (issue #37).
     "Bash(gh issue close:*)",
+    # Reabrir es el mismo juicio: si el problema sigue resuelto o no.
+    "Bash(gh issue reopen:*)",
     "Edit(pytest.ini)",
     "Edit(setup.cfg)",
 ]
