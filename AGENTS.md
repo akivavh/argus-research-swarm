@@ -182,6 +182,14 @@ el #33 es la que lo cerró. El hook `scripts/guard_issue_close.py` mira el
 contenido de `gh pr create`, `gh pr edit` y `git commit`. Para referenciar
 sin cerrar: `Refs #N` o `See #N`.
 
+Abrir un issue por `gh issue create` no pasa por las plantillas ni por
+`blank_issues_enabled` (issue #38). El agente pone `--label type/bug` o
+`--label type/feature` y el cuerpo responde a las preguntas de
+`.github/ISSUE_TEMPLATE/` (`bug_report`, `failed_run` o `feature_request`).
+Una corrida fallida con etiqueta `err/*` usa `failed_run`. Lo exige
+`scripts/guard_issue_create.py` en PreToolUse. La web ya está atada; este
+hook cubre el camino que sí usa el agente.
+
 ## Lo único prohibido
 
 Apagar el gate. Marcar un test `skip`/`xfail`, comentarlo o borrarlo pone la

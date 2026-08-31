@@ -63,6 +63,11 @@ without another provider call. Do not paste the complete
 `final/controller-result.v1.json`; it can be several megabytes. The templates
 show how to extract only the relevant fields.
 
+The templates bind the GitHub web UI. Issues opened with `gh issue create`
+are checked locally by `scripts/guard_issue_create.py`: a `type/bug` or
+`type/feature` label, and a body that answers the matching template's
+questions.
+
 Use the general
 [bug-report template](.github/ISSUE_TEMPLATE/bug_report.md) for incorrect
 behavior that did not produce a terminal failed run. Security vulnerabilities

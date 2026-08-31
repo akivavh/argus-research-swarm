@@ -20,6 +20,12 @@
             "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_issue_close.py\"",
             "timeout": 15,
             "statusMessage": "no cerrar issues por keyword"
+          },
+          {
+            "type": "command",
+            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_issue_create.py\"",
+            "timeout": 15,
+            "statusMessage": "issue create con plantilla"
           }
         ]
       }
