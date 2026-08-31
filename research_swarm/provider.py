@@ -43,7 +43,9 @@ from .grok_isolation import (
     prepare_isolated_grok,
 )
 from .local_sources import (
+    GROK_46_INPUT_BUDGET_TOKENS,
     MAX_LOCAL_SOURCE_TOTAL_BYTES,
+    MAX_WORKER_PROMPT_BYTES,
     redact_declared_local_source_mentions,
 )
 from .models import validate_research_input_binding
@@ -2092,9 +2094,11 @@ class GrokCLIProvider:
                 max_total_bytes=self.resource_envelope.max_trace_uncompressed_bytes,
             )
         prompt = _build_prompt(invocation)
+        prompt_bytes = prompt.encode("utf-8")
         provider_dir.mkdir(parents=True, exist_ok=True)
         prompt_path = provider_dir / "prompt.md"
-        _write_once(prompt_path, prompt.encode("utf-8"))
+        _write_once(prompt_path, prompt_bytes)
+        _reject_prompt_over_provider_budget(prompt_bytes)
         command = self.build_command(invocation, prompt_path)
         _write_once(provider_dir / "schema.json", _canonical_bytes(WORKER_OUTPUT_SCHEMA))
         _write_once(provider_dir / "command.json", _canonical_bytes(_redacted_command(command)))
@@ -2160,6 +2164,11 @@ class GrokCLIProvider:
                 "finished_at": _utc_now(),
             }
             _write_once(provider_dir / "terminal.json", _canonical_bytes(terminal))
+            too_large = _provider_prompt_too_large_error(
+                completed.stderr or completed.stdout or ""
+            )
+            if too_large is not None:
+                raise too_large
             self._reconcile_after_ambiguous_invocation(
                 invocation=invocation,
                 provider_dir=provider_dir,
@@ -3701,6 +3710,63 @@ def _safe_error(value: str) -> str:
     return compact[:500] or "provider returned a non-zero exit code"
 
 
+_INPUT_TOO_LARGE = re.compile(
+    r"\[input_too_large\]\s*Current message \((\d+) tokens\) exceeds budget \((\d+) tokens\)",
+    re.IGNORECASE,
+)
+
+
+def _prompt_exceeds_provider_budget(
+    *,
+    message: str,
+    details: dict[str, Any] | None = None,
+) -> ProviderError:
+    return ProviderError(
+        "PROMPT_EXCEEDS_PROVIDER_BUDGET",
+        message,
+        details=details,
+    )
+
+
+def _reject_prompt_over_provider_budget(prompt_bytes: bytes) -> None:
+    size = len(prompt_bytes)
+    if size <= MAX_WORKER_PROMPT_BYTES:
+        return
+    raise _prompt_exceeds_provider_budget(
+        message=(
+            f"worker prompt exceeds the grok-4.6 input budget: "
+            f"{size} bytes declared, limit {MAX_WORKER_PROMPT_BYTES} bytes "
+            f"({GROK_46_INPUT_BUDGET_TOKENS} tokens, [input_too_large] budget "
+            "observed 2026-08-28/29). Shrink the lot or the synthesis payload; "
+            "this is not a backend-identity failure."
+        ),
+        details={
+            "prompt_bytes": size,
+            "limit_bytes": MAX_WORKER_PROMPT_BYTES,
+            "limit_tokens": GROK_46_INPUT_BUDGET_TOKENS,
+        },
+    )
+
+
+def _provider_prompt_too_large_error(output: str) -> ProviderError | None:
+    match = _INPUT_TOO_LARGE.search(output)
+    if match is None:
+        return None
+    observed = int(match.group(1))
+    budget = int(match.group(2))
+    return _prompt_exceeds_provider_budget(
+        message=(
+            f"provider rejected the prompt as too large: current message "
+            f"({observed} tokens) exceeds budget ({budget} tokens) "
+            f"[input_too_large]. This is not a model-identity failure."
+        ),
+        details={
+            "observed_tokens": observed,
+            "budget_tokens": budget,
+        },
+    )
+
+
 def _subprocess_timeout_bytes(value: str | bytes | None) -> bytes:
     if value is None:
         return b""
@@ -3956,10 +4022,19 @@ def _resolved_model_from_trace(documents: Sequence[Any]) -> str:
                     observed.add(candidate)
     unexpected = observed - {REQUESTED_MODEL, EXPECTED_BACKEND_MODEL}
     backends = observed & {EXPECTED_BACKEND_MODEL}
-    if unexpected or len(backends) != 1:
+    if unexpected:
         raise ProviderError(
             "BLOCKED_MODEL_OR_TRACE",
             f"trace must identify the sealed backend only, observed {sorted(observed)}",
+        )
+    if len(backends) != 1:
+        raise ProviderError(
+            "BLOCKED_MODEL_OR_TRACE",
+            f"trace never identified the sealed backend {EXPECTED_BACKEND_MODEL}; "
+            f"observed only the requested alias {sorted(observed)}. "
+            "That is not a backend swap — the call may not have started "
+            "(for example input_too_large). Look at the provider exit, "
+            "not at model identity.",
         )
     return EXPECTED_BACKEND_MODEL
 

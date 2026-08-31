@@ -207,6 +207,60 @@ def test_lot_that_exceeds_worker_ceiling_is_named_not_split(
     assert service.list_runs()["runs"] == []
 
 
+def test_lot_of_many_small_files_is_rejected_at_intake_not_after_run_id(
+    tmp_path: Path,
+) -> None:
+    """Issue #32: 438 files / 702 KiB content passed the byte cap, then grok 400.
+
+    Wrapping (fences + known_sources JSON) is what blows the provider input
+    budget. Intake must name that lot and create no run.
+    """
+
+    small = tmp_path / "fits.md"
+    small.write_text("ok")
+    many_dir = tmp_path / "many"
+    many_dir.mkdir()
+    many_paths = []
+    for index in range(600):
+        path = many_dir / f"n{index:04d}.md"
+        path.write_text("x")
+        many_paths.append(path)
+    roster, _tracer = _batches_roster("fits", "too-many")
+    launched: list[str] = []
+    service = ResearchService(
+        root=tmp_path / "archive",
+        owner_id="owner",
+        client_id="client",
+        launcher=launched.append,
+    )
+
+    with pytest.raises(ServiceError) as failure:
+        service.start_research(
+            {
+                "question": "Digest the corpus.",
+                "deliverable": "A source-bound digest.",
+                "mode": "BATCHES",
+                "local_sources": [str(small), *[str(path) for path in many_paths]],
+                "lots": [
+                    {"lot_id": "fits", "local_sources": [str(small)]},
+                    {
+                        "lot_id": "too-many",
+                        "local_sources": [str(path) for path in many_paths],
+                    },
+                ],
+            },
+            idempotency_key="lot-too-many-files",
+            roster=roster,
+        )
+
+    assert failure.value.code == "LOT_EXCEEDS_WORKER_BUDGET"
+    assert "too-many" in failure.value.message
+    assert "600" in failure.value.message
+    assert "475424" in failure.value.message
+    assert launched == []
+    assert service.list_runs()["runs"] == []
+
+
 def test_batches_workers_receive_disjoint_covering_lots() -> None:
     roster, tracer = _batches_roster("session-a", "session-b")
     files = [
