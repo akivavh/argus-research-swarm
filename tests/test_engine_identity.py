@@ -1,0 +1,238 @@
+"""Issue #39: the sealed receipt must name the code that ran.
+
+Two runs with the same material and model can still come from different
+engines. Capture is at run start, not at seal: a checkout under a live run
+is the failure this records.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from research_swarm.catalog import Catalog
+from research_swarm.service import ResearchService
+
+
+def _git(cwd: Path, *args: str) -> str:
+    completed = subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return (completed.stdout or "").strip()
+
+
+def _init_repo(path: Path, *, branch: str, dirty: bool) -> str:
+    subprocess.run(
+        ["git", "init", "-b", branch],
+        cwd=path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    _git(path, "config", "user.email", "engine-identity@example.test")
+    _git(path, "config", "user.name", "engine-identity")
+    _git(path, "config", "commit.gpgsign", "false")
+    (path / "README").write_text("engine\n", encoding="utf-8")
+    _git(path, "add", "README")
+    _git(path, "-c", "commit.gpgsign=false", "commit", "-m", "init")
+    head = _git(path, "rev-parse", "HEAD")
+    if dirty:
+        (path / "scratch.txt").write_text("uncommitted\n", encoding="utf-8")
+    return head
+
+
+def _identity(commit: str, branch: str, dirty: bool) -> dict[str, Any]:
+    return {
+        "schema_version": "engine-identity.v1",
+        "commit": commit,
+        "branch": branch,
+        "dirty": dirty,
+    }
+
+
+def _patch_capture(monkeypatch: pytest.MonkeyPatch, current: dict[str, Any]) -> None:
+    def fake_capture(**_kwargs: object) -> dict[str, Any]:
+        return dict(current["value"])
+
+    monkeypatch.setattr(
+        "research_swarm.catalog.capture_engine_identity", fake_capture, raising=False
+    )
+    monkeypatch.setattr(
+        "research_swarm.service.capture_engine_identity", fake_capture, raising=False
+    )
+
+
+def _seal_receipt(
+    tmp_path: Path,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
+    started: dict[str, Any],
+    later: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    current = {"value": started}
+    _patch_capture(monkeypatch, current)
+
+    catalog = Catalog(tmp_path)
+    service = ResearchService(
+        root=tmp_path,
+        owner_id="owner",
+        client_id="codex",
+        catalog=catalog,
+        launcher=lambda _: None,
+    )
+    run = catalog.create_run(
+        {"question": "q", "deliverable": "d"},
+        owner_id="owner",
+        client_id="codex",
+    )
+    if later is not None:
+        current["value"] = later
+    lease = catalog.acquire_lease(run.run_id, "test-supervisor")
+    catalog.update_run(
+        run.run_id,
+        state="RUNNING",
+        owner_id="owner",
+        fencing_token=lease.fencing_token,
+        client_id="codex",
+    )
+    result = {
+        "run_id": run.run_id,
+        "request": run.request,
+        "state": "COMPLETED",
+        "route_mode": "SINGLE",
+        "route_reason": "No material expansion was useful.",
+        "branches": [],
+        "attempts": [],
+        "sources": [],
+        "claims": [],
+        "evidence": [],
+        "followups": [],
+        "coverage": [],
+        "retained_artifacts": [],
+        "source_aliases": {},
+        "staged_results": {},
+        "provider_receipts": [],
+        "summaries": [],
+        "warnings": [],
+        "stop_reason": "No useful next action.",
+        "error": None,
+        "created_at": run.created_at,
+        "completed_at": run.updated_at,
+    }
+    service._finalize(run.run_id, "COMPLETED", result, lease.fencing_token)
+    return catalog.archive(run.run_id).read_json("final/run-receipt.v1.json")
+
+
+def test_capture_engine_identity_reads_commit_branch_and_dirty(tmp_path: Path) -> None:
+    from research_swarm.engine_identity import capture_engine_identity
+
+    repo = tmp_path / "engine"
+    repo.mkdir()
+    head = _init_repo(repo, branch="canary/35-36", dirty=True)
+
+    identity = capture_engine_identity(root=repo)
+
+    assert identity["commit"] == head
+    assert identity["branch"] == "canary/35-36"
+    assert identity["dirty"] is True
+
+
+def test_capture_engine_identity_reports_a_clean_tree(tmp_path: Path) -> None:
+    from research_swarm.engine_identity import capture_engine_identity
+
+    repo = tmp_path / "engine"
+    repo.mkdir()
+    head = _init_repo(repo, branch="main", dirty=False)
+
+    identity = capture_engine_identity(root=repo)
+
+    assert identity["commit"] == head
+    assert identity["branch"] == "main"
+    assert identity["dirty"] is False
+
+
+def test_capture_engine_identity_is_null_outside_a_git_repo(tmp_path: Path) -> None:
+    from research_swarm.engine_identity import capture_engine_identity
+
+    identity = capture_engine_identity(root=tmp_path)
+
+    assert identity["commit"] is None
+    assert identity["branch"] is None
+    assert identity["dirty"] is None
+
+
+def test_capture_invokes_git_against_the_package_source_not_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from research_swarm.engine_identity import capture_engine_identity
+
+    monkeypatch.chdir(tmp_path)
+    observed: list[list[str]] = []
+
+    def runner(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        observed.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, stdout="deadbeef\n", stderr="")
+
+    capture_engine_identity(runner=runner)
+
+    package_root = str(Path(__file__).resolve().parents[1])
+    assert observed
+    assert {cmd[2] for cmd in observed} == {package_root}
+    assert all(cmd[:2] == ["git", "-C"] for cmd in observed)
+
+
+def test_run_receipt_records_engine_captured_at_run_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = _identity("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "canary/35-36", True)
+    receipt = _seal_receipt(tmp_path, monkeypatch=monkeypatch, started=started)
+
+    assert receipt["schema_version"] == "run-receipt.v1"
+    assert receipt["engine"] == {
+        "commit": started["commit"],
+        "branch": started["branch"],
+        "dirty": True,
+    }
+
+
+def test_run_receipt_keeps_start_engine_when_checkout_happens_before_seal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = _identity("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "canary/35-36", True)
+    later = _identity("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "main", False)
+    receipt = _seal_receipt(
+        tmp_path, monkeypatch=monkeypatch, started=started, later=later
+    )
+
+    assert receipt["engine"]["commit"] == started["commit"]
+    assert receipt["engine"]["branch"] == started["branch"]
+    assert receipt["engine"]["dirty"] is True
+    assert receipt["engine"]["commit"] != later["commit"]
+
+
+def test_two_engines_cannot_seal_identical_receipts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _seal_receipt(
+        tmp_path / "a",
+        monkeypatch=monkeypatch,
+        started=_identity("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "feat/one", False),
+    )
+    second = _seal_receipt(
+        tmp_path / "b",
+        monkeypatch=monkeypatch,
+        started=_identity("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "feat/two", True),
+    )
+    first = dict(first)
+    second = dict(second)
+    first.pop("run_id", None)
+    second.pop("run_id", None)
+    assert first["engine"] != second["engine"]
+    assert json.dumps(first, sort_keys=True) != json.dumps(second, sort_keys=True)
