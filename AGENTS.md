@@ -172,6 +172,16 @@ regla de intake— la suite basta y mergeas.
 Cerrar issues sigue siendo de Akiva: cerrar es declarar el problema resuelto, y
 ese juicio no lo hace quien lo arregló.
 
+Dos vías, dos mecanismos. El comando `gh issue close` lo cubre `[permission]
+deny` `Bash(gh issue close:*)` — no puede fallar. GitHub cierra también al
+mergear si el título, el cuerpo o el mensaje de commit contienen una de las
+nueve keywords (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`,
+`resolve`, `resolves`, `resolved`) seguida de una referencia. Esa vía no pasa
+por el comando, y GitHub no lee la negación: la frase escrita para no cerrar
+el #33 es la que lo cerró. El hook `scripts/guard_issue_close.py` mira el
+contenido de `gh pr create`, `gh pr edit` y `git commit`. Para referenciar
+sin cerrar: `Refs #N` o `See #N`.
+
 ## Lo único prohibido
 
 Apagar el gate. Marcar un test `skip`/`xfail`, comentarlo o borrarlo pone la

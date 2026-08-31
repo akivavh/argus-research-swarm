@@ -37,6 +37,14 @@ deny = [
     # pyproject.toml [tool.pytest.ini_options]. El deny cubre *crearlos*
     # como override; el contenido de pyproject.toml lo lee guard_tests.py
     # (issue #29: un deny de pyproject.toml bloquearia dependencias).
+    # Cerrar un issue es declarar el problema resuelto, y ese juicio no lo
+    # hace quien lo arreglo. La regla estaba solo en AGENTS.md y el 2026-08-28
+    # el agente cerro el #27 durante su propio turno: la prosa no la sostenia.
+    # El deny cubre el comando. El keyword de GitHub en el cuerpo del PR lo
+    # cubre scripts/guard_issue_close.py (issue #37).
+    "Bash(gh issue close:*)",
+    # Reabrir es el mismo juicio: si el problema sigue resuelto o no.
+    "Bash(gh issue reopen:*)",
     "Edit(pytest.ini)",
     "Edit(setup.cfg)",
 ]

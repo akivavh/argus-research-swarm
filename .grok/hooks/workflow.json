@@ -11,6 +11,17 @@
             "statusMessage": "no apagar el gate"
           }
         ]
+      },
+      {
+        "matcher": "Bash|run_terminal_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_issue_close.py\"",
+            "timeout": 15,
+            "statusMessage": "no cerrar issues por keyword"
+          }
+        ]
       }
     ],
     "Stop": [
