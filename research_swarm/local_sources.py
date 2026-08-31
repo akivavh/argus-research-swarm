@@ -22,23 +22,32 @@ from .models import IntakeError
 
 LOCAL_SOURCE_BUNDLE_PATH = "sources/local-sources.v1.json"
 
-# Derived 2026-08-27, not measured against a live grok-4.6 rejection.
 # grok-4.6 publishes a 500_000-token context (xAI model card, 2026-08-12).
-# Conservative 4 UTF-8 bytes/token. Reserve 200_000 tokens for reasoning,
-# tools, and output (the published long-context pricing breakpoint). The
-# remaining 300_000 tokens are the worker prompt budget. Offline scaffold
-# measurement the same day: `_build_prompt` of an empty-ledger SINGLE
-# invocation is ~1-2 KiB; PROMPT_SCAFFOLD_RESERVE_BYTES (64 KiB) covers
-# request, branch, known_sources, known_claims, current_dispositions,
-# owner_input_bindings, and specialist_method at intake.
+# The sampling API enforces a tighter input budget. Observed live on the
+# 2026-08-28/29 corpus runs: grok CLI exits 1 with
+# `[input_too_large] Current message (N tokens) exceeds budget (475424 tokens)`
+# at 527_318 / 590_025 / 592_463 tokens. That 475_424 figure is the ceiling
+# the worker prompt must stay under — not member count, not a 500k window.
 GROK_46_CONTEXT_TOKENS = 500_000
-GROK_46_RESERVED_NON_LOCAL_TOKENS = 200_000
-BYTES_PER_TOKEN = 4
-MAX_WORKER_PROMPT_BYTES = (
-    GROK_46_CONTEXT_TOKENS - GROK_46_RESERVED_NON_LOCAL_TOKENS
-) * BYTES_PER_TOKEN
+GROK_46_INPUT_BUDGET_TOKENS = 475_424
+# Bytes/token on those rejections: 1_442_859/527_318 ≈ 2.74,
+# 1_476_236/592_463 ≈ 2.49. 2.5 sits between them and keeps the 1_065_919-byte
+# synthesis that completed (183 sources) under the cap while rejecting the
+# 1_442_859-byte synthesis the API refused (203 sources). 4 bytes/token was
+# the previous derivation; it under-counted tokens and let the failing
+# prompts through intake.
+BYTES_PER_TOKEN = 2.5
+MAX_WORKER_PROMPT_BYTES = int(GROK_46_INPUT_BUDGET_TOKENS * BYTES_PER_TOKEN)
 PROMPT_SCAFFOLD_RESERVE_BYTES = 64 * 1024
-MAX_LOCAL_SOURCE_TOTAL_BYTES = MAX_WORKER_PROMPT_BYTES - PROMPT_SCAFFOLD_RESERVE_BYTES
+# Fence header+footer plus JSON metadata and a known_sources row. Observed
+# extra on lot otros-049 (438 files, 702_541 content bytes, 1_476_236-byte
+# prompt): 1_766 bytes/file. 2_000 is conservative wrapping, not content.
+PROMPT_BYTES_PER_LOCAL_SOURCE = 2_000
+MAX_LOCAL_SOURCE_TOTAL_BYTES = (
+    MAX_WORKER_PROMPT_BYTES
+    - PROMPT_SCAFFOLD_RESERVE_BYTES
+    - PROMPT_BYTES_PER_LOCAL_SOURCE
+)
 MAX_LOCAL_SOURCE_BYTES = MAX_LOCAL_SOURCE_TOTAL_BYTES
 _AUDIT_EXTENSIONS = frozenset({".canvas", ".md", ".json", ".pdf"})
 _MEDIA_TYPES = {
@@ -179,6 +188,24 @@ def reject_undeclared_local_source_mentions(
         )
 
 
+def estimated_local_source_prompt_bytes(content_bytes: int, source_count: int) -> int:
+    """Host estimate of the worker prompt a lot of local sources will occupy.
+
+    Content bytes alone under-count: each file is fenced, listed in
+    ``local_source_documents``, and copied into ``known_sources``. That
+    wrapping is what made 438 files / 702 KiB fail while 1 file / 702 KiB
+    passed.
+    """
+
+    if content_bytes < 0 or source_count < 0:
+        raise ValueError("content_bytes and source_count must be >= 0")
+    return (
+        int(content_bytes)
+        + int(source_count) * PROMPT_BYTES_PER_LOCAL_SOURCE
+        + PROMPT_SCAFFOLD_RESERVE_BYTES
+    )
+
+
 def freeze_local_sources(
     paths: Sequence[str],
     *,
@@ -244,6 +271,26 @@ def freeze_local_sources(
                 f"excess {total_bytes - total_cap} bytes",
                 code="LOCAL_SOURCE_TOO_LARGE",
             )
+        # BATCHES passes n_lots * worker cap so the freeze can hold the whole
+        # corpus; reject_lots_over_budget then names the lot that does not fit.
+        # A single-worker freeze (None or one cap) must count wrapping here.
+        single_worker_freeze = (
+            max_total_bytes is None or max_total_bytes <= MAX_LOCAL_SOURCE_TOTAL_BYTES
+        )
+        if single_worker_freeze:
+            estimated = estimated_local_source_prompt_bytes(
+                total_bytes, len(frozen) + 1
+            )
+            if estimated > MAX_WORKER_PROMPT_BYTES:
+                raise IntakeError(
+                    f"local_sources exceed the worker prompt budget: "
+                    f"{len(frozen) + 1} files, {total_bytes} content bytes, "
+                    f"estimated {estimated} prompt bytes, "
+                    f"limit {MAX_WORKER_PROMPT_BYTES} bytes "
+                    f"({GROK_46_INPUT_BUDGET_TOKENS} tokens, grok-4.6 "
+                    "[input_too_large] budget observed 2026-08-28/29)",
+                    code="LOCAL_SOURCE_TOO_LARGE",
+                )
         suffix = resolved.suffix.casefold()
         media_type = _MEDIA_TYPES.get(suffix, "text/plain; charset=utf-8")
         try:

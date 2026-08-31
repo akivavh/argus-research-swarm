@@ -1262,9 +1262,15 @@ class ResearchController:
         exc: ProviderError,
     ) -> None:
         if exc.ambiguous:
-            reconciled = self.provider.reconcile(
-                attempt.session_id, trace_dir=self._trace_dir()
-            )
+            try:
+                reconciled = self.provider.reconcile(
+                    attempt.session_id, trace_dir=self._trace_dir()
+                )
+            except ProviderError:
+                # A never-started call's trace often has only the requested
+                # alias. That identity error must not replace the original
+                # failure or wipe sibling lots (issue #32).
+                reconciled = None
             if reconciled is not None:
                 attempt.status = "AMBIGUOUS"
                 attempt.resolved_model = reconciled.resolved_model

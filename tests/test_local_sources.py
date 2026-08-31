@@ -258,21 +258,22 @@ def test_oversized_local_source_is_rejected_before_open(
 
 
 def test_local_source_ceiling_is_derived_from_grok_46_usable_context() -> None:
-    """The 128 MiB round number is not a measurement. The ceiling is derived.
+    """The ceiling is the observed grok-4.6 input budget, not a 128 MiB round.
 
-    grok-4.6 publishes a 500_000-token context (xAI model card, 2026-08-12).
-    This was not live-scaled against a provider rejection.
+    Published context is 500_000 tokens. Live API rejections on 2026-08-28/29
+    named a 475_424-token input budget. Bytes/token is 2.5 from those prompts,
+    not 4 — 4 under-counted tokens and let the failing lots through.
     """
 
     assert local_source_module.GROK_46_CONTEXT_TOKENS == 500_000
-    assert local_source_module.GROK_46_RESERVED_NON_LOCAL_TOKENS == 200_000
-    assert local_source_module.BYTES_PER_TOKEN == 4
-    assert local_source_module.MAX_WORKER_PROMPT_BYTES == (
-        (500_000 - 200_000) * 4
-    )
+    assert local_source_module.GROK_46_INPUT_BUDGET_TOKENS == 475_424
+    assert local_source_module.BYTES_PER_TOKEN == 2.5
+    assert local_source_module.PROMPT_BYTES_PER_LOCAL_SOURCE == 2_000
+    assert local_source_module.MAX_WORKER_PROMPT_BYTES == int(475_424 * 2.5)
     assert local_source_module.MAX_LOCAL_SOURCE_TOTAL_BYTES == (
         local_source_module.MAX_WORKER_PROMPT_BYTES
         - local_source_module.PROMPT_SCAFFOLD_RESERVE_BYTES
+        - local_source_module.PROMPT_BYTES_PER_LOCAL_SOURCE
     )
     assert local_source_module.MAX_LOCAL_SOURCE_BYTES == (
         local_source_module.MAX_LOCAL_SOURCE_TOTAL_BYTES
@@ -329,6 +330,39 @@ def test_oversized_local_sources_fail_at_intake_naming_the_excess(
     assert "40 bytes declared" in failure.value.message
     assert "limit 32 bytes" in failure.value.message
     assert "excess 8 bytes" in failure.value.message
+    assert launched == []
+    assert service.list_runs()["runs"] == []
+
+
+def test_many_small_declared_files_fail_at_intake_before_a_run_id(
+    tmp_path: Path,
+) -> None:
+    """SINGLE path of issue #32: file count, not member count, blows the prompt."""
+
+    ensure_minimal_roster_profile(tmp_path / "archive")
+    paths = []
+    for index in range(600):
+        path = tmp_path / f"n{index:04d}.md"
+        path.write_text("x")
+        paths.append(str(path))
+    launched: list[str] = []
+    service = ResearchService(
+        root=tmp_path / "archive",
+        owner_id="owner",
+        client_id="client",
+        launcher=launched.append,
+    )
+
+    with pytest.raises(ServiceError) as failure:
+        service.start_research(
+            _request("Audit the declared files.", local_sources=paths),
+            idempotency_key="too-many-small-files",
+            roster=minimal_qualified_roster(),
+        )
+
+    assert failure.value.code == "LOCAL_SOURCE_TOO_LARGE"
+    assert "475424" in failure.value.message
+    assert "prompt bytes" in failure.value.message
     assert launched == []
     assert service.list_runs()["runs"] == []
 

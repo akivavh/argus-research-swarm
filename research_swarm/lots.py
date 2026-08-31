@@ -204,11 +204,20 @@ def reject_lots_over_budget(
                     f"lot {lot_id!r} names a local source the host did not freeze: {path}",
                     code="LOT_SOURCE_MISMATCH",
                 ) from exc
-        if total > limit:
+        source_count = len(lot.get("local_sources") or [])
+        estimated = local_source_module.estimated_local_source_prompt_bytes(
+            total, source_count
+        )
+        if total > limit or estimated > local_source_module.MAX_WORKER_PROMPT_BYTES:
             raise IntakeError(
                 f"lot {lot_id!r} exceeds the worker prompt budget: "
-                f"{total} bytes declared, limit {limit} bytes, "
-                f"excess {total - limit} bytes. "
+                f"{source_count} local sources, {total} content bytes, "
+                f"estimated {estimated} prompt bytes, "
+                f"limit {local_source_module.MAX_WORKER_PROMPT_BYTES} bytes "
+                f"({local_source_module.GROK_46_INPUT_BUDGET_TOKENS} tokens, "
+                "grok-4.6 [input_too_large] budget observed 2026-08-28/29), "
+                f"content cap {limit} bytes"
+                f"{'' if total <= limit else f', excess {total - limit} content bytes'}. "
                 "The engine does not split a causal group; shrink the lot or add members.",
                 code="LOT_EXCEEDS_WORKER_BUDGET",
             )

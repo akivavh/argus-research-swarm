@@ -630,6 +630,86 @@ def test_client_selected_continues_after_one_member_provider_failure() -> None:
     )
 
 
+def test_reconcile_identity_failure_does_not_wipe_sibling_lots() -> None:
+    """Issue #32: input_too_large was marked ambiguous; reconcile then raised
+    BLOCKED_MODEL_OR_TRACE and the supervisor replaced the whole result with
+    a four-field FAILED (branches: 0) even though sibling lots had completed.
+    """
+
+    from research_swarm.provider import ProviderError, ScriptedProvider
+
+    librarian = candidate_profile(
+        profile_id="fixture-librarian-reconcile-wipe",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+    )
+    red_team = candidate_profile(
+        profile_id="fixture-red-team-reconcile-wipe",
+        capability="ADVERSARIAL_CHECK",
+        state="CANDIDATE",
+    )
+    roster = build_roster(
+        roster_id="offline-reconcile-must-not-wipe",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(librarian, member_id="librarian"),
+            _member_from_snapshot(red_team, member_id="red-team"),
+        ],
+        selection_reason="Offline proof that reconcile identity failure preserves siblings.",
+        panel_non_substitutability_reason=(
+            "Bibliographic discovery and adversarial check are non-substitutable."
+        ),
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    )
+
+    class ReconcileRaisesIdentity(ScriptedProvider):
+        def reconcile(self, session_id: str, *, trace_dir: Path | None = None):
+            raise ProviderError(
+                "BLOCKED_MODEL_OR_TRACE",
+                "trace must identify the sealed backend only, observed ['grok-4.6']",
+            )
+
+    provider = ReconcileRaisesIdentity(
+        [
+            ProviderError(
+                "PROVIDER_INVOCATION_FAILED",
+                "nonzero exit",
+                ambiguous=True,
+            ),
+            output(
+                sources=[
+                    source(
+                        "lead-2",
+                        "https://example.com/counter",
+                        kind="material",
+                        authority="primary_repository",
+                        scope="about_the_world",
+                        access_state="retrieved",
+                    )
+                ]
+            ),
+        ]
+    )
+    result = ResearchController(
+        provider,
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
+    ).execute(request(mode="AUTO"), "run-reconcile-must-not-wipe", roster=roster)
+
+    assert result.state == "COMPLETED"
+    assert len(result.branches) >= 2
+    assert len(result.failed_branches) == 1
+    assert sum(1 for attempt in result.attempts if attempt.status == "COMPLETED") == 1
+
+
 def test_client_selected_panel_preserves_siblings_when_one_source_parent_is_missing(
     tmp_path: Path,
 ) -> None:

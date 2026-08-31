@@ -2732,6 +2732,93 @@ def test_trace_with_alias_and_backend_passes_but_other_model_blocks() -> None:
             [{"resolved_model": "grok-4.6-build"}, {"model": "grok-4.5"}]
         )
     assert captured.value.code == "BLOCKED_MODEL_OR_TRACE"
+    assert "sealed backend only" in captured.value.message
+    assert "grok-4.5" in captured.value.message
+
+
+def test_alias_only_trace_is_not_reported_as_a_backend_swap() -> None:
+    """Issue #32: grok CLI exits before sampling; the trace has grok-4.6, not grok-4.6-build."""
+
+    with pytest.raises(ProviderError) as captured:
+        _resolved_model_from_trace([{"model": "grok-4.6", "modelId": "grok-4.6"}])
+    assert captured.value.code == "BLOCKED_MODEL_OR_TRACE"
+    message = captured.value.message.casefold()
+    assert "grok-4.6" in captured.value.message
+    assert "not a backend swap" in message
+    assert "may not have started" in message
+    assert "sealed backend only" not in captured.value.message
+
+
+def test_input_too_large_is_not_blocked_model_or_trace(tmp_path: Path) -> None:
+    """The live 203/571-source failures were API 400 input_too_large, then a bad reconcile."""
+
+    calls: list[list[str]] = []
+    api_error = (
+        "Internal error: {\n"
+        '  "message": "API error (status 400 Bad Request): invalid-argument: '
+        "Failed to start sampling: [input_too_large] Current message "
+        '(527318 tokens) exceeds budget (475424 tokens)",\n'
+        '  "http_status": 400\n'
+        "}"
+    )
+
+    def catalog(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        return catalog_result(command)
+
+    def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        if len(command) > 1 and command[1] == "trace":
+            raise AssertionError("input_too_large must not reconcile a never-started call")
+        return subprocess.CompletedProcess(
+            command, 1, json.dumps({"type": "error", "message": api_error}), "Error: " + api_error
+        )
+
+    provider = GrokCLIProvider(
+        runner=runner,
+        catalog_runner=catalog,
+        allow_unisolated_test_provider=True,
+    )
+    with pytest.raises(ProviderError) as captured:
+        provider.invoke(invocation(tmp_path))
+    assert captured.value.code == "PROMPT_EXCEEDS_PROVIDER_BUDGET"
+    assert captured.value.ambiguous is False
+    assert "527318" in captured.value.message
+    assert "475424" in captured.value.message
+    assert "input_too_large" in captured.value.message
+    assert "backend" not in captured.value.message.casefold()
+    assert all(len(command) < 2 or command[1] != "trace" for command in calls)
+
+
+def test_prompt_over_provider_budget_is_rejected_before_grok_cli(tmp_path: Path) -> None:
+    from research_swarm.local_sources import MAX_WORKER_PROMPT_BYTES
+
+    def catalog(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        return catalog_result(command)
+
+    def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        raise AssertionError("Grok CLI must not be invoked for an over-budget prompt")
+
+    claims = tuple(
+        {"claim_id": f"c{index}", "text": "n" * 400}
+        for index in range(8_000)
+    )
+    bound = replace(invocation(tmp_path), known_claims=claims)
+    prompt_bytes = len(_build_prompt(bound).encode("utf-8"))
+    assert prompt_bytes > MAX_WORKER_PROMPT_BYTES
+
+    provider = GrokCLIProvider(
+        runner=runner,
+        catalog_runner=catalog,
+        allow_unisolated_test_provider=True,
+    )
+    with pytest.raises(ProviderError) as captured:
+        provider.invoke(bound)
+    assert captured.value.code == "PROMPT_EXCEEDS_PROVIDER_BUDGET"
+    assert captured.value.ambiguous is False
+    assert str(prompt_bytes) in captured.value.message
+    assert "475424" in captured.value.message
+    attempt_dir = tmp_path / physical_attempt_slug(bound.attempt_id)
+    assert (attempt_dir / "prompt.md").is_file()
 
 
 def test_trace_tool_receipts_pair_split_calls_and_preserve_same_name_count() -> None:
