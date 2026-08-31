@@ -277,11 +277,51 @@ def test_worker_output_parser_deduplicates_echoes_and_blocks_distinct_answers() 
     )
     assert _parse_worker_output(echoed) == first
 
-    ambiguous = "\n".join((json.dumps(first), json.dumps(second)))
-    with pytest.raises(ProviderError) as captured:
-        _parse_worker_output(ambiguous)
-    assert captured.value.code == "WORKER_OUTPUT_AMBIGUOUS"
-    assert captured.value.ambiguous is True
+    sequential = "\n".join((json.dumps(first), json.dumps(second)))
+    assert _parse_worker_output(sequential) == second
+
+
+def test_worker_output_parser_takes_last_concatenated_pretty_printed_object() -> None:
+    """Issue #33: two pretty-printed worker objects used to become WORKER_OUTPUT_MISSING."""
+
+    first = empty_output(
+        summary=(
+            "Starting PRIMARY_DOC_ANALYSIS of the assigned session transcript:\n"
+            "  first locating any public trail of the Bio v65 C1 v4 handoff/session, then\n"
+            "  binding claims to the local action log."
+        ),
+        stop_reason="tooling",
+    )
+    second = empty_output(
+        summary=(
+            "La traza Edit/Write/Bash cuadra en lo material con lo declarado "
+            "(preflight verde, probes RED, dos commits…)"
+        ),
+        stop_reason="Finished PRIMARY_DOC_ANALYSIS of the assigned session.",
+    )
+    stdout = json.dumps(first, indent=2) + "\n" + json.dumps(second, indent=2)
+    assert _parse_worker_output(stdout) == second
+
+
+def test_worker_output_missing_distinguishes_empty_from_unparseable() -> None:
+    """Issue #33: nothing returned and unparseable payload are different failures."""
+
+    with pytest.raises(ProviderError) as empty:
+        _parse_worker_output("")
+    with pytest.raises(ProviderError) as blank:
+        _parse_worker_output("  \n\t")
+    with pytest.raises(ProviderError) as garbage:
+        _parse_worker_output(
+            "Starting PRIMARY_DOC_ANALYSIS of the assigned session transcript"
+        )
+
+    assert empty.value.code == "WORKER_OUTPUT_MISSING"
+    assert blank.value.code == "WORKER_OUTPUT_MISSING"
+    assert garbage.value.code == "WORKER_OUTPUT_MISSING"
+    assert empty.value.message == blank.value.message
+    assert garbage.value.message != empty.value.message
+    assert "no output" in empty.value.message
+    assert "could not be parsed" in garbage.value.message
 
 
 def test_worker_output_parser_prefers_one_explicit_structured_wrapper() -> None:
