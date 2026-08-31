@@ -47,6 +47,24 @@ def _batches_roster(*member_ids: str) -> tuple[dict[str, Any], dict[str, Any]]:
     ), tracer
 
 
+def _single_roster() -> tuple[dict[str, Any], dict[str, Any]]:
+    tracer = candidate_profile(
+        profile_id="fixture-single-local-tracer",
+        capability="DISCOVERY",
+        state="CANDIDATE",
+        required_inputs=[],
+    )
+    return build_roster(
+        roster_id="offline-single-local",
+        topology="SINGLE",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[_member_from_snapshot(tracer, member_id="principal")],
+        selection_reason="One member, local files, empty seed_urls.",
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
+    ), tracer
+
+
 def _panel_roster() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     librarian = candidate_profile(
         profile_id="fixture-lot-librarian",
@@ -526,6 +544,45 @@ def test_lot_without_seed_urls_runs_none_lot_with_urls_runs_assigned() -> None:
         if item.branch_id == "branch:roster:with-url"
     ]
     assert url_invocations
+
+
+def test_single_local_sources_without_seed_urls_run_none() -> None:
+    """Issue #33: SINGLE with files on disk and empty seed_urls is NONE, like BATCHES."""
+
+    roster, tracer = _single_roster()
+    files = [
+        ("session.md", "The assigned session delegated then wrote the patch."),
+        ("session__subagents__agent-1.md", "Subagent executed the edit."),
+    ]
+    bundle = _bundle(files)
+    seen: dict[str, str] = {}
+
+    def worker(invocation: ProviderInvocation) -> dict[str, Any]:
+        branch_id = str(invocation.branch["branch_id"])
+        seen[branch_id] = invocation.tool_contract
+        assert invocation.assigned_urls == ()
+        assert invocation.local_source_documents
+        text = next(iter(invocation.local_source_documents))["content_utf8"]
+        return output(
+            claims=[claim(f"c-{branch_id}", None, text, text[:12])],
+        )
+
+    result = _controller(ScriptedProvider(worker), tracer).execute(
+        {
+            "question": "Digest the assigned session.",
+            "deliverable": "Digest.",
+            "mode": "SINGLE",
+            "local_sources": ["session.md", "session__subagents__agent-1.md"],
+            "seed_urls": [],
+        },
+        "run-single-local-none",
+        roster=roster,
+        local_source_bundle=bundle,
+    )
+
+    assert result.state == "COMPLETED"
+    assert seen["branch:roster:principal"] == TOOL_CONTRACT_NONE
+    assert any("delegated then wrote" in row["text"] for row in result.claims)
 
 
 def test_assigned_docs_empty_plan_is_incomplete_then_retry_reads_the_lot() -> None:

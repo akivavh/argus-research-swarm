@@ -739,6 +739,11 @@ class ResearchController:
                                     for source in result.sources
                                     if str(source.get("source_id")) in assigned_ids
                                 )
+                    elif assigned_docs and not any(
+                        str(url).strip() for url in (payload.get("seed_urls") or ())
+                    ):
+                        # Local files and empty seed_urls have nothing to fetch, in any topology.
+                        tool_contract = TOOL_CONTRACT_NONE
                     invocation = ProviderInvocation(
                         run_id=run_id,
                         attempt_id=attempt.attempt_id,
