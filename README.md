@@ -126,12 +126,19 @@ in prose, including runtime outputs such as `report.md`, are not locators.
 
 **BATCHES** splits a large task into **declared lots** — causal groups the
 launcher understands (a session plus the subagents it spawned, a PR plus its
-thread). Each worker receives only its lot. The worker ceiling is a constraint:
-a lot that does not fit fails at intake naming that lot; the engine does not
-carve it by bytes. Workers use the ASSIGNED tool contract: they may fetch URLs
-listed on the lot, and cannot search. After every lot finishes, a synthesis
-worker reasons over the combined ledger — unifying agreements and naming
-contradictions — instead of concatenating summaries.
+thread). Each worker receives only its lot; retries do not see sibling claims.
+The worker ceiling is the grok-4.6 input budget of **475 424 tokens** (the
+`[input_too_large]` figure observed 2026-08-28/29), counting per-file wrapping
+rather than content bytes alone. A lot that does not fit fails at intake
+naming that lot (`LOT_EXCEEDS_WORKER_BUDGET`); the engine does not carve it
+by bytes.
+
+A lot worker is `ASSIGNED` when the lot lists `seed_urls` (fetch those URLs,
+no search) and `NONE` when `seed_urls` is empty — no tools, typical of an
+all-local lot. Synthesis is always `NONE`. SINGLE and PANEL use `NONE` the
+same way when the run has local files and empty `seed_urls`. After every lot
+finishes, a synthesis worker reasons over the combined ledger — unifying
+agreements and naming contradictions — instead of concatenating summaries.
 
 **PANEL** is the opposite split: every lens sees the **same** material on a
 frozen topology.

@@ -21,6 +21,31 @@ frozen contract and the report **without paying for a new run** — see
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
 | `runtime/checkpoint.v1.json` | live state while the run is executing |
+| `runtime/engine-identity.v1.json` | Snapshot of `commit` / `branch` / `dirty` taken at run **start**. The receipt copies this; a later checkout does not rewrite it. |
+
+## Engine identity
+
+`final/run-receipt.v1.json` → `engine` names the code that produced the run.
+Two runs with the same material and model can still differ by engine.
+
+| Field | What it is |
+|---|---|
+| `commit` | `git rev-parse HEAD` of the package source tree at run start |
+| `branch` | `git rev-parse --abbrev-ref HEAD` at the same moment |
+| `dirty` | `true` when `git status --porcelain --untracked-files=all` is non-empty (untracked files count) |
+
+`catalog.py` writes `runtime/engine-identity.v1.json` when the run is created.
+The receipt copies that snapshot at seal (`receipt_engine` in
+`engine_identity.py`). Capture is at start on purpose: a checkout under a
+live run must not change what the receipt says ran.
+
+If git is unavailable at capture, all three fields are `null`. A receipt
+without an `engine` key predates this field (see #39, PR #42): the code that
+ran is not recoverable from the artifact.
+
+```text
+python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('engine'))"
+```
 
 ## Error codes
 
@@ -65,6 +90,22 @@ The host could not freeze a declared file before run creation. Fix permissions
 or the path for `LOCAL_SOURCE_UNREADABLE`; stop the writer and retry for
 `LOCAL_SOURCE_CHANGED`; provide a text-bearing file (or OCR a scanned PDF first)
 for `LOCAL_SOURCE_INACCESSIBLE`. These failures occur before provider work.
+
+### `LOT_EXCEEDS_WORKER_BUDGET`
+
+Intake refused to create a BATCHES run because a named lot would exceed the
+grok-4.6 worker prompt budget. The error names `lot_id`, source count,
+content bytes, estimated prompt bytes, the 1_188_560-byte / 475424-token
+limit, and the content cap. No run is created and no provider call is made.
+
+The ceiling is `GROK_46_INPUT_BUDGET_TOKENS` (475424), not the published
+500_000-token context window. Bytes/token is 2.5 from the 2026-08-28/29
+`[input_too_large]` rejections. The estimate adds 2_000 bytes per file plus
+a 64 KiB scaffold reserve — wrapping, not content, is why 438 files / 702 KiB
+failed while one file / 702 KiB passed (`estimated_local_source_prompt_bytes`
+in `local_sources.py`).
+
+Shrink the lot or add members. The engine does not split a causal group.
 
 ### Declared audit source inaccessible
 
@@ -121,7 +162,9 @@ run. Three observed causes:
    legitimate, and current versions resolve same-run sibling sources.
 3. A malformed `source_id` (e.g. an empty prefix producing `SRC--<hash>`).
 
-The offending branch fails alone; siblings are preserved.
+The runtime retries `SOURCE_PARENT_MISSING` **once** at the worker boundary
+(`CONTRACT_RETRY_CODES` in `controller.py`). A second miss blocks that
+branch alone; siblings are preserved.
 
 ### `CLAIM_ID_COLLISION`
 
@@ -172,6 +215,43 @@ branch fails alone; siblings are preserved. Usual causes: worker invented a
 parent id, or a rooted follow-up cited a claim from another branch that never
 merged. Fix the packet / parent wiring; on old runs, reprocess to keep the
 intact siblings.
+
+### `PROMPT_EXCEEDS_PROVIDER_BUDGET`
+
+The worker prompt exceeded the grok-4.6 input budget (475424 tokens). Two
+gates, same code:
+
+1. **Before the CLI.** If the sealed `prompt.md` is larger than
+   `MAX_WORKER_PROMPT_BYTES` (475424 × 2.5 = 1_188_560 bytes), the provider
+   raises without invoking grok. Details: `prompt_bytes`, `limit_bytes`,
+   `limit_tokens`.
+2. **After the CLI.** grok exits 1 with
+   `[input_too_large] Current message (N tokens) exceeds budget (475424 tokens)`.
+   The provider maps that to this code and does **not** reconcile a trace —
+   the sampling call never started. This is not a backend-identity failure.
+
+On BATCHES, intake should already have rejected an over-budget lot as
+`LOT_EXCEEDS_WORKER_BUDGET`. This code still fires for a synthesis payload
+or any prompt that grew past the estimate. Shrink the lot or the synthesis
+payload.
+
+Look at `provider/attempt-*/prompt.md` size and the error `details`.
+
+### `WORKER_OUTPUT_MISSING`
+
+The provider finished but `_parse_worker_output` found nothing ingestible.
+The **message** tells the two cases apart:
+
+| Message | What happened |
+|---|---|
+| `worker returned no output` | stdout was empty or whitespace |
+| `worker output could not be parsed` | stdout had bytes that were not a worker JSON object |
+
+This is not `WORKER_SCHEMA_INVALID` (one unambiguous object that failed the
+schema) and not `WORKER_OUTPUT_AMBIGUOUS` (more than one distinct candidate).
+Pretty-printed concatenated objects are accepted; the last valid one wins
+(see #33). Inspect `provider/attempt-*/stdout.json`. `num_turns = 1` with
+~1–2 KB often means the worker answered without investigating.
 
 ## Legitimate non-FAILED terminals
 
