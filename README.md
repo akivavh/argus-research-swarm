@@ -17,6 +17,11 @@ One swarm, four modes, source-first:
 | **PANEL** | Same material, different lenses on a frozen topology |
 | **AUTO** | Discovery: the run grows itself |
 
+Which of those to pick, in what order, and what the choice means — including
+that MCP/CLI starts pin a `roster.v1` **topology** and that AUTO-as-growth is
+not on those surfaces — is [docs/operating-model.md](docs/operating-model.md).
+Do not reconstruct it from `controller.py`.
+
 Social posts and community content can open a lead. They are never enough authority for a claim about the world. If a reference cannot be followed, the run keeps the gap, the cause, and the next possible step. It does not invent a close.
 
 ## What the runtime does
@@ -34,6 +39,10 @@ question / signal / URL
 → synthesis only from the ledger
 → sealed run, reusable from any client
 ```
+
+That growth path is AUTO under controller-owned topology (`LEGACY_DYNAMIC`).
+MCP and CLI starts are `CLIENT_SELECTED`: the roster is the team, and workers
+cannot add members. See [docs/operating-model.md](docs/operating-model.md).
 
 Four principles:
 
@@ -114,7 +123,7 @@ research-swarm artifacts RUN_ID
 research-swarm verify RUN_ID
 ```
 
-`start` requires `--roster`: the exact resolved `roster.v1` JSON (object, `@path`, or `-` for stdin). Grok is research-only and cannot invent the roster. Catalog flow before a run: list/get profiles and panels → optional create/adapt → `resolve_roster` → `start` with that roster.
+`start` requires `--roster`: the exact resolved `roster.v1` JSON (object, `@path`, or `-` for stdin). Grok is research-only and cannot invent the roster. Catalog flow before a run: list/get profiles and panels → optional create/adapt → `resolve_roster` → `start` with that roster. There is no `research-swarm resolve-roster` verb; produce the roster through MCP or by assembling `roster.v1` JSON. What each catalog step *means* is [docs/operating-model.md](docs/operating-model.md).
 
 The request form is `"local_sources": ["C:\\path\\to\\audit.canvas"]`; the CLI
 flag `--local-source` is repeatable. Supported audit formats include `.canvas`,
@@ -164,7 +173,7 @@ Wire that into Claude Code, Codex, or Cursor. Same tools, same archive.
 
 MCP tools: `capabilities`, `list_profiles`, `get_profile`, `get_profile_template`, `create_profile`, `adapt_profile`, `list_panels`, `get_panel`, `create_panel`, `adapt_panel`, `resolve_roster`, `start_research`, `get_research`, `provide_research_input`, `resume_research`, `continue_research`, `cancel_research`, `list_runs`, `search_evidence`, `list_artifacts`, `read_artifact`, `verify_run`.
 
-Catalog flow before research: `list_profiles` / `list_panels` → `get_profile` / `get_panel` → optional `create_profile` / `adapt_profile` or `create_panel` / `adapt_panel` → `resolve_roster` → `start_research` with the exact `roster.v1` passed separately from `research-request.v1`.
+Catalog flow before research: `list_profiles` / `list_panels` → `get_profile` / `get_panel` → optional `create_profile` / `adapt_profile` or `create_panel` / `adapt_panel` → `resolve_roster` → `start_research` with the exact `roster.v1` passed separately from `research-request.v1`. Operator meaning of that flow — mode vs topology, CANDIDATE vs QUALIFIED, concurrency — is [docs/operating-model.md](docs/operating-model.md).
 
 ## Papers
 
@@ -185,7 +194,9 @@ uv run pytest -q
 
 ## Troubleshooting
 
-Every error code the engine emits is documented with cause and fix in
+Before the first start, [docs/operating-model.md](docs/operating-model.md)
+answers what to choose and in what order. After a failed or blocked run, every
+error code the engine emits is documented with cause and fix in
 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — including which failures
 are recoverable by reprocessing a run without paying for a new one.
 

@@ -59,9 +59,11 @@ reproduction command, and links to the relevant remediation notes.
 
 Before filing, read [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md). It lists
 each known engine error, its cause, and whether the run can be reprocessed
-without another provider call. Do not paste the complete
-`final/controller-result.v1.json`; it can be several megabytes. The templates
-show how to extract only the relevant fields.
+without another provider call. For pre-launch questions (mode, roster,
+qualification state), read [docs/operating-model.md](docs/operating-model.md)
+first rather than reconstructing the answers from `controller.py`. Do not paste
+the complete `final/controller-result.v1.json`; it can be several megabytes.
+The templates show how to extract only the relevant fields.
 
 The templates bind the GitHub web UI. Issues opened with `gh issue create`
 are checked locally by `scripts/guard_issue_create.py`: a `type/bug` or
@@ -75,6 +77,10 @@ must be reported privately as described in [SECURITY.md](SECURITY.md), never in
 a public issue.
 
 ## Documentation and evidence
+
+The operator-facing model (what to choose before `start_research`) lives in
+[docs/operating-model.md](docs/operating-model.md). Post-run error codes live in
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 
 Documentation should distinguish observed behavior, project policy, inference,
 and unknowns. Link claims about the runtime to the relevant command, test,
