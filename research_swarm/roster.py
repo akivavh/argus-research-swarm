@@ -68,7 +68,10 @@ def infer_roster_topology(
     if requested is not None and str(requested).strip():
         topology = str(requested).strip().upper()
         if topology not in ROSTER_TOPOLOGIES:
-            raise RouteValidationError("roster topology is invalid")
+            raise RouteValidationError(
+                "roster topology is invalid; expected "
+                + ", ".join(sorted(ROSTER_TOPOLOGIES))
+            )
         return topology
     if len(members) == 1:
         return "SINGLE"
@@ -140,7 +143,10 @@ def validate_roster(value: Mapping[str, Any]) -> dict[str, Any]:
         )
     topology = normalized["topology"]
     if topology not in ROSTER_TOPOLOGIES:
-        raise RouteValidationError("roster topology is invalid")
+        raise RouteValidationError(
+            "roster topology is invalid; expected "
+            + ", ".join(sorted(ROSTER_TOPOLOGIES))
+        )
     _require_nonempty_str(normalized["roster_id"], label="roster_id")
     _require_nonempty_str(normalized["selection_reason"], label="selection_reason")
 
@@ -153,9 +159,15 @@ def validate_roster(value: Mapping[str, Any]) -> dict[str, Any]:
         "client_name",
         "client_session_id",
     }:
-        raise RouteValidationError("selecting_client has an invalid shape")
+        raise RouteValidationError(
+            "selecting_client has an invalid shape; "
+            "required keys: client_kind, client_name; optional: client_session_id"
+        )
     if client["client_kind"] not in ROSTER_CLIENT_KINDS:
-        raise RouteValidationError("selecting_client.client_kind is invalid")
+        raise RouteValidationError(
+            "selecting_client.client_kind is invalid; expected "
+            + ", ".join(sorted(ROSTER_CLIENT_KINDS))
+        )
     _require_nonempty_str(client["client_name"], label="selecting_client.client_name")
     if "client_session_id" in client and client["client_session_id"] is not None:
         _require_nonempty_str(
@@ -190,7 +202,10 @@ def validate_roster(value: Mapping[str, Any]) -> dict[str, Any]:
     for index, member in enumerate(members):
         label = f"members[{index}]"
         if not isinstance(member, dict) or set(member) != _MEMBER_REQUIRED:
-            raise RouteValidationError(f"{label} has an invalid shape")
+            raise RouteValidationError(
+                f"{label} has an invalid shape; required keys: "
+                + ", ".join(sorted(_MEMBER_REQUIRED))
+            )
         member_id = _require_nonempty_str(member["member_id"], label=f"{label}.member_id")
         if member_id in seen_members:
             raise RouteValidationError(f"duplicate roster member_id: {member_id}")
@@ -203,7 +218,10 @@ def validate_roster(value: Mapping[str, Any]) -> dict[str, Any]:
         )
         state = member["qualification_state"]
         if state not in PROFILE_QUALIFICATION_STATES:
-            raise RouteValidationError(f"{label}.qualification_state is invalid")
+            raise RouteValidationError(
+                f"{label}.qualification_state is invalid; expected "
+                + ", ".join(sorted(PROFILE_QUALIFICATION_STATES))
+            )
         if state == "RETIRED":
             raise RouteValidationError(f"{label} references a RETIRED profile")
         if state == "CANDIDATE":

@@ -10,13 +10,58 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal, NotRequired, TypedDict
 
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
 
 from . import __version__
+from .models import Capability
 from .service import ResearchService
+
+QualificationState = Literal["CANDIDATE", "QUALIFIED", "PREFERRED", "RETIRED"]
+ClientKind = Literal["CODEX", "CLAUDE", "CURSOR", "CLI", "OTHER"]
+RosterTopology = Literal["SINGLE", "BATCH", "BATCHES", "PANEL"]
+
+
+class SelectingClient(TypedDict):
+    client_kind: ClientKind
+    client_name: str
+    client_session_id: NotRequired[str]
+
+
+class RosterMember(TypedDict):
+    member_id: str
+    profile_id: str
+    profile_version: str
+    profile_content_sha256: str
+    qualification_state: QualificationState
+    mission: str
+    focus: str
+    starter_queries: list[str]
+
+
+def _json_object(value: Any) -> dict[str, Any]:
+    """Unwrap an MCP/Pydantic nested model so the engine sees a plain dict."""
+
+    if isinstance(value, dict):
+        return value
+    dump = getattr(value, "model_dump", None)
+    if callable(dump):
+        try:
+            dumped = dump(exclude_unset=True)
+        except TypeError:
+            dumped = dump()
+        if isinstance(dumped, dict):
+            return dumped
+    raise TypeError(f"expected a JSON object, got {type(value).__name__}")
+
+
+def _json_objects(value: list[Any] | None) -> list[dict[str, Any]] | None:
+    if value is None:
+        return None
+    return [_json_object(item) for item in value]
+
 
 READ_ONLY = ToolAnnotations(
     readOnlyHint=True,
@@ -91,14 +136,16 @@ def create_server(
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     def list_profiles(
-        capability: str | None = None,
+        capability: Capability | None = None,
         domain: str | None = None,
-        states: list[str] | None = None,
+        states: list[QualificationState] | None = None,
     ) -> dict[str, Any]:
         """List sealed and registry specialist profiles without mutating state."""
 
         return current_service().list_profiles(
-            capability=capability, domain=domain, states=states
+            capability=None if capability is None else str(capability),
+            domain=domain,
+            states=states,
         )
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
@@ -161,26 +208,37 @@ def create_server(
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     def resolve_roster(
-        selecting_client: dict[str, Any],
+        selecting_client: SelectingClient,
         selection_reason: str,
         panel_id: str | None = None,
         panel_version: str | None = None,
         member_ids: list[str] | None = None,
-        members: list[dict[str, Any]] | None = None,
-        topology: str | None = None,
+        members: list[RosterMember] | None = None,
+        topology: RosterTopology | None = None,
         panel_non_substitutability_reason: str | None = None,
         candidate_acknowledgement_reason: str | None = None,
     ) -> dict[str, Any]:
-        """Resolve a CLIENT_SELECTED roster.v1 from a panel or explicit members."""
+        """Resolve a CLIENT_SELECTED roster.v1 from a panel or explicit members.
+
+        selecting_client.client_kind must be one of CODEX, CLAUDE, CURSOR, CLI,
+        OTHER. An MCP host that is not those named clients uses OTHER.
+
+        Explicit members require exactly these keys: member_id, profile_id,
+        profile_version, profile_content_sha256, qualification_state, mission,
+        focus, starter_queries. profile_content_sha256 is the profile's
+        content_sha256 from get_profile; it cannot be invented.
+
+        topology, when set, must be one of SINGLE, BATCH, BATCHES, PANEL.
+        """
 
         return current_service().resolve_roster(
-            selecting_client=selecting_client,
+            selecting_client=_json_object(selecting_client),
             selection_reason=selection_reason,
             panel_id=panel_id,
             panel_version=panel_version,
             member_ids=member_ids,
-            members=members,
-            topology=topology,
+            members=_json_objects(members),
+            topology=None if topology is None else str(topology),
             panel_non_substitutability_reason=panel_non_substitutability_reason,
             candidate_acknowledgement_reason=candidate_acknowledgement_reason,
         )

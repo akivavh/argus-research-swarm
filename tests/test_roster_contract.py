@@ -135,3 +135,45 @@ def test_retired_member_rejected() -> None:
             members=[_member("only", "p1", state="RETIRED")],
             selection_reason="should fail",
         )
+
+
+def test_invalid_client_kind_names_allowed_values() -> None:
+    with pytest.raises(RouteValidationError) as exc:
+        build_roster(
+            roster_id="bad-client",
+            topology="SINGLE",
+            selecting_client={"client_kind": "MCP", "client_name": "hermes"},
+            members=[_member("only", "p1")],
+            selection_reason="hermes over MCP",
+        )
+    message = str(exc.value)
+    for kind in ("CODEX", "CLAUDE", "CURSOR", "CLI", "OTHER"):
+        assert kind in message
+
+
+def test_explicit_member_missing_hash_names_required_keys() -> None:
+    member = _member("only", "p1")
+    member.pop("profile_content_sha256")
+    with pytest.raises(RouteValidationError) as exc:
+        build_roster(
+            roster_id="missing-hash",
+            topology="SINGLE",
+            selecting_client={"client_kind": "OTHER", "client_name": "hermes"},
+            members=[member],
+            selection_reason="explicit member without hash",
+        )
+    assert "profile_content_sha256" in str(exc.value)
+
+
+def test_invalid_topology_names_allowed_values() -> None:
+    with pytest.raises(RouteValidationError) as exc:
+        build_roster(
+            roster_id="bad-topo",
+            topology="TEAM",
+            selecting_client={"client_kind": "OTHER", "client_name": "hermes"},
+            members=[_member("only", "p1")],
+            selection_reason="guessed topology",
+        )
+    message = str(exc.value)
+    for topology in ("SINGLE", "BATCH", "BATCHES", "PANEL"):
+        assert topology in message
