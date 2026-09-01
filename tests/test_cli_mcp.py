@@ -20,9 +20,18 @@ import pytest
 from research_swarm.cli import main
 from research_swarm.mcp_server import create_server
 from tests.roster_fixtures import ensure_minimal_roster_profile, minimal_qualified_roster
-from research_swarm.models import specialist_profile_content_sha256
+from research_swarm.models import (
+    PROFILE_QUALIFICATION_STATES,
+    Capability,
+    specialist_profile_content_sha256,
+)
 from research_swarm.profiles import ProfileRegistry
-from research_swarm.roster import build_roster
+from research_swarm.roster import (
+    ROSTER_CLIENT_KINDS,
+    ROSTER_TOPOLOGIES,
+    _MEMBER_REQUIRED,
+    build_roster,
+)
 from research_swarm.service import ServiceError
 from research_swarm.catalog import Catalog, capacity_benchmark_pack_sha256
 from research_swarm.service import ResearchService
@@ -1053,6 +1062,197 @@ def test_mcp_exposes_exact_tools_with_read_only_annotations() -> None:
     }:
         assert by_name[name].annotations.read_only_hint is False
         assert by_name[name].annotations.idempotent_hint is True
+
+
+def _resolve_schema(root: dict[str, Any], node: Any) -> Any:
+    if isinstance(node, dict) and "$ref" in node:
+        current: Any = root
+        for part in str(node["$ref"]).lstrip("#/").split("/"):
+            current = current[part]
+        extras = {key: value for key, value in node.items() if key != "$ref"}
+        if isinstance(current, dict):
+            return {**current, **extras}
+        return current
+    return node
+
+
+def _schema_enums(node: Any, root: dict[str, Any] | None = None) -> list[set[str]]:
+    if root is None and isinstance(node, dict):
+        root = node
+    elif root is None:
+        root = {}
+    node = _resolve_schema(root, node)
+    found: list[set[str]] = []
+    if isinstance(node, dict):
+        if "enum" in node:
+            found.append({str(item) for item in node["enum"]})
+        for key, value in node.items():
+            if key == "$defs":
+                continue
+            found.extend(_schema_enums(value, root))
+    elif isinstance(node, list):
+        for item in node:
+            found.extend(_schema_enums(item, root))
+    return found
+
+
+def _schema_property_names(node: Any, root: dict[str, Any] | None = None) -> set[str]:
+    if root is None and isinstance(node, dict):
+        root = node
+    elif root is None:
+        root = {}
+    node = _resolve_schema(root, node)
+    names: set[str] = set()
+    if isinstance(node, dict):
+        properties = node.get("properties")
+        if isinstance(properties, dict):
+            names.update(str(key) for key in properties)
+        for key, value in node.items():
+            if key == "$defs":
+                continue
+            names |= _schema_property_names(value, root)
+    elif isinstance(node, list):
+        for item in node:
+            names |= _schema_property_names(item, root)
+    return names
+
+
+def _tool_error_text(result: Any) -> str:
+    parts = [str(result)]
+    for item in getattr(result, "content", None) or []:
+        text = getattr(item, "text", None)
+        if text:
+            parts.append(str(text))
+    structured = getattr(result, "structured_content", None)
+    if structured:
+        parts.append(json.dumps(structured, default=str))
+    return "\n".join(parts)
+
+
+def _call_tool_message(server: Any, name: str, arguments: dict[str, Any]) -> str:
+    try:
+        result = asyncio.run(server.call_tool(name, arguments))
+    except Exception as exc:
+        return str(exc)
+    if getattr(result, "is_error", False):
+        return _tool_error_text(result)
+    raise AssertionError(f"{name} accepted invalid arguments: {result}")
+
+
+def test_mcp_list_profiles_schema_closes_states_and_capability() -> None:
+    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    tools = asyncio.run(server.list_tools())
+    schema = {tool.name: tool for tool in tools}["list_profiles"].input_schema
+    properties = schema["properties"]
+    assert any(
+        PROFILE_QUALIFICATION_STATES <= values
+        for values in _schema_enums(properties["states"], schema)
+    )
+    assert any(
+        {item.value for item in Capability} <= values
+        for values in _schema_enums(properties["capability"], schema)
+    )
+
+
+def test_mcp_list_profiles_unknown_state_names_allowed_values() -> None:
+    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    message = _call_tool_message(server, "list_profiles", {"states": ["ACTIVE"]})
+    for state in PROFILE_QUALIFICATION_STATES:
+        assert state in message
+
+
+def test_mcp_resolve_roster_schema_closes_client_kind_members_and_topology() -> None:
+    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    tools = asyncio.run(server.list_tools())
+    resolve = {tool.name: tool for tool in tools}["resolve_roster"]
+    schema = resolve.input_schema
+    properties = schema["properties"]
+    assert any(
+        ROSTER_CLIENT_KINDS <= values
+        for values in _schema_enums(properties["selecting_client"], schema)
+    )
+    assert _MEMBER_REQUIRED <= _schema_property_names(properties["members"], schema)
+    assert any(
+        ROSTER_TOPOLOGIES <= values
+        for values in _schema_enums(properties["topology"], schema)
+    )
+    description = resolve.description or ""
+    assert "profile_content_sha256" in description
+    assert "get_profile" in description
+    assert "content_sha256" in description
+    assert "OTHER" in description
+
+
+def test_mcp_resolve_roster_unknown_client_kind_names_allowed_values() -> None:
+    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    message = _call_tool_message(
+        server,
+        "resolve_roster",
+        {
+            "selecting_client": {
+                "client_kind": "MCP",
+                "client_name": "hermes",
+            },
+            "selection_reason": "hermes over MCP",
+            "members": [
+                {
+                    "member_id": "only",
+                    "profile_id": "p1",
+                    "profile_version": "1.0.0",
+                    "profile_content_sha256": "a" * 64,
+                    "qualification_state": "QUALIFIED",
+                    "mission": "m",
+                    "focus": "f",
+                    "starter_queries": ["q"],
+                }
+            ],
+        },
+    )
+    for kind in ROSTER_CLIENT_KINDS:
+        assert kind in message
+
+
+class _RosterCaptureService(FakeService):
+    def resolve_roster(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(("resolve_roster", (), kwargs))
+        return {"roster": {"schema_version": "roster.v1"}}
+
+
+def test_mcp_resolve_roster_passes_plain_dicts_to_the_engine() -> None:
+    service = _RosterCaptureService()
+    server = create_server(service=service)  # type: ignore[arg-type]
+    member = {
+        "member_id": "only",
+        "profile_id": "p1",
+        "profile_version": "1.0.0",
+        "profile_content_sha256": "a" * 64,
+        "qualification_state": "QUALIFIED",
+        "mission": "m",
+        "focus": "f",
+        "starter_queries": ["q"],
+    }
+    result = asyncio.run(
+        server.call_tool(
+            "resolve_roster",
+            {
+                "selecting_client": {
+                    "client_kind": "OTHER",
+                    "client_name": "hermes",
+                },
+                "selection_reason": "explicit member from get_profile",
+                "members": [member],
+                "topology": "SINGLE",
+            },
+        )
+    )
+    assert result.is_error is False
+    kwargs = service.calls[-1][2]
+    assert kwargs["selecting_client"] == {
+        "client_kind": "OTHER",
+        "client_name": "hermes",
+    }
+    assert kwargs["members"] == [member]
+    assert kwargs["topology"] == "SINGLE"
 
 
 def test_mcp_start_returns_structured_poll_response() -> None:

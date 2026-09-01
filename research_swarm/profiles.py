@@ -610,10 +610,16 @@ class ProfileRegistry:
             try:
                 capability = Capability(str(capability)).value
             except ValueError as exc:
-                raise ProfileRegistryError(f"unknown capability: {capability}") from exc
+                raise ProfileRegistryError(
+                    f"unknown capability: {capability}; expected "
+                    + ", ".join(sorted(item.value for item in Capability))
+                ) from exc
         allowed = set(states) if states is not None else set(PROFILE_QUALIFICATION_STATES)
         if not allowed <= set(PROFILE_QUALIFICATION_STATES):
-            raise ProfileRegistryError("states contains an unknown qualification state")
+            raise ProfileRegistryError(
+                "states contains an unknown qualification state; expected "
+                + ", ".join(sorted(PROFILE_QUALIFICATION_STATES))
+            )
         selections: list[ProfileSelection] = []
         if not self.profiles_dir.is_dir():
             return selections
@@ -644,7 +650,10 @@ class ProfileRegistry:
         try:
             capability_value = Capability(str(capability)).value
         except ValueError as exc:
-            raise ProfileRegistryError(f"unknown capability: {capability}") from exc
+            raise ProfileRegistryError(
+                f"unknown capability: {capability}; expected "
+                + ", ".join(sorted(item.value for item in Capability))
+            ) from exc
         states = tuple(str(state) for state in allowed_states)
         if not states or not set(states) <= {"QUALIFIED", "PREFERRED"}:
             raise ProfileRegistryError(

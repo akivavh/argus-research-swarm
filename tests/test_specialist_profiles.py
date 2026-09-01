@@ -1094,3 +1094,29 @@ def test_registry_rejects_windows_junction_without_symlink_privilege(tmp_path: P
         if junction.exists():
             os.rmdir(junction)
     assert sentinel.read_text(encoding="utf-8") == "preserve target"
+
+
+def test_list_unknown_qualification_state_names_allowed_values(tmp_path: Path) -> None:
+    registry = ProfileRegistry(tmp_path, ensure_dirs=False)
+    with pytest.raises(ProfileRegistryError) as exc:
+        registry.list(states=["ACTIVE"])
+    message = str(exc.value)
+    for state in ("CANDIDATE", "QUALIFIED", "PREFERRED", "RETIRED"):
+        assert state in message
+
+
+def test_list_unknown_capability_names_allowed_values(tmp_path: Path) -> None:
+    registry = ProfileRegistry(tmp_path, ensure_dirs=False)
+    with pytest.raises(ProfileRegistryError) as exc:
+        registry.list(capability="RESEARCH")
+    message = str(exc.value)
+    for capability in (
+        "DISCOVERY",
+        "SOURCE_TRACE",
+        "PRIMARY_DOC_ANALYSIS",
+        "SCIENTIFIC_METHOD",
+        "QUANTITATIVE_ANALYSIS",
+        "DOMAIN_ADJUDICATION",
+        "ADVERSARIAL_CHECK",
+    ):
+        assert capability in message
