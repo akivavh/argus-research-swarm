@@ -4,6 +4,9 @@ Every error code the engine can emit at run close, with its cause and fix.
 All of these were observed, diagnosed and fixed on real runs — none are
 hypothetical.
 
+Before the first start — which mode, which catalog call, what a CANDIDATE
+acknowledgement means — see [operating-model.md](operating-model.md).
+
 **Golden rule:** a `FAILED` or `BLOCKED` run is usually **not lost work**. The
 evidence ledger (sources, claims, receipts) is written incrementally and
 survives the failed close. Reprocessing re-merges the ledger and emits the
