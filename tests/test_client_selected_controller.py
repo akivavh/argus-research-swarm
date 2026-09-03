@@ -136,7 +136,7 @@ def _execute_three_member_panel(
     tmp_path: Path,
     *,
     suffix: str,
-    script: dict[str, list[Any]],
+    script: dict[str, list[Any]] | Callable[[ProviderInvocation], Any],
     run_id: str | None = None,
 ) -> tuple[Any, ScriptedProvider]:
     librarian = candidate_profile(
@@ -170,7 +170,9 @@ def _execute_three_member_panel(
         candidate_experimental_acknowledgement=True,
         candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
-    provider = ScriptedProvider(_script_by_branch(script))
+    provider = ScriptedProvider(
+        script if callable(script) else _script_by_branch(script)
+    )
     result = ResearchController(
         provider,
         RetentionStore(tmp_path),
@@ -2048,6 +2050,138 @@ def test_client_selected_incomplete_retry_then_tools_merges(
     assert "## Sources from the ledger" in report
     assert librarian_url in report
     assert retry_url in report
+
+
+def _merge_journal_signature(result: Any) -> list[tuple[str, str | None, str | None]]:
+    """Deterministic merge/journal order: send order, not wall clock."""
+
+    rows: list[tuple[str, str | None, str | None]] = []
+    for event in result.journal_events:
+        event_type = str(event.get("event_type"))
+        payload = event.get("payload") or {}
+        if event_type == "branch_merged":
+            rows.append(
+                (
+                    event_type,
+                    str(payload.get("branch_id")),
+                    str(payload.get("attempt_id")),
+                )
+            )
+        elif event_type == "ledger_revised":
+            rows.append(
+                (
+                    event_type,
+                    str(payload.get("claim_id")),
+                    str(payload.get("disposition")),
+                )
+            )
+    return rows
+
+
+def test_client_selected_contract_retry_is_planned_before_slow_sibling_completes(
+    tmp_path: Path,
+) -> None:
+    """A hollow lens is re-planned into the same wave; merge order stays send order.
+
+    The slow sibling blocks inside the provider until the tracer retry has been
+    *planned* (its invoke starts, which is after attempt_planned). Today's
+    `_invoke_wave` barrier waits for every future before any retry is planned,
+    so this assertion fails: attempt_planned of the retry is after
+    attempt_completed of the slow sibling.
+    """
+
+    def _run(run_id: str) -> Any:
+        retry_planned = threading.Event()
+
+        def script(invocation: ProviderInvocation) -> Any:
+            branch_id = invocation.branch["branch_id"]
+            if branch_id == "branch:roster:red-team":
+                if not retry_planned.wait(timeout=2):
+                    raise AssertionError(
+                        "slow sibling released before the tracer retry was planned"
+                    )
+                return _librarian_envelope(
+                    "https://example.com/slow-sibling-policy",
+                    "Slow sibling finished after the hollow retry was already planned.",
+                    source_id="slow",
+                    claim_id="slow-policy",
+                )
+            if branch_id == "branch:roster:tracer":
+                if invocation.incomplete_retry:
+                    retry_planned.set()
+                    return _librarian_envelope(
+                        "https://example.com/tracer-retry-policy",
+                        "Tracer recovered on the intra-wave retry.",
+                        source_id="tracer-retry",
+                        claim_id="tracer-retry-policy",
+                    )
+                return _hollow_envelope("in_progress")
+            return _librarian_envelope(
+                "https://example.com/librarian-policy",
+                "Librarian finished a complete title.",
+                source_id="lib",
+                claim_id="lib-policy",
+            )
+
+        result, provider = _execute_three_member_panel(
+            tmp_path / run_id,
+            suffix=f"intra-wave-{run_id}",
+            script=script,
+            run_id=run_id,
+        )
+        assert retry_planned.is_set()
+        tracer_invocations = [
+            invocation
+            for invocation in provider.invocations
+            if invocation.branch["branch_id"] == "branch:roster:tracer"
+        ]
+        assert len(tracer_invocations) == 2
+        assert tracer_invocations[0].incomplete_retry is False
+        assert tracer_invocations[1].incomplete_retry is True
+        return result
+
+    first = _run("run-intra-wave-a")
+    second = _run("run-intra-wave-b")
+
+    events = first.journal_events
+    retry_planned_index = next(
+        index
+        for index, event in enumerate(events)
+        if event["event_type"] == "attempt_planned"
+        and event["payload"].get("branch_id") == "branch:roster:tracer"
+        and event["payload"].get("retry_of_attempt_id")
+    )
+    slow_completed_index = next(
+        index
+        for index, event in enumerate(events)
+        if event["event_type"] == "attempt_completed"
+        and event["payload"].get("branch_id") == "branch:roster:red-team"
+    )
+    assert retry_planned_index < slow_completed_index
+
+    assert _merge_journal_signature(first) == _merge_journal_signature(second)
+    first_texts = sorted(str(claim["text"]) for claim in first.claims)
+    second_texts = sorted(str(claim["text"]) for claim in second.claims)
+    assert first_texts == second_texts
+    assert "Librarian finished a complete title." in first_texts
+    assert "Tracer recovered on the intra-wave retry." in first_texts
+    assert (
+        "Slow sibling finished after the hollow retry was already planned."
+        in first_texts
+    )
+    tracer = next(
+        branch
+        for branch in first.branches
+        if branch.branch_id == "branch:roster:tracer"
+    )
+    assert tracer.status == "MERGED"
+    tracer_attempts = [
+        attempt
+        for attempt in first.attempts
+        if attempt.branch_id == "branch:roster:tracer"
+    ]
+    assert [attempt.status for attempt in tracer_attempts] == ["FAILED", "COMPLETED"]
+    assert tracer_attempts[1].retry_of_attempt_id == tracer_attempts[0].attempt_id
 
 
 def test_client_selected_incomplete_retry_does_not_pending_a_running_branch_under_catalog(
