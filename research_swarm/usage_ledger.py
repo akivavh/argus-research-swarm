@@ -73,6 +73,7 @@ def selection_summary(ledger: Mapping[str, Any]) -> dict[str, Any]:
     row = {
         "participations": int(ledger.get("participations") or 0),
         "claims_kept_by_synthesis": int(ledger.get("claims_kept_by_synthesis") or 0),
+        "last_used_at": ledger.get("last_used_at"),
     }
     if row["participations"] == 0:
         row["notice"] = ZERO_RUNS_NOTICE

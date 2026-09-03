@@ -72,7 +72,7 @@ ROSTER_MEMBER_CLIENT_FIELDS = frozenset(
 _MEMBER_OPTIONAL_V2 = frozenset({"usage_at_selection"})
 _MEMBER_REQUIRED = _MEMBER_REQUIRED_V2
 _USAGE_AT_SELECTION_REQUIRED = frozenset({"participations", "claims_kept_by_synthesis"})
-_USAGE_AT_SELECTION_OPTIONAL = frozenset({"notice"})
+_USAGE_AT_SELECTION_OPTIONAL = frozenset({"notice", "last_used_at"})
 _ROSTER_REQUIRED_V1 = frozenset(
     {
         "schema_version",
@@ -403,6 +403,12 @@ def _validate_usage_at_selection(value: Any, *, label: str) -> None:
         notice = value["notice"]
         if not isinstance(notice, str) or not notice.strip():
             raise RouteValidationError(f"{label}.usage_at_selection.notice must be a string")
+    if "last_used_at" in value:
+        stamp = value["last_used_at"]
+        if stamp is not None and (not isinstance(stamp, str) or not stamp.strip()):
+            raise RouteValidationError(
+                f"{label}.usage_at_selection.last_used_at must be a timestamp or null"
+            )
 
 
 def _validate_topology_constraints(

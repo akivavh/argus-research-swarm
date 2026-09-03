@@ -12,7 +12,7 @@ from research_swarm.mcp_server import create_server
 from research_swarm.roster import build_roster, seal_roster_member
 from research_swarm.service import ResearchService
 from research_swarm.usage_ledger import ZERO_RUNS_NOTICE, empty_ledger
-from tests.test_cli_mcp import FakeService, _schema_property_names
+from tests.test_cli_mcp import FakeService, _schema_property_names, _tool_error_text
 from tests.test_specialist_profiles import profile as make_profile
 
 
@@ -333,11 +333,13 @@ def test_resolve_roster_seals_usage_at_selection_and_warns_when_empty(
     assert "notice" not in used_sel
     unused_sel = by_id["unused"]["usage_at_selection"]
     assert unused_sel["participations"] == 0
+    assert unused_sel["last_used_at"] is None
     assert unused_sel["notice"] == ZERO_RUNS_NOTICE
     usage = {item["member_id"]: item for item in resolved["member_usage"]}
     assert usage["primary"]["sharpened"] is True
     assert usage["primary"]["usage_ledger_summary"]["participations"] == 2
     assert usage["unused"]["usage_ledger_summary"]["notice"] == ZERO_RUNS_NOTICE
+    assert usage["unused"]["usage_ledger_summary"]["last_used_at"] is None
     assert sibling["profile_id"] == SIBLING_ID
 
 
@@ -381,3 +383,63 @@ def test_mcp_get_profile_schema_closes_usage_ledger() -> None:
     assert "member_usage" in resolve_names
     assert "usage_ledger_summary" in resolve_names
     assert "sharpened" in resolve_names
+    summary_required = _usage_ledger_summary_required(resolve_schema)
+    assert "last_used_at" not in summary_required
+
+
+def _usage_ledger_summary_required(schema: dict[str, Any] | None) -> set[str]:
+    if not isinstance(schema, dict):
+        return set()
+    defs = schema.get("$defs") or schema.get("defs") or {}
+    for name, node in defs.items():
+        if "UsageLedgerSummary" not in str(name):
+            continue
+        if isinstance(node, dict):
+            return {str(item) for item in (node.get("required") or [])}
+    return set()
+
+
+def test_mcp_resolve_roster_unused_lens_emits_last_used_at_null(
+    tmp_path: Path,
+) -> None:
+    service = _service(tmp_path / "archive")
+    unused = _register(service, UNUSED_ID)
+    server = create_server(service=service)
+    result = asyncio.run(
+        server.call_tool(
+            "resolve_roster",
+            {
+                "selecting_client": {
+                    "client_kind": "CLI",
+                    "client_name": "ledger-test",
+                },
+                "selection_reason": "Unused lens must remain selectable.",
+                "members": [
+                    {
+                        "member_id": "unused",
+                        "profile_id": unused["profile_id"],
+                        "profile_version": unused["version"],
+                        "profile_content_sha256": unused["content_sha256"],
+                        "mission": unused["mission"],
+                        "focus": "fresh focus for the unused lens",
+                        "starter_queries": ["q"],
+                    }
+                ],
+                "topology": "SINGLE",
+            },
+        )
+    )
+    assert result.is_error is False, _tool_error_text(result)
+    payload = result.structured_content or {}
+    usage = (payload.get("member_usage") or [None])[0]
+    assert isinstance(usage, dict)
+    summary = usage["usage_ledger_summary"]
+    assert summary["participations"] == 0
+    assert summary["last_used_at"] is None
+    assert summary["notice"] == ZERO_RUNS_NOTICE
+    assert usage.get("notice") == ZERO_RUNS_NOTICE
+    sealed = ((payload.get("roster") or {}).get("members") or [None])[0]
+    assert isinstance(sealed, dict)
+    assert sealed["usage_at_selection"]["participations"] == 0
+    assert sealed["usage_at_selection"]["last_used_at"] is None
+    assert sealed["usage_at_selection"]["notice"] == ZERO_RUNS_NOTICE

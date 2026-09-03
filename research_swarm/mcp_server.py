@@ -60,7 +60,7 @@ class UsageLedgerSummary(TypedDict):
     participations: int
     claims_kept_by_synthesis: int
     initial_phase_empty: NotRequired[int]
-    last_used_at: str | None
+    last_used_at: NotRequired[str | None]
     notice: NotRequired[str]
 
 
