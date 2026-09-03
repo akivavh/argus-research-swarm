@@ -49,6 +49,13 @@ MAX_LOCAL_SOURCE_TOTAL_BYTES = (
     - PROMPT_BYTES_PER_LOCAL_SOURCE
 )
 MAX_LOCAL_SOURCE_BYTES = MAX_LOCAL_SOURCE_TOTAL_BYTES
+# Host-safety ceiling for bytes read from disk. Distinct from
+# MAX_LOCAL_SOURCE_BYTES, which is the worker prompt budget of
+# canonical text. 32 MiB is tens of megabytes: it holds typical
+# research PDFs (papers, the 3 MB image-only export in issue #59)
+# while bounding RSS and pypdf parse time. It is not derived from
+# grok-4.6's 475_424-token input budget.
+MAX_LOCAL_SOURCE_HOST_READ_BYTES = 32 * 1024 * 1024
 _AUDIT_EXTENSIONS = frozenset({".canvas", ".md", ".json", ".pdf"})
 _MEDIA_TYPES = {
     ".canvas": "application/json",
@@ -221,6 +228,12 @@ def freeze_local_sources(
     total_cap = (
         MAX_LOCAL_SOURCE_TOTAL_BYTES if max_total_bytes is None else max_total_bytes
     )
+    # BATCHES passes n_lots * worker cap so the freeze can hold the whole
+    # corpus; reject_lots_over_budget then names the lot that does not fit.
+    # A single-worker freeze (None or one cap) must count wrapping here.
+    single_worker_freeze = (
+        max_total_bytes is None or max_total_bytes <= MAX_LOCAL_SOURCE_TOTAL_BYTES
+    )
     frozen: list[FrozenLocalSource] = []
     total_bytes = 0
     for index, declaration in enumerate(paths, start=1):
@@ -229,15 +242,29 @@ def freeze_local_sources(
             if not resolved.is_file():
                 raise OSError("path is not a regular file")
             before = resolved.stat()
-            remaining = total_cap - total_bytes
-            read_limit = min(MAX_LOCAL_SOURCE_BYTES, remaining)
-            if before.st_size > read_limit:
+            suffix = resolved.suffix.casefold()
+            if before.st_size > MAX_LOCAL_SOURCE_HOST_READ_BYTES:
                 raise IntakeError(
-                    f"local_sources[{index - 1}] exceeds the worker prompt budget: "
-                    f"{before.st_size} bytes declared, limit {read_limit} bytes, "
-                    f"excess {before.st_size - read_limit} bytes",
+                    f"local_sources[{index - 1}] exceeds the host read ceiling: "
+                    f"{before.st_size} bytes declared, "
+                    f"limit {MAX_LOCAL_SOURCE_HOST_READ_BYTES} bytes, "
+                    f"excess {before.st_size - MAX_LOCAL_SOURCE_HOST_READ_BYTES} bytes",
                     code="LOCAL_SOURCE_TOO_LARGE",
                 )
+            if suffix == ".pdf":
+                # Worker budget applies to extracted text, not container
+                # bytes. Read up to the host ceiling; st_size already passed.
+                read_limit = MAX_LOCAL_SOURCE_HOST_READ_BYTES
+            else:
+                remaining = total_cap - total_bytes
+                read_limit = min(MAX_LOCAL_SOURCE_BYTES, remaining)
+                if before.st_size > read_limit:
+                    raise IntakeError(
+                        f"local_sources[{index - 1}] exceeds the worker prompt budget: "
+                        f"{before.st_size} bytes declared, limit {read_limit} bytes, "
+                        f"excess {before.st_size - read_limit} bytes",
+                        code="LOCAL_SOURCE_TOO_LARGE",
+                    )
             with resolved.open("rb") as handle:
                 raw = handle.read(read_limit + 1)
             after = resolved.stat()
@@ -256,51 +283,84 @@ def freeze_local_sources(
                 f"local_sources[{index - 1}] changed while the host was reading it: {declaration!r}",
                 code="LOCAL_SOURCE_CHANGED",
             )
-        if len(raw) > MAX_LOCAL_SOURCE_BYTES:
+        if suffix == ".pdf":
+            if len(raw) > MAX_LOCAL_SOURCE_HOST_READ_BYTES:
+                raise IntakeError(
+                    f"local_sources[{index - 1}] exceeds the host read ceiling: "
+                    f"{len(raw)} bytes declared, "
+                    f"limit {MAX_LOCAL_SOURCE_HOST_READ_BYTES} bytes, "
+                    f"excess {len(raw) - MAX_LOCAL_SOURCE_HOST_READ_BYTES} bytes",
+                    code="LOCAL_SOURCE_TOO_LARGE",
+                )
+        elif len(raw) > MAX_LOCAL_SOURCE_BYTES:
             raise IntakeError(
                 f"local_sources[{index - 1}] exceeds the worker prompt budget: "
                 f"{len(raw)} bytes declared, limit {MAX_LOCAL_SOURCE_BYTES} bytes, "
                 f"excess {len(raw) - MAX_LOCAL_SOURCE_BYTES} bytes",
                 code="LOCAL_SOURCE_TOO_LARGE",
             )
-        total_bytes += len(raw)
-        if total_bytes > total_cap:
-            raise IntakeError(
-                f"local_sources exceed the host freeze budget: "
-                f"{total_bytes} bytes declared, limit {total_cap} bytes, "
-                f"excess {total_bytes - total_cap} bytes",
-                code="LOCAL_SOURCE_TOO_LARGE",
-            )
-        # BATCHES passes n_lots * worker cap so the freeze can hold the whole
-        # corpus; reject_lots_over_budget then names the lot that does not fit.
-        # A single-worker freeze (None or one cap) must count wrapping here.
-        single_worker_freeze = (
-            max_total_bytes is None or max_total_bytes <= MAX_LOCAL_SOURCE_TOTAL_BYTES
-        )
-        if single_worker_freeze:
-            estimated = estimated_local_source_prompt_bytes(
-                total_bytes, len(frozen) + 1
-            )
-            if estimated > MAX_WORKER_PROMPT_BYTES:
+        media_type = _MEDIA_TYPES.get(suffix, "text/plain; charset=utf-8")
+
+        def charge(increment: int, quantity: str) -> None:
+            nonlocal total_bytes
+            if increment > MAX_LOCAL_SOURCE_BYTES:
                 raise IntakeError(
-                    f"local_sources exceed the worker prompt budget: "
-                    f"{len(frozen) + 1} files, {total_bytes} content bytes, "
-                    f"estimated {estimated} prompt bytes, "
-                    f"limit {MAX_WORKER_PROMPT_BYTES} bytes "
-                    f"({GROK_46_INPUT_BUDGET_TOKENS} tokens, grok-4.6 "
-                    "[input_too_large] budget observed 2026-08-28/29)",
+                    f"local_sources[{index - 1}] exceeds the worker prompt budget: "
+                    f"{increment} {quantity}, limit {MAX_LOCAL_SOURCE_BYTES} bytes, "
+                    f"excess {increment - MAX_LOCAL_SOURCE_BYTES} bytes",
                     code="LOCAL_SOURCE_TOO_LARGE",
                 )
-        suffix = resolved.suffix.casefold()
-        media_type = _MEDIA_TYPES.get(suffix, "text/plain; charset=utf-8")
-        try:
-            canonical_text = canonicalise(raw, media_type)
-        except RetentionError as exc:
-            raise IntakeError(
-                f"Cannot extract retainable text from local_sources[{index - 1}] "
-                f"{declaration!r}: {exc}",
-                code="LOCAL_SOURCE_INACCESSIBLE",
-            ) from exc
+            next_total = total_bytes + increment
+            if next_total > total_cap:
+                raise IntakeError(
+                    f"local_sources exceed the host freeze budget: "
+                    f"{next_total} bytes declared, limit {total_cap} bytes, "
+                    f"excess {next_total - total_cap} bytes",
+                    code="LOCAL_SOURCE_TOO_LARGE",
+                )
+            if single_worker_freeze:
+                estimated = estimated_local_source_prompt_bytes(
+                    next_total, len(frozen) + 1
+                )
+                if estimated > MAX_WORKER_PROMPT_BYTES:
+                    raise IntakeError(
+                        f"local_sources exceed the worker prompt budget: "
+                        f"{len(frozen) + 1} files, {next_total} content bytes, "
+                        f"estimated {estimated} prompt bytes, "
+                        f"limit {MAX_WORKER_PROMPT_BYTES} bytes "
+                        f"({GROK_46_INPUT_BUDGET_TOKENS} tokens, grok-4.6 "
+                        "[input_too_large] budget observed 2026-08-28/29)",
+                        code="LOCAL_SOURCE_TOO_LARGE",
+                    )
+            total_bytes = next_total
+
+        if suffix == ".pdf":
+            try:
+                canonical_text = canonicalise(raw, media_type)
+            except RetentionError as exc:
+                if exc.code == "CANONICAL_TEXT_EMPTY":
+                    raise IntakeError(
+                        f"local_sources[{index - 1}] produced no extractable text: "
+                        f"{declaration!r}. PDF text extraction is not OCR; "
+                        "provide a text-bearing PDF or OCR a scanned PDF first.",
+                        code="LOCAL_SOURCE_NO_TEXT",
+                    ) from exc
+                raise IntakeError(
+                    f"Cannot extract retainable text from local_sources[{index - 1}] "
+                    f"{declaration!r}: {exc}",
+                    code="LOCAL_SOURCE_INACCESSIBLE",
+                ) from exc
+            charge(len(canonical_text.encode("utf-8")), "bytes of extracted text")
+        else:
+            charge(len(raw), "bytes declared")
+            try:
+                canonical_text = canonicalise(raw, media_type)
+            except RetentionError as exc:
+                raise IntakeError(
+                    f"Cannot extract retainable text from local_sources[{index - 1}] "
+                    f"{declaration!r}: {exc}",
+                    code="LOCAL_SOURCE_INACCESSIBLE",
+                ) from exc
         canonical_bytes = canonical_text.encode("utf-8")
         raw_hash = hashlib.sha256(raw).hexdigest()
         source_id = f"source:local:{index}:{raw_hash[:20]}"

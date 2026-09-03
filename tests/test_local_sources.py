@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import uuid
@@ -102,6 +103,67 @@ def _docs_invocation(*texts: str, tmp_path: Path | None = None) -> ProviderInvoc
         local_source_documents=documents,
         trace_dir=tmp_path,
     )
+
+
+def _pdf_with_text(text: str, *, pad_bytes: int = 0) -> bytes:
+    """Minimal PDF whose text pypdf extracts, plus an unused padding stream."""
+
+    escaped = (
+        text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    )
+    stream = f"BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET".encode("latin-1")
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        (
+            b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n"
+        ),
+        (
+            f"4 0 obj\n<< /Length {len(stream)} >>\nstream\n".encode("ascii")
+            + stream
+            + b"\nendstream\nendobj\n"
+        ),
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    ]
+    if pad_bytes:
+        pad = b"P" * pad_bytes
+        objects.append(
+            f"6 0 obj\n<< /Length {pad_bytes} >>\nstream\n".encode("ascii")
+            + pad
+            + b"\nendstream\nendobj\n"
+        )
+    header = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"
+    body = b"".join(objects)
+    offsets = []
+    cursor = len(header)
+    for obj in objects:
+        offsets.append(cursor)
+        cursor += len(obj)
+    xref_start = cursor
+    count = len(objects) + 1
+    xref = [f"xref\n0 {count}\n", "0000000000 65535 f \n"]
+    xref.extend(f"{offset:010d} 00000 n \n" for offset in offsets)
+    trailer = (
+        f"trailer\n<< /Size {count} /Root 1 0 R >>\n"
+        f"startxref\n{xref_start}\n%%EOF\n"
+    ).encode("ascii")
+    return header + body + "".join(xref).encode("ascii") + trailer
+
+
+def _blank_pdf(*, pages: int = 1, pad_bytes: int = 0) -> bytes:
+    """Image-only PDF: blank pages, no text operators."""
+
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=200, height=200)
+    if pad_bytes:
+        writer.add_attachment("pad.bin", b"\x00" * pad_bytes)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
 
 
 def _strings(value: object) -> list[str]:
@@ -257,6 +319,21 @@ def test_oversized_local_source_is_rejected_before_open(
     assert opened is False
 
 
+def test_md_just_under_worker_budget_is_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(local_source_module, "MAX_LOCAL_SOURCE_BYTES", 4)
+    monkeypatch.setattr(local_source_module, "MAX_LOCAL_SOURCE_TOTAL_BYTES", 4)
+    source = tmp_path / "ok.md"
+    source.write_bytes(b"1234")
+
+    bundle = local_source_module.freeze_local_sources([str(source)])
+
+    assert bundle is not None
+    assert bundle.sources[0].source_byte_count == 4
+    assert bundle.sources[0].canonical_text.startswith("1234")
+
+
 def test_local_source_ceiling_is_derived_from_grok_46_usable_context() -> None:
     """The ceiling is the observed grok-4.6 input budget, not a 128 MiB round.
 
@@ -279,6 +356,11 @@ def test_local_source_ceiling_is_derived_from_grok_46_usable_context() -> None:
         local_source_module.MAX_LOCAL_SOURCE_TOTAL_BYTES
     )
     assert local_source_module.MAX_LOCAL_SOURCE_TOTAL_BYTES < 2 * 1024 * 1024
+    assert local_source_module.MAX_LOCAL_SOURCE_HOST_READ_BYTES == 32 * 1024 * 1024
+    assert (
+        local_source_module.MAX_LOCAL_SOURCE_HOST_READ_BYTES
+        > local_source_module.MAX_LOCAL_SOURCE_BYTES
+    )
 
     prompt = _build_prompt(
         ProviderInvocation(
@@ -332,6 +414,111 @@ def test_oversized_local_sources_fail_at_intake_naming_the_excess(
     assert "excess 8 bytes" in failure.value.message
     assert launched == []
     assert service.list_runs()["runs"] == []
+
+
+def test_pdf_over_file_budget_but_under_text_budget_is_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Container bytes may exceed the worker budget; extracted text may not."""
+
+    monkeypatch.setattr(local_source_module, "MAX_LOCAL_SOURCE_BYTES", 64)
+    monkeypatch.setattr(local_source_module, "MAX_LOCAL_SOURCE_TOTAL_BYTES", 64)
+    source = tmp_path / "padded.pdf"
+    raw = _pdf_with_text("Hi", pad_bytes=400)
+    source.write_bytes(raw)
+    assert source.stat().st_size > 64
+
+    bundle = local_source_module.freeze_local_sources([str(source)])
+
+    assert bundle is not None
+    item = bundle.sources[0]
+    assert item.source_byte_count == len(raw)
+    assert item.canonical_byte_count <= 64
+    assert "Hi" in item.canonical_text
+    assert item.media_type == "application/pdf"
+
+
+def test_image_only_pdf_fails_with_no_text_before_a_run(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "scan.pdf"
+    source.write_bytes(_blank_pdf(pages=6))
+    launched: list[str] = []
+    service = ResearchService(
+        root=tmp_path / "archive",
+        owner_id="owner",
+        client_id="client",
+        launcher=launched.append,
+    )
+
+    with pytest.raises(ServiceError) as failure:
+        service.start_research(
+            _request("Audit the declared file.", local_sources=[str(source)]),
+            idempotency_key="local-source-no-text",
+            roster=minimal_qualified_roster(),
+        )
+
+    assert failure.value.code == "LOCAL_SOURCE_NO_TEXT"
+    assert "not OCR" in failure.value.message
+    assert launched == []
+    assert service.list_runs()["runs"] == []
+
+
+def test_pdf_over_host_read_ceiling_is_rejected_before_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "huge.pdf"
+    source.write_bytes(_blank_pdf(pad_bytes=800))
+    size = source.stat().st_size
+    ceiling = size - 10
+    opened = False
+    real_open = Path.open
+
+    def recording_open(path, *args, **kwargs):
+        nonlocal opened
+        if path == source.resolve():
+            opened = True
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(
+        local_source_module, "MAX_LOCAL_SOURCE_HOST_READ_BYTES", ceiling
+    )
+    monkeypatch.setattr(Path, "open", recording_open)
+    with pytest.raises(IntakeError) as failure:
+        local_source_module.freeze_local_sources([str(source)])
+
+    assert failure.value.code == "LOCAL_SOURCE_TOO_LARGE"
+    message = str(failure.value)
+    assert "host read ceiling" in message
+    assert f"{size} bytes declared" in message
+    assert f"limit {ceiling} bytes" in message
+    assert "excess 10 bytes" in message
+    assert opened is False
+
+
+def test_pdf_extracted_text_over_budget_names_text_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from research_swarm.retention import canonicalise
+
+    monkeypatch.setattr(local_source_module, "MAX_LOCAL_SOURCE_BYTES", 64)
+    monkeypatch.setattr(local_source_module, "MAX_LOCAL_SOURCE_TOTAL_BYTES", 64)
+    raw = _pdf_with_text("X" * 80)
+    source = tmp_path / "verbose.pdf"
+    source.write_bytes(raw)
+    text_bytes = len(canonicalise(raw, "application/pdf").encode("utf-8"))
+    assert text_bytes > 64
+
+    with pytest.raises(IntakeError) as failure:
+        local_source_module.freeze_local_sources([str(source)])
+
+    assert failure.value.code == "LOCAL_SOURCE_TOO_LARGE"
+    message = str(failure.value)
+    assert "extracted text" in message
+    assert f"{text_bytes} bytes" in message
+    assert "limit 64 bytes" in message
+    assert f"excess {text_bytes - 64} bytes" in message
+    assert f"{len(raw)} bytes declared" not in message
 
 
 def test_many_small_declared_files_fail_at_intake_before_a_run_id(

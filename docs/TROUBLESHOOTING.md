@@ -91,8 +91,33 @@ workers receive the content, never the path. Do not weaken the worker sandbox.
 
 The host could not freeze a declared file before run creation. Fix permissions
 or the path for `LOCAL_SOURCE_UNREADABLE`; stop the writer and retry for
-`LOCAL_SOURCE_CHANGED`; provide a text-bearing file (or OCR a scanned PDF first)
-for `LOCAL_SOURCE_INACCESSIBLE`. These failures occur before provider work.
+`LOCAL_SOURCE_CHANGED`; replace a corrupt or unparseable file for
+`LOCAL_SOURCE_INACCESSIBLE`. These failures occur before provider work.
+
+### `LOCAL_SOURCE_TOO_LARGE`
+
+Intake refused to freeze a declared file because the **canonical text** that
+would be embedded in the worker prompt exceeds `MAX_LOCAL_SOURCE_BYTES` /
+`MAX_LOCAL_SOURCE_TOTAL_BYTES`, or because the file exceeds the separate
+**host read ceiling** (`MAX_LOCAL_SOURCE_HOST_READ_BYTES`, 32 MiB). For
+`.md` / `.json` / `.canvas`, file bytes and text bytes are the same, so the
+worker-budget check still runs on `st_size` before the file is opened. For
+`.pdf`, container bytes (fonts, images, object streams) are not the budget:
+the host reads up to the 32 MiB ceiling, extracts text, then applies the
+worker budget to that text. The error names the measured bytes, the limit,
+and the excess. No run is created and no provider call is made.
+
+A PDF larger than 32 MiB is rejected on the host ceiling without opening the
+file. Shrink it, or extract the text to a `.md` first. A PDF whose extracted
+text exceeds the worker budget is over the grok-4.6 input cap even if the
+file looks small; split the source or use BATCHES lots.
+
+### `LOCAL_SOURCE_NO_TEXT`
+
+Intake extracted no retainable text from a declared PDF (image-only pages,
+empty pages, or a scan with no text layer). PDF text extraction is not OCR.
+The run is not created and no provider call is made. Provide a text-bearing
+PDF, or OCR the scan to a text format and declare that file instead.
 
 ### `LOT_EXCEEDS_WORKER_BUDGET`
 
