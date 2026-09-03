@@ -2,8 +2,9 @@
 
 A checkout fills git fields only when this tree *is* the git toplevel. An
 installed wheel, ``uv tool install``, or a copy sitting inside someone else's
-repo must not inherit that repo's HEAD. Capture at run start; a later checkout
-must not rewrite what the receipt says ran.
+repo must not inherit that repo's HEAD. Capture at run creation; the supervisor
+recaptures at start and refuses ``ENGINE_IDENTITY_MISMATCH`` when the two
+differ. A later checkout must not rewrite what the receipt says ran.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from .archive import RunArchive
 from .verification import runtime_fingerprint
 
 ENGINE_IDENTITY_RELATIVE = "runtime/engine-identity.v1.json"
+ENGINE_IDENTITY_MISMATCH_RELATIVE = "runtime/engine-identity-mismatch.v1.json"
 ENGINE_IDENTITY_SCHEMA = "engine-identity.v1"
 _GIT_TIMEOUT_SECONDS = 5
 
@@ -100,6 +102,33 @@ def receipt_engine(identity: Mapping[str, Any] | None) -> dict[str, Any]:
         "branch": payload.get("branch"),
         "dirty": payload.get("dirty"),
     }
+
+
+def identities_match(
+    expected: Mapping[str, Any] | None,
+    actual: Mapping[str, Any] | None,
+) -> bool:
+    """True only when both snapshots name the same engine on the receipt fields."""
+
+    if not isinstance(expected, Mapping) or not isinstance(actual, Mapping):
+        return False
+    return receipt_engine(expected) == receipt_engine(actual)
+
+
+def write_engine_identity_mismatch(
+    archive: RunArchive, payload: Mapping[str, Any]
+) -> None:
+    archive.write_atomic(ENGINE_IDENTITY_MISMATCH_RELATIVE, dict(payload))
+
+
+def load_engine_identity_mismatch(archive: RunArchive) -> dict[str, Any] | None:
+    try:
+        payload = archive.read_json(ENGINE_IDENTITY_MISMATCH_RELATIVE)
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return payload
 
 
 class _GitUnavailable(Exception):

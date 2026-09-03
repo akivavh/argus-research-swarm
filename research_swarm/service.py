@@ -941,8 +941,9 @@ class ResearchService:
                         response["progress"]["input_required"]
                     )
             if not satellite and self._run_needs_recovery(record):
-                self._launcher(run_id)
-                response["recovery_requested"] = True
+                if not self._has_engine_identity_mismatch(run_id, record):
+                    self._launcher(run_id)
+                    response["recovery_requested"] = True
         return response
 
     def provide_research_input(
@@ -1607,6 +1608,64 @@ class ResearchService:
                     _append_claim_bindings(lines, result, item["claim_id"])
         return "\n".join(lines) + "\n"
 
+    def _refuse_mismatched_engine(self, run_id: str, archive: Any) -> None:
+        """Abort before provider work when this process is not the sealed engine."""
+
+        from .engine_identity import (
+            capture_engine_identity,
+            identities_match,
+            load_engine_identity,
+            receipt_engine,
+            write_engine_identity_mismatch,
+        )
+
+        expected = load_engine_identity(archive)
+        actual = capture_engine_identity()
+        if identities_match(expected, actual):
+            return
+        error = {
+            "code": "ENGINE_IDENTITY_MISMATCH",
+            "message": (
+                "supervisor engine identity does not match the identity sealed "
+                "when the run was created"
+            ),
+            "expected": receipt_engine(expected),
+            "actual": receipt_engine(actual),
+        }
+        payload = {
+            "code": error["code"],
+            "expected": error["expected"],
+            "actual": error["actual"],
+        }
+        write_engine_identity_mismatch(archive, payload)
+        archive.append_event(
+            "ENGINE_IDENTITY_MISMATCH",
+            payload,
+            event_id=f"evt_engine-identity-mismatch-{run_id}",
+        )
+        try:
+            self.catalog.update_run(
+                run_id,
+                result={"run_id": run_id, "state": "QUEUED", "error": error},
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+            )
+        except Exception:
+            pass
+        raise ServiceError(error["code"], error["message"])
+
+    def _has_engine_identity_mismatch(self, run_id: str, record: Any) -> bool:
+        value = _plain(record)
+        result = value.get("result")
+        if isinstance(result, Mapping):
+            error = result.get("error")
+            if isinstance(error, Mapping) and error.get("code") == "ENGINE_IDENTITY_MISMATCH":
+                return True
+        from .engine_identity import load_engine_identity_mismatch
+
+        payload = load_engine_identity_mismatch(self.catalog.archive(run_id))
+        return isinstance(payload, dict) and payload.get("code") == "ENGINE_IDENTITY_MISMATCH"
+
     @staticmethod
     def _run_needs_recovery(record: Any) -> bool:
         """Detect an orphan without assuming that polling owns provider work."""
@@ -1682,6 +1741,10 @@ class ResearchService:
     def supervise(self, run_id: str) -> None:
         """Acquire a fenced lease, execute one run, archive, and seal it."""
 
+        self._get(run_id)
+        archive = self.catalog.archive(run_id)
+        if not archive.sealed:
+            self._refuse_mismatched_engine(run_id, archive)
         supervisor_id = f"sup-{uuid.uuid4().hex}"
         try:
             lease = self.catalog.acquire_lease(run_id, supervisor_id, ttl_seconds=900)
@@ -3044,41 +3107,20 @@ class ResearchService:
             "RESEARCH_SWARM_OWNER_ID": self.owner_id,
             "RESEARCH_SWARM_CLIENT_ID": self.client_id,
         }
+        working_directory = os.getcwd()
         if os.name == "nt":
             # MCP clients commonly terminate the entire stdio process tree. A
             # direct Popen child therefore is not durable on Windows even with
             # DETACHED_PROCESS. Win32_Process.Create makes the supervisor a CIM
-            # service child, outside the client-owned process tree.
-            def ps_literal(value: str) -> str:
-                return "'" + value.replace("'", "''") + "'"
-
-            exported = self._windows_supervisor_environment(child_env)
-            target_lines = [
-                f"$env:{key}={ps_literal(value)}" for key, value in exported.items()
-            ]
-            target_lines.append(
-                "& " + ps_literal(command[0]) + " " + " ".join(ps_literal(value) for value in command[1:])
+            # service child, outside the client-owned process tree. CurrentDirectory
+            # must be the caller's cwd: WMI does not inherit it, and without it
+            # `python -m research_swarm` resolves through the editable install.
+            arguments = self._windows_cim_create_arguments(
+                command,
+                child_env,
+                current_directory=working_directory,
             )
-            target_lines.append("exit $LASTEXITCODE")
-            target_encoded = base64.b64encode(
-                ";".join(target_lines).encode("utf-16le")
-            ).decode("ascii")
-            target_command = subprocess.list2cmdline(
-                [
-                    "powershell.exe",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-WindowStyle",
-                    "Hidden",
-                    "-EncodedCommand",
-                    target_encoded,
-                ]
-            )
-            broker_script = (
-                "$r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
-                f"-Arguments @{{CommandLine={ps_literal(target_command)}}};"
-                "if($r.ReturnValue -ne 0){exit $r.ReturnValue}"
-            )
+            broker_script = self._windows_cim_create_broker_script(arguments)
             broker_encoded = base64.b64encode(broker_script.encode("utf-16le")).decode("ascii")
             try:
                 completed = subprocess.run(
@@ -3111,11 +3153,68 @@ class ResearchService:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 close_fds=True,
+                cwd=working_directory,
                 env=child_env,
                 start_new_session=True,
             )
         except OSError as exc:
             raise ServiceError("SUPERVISOR_LAUNCH_FAILED", str(exc)) from exc
+
+    @staticmethod
+    def _ps_literal(value: str) -> str:
+        return "'" + value.replace("'", "''") + "'"
+
+    def _windows_cim_create_arguments(
+        self,
+        command: Sequence[str],
+        child_env: Mapping[str, str],
+        *,
+        current_directory: str | None = None,
+    ) -> dict[str, str]:
+        """Return Win32_Process.Create arguments for a detached supervisor."""
+
+        exported = self._windows_supervisor_environment(child_env)
+        target_lines = [
+            f"$env:{key}={self._ps_literal(value)}" for key, value in exported.items()
+        ]
+        target_lines.append(
+            "& "
+            + self._ps_literal(command[0])
+            + " "
+            + " ".join(self._ps_literal(value) for value in command[1:])
+        )
+        target_lines.append("exit $LASTEXITCODE")
+        target_encoded = base64.b64encode(
+            ";".join(target_lines).encode("utf-16le")
+        ).decode("ascii")
+        target_command = subprocess.list2cmdline(
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-EncodedCommand",
+                target_encoded,
+            ]
+        )
+        directory = (
+            current_directory if current_directory is not None else os.getcwd()
+        )
+        return {
+            "CommandLine": target_command,
+            "CurrentDirectory": directory,
+        }
+
+    def _windows_cim_create_broker_script(self, arguments: Mapping[str, str]) -> str:
+        assigned = ";".join(
+            f"{key}={self._ps_literal(value)}" for key, value in arguments.items()
+        )
+        return (
+            "$r=Invoke-CimMethod -ClassName Win32_Process -MethodName Create "
+            f"-Arguments @{{{assigned}}};"
+            "if($r.ReturnValue -ne 0){exit $r.ReturnValue}"
+        )
 
     @staticmethod
     def _windows_supervisor_environment(

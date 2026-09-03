@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +36,49 @@ def test_windows_detached_supervisor_keeps_live_authority_and_isolation_paths(
     exported = service._windows_supervisor_environment(incoming)
 
     assert exported == {key: value for key, value in incoming.items() if key != "UNRELATED_SECRET"}
+
+
+def test_windows_detached_supervisor_passes_caller_cwd_as_current_directory(
+    tmp_path: Path,
+    monkeypatch: Any,
+) -> None:
+    worktree = tmp_path / "worktree"
+    worktree.mkdir()
+    monkeypatch.chdir(worktree)
+    root = tmp_path / "archive"
+    service = ResearchService(
+        root=root,
+        owner_id="owner",
+        client_id="codex",
+        catalog=Catalog(root),
+        launcher=lambda _run_id: None,
+    )
+    command = [
+        sys.executable,
+        "-m",
+        "research_swarm.cli",
+        "--root",
+        str(root),
+        "_supervise",
+        "rs_worktree",
+    ]
+    child_env = {
+        "PATH": "controlled-path",
+        "RESEARCH_SWARM_ROOT": str(root),
+        "RESEARCH_SWARM_OWNER_ID": "owner",
+        "RESEARCH_SWARM_CLIENT_ID": "codex",
+    }
+
+    arguments = service._windows_cim_create_arguments(command, child_env)
+    script = service._windows_cim_create_broker_script(arguments)
+
+    assert arguments["CurrentDirectory"] == os.getcwd()
+    assert Path(arguments["CurrentDirectory"]).resolve() == worktree.resolve()
+    assert "_supervise" in arguments["CommandLine"] or "EncodedCommand" in arguments["CommandLine"]
+    assert "Win32_Process" in script
+    assert "MethodName Create" in script
+    assert f"CurrentDirectory={service._ps_literal(os.getcwd())}" in script
+    assert "CommandLine=" in script
 
 
 def test_real_provider_uses_dedicated_sterile_workspace(
