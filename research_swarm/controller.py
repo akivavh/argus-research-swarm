@@ -2564,11 +2564,6 @@ class ResearchController:
                     "ROSTER_PROFILE_HASH_MISMATCH",
                     f"{member['profile_id']}@{member['profile_version']} hash does not match roster pin",
                 )
-            if "qualification_state" in member and snapshot["qualification_state"] != member["qualification_state"]:
-                raise ControllerError(
-                    "ROSTER_PROFILE_STATE_MISMATCH",
-                    f"{member['profile_id']}@{member['profile_version']} state does not match roster pin",
-                )
             capability = str(snapshot["capability"])
             if capability not in CAPABILITIES:
                 raise ControllerError(
@@ -2802,9 +2797,8 @@ class ResearchController:
     ) -> None:
         """Bind an archived method to a physical attempt when required.
 
-        ``CLIENT_SELECTED`` binds the exact roster-pinned snapshot (including
-        acknowledged CANDIDATE profiles).  Legacy PANEL may still auto-select a
-        QUALIFIED/PREFERRED registry match.
+        ``CLIENT_SELECTED`` binds the exact roster-pinned snapshot.
+        Legacy PANEL may still auto-select a registry match by capability.
         """
 
         if branch.branch_id == BATCHES_SYNTHESIS_BRANCH_ID:
@@ -2826,7 +2820,6 @@ class ResearchController:
                 domain,
                 required_tools=tuple(sorted(WEB_TOOLS)),
                 required_inputs=available_inputs,
-                allowed_states=("QUALIFIED", "PREFERRED"),
             )
         except Exception as exc:
             raise ControllerError(
@@ -2842,11 +2835,6 @@ class ResearchController:
                 "SPECIALIST_PROFILE_INVALID",
                 f"selected profile for {branch.branch_id} is invalid: {exc}",
             ) from exc
-        if snapshot["qualification_state"] not in {"QUALIFIED", "PREFERRED"}:
-            raise ControllerError(
-                "SPECIALIST_PROFILE_NOT_QUALIFIED",
-                f"{snapshot['profile_id']}@{snapshot['version']} is {snapshot['qualification_state']}",
-            )
         if snapshot["capability"] != branch.capability:
             raise ControllerError(
                 "SPECIALIST_PROFILE_CAPABILITY_MISMATCH",
@@ -2871,7 +2859,7 @@ class ResearchController:
                 "a selected professional profile must be archived before invocation",
             )
         reason = (
-            f"{snapshot['qualification_state']} profile {snapshot['profile_id']}@"
+            f"profile {snapshot['profile_id']}@"
             f"{snapshot['version']} matches PANEL capability {branch.capability} and the "
             "provider WebSearch/WebFetch envelope."
         )
@@ -2916,11 +2904,6 @@ class ResearchController:
                 "ROSTER_PROFILE_HASH_MISMATCH",
                 f"{member['profile_id']}@{member['profile_version']} hash does not match roster pin",
             )
-        if "qualification_state" in member and snapshot["qualification_state"] != member["qualification_state"]:
-            raise ControllerError(
-                "ROSTER_PROFILE_STATE_MISMATCH",
-                f"{member['profile_id']}@{member['profile_version']} state does not match roster pin",
-            )
         if snapshot["capability"] != branch.capability:
             raise ControllerError(
                 "SPECIALIST_PROFILE_CAPABILITY_MISMATCH",
@@ -2939,7 +2922,7 @@ class ResearchController:
             )
         reason = (
             f"CLIENT_SELECTED roster member {member['member_id']} pinned "
-            f"{snapshot['qualification_state']} profile {snapshot['profile_id']}@"
+            f"profile {snapshot['profile_id']}@"
             f"{snapshot['version']} ({snapshot['content_sha256']})."
         )
         expected_ref = validate_profile_ref(
@@ -2948,7 +2931,6 @@ class ResearchController:
                 "version": snapshot["version"],
                 "content_sha256": snapshot["content_sha256"],
                 "selection_reason": reason,
-                "qualification_state": snapshot["qualification_state"],
                 **(
                     {"human_review_required": True}
                     if snapshot.get("human_review_required") is True

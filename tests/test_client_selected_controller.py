@@ -144,17 +144,14 @@ def _execute_three_member_panel(
     librarian = candidate_profile(
         profile_id=f"fixture-librarian-{suffix}",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     tracer = candidate_profile(
         profile_id=f"fixture-tracer-{suffix}",
         capability="SOURCE_TRACE",
-        state="CANDIDATE",
     )
     red_team = candidate_profile(
         profile_id=f"fixture-red-team-{suffix}",
         capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id=f"offline-{suffix}",
@@ -203,12 +200,10 @@ def _execute_two_member_panel(
     librarian = candidate_profile(
         profile_id=f"fixture-librarian-{suffix}",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     red_team = candidate_profile(
         profile_id=f"fixture-red-team-{suffix}",
         capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id=f"offline-{suffix}",
@@ -257,12 +252,10 @@ def _execute_two_member_panel_catalog(
     librarian = candidate_profile(
         profile_id=f"fixture-librarian-{suffix}",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     red_team = candidate_profile(
         profile_id=f"fixture-red-team-{suffix}",
         capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id=f"offline-{suffix}",
@@ -337,12 +330,10 @@ def test_client_selected_panel_materializes_synthetic_root_and_member_sessions()
     librarian = candidate_profile(
         profile_id="fixture-librarian",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     red_team = candidate_profile(
         profile_id="fixture-red-team",
         capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id="offline-two-member-panel",
@@ -438,12 +429,10 @@ def test_client_selected_panel_members_overlap_without_calibrated_capacity() -> 
     librarian = candidate_profile(
         profile_id="fixture-librarian-parallel",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     red_team = candidate_profile(
         profile_id="fixture-red-team-parallel",
         capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id="offline-two-member-parallel-panel",
@@ -562,12 +551,10 @@ def test_client_selected_continues_after_one_member_provider_failure() -> None:
     librarian = candidate_profile(
         profile_id="fixture-librarian-continue",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     red_team = candidate_profile(
         profile_id="fixture-red-team-continue",
         capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id="offline-continue-after-failure",
@@ -633,12 +620,10 @@ def test_reconcile_identity_failure_does_not_wipe_sibling_lots() -> None:
     librarian = candidate_profile(
         profile_id="fixture-librarian-reconcile-wipe",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     red_team = candidate_profile(
         profile_id="fixture-red-team-reconcile-wipe",
         capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id="offline-reconcile-must-not-wipe",
@@ -1286,12 +1271,10 @@ def test_client_selected_catalog_survives_claim_parent_missing(tmp_path: Path) -
     librarian = candidate_profile(
         profile_id="fixture-librarian-claim-parent",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     red_team = candidate_profile(
         profile_id="fixture-red-team-claim-parent",
         capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id="offline-claim-parent-panel",
@@ -1377,12 +1360,10 @@ def test_client_selected_panel_completes_with_followup_notes() -> None:
     librarian = candidate_profile(
         profile_id="fixture-librarian-notes",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     red_team = candidate_profile(
         profile_id="fixture-red-team-notes",
         capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id="offline-two-member-notes-panel",
@@ -1467,7 +1448,6 @@ def test_client_selected_single_member_finishes_with_notes() -> None:
     principal = candidate_profile(
         profile_id="fixture-single-notes",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id="offline-single-notes",
@@ -1529,7 +1509,6 @@ def test_client_selected_batches_runs_homogeneous_wave() -> None:
     tracer = candidate_profile(
         profile_id="fixture-batches-tracer",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id="offline-two-lane-batches",
@@ -1696,12 +1675,10 @@ def test_client_selected_panel_report_survives_unbound_claim(tmp_path: Path) -> 
     librarian = candidate_profile(
         profile_id="fixture-librarian-unbound",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     red_team = candidate_profile(
         profile_id="fixture-red-team-unbound",
         capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id="offline-unbound-claim-panel",
@@ -1829,12 +1806,10 @@ def test_client_selected_representable_result_excludes_empty_completed_attempt(
     librarian = candidate_profile(
         profile_id="fixture-librarian-empty-attempt",
         capability="DISCOVERY",
-        state="CANDIDATE",
     )
     red_team = candidate_profile(
         profile_id="fixture-red-team-empty-attempt",
         capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
     )
     roster = build_roster(
         roster_id="offline-empty-completed-attempt",

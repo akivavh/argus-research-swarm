@@ -104,7 +104,6 @@ def profile_authoring_template() -> dict[str, Any]:
         "schema_version": "specialist-profile-authoring-template.v1",
         "instructions": [
             "Fill mission, checklist, limits and output_schema for a reusable method.",
-            "Register only as CANDIDATE; promotion requires sealed evidence later.",
             "Do not invent Grok topology authority; clients own roster selection.",
             "Preserve provenance path/hash when adapting an existing profile.",
         ],
@@ -113,7 +112,6 @@ def profile_authoring_template() -> dict[str, Any]:
             "profile_id": "<stable-id>",
             "version": "0.1.0",
             "content_sha256": "",
-            "qualification_state": "CANDIDATE",
             "domain": "<domain>",
             "capability": "DISCOVERY",
             "mission": "<mission>",
@@ -156,7 +154,7 @@ def profile_authoring_template() -> dict[str, Any]:
                 "run_ids": [],
                 "metrics": {},
                 "known_failures": [],
-                "decision_reason": "Awaiting sealed live qualification.",
+                "decision_reason": "Method snapshot; usage is derived from sealed runs.",
                 "qualification_binding": None,
                 "head_to_head_refs": [],
             },
@@ -258,7 +256,6 @@ def _build_profile(
         "profile_id": lane_id,
         "version": PROFILE_VERSION,
         "content_sha256": "",
-        "qualification_state": "CANDIDATE",
         "domain": "personal finance evidence library expansion",
         "capability": _CAPABILITY_BY_LANE[lane_id],
         "mission": (
@@ -357,7 +354,7 @@ def _build_profile(
             "Parse sealed YAML lanes[] entry by id.",
             "Map lens to Capability enum without inventing new tools.",
             "Bind shared prompt hash into required_inputs.",
-            "Force qualification_state=CANDIDATE with historical-evidence metadata.",
+            "Record historical-evidence metadata with provenance.",
             "Use research-only output_schema without branch_proposals.",
         ],
     }
@@ -416,7 +413,6 @@ def build_finance_library_panel15_catalog(
         "version": PANEL_VERSION,
         "content_sha256": "",
         "topology": "PANEL",
-        "qualification_state": "CANDIDATE",
         "domain": "personal finance evidence library expansion",
         "members": panel_members,
         "non_substitutability_reason": (

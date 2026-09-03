@@ -32,7 +32,9 @@ NOT_LIVING_LIBRARY_PROFILE_IDS = frozenset(FINANCE_PANEL15_PROFILE_IDS) | {
     "x_signal_primary_source_tracer",
 }
 from .models import (
+    HISTORICAL_QUALIFICATION_STATES,
     RouteValidationError,
+    drop_historical_qualification_state,
     specialist_profile_content_sha256,
     validate_specialist_profile_snapshot,
 )
@@ -91,7 +93,6 @@ def validate_panel_template(value: Mapping[str, Any]) -> dict[str, Any]:
         "version",
         "content_sha256",
         "topology",
-        "qualification_state",
         "members",
         "non_substitutability_reason",
         "historical_evidence",
@@ -107,13 +108,9 @@ def validate_panel_template(value: Mapping[str, Any]) -> dict[str, Any]:
         raise ClientCatalogError("INVALID_PANEL", "schema_version must be panel-template.v1")
     if value["topology"] != "PANEL":
         raise ClientCatalogError("INVALID_PANEL", "panel topology must be PANEL")
-    if value["qualification_state"] not in {
-        "CANDIDATE",
-        "QUALIFIED",
-        "PREFERRED",
-        "RETIRED",
-    }:
-        raise ClientCatalogError("INVALID_PANEL", "qualification_state is invalid")
+    if "qualification_state" in value:
+        if value["qualification_state"] not in HISTORICAL_QUALIFICATION_STATES:
+            raise ClientCatalogError("INVALID_PANEL", "qualification_state is invalid")
     members = value["members"]
     if not isinstance(members, list) or len(members) < 2:
         raise ClientCatalogError("INVALID_PANEL", "panel members must have at least two entries")
@@ -191,14 +188,12 @@ class ClientCatalog:
         *,
         capability: str | None = None,
         domain: str | None = None,
-        states: list[str] | None = None,
     ) -> dict[str, Any]:
         live = [
             item.snapshot
             for item in self.profile_registry.list_readable(
                 capability=capability,
                 domain=domain,
-                states=states,
             )
             if item.snapshot.get("profile_id") not in NOT_LIVING_LIBRARY_PROFILE_IDS
         ]
@@ -206,10 +201,7 @@ class ClientCatalog:
         sealed_rows: list[dict[str, Any]] = []
         extra_profiles, catalog_drops = self._sealed_agency_profiles()
         dropped.extend(catalog_drops)
-        allowed = set(states) if states is not None else None
         for snapshot in extra_profiles:
-            if allowed is not None and snapshot["qualification_state"] not in allowed:
-                continue
             if capability is not None and snapshot["capability"] != capability:
                 continue
             if domain is not None and domain.casefold() not in snapshot["domain"].casefold():
@@ -272,14 +264,10 @@ class ClientCatalog:
 
     def create_profile(self, snapshot: Mapping[str, Any]) -> dict[str, Any]:
         try:
-            normalized = validate_specialist_profile_snapshot(dict(snapshot))
+            prepared = drop_historical_qualification_state(dict(snapshot))
+            normalized = validate_specialist_profile_snapshot(prepared)
         except RouteValidationError as exc:
             raise ClientCatalogError("INVALID_PROFILE", str(exc)) from exc
-        if normalized["qualification_state"] != "CANDIDATE":
-            raise ClientCatalogError(
-                "CANDIDATE_ONLY",
-                "create_profile only writes CANDIDATE versions; promotion is separate",
-            )
         try:
             selected = self.profile_registry.register(normalized)
         except ProfileRegistryError as exc:
@@ -287,8 +275,7 @@ class ClientCatalog:
         return {
             "profile": selected.snapshot,
             "created": True,
-            "promoted": False,
-            "guidance": "New candidate only. Resolve a roster before start_research.",
+            "guidance": "Immutable profile stored. Resolve a roster before start_research.",
         }
 
     def adapt_profile(
@@ -314,22 +301,22 @@ class ClientCatalog:
                 "INVALID_ADAPTATION",
                 f"adaptations cannot set {sorted(illegal)}",
             )
-        adapted = deepcopy(current)
+        adapted = drop_historical_qualification_state(deepcopy(current))
         for key, value in adaptations.items():
             adapted[key] = deepcopy(value)
         adapted["version"] = _bump_version(str(current["version"]))
-        adapted["qualification_state"] = "CANDIDATE"
         adapted["qualification"] = {
             "workload_ids": [],
             "run_ids": [],
             "metrics": {"adapted_from": current["content_sha256"]},
             "known_failures": list(current.get("qualification", {}).get("known_failures", [])),
             "decision_reason": (
-                f"Adapted from {current['profile_id']}@{current['version']} as a new CANDIDATE."
+                f"Adapted from {current['profile_id']}@{current['version']}."
             ),
             "qualification_binding": None,
             "head_to_head_refs": [],
         }
+        adapted.pop("qualification_state", None)
         adapted["content_sha256"] = ""
         adapted["content_sha256"] = specialist_profile_content_sha256(adapted)
         return self.create_profile(adapted)
@@ -406,12 +393,11 @@ class ClientCatalog:
         raise ClientCatalogError("PANEL_NOT_FOUND", f"panel not found: {panel_id}")
 
     def create_panel(self, panel: Mapping[str, Any]) -> dict[str, Any]:
-        normalized = validate_panel_template(panel)
-        if normalized["qualification_state"] != "CANDIDATE":
-            raise ClientCatalogError(
-                "CANDIDATE_ONLY",
-                "create_panel only writes CANDIDATE panel templates",
-            )
+        payload = dict(panel)
+        if "qualification_state" in payload:
+            payload.pop("qualification_state")
+            payload["content_sha256"] = panel_content_sha256(payload)
+        normalized = validate_panel_template(payload)
         self._ensure_panel_dirs()
         path = self.panels_dir / (
             f"{normalized['panel_id']}__{normalized['version']}.json".replace("/", "_")
@@ -429,8 +415,7 @@ class ClientCatalog:
         return {
             "panel": normalized,
             "created": True,
-            "promoted": False,
-            "guidance": "Candidate panel stored. resolve_roster before start_research.",
+            "guidance": "Immutable panel stored. resolve_roster before start_research.",
         }
 
     def adapt_panel(
@@ -460,13 +445,13 @@ class ClientCatalog:
         for key, value in adaptations.items():
             adapted[key] = deepcopy(value)
         adapted["version"] = _bump_version(str(current["version"]))
-        adapted["qualification_state"] = "CANDIDATE"
+        adapted.pop("qualification_state", None)
         adapted["content_sha256"] = ""
         adapted["content_sha256"] = panel_content_sha256(adapted)
         return self.create_panel(adapted)
 
     def verify_roster_profile_pins(self, members: list[Mapping[str, Any]]) -> None:
-        """Compare each member pin to the catalog. Does not check qualification_state."""
+        """Compare each member pin to the catalog."""
 
         for member in members:
             member_id = str(member.get("member_id") or "")

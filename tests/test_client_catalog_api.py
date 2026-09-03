@@ -136,7 +136,6 @@ def _panel_roster(root: Path) -> dict[str, Any]:
     second = make_profile(
         profile_id="test-panel-sibling",
         version="1.0.0",
-        state="CANDIDATE",
         capability="SOURCE_TRACE",
         required_inputs=[],
     )
@@ -696,7 +695,6 @@ def _store_panel(catalog: ClientCatalog, *, factory_a: str, factory_b: str) -> d
         "version": "1.0.0",
         "content_sha256": "",
         "topology": "PANEL",
-        "qualification_state": "CANDIDATE",
         "members": members,
         "non_substitutability_reason": "Two distinct catalog methods.",
         "historical_evidence": {},
@@ -799,7 +797,6 @@ def _valid_panel(panel_id: str = "temp-panel", version: str = "1.0.0") -> dict[s
         "panel_id": panel_id,
         "version": version,
         "topology": "PANEL",
-        "qualification_state": "CANDIDATE",
         "members": [
             {"member_id": "a", "profile_id": "p1"},
             {"member_id": "b", "profile_id": "p2"},
@@ -843,7 +840,6 @@ def test_corrupt_profile_is_invalid_not_missing(tmp_path: Path) -> None:
     snapshot = make_profile(
         profile_id="temp-corrupt-profile",
         version="1.0.0",
-        state="CANDIDATE",
         capability="DISCOVERY",
         required_inputs=[],
     )

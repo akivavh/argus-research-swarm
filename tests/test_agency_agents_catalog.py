@@ -64,7 +64,7 @@ def test_materialize_rebuild_is_byte_identical(tmp_path: Path) -> None:
     assert built["manifest"]["profile_content_sha256_list"] == committed[
         "profile_content_sha256_list"
     ]
-    assert {item["qualification_state"] for item in built["profiles"]} == {"CANDIDATE"}
+    assert all("qualification_state" not in item for item in built["profiles"])
     assert all(
         item["qualification"]["qualification_binding"] is None
         for item in built["profiles"]
@@ -86,12 +86,8 @@ def test_each_override_bundle_imports_only_as_candidate(tmp_path: Path) -> None:
             )
         )
         selected = registry.import_candidate_bundle(bundle, snapshot)
-        assert selected.snapshot["qualification_state"] == "CANDIDATE"
-        assert registry.select(
-            spec["capability"],
-            spec["domain"],
-            required_tools=("WebSearch", "WebFetch", "XSearch"),
-        ) is None
+        assert "qualification_state" not in selected.snapshot
+        assert selected.snapshot["provenance"]["upstream_commit"] == UPSTREAM_COMMIT
 
 
 def test_client_catalog_lists_repo_candidates_without_invented_lanes(
@@ -109,7 +105,7 @@ def test_client_catalog_lists_repo_candidates_without_invented_lanes(
         if item["profile_id"].startswith("agency-")
     ]
     assert len(agency) == 259
-    assert {item["qualification_state"] for item in agency} == {"CANDIDATE"}
+    assert all("qualification_state" not in item for item in agency)
     loaded = agency_candidate_snapshots(CATALOG)
     assert [item["profile_id"] for item in loaded] == [item["profile_id"] for item in SELECTED]
     with pytest.raises(ClientCatalogError, match="PROFILE_NOT_FOUND"):
@@ -140,7 +136,7 @@ def test_cli_import_candidate_bundle_stays_candidate(
     )
     result = json.loads(capsys.readouterr().out)
     assert result["operation"] == "import-candidate-bundle"
-    assert result["profile"]["qualification_state"] == "CANDIDATE"
+    assert "qualification_state" not in result["profile"]
     assert result["profile"]["profile_id"] == "agency-academic-statistician"
 
 

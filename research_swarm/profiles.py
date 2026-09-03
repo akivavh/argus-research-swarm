@@ -24,12 +24,12 @@ from typing import Any, Iterable, Mapping
 
 from .archive import RunArchive, _ExclusiveFileLock, canonical_json, sha256_bytes
 from .models import (
-    PROFILE_QUALIFICATION_STATES,
+    HISTORICAL_QUALIFICATION_STATES,
     Capability,
+    drop_historical_qualification_state,
     validate_profile_ref,
     validate_specialist_profile_snapshot,
 )
-from .profile_evaluation import PROFILE_QUALIFICATION_EXECUTION_CONTRACT
 
 
 class ProfileRegistryError(RuntimeError):
@@ -40,21 +40,7 @@ class ProfileRegistryError(RuntimeError):
         super().__init__(message)
 
 
-_PROMOTION_RECEIPT_SCHEMA = "specialist-profile-promotion-receipt.v1"
-_EVALUATION_SCHEMA = "specialist-profile-evaluation.v1"
-_HARD_GATES = frozenset(
-    {
-        "citation_fidelity",
-        "critical_claim_support",
-        "social_authority",
-        "scope_control",
-        "provenance_license",
-        "trace_model_binding",
-    }
-)
-_IDENTITY_FIELDS = frozenset(
-    {"profile_id", "version", "content_sha256", "qualification_state"}
-)
+_IDENTITY_FIELDS = frozenset({"profile_id", "version", "content_sha256"})
 _SOURCE_BUNDLE_SCHEMA = "specialist-profile-source-bundle.v1"
 _SOURCE_BUNDLE_MANIFEST = "manifest.v1.json"
 _SOURCE_BUNDLE_ROLES = frozenset(
@@ -103,25 +89,16 @@ def _semantic_sha256(value: Any) -> str:
     return sha256_bytes(canonical_json(value))
 
 
-def promotion_receipt_content_sha256(value: Mapping[str, Any]) -> str:
-    """Hash a promotion receipt without its self-describing digest."""
-
-    unsigned = dict(value)
-    unsigned.pop("receipt_sha256", None)
-    return _semantic_sha256(unsigned)
-
-
 def _profile_identity(snapshot: Mapping[str, Any]) -> dict[str, str]:
     return {
         "profile_id": str(snapshot["profile_id"]),
         "version": str(snapshot["version"]),
         "content_sha256": str(snapshot["content_sha256"]),
-        "qualification_state": str(snapshot["qualification_state"]),
     }
 
 
 def _method_content(snapshot: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the evaluated method, excluding lifecycle-only metadata."""
+    """Return the evaluated method, excluding version and hash metadata."""
 
     value = deepcopy(dict(snapshot))
     for field in ("version", "content_sha256", "qualification_state", "qualification"):
@@ -130,7 +107,11 @@ def _method_content(snapshot: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _identity_ref(value: Any, *, label: str) -> dict[str, str]:
-    if not isinstance(value, Mapping) or set(value) != _IDENTITY_FIELDS:
+    if not isinstance(value, Mapping):
+        raise ProfileRegistryError(f"{label} has an invalid profile identity shape")
+    extra = set(value) - _IDENTITY_FIELDS - {"qualification_state"}
+    missing = _IDENTITY_FIELDS - set(value)
+    if extra or missing:
         raise ProfileRegistryError(f"{label} has an invalid profile identity shape")
     normalized = {name: value[name] for name in _IDENTITY_FIELDS}
     if not all(isinstance(item, str) and item.strip() for item in normalized.values()):
@@ -138,8 +119,10 @@ def _identity_ref(value: Any, *, label: str) -> dict[str, str]:
     digest = normalized["content_sha256"]
     if len(digest) != 64 or any(char not in "0123456789abcdef" for char in digest):
         raise ProfileRegistryError(f"{label}.content_sha256 is invalid")
-    if normalized["qualification_state"] not in PROFILE_QUALIFICATION_STATES:
-        raise ProfileRegistryError(f"{label}.qualification_state is invalid")
+    if "qualification_state" in value:
+        state = value["qualification_state"]
+        if state not in HISTORICAL_QUALIFICATION_STATES:
+            raise ProfileRegistryError(f"{label}.qualification_state is invalid")
     return normalized
 
 
@@ -544,10 +527,11 @@ class ProfileSelection:
             "version": snapshot["version"],
             "content_sha256": snapshot["content_sha256"],
             "selection_reason": selection_reason.strip(),
-            "qualification_state": snapshot["qualification_state"],
         }
         if snapshot.get("human_review_required") is True:
             value["human_review_required"] = True
+        if "qualification_state" in snapshot:
+            value["qualification_state"] = snapshot["qualification_state"]
         return validate_profile_ref(value)
 
 
@@ -565,7 +549,6 @@ class ProfileRegistry:
         self.archive_root = self.root.parent if self.root.name == "profile-registry" else self.root
         self.profiles_dir = self.root / "profiles"
         self.imports_dir = self.root / "imports"
-        self.receipts_dir = self.root / "promotion-receipts"
         self._lock = threading.RLock()
         self._process_lock_path = self.root / ".profile-registry.lock"
         if ensure_dirs:
@@ -574,21 +557,14 @@ class ProfileRegistry:
     def _ensure_dirs(self) -> None:
         self.profiles_dir.mkdir(parents=True, exist_ok=True)
         self.imports_dir.mkdir(parents=True, exist_ok=True)
-        self.receipts_dir.mkdir(parents=True, exist_ok=True)
 
     def register(self, snapshot: Mapping[str, Any]) -> ProfileSelection:
         self._ensure_dirs()
-        normalized = validate_specialist_profile_snapshot(snapshot)
-        if normalized["qualification_state"] != "CANDIDATE":
-            raise ProfileRegistryError(
-                "generic registration is restricted to CANDIDATE profiles; "
-                "QUALIFIED/PREFERRED require a verified sealed promotion receipt"
-            )
-        return self._store_nonprofessional(normalized)
+        prepared = drop_historical_qualification_state(snapshot)
+        normalized = validate_specialist_profile_snapshot(prepared)
+        return self._store(normalized)
 
-    def _store_nonprofessional(self, normalized: Mapping[str, Any]) -> ProfileSelection:
-        if normalized["qualification_state"] not in {"CANDIDATE", "RETIRED"}:
-            raise ProfileRegistryError("professional profiles require the promotion gate")
+    def _store(self, normalized: Mapping[str, Any]) -> ProfileSelection:
         path = self.profiles_dir / _identity_name(
             normalized["profile_id"], normalized["version"]
         )
@@ -662,7 +638,6 @@ class ProfileRegistry:
         *,
         capability: str | None = None,
         domain: str | None = None,
-        states: Iterable[str] | None = None,
     ) -> list[ProfileSelection]:
         if capability is not None:
             try:
@@ -672,12 +647,6 @@ class ProfileRegistry:
                     f"unknown capability: {capability}; expected "
                     + ", ".join(sorted(item.value for item in Capability))
                 ) from exc
-        allowed = set(states) if states is not None else set(PROFILE_QUALIFICATION_STATES)
-        if not allowed <= set(PROFILE_QUALIFICATION_STATES):
-            raise ProfileRegistryError(
-                "states contains an unknown qualification state; expected "
-                + ", ".join(sorted(PROFILE_QUALIFICATION_STATES))
-            )
         selections: list[ProfileSelection] = []
         if not self.profiles_dir.is_dir():
             return selections
@@ -685,8 +654,6 @@ class ProfileRegistry:
             for path in sorted(self.profiles_dir.glob("profile-*.json")):
                 snapshot = self._read(path)
                 if capability is not None and snapshot["capability"] != capability:
-                    continue
-                if snapshot["qualification_state"] not in allowed:
                     continue
                 if domain is not None and _domain_score(snapshot["domain"], domain) is None:
                     continue
@@ -698,17 +665,12 @@ class ProfileRegistry:
         *,
         capability: str | None = None,
         domain: str | None = None,
-        states: Iterable[str] | None = None,
     ) -> list[ProfileSelection]:
-        """Like list(), but skip half-written files. Unsafe and promotion
-        failures still raise so professional tamper stays fail-closed.
-        """
+        """Like list(), but skip half-written files. Unsafe entries still raise."""
 
         selections: list[ProfileSelection] = []
         if not self.profiles_dir.is_dir():
-            return self.list(
-                capability=capability, domain=domain, states=states
-            )
+            return self.list(capability=capability, domain=domain)
         if capability is not None:
             try:
                 capability = Capability(str(capability)).value
@@ -717,12 +679,6 @@ class ProfileRegistry:
                     f"unknown capability: {capability}; expected "
                     + ", ".join(sorted(item.value for item in Capability))
                 ) from exc
-        allowed = set(states) if states is not None else set(PROFILE_QUALIFICATION_STATES)
-        if not allowed <= set(PROFILE_QUALIFICATION_STATES):
-            raise ProfileRegistryError(
-                "states contains an unknown qualification state; expected "
-                + ", ".join(sorted(PROFILE_QUALIFICATION_STATES))
-            )
         with self._lock:
             for path in sorted(self.profiles_dir.glob("profile-*.json")):
                 try:
@@ -732,8 +688,6 @@ class ProfileRegistry:
                         raise
                     continue
                 if capability is not None and snapshot["capability"] != capability:
-                    continue
-                if snapshot["qualification_state"] not in allowed:
                     continue
                 if domain is not None and _domain_score(snapshot["domain"], domain) is None:
                     continue
@@ -748,7 +702,6 @@ class ProfileRegistry:
         domain: str,
         required_tools: Iterable[str] = (),
         required_inputs: Iterable[str] = (),
-        allowed_states: Iterable[str] = ("QUALIFIED", "PREFERRED"),
         selection_date: date | str | None = None,
         data_class: str = "PUBLIC",
     ) -> ProfileSelection | None:
@@ -759,38 +712,15 @@ class ProfileRegistry:
                 f"unknown capability: {capability}; expected "
                 + ", ".join(sorted(item.value for item in Capability))
             ) from exc
-        states = tuple(str(state) for state in allowed_states)
-        if not states or not set(states) <= {"QUALIFIED", "PREFERRED"}:
-            raise ProfileRegistryError(
-                "runtime selection is restricted to QUALIFIED/PREFERRED profiles"
-            )
         available_tools = {str(item) for item in required_tools}
         available_inputs = {str(item) for item in required_inputs}
         effective_day = _selection_day(selection_date)
         if not isinstance(data_class, str) or data_class not in _LEGAL_DATA_CLASSES:
             raise ProfileRegistryError("data_class is not a recognized legal data class")
         all_compatible = self.list(capability=capability_value)
-        latest_by_profile: dict[str, ProfileSelection] = {}
+        ranked: list[tuple[int, tuple[tuple[int, Any], ...], str, ProfileSelection]] = []
         for selection in all_compatible:
             snapshot = selection.snapshot
-            previous = latest_by_profile.get(snapshot["profile_id"])
-            if previous is None or _version_key(snapshot["version"]) > _version_key(
-                previous.snapshot["version"]
-            ):
-                latest_by_profile[snapshot["profile_id"]] = selection
-        retired_profiles = {
-            profile_id
-            for profile_id, selection in latest_by_profile.items()
-            if selection.snapshot["qualification_state"] == "RETIRED"
-        }
-        ranked: list[tuple[int, int, tuple[tuple[int, Any], ...], str, ProfileSelection]] = []
-        for selection in all_compatible:
-            snapshot = selection.snapshot
-            if (
-                snapshot["qualification_state"] not in states
-                or snapshot["profile_id"] in retired_profiles
-            ):
-                continue
             if snapshot.get("regulated_domain") == "LEGAL":
                 if effective_day > date.fromisoformat(snapshot["requalification_due"]):
                     continue
@@ -803,10 +733,8 @@ class ProfileRegistry:
                 continue
             if not set(snapshot["required_inputs"]) <= available_inputs:
                 continue
-            state_rank = 2 if snapshot["qualification_state"] == "PREFERRED" else 1
             ranked.append(
                 (
-                    state_rank,
                     score,
                     _version_key(snapshot["version"]),
                     snapshot["profile_id"],
@@ -825,9 +753,8 @@ class ProfileRegistry:
     ) -> ProfileSelection:
         if not isinstance(raw_bytes, bytes) or not raw_bytes:
             raise ProfileRegistryError("candidate import bytes must be non-empty")
-        normalized = validate_specialist_profile_snapshot(snapshot)
-        if normalized["qualification_state"] != "CANDIDATE":
-            raise ProfileRegistryError("external imports must enter as CANDIDATE")
+        prepared = drop_historical_qualification_state(snapshot)
+        normalized = validate_specialist_profile_snapshot(prepared)
         if "source_bundle_tree_sha256" in normalized["provenance"]:
             raise ProfileRegistryError(
                 "bundle provenance requires import_candidate_bundle, not a single-byte import"
@@ -854,16 +781,15 @@ class ProfileRegistry:
         bundle_root: str | Path,
         snapshot: Mapping[str, Any],
     ) -> ProfileSelection:
-        """Seal a canonical external method bundle and register it as CANDIDATE.
+        """Seal a canonical external method bundle and register it.
 
         The input directory is a deliberately small, explicit rebase bundle,
         not an upstream repository checkout.  Every file must be inventoried by
         ``manifest.v1.json`` and remain byte-stable while it is captured.
         """
 
-        normalized = validate_specialist_profile_snapshot(snapshot)
-        if normalized["qualification_state"] != "CANDIDATE":
-            raise ProfileRegistryError("external bundle imports must enter as CANDIDATE")
+        prepared = drop_historical_qualification_state(snapshot)
+        normalized = validate_specialist_profile_snapshot(prepared)
         loaded = _load_candidate_source_bundle(bundle_root)
         if loaded.manifest["domain_category"] == "LEGAL" and normalized.get(
             "regulated_domain"
@@ -957,606 +883,16 @@ class ProfileRegistry:
         version: str,
         adapted_snapshot: Mapping[str, Any],
     ) -> ProfileSelection:
-        return self._transition(
-            profile_id,
-            version,
-            adapted_snapshot,
-            from_states={"CANDIDATE", "QUALIFIED", "PREFERRED"},
-            to_state="CANDIDATE",
-        )
-
-    def qualify(
-        self,
-        profile_id: str,
-        version: str,
-        qualified_snapshot: Mapping[str, Any],
-        receipt: Mapping[str, Any] | None = None,
-    ) -> ProfileSelection:
-        return self._promote(
-            profile_id,
-            version,
-            qualified_snapshot,
-            from_states={"CANDIDATE"},
-            to_state="QUALIFIED",
-            receipt=receipt,
-        )
-
-    def prefer(
-        self,
-        profile_id: str,
-        version: str,
-        preferred_snapshot: Mapping[str, Any],
-        receipt: Mapping[str, Any] | None = None,
-    ) -> ProfileSelection:
-        return self._promote(
-            profile_id,
-            version,
-            preferred_snapshot,
-            from_states={"QUALIFIED"},
-            to_state="PREFERRED",
-            receipt=receipt,
-        )
-
-    def retire(
-        self,
-        profile_id: str,
-        version: str,
-        retired_snapshot: Mapping[str, Any],
-    ) -> ProfileSelection:
-        return self._transition(
-            profile_id,
-            version,
-            retired_snapshot,
-            from_states={"CANDIDATE", "QUALIFIED", "PREFERRED"},
-            to_state="RETIRED",
-        )
-
-    def _transition(
-        self,
-        profile_id: str,
-        version: str,
-        replacement: Mapping[str, Any],
-        *,
-        from_states: set[str],
-        to_state: str,
-    ) -> ProfileSelection:
         source = self.get(profile_id, version).snapshot
-        if source["qualification_state"] not in from_states:
-            raise ProfileRegistryError(
-                f"cannot transition {source['qualification_state']} to {to_state}"
-            )
-        target = validate_specialist_profile_snapshot(replacement)
-        if target["profile_id"] != profile_id:
-            raise ProfileRegistryError("profile transitions cannot change profile_id")
-        if target["version"] == version:
-            raise ProfileRegistryError("profile transitions require a new immutable version")
-        if target["qualification_state"] != to_state:
-            raise ProfileRegistryError(f"transition target must be {to_state}")
-        if target["capability"] != source["capability"]:
-            raise ProfileRegistryError("profile transitions cannot silently change capability")
-        if to_state == "RETIRED":
-            if _method_content(target) != _method_content(source):
-                raise ProfileRegistryError("retirement cannot silently change the evaluated method")
-            if target["qualification"] != source["qualification"]:
-                raise ProfileRegistryError(
-                    "retirement cannot rewrite qualification evidence or metadata"
-                )
-        return self._store_nonprofessional(target)
-
-    def _promote(
-        self,
-        profile_id: str,
-        version: str,
-        replacement: Mapping[str, Any],
-        *,
-        from_states: set[str],
-        to_state: str,
-        receipt: Mapping[str, Any] | None,
-    ) -> ProfileSelection:
-        source = self.get(profile_id, version).snapshot
-        if source["qualification_state"] not in from_states:
-            raise ProfileRegistryError(
-                f"cannot transition {source['qualification_state']} to {to_state}"
-            )
-        target = validate_specialist_profile_snapshot(replacement)
-        if target["profile_id"] != profile_id:
-            raise ProfileRegistryError("profile transitions cannot change profile_id")
-        if target["version"] == version:
-            raise ProfileRegistryError("profile transitions require a new immutable version")
-        if target["qualification_state"] != to_state:
-            raise ProfileRegistryError(f"transition target must be {to_state}")
-        if _method_content(target) != _method_content(source):
-            raise ProfileRegistryError(
-                "professional promotion cannot change the evaluated method; adapt to a new "
-                "CANDIDATE and qualify that exact version"
-            )
-        if receipt is None:
-            raise ProfileRegistryError(
-                f"{to_state} promotion requires a verified sealed promotion receipt"
-            )
-        normalized_receipt = self._validate_promotion_receipt(
-            receipt,
-            source=source,
-            target=target,
-            seen=set(),
-        )
-        profile_path = self.profiles_dir / _identity_name(
-            target["profile_id"], target["version"]
-        )
-        receipt_path = self.receipts_dir / _identity_name(
-            target["profile_id"], target["version"]
-        )
-        self._ensure_dirs()
-        with self._lock, _ExclusiveFileLock(self._process_lock_path):
-            # Publish the receipt first.  A crash may leave an inert orphan,
-            # but can never leave a selectable professional without evidence.
-            self._write_once(receipt_path, _canonical_bytes(normalized_receipt))
-            self._write_once(profile_path, _canonical_bytes(target))
-        return ProfileSelection(target)
-
-    def _validate_promotion_receipt(
-        self,
-        value: Mapping[str, Any],
-        *,
-        source: Mapping[str, Any],
-        target: Mapping[str, Any],
-        seen: set[tuple[str, str, str]],
-    ) -> dict[str, Any]:
-        try:
-            receipt = json.loads(canonical_json(value))
-        except (TypeError, ValueError) as exc:
-            raise ProfileRegistryError(f"promotion receipt is not JSON-safe: {exc}") from exc
-        required = {
-            "schema_version",
-            "transition",
-            "source_profile",
-            "target_profile",
-            "evaluation_artifact",
-            "receipt_sha256",
-        }
-        if not isinstance(receipt, dict) or set(receipt) != required:
-            raise ProfileRegistryError("promotion receipt has an invalid shape")
-        if receipt["schema_version"] != _PROMOTION_RECEIPT_SCHEMA:
-            raise ProfileRegistryError("promotion receipt schema_version is invalid")
-        expected_transition = (
-            "QUALIFY" if target["qualification_state"] == "QUALIFIED" else "PREFER"
-        )
-        if receipt["transition"] != expected_transition:
-            raise ProfileRegistryError(
-                f"promotion receipt transition must be {expected_transition}"
-            )
-        if _identity_ref(receipt["source_profile"], label="source_profile") != _profile_identity(
-            source
-        ):
-            raise ProfileRegistryError("promotion receipt is not bound to the exact source profile")
-        if _identity_ref(receipt["target_profile"], label="target_profile") != _profile_identity(
-            target
-        ):
-            raise ProfileRegistryError("promotion receipt is not bound to the exact target profile")
-        claimed = receipt["receipt_sha256"]
-        if not isinstance(claimed, str) or claimed != promotion_receipt_content_sha256(receipt):
-            raise ProfileRegistryError("promotion receipt_sha256 mismatch")
-        evaluation, archive, seal = self._load_sealed_evaluation(
-            receipt["evaluation_artifact"]
-        )
-        self._validate_evaluation(
-            evaluation,
-            archive=archive,
-            seal=seal,
-            source=source,
-            target=target,
-            transition=expected_transition,
-            seen=seen,
-        )
-        return receipt
-
-    def _load_sealed_evaluation(
-        self, value: Any
-    ) -> tuple[dict[str, Any], RunArchive, Mapping[str, Any]]:
-        required = {"run_id", "artifact_path", "artifact_sha256", "seal_sha256"}
-        if not isinstance(value, Mapping) or set(value) != required:
-            raise ProfileRegistryError("evaluation_artifact has an invalid shape")
-        if not all(
-            isinstance(value[name], str) and value[name].strip() for name in required
-        ):
-            raise ProfileRegistryError("evaluation_artifact values must be non-empty strings")
-        archive = RunArchive(self.archive_root, str(value["run_id"]))
-        verification = archive.verify()
-        if not verification.valid or not verification.sealed:
-            details = "; ".join(verification.errors) or "archive is not sealed"
-            raise ProfileRegistryError(
-                f"qualification evaluation run is not valid: {details}"
-            )
-        if verification.seal_sha256 != value["seal_sha256"]:
-            raise ProfileRegistryError("qualification evaluation seal_sha256 mismatch")
-        try:
-            seal = json.loads(archive.seal_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-            raise ProfileRegistryError(
-                f"qualification evaluation seal is unreadable: {exc}"
-            ) from exc
-        artifact_ref = {
-            "path": value["artifact_path"],
-            "sha256": value["artifact_sha256"],
-        }
-        payload = self._sealed_member(archive, seal, artifact_ref, "evaluation_artifact")
-        try:
-            evaluation = json.loads(payload.decode("utf-8"))
-        except (UnicodeError, json.JSONDecodeError) as exc:
-            raise ProfileRegistryError(
-                f"qualification evaluation artifact is invalid JSON: {exc}"
-            ) from exc
-        if not isinstance(evaluation, dict):
-            raise ProfileRegistryError("qualification evaluation artifact must be an object")
-        return evaluation, archive, seal
-
-    @staticmethod
-    def _sealed_member(
-        archive: RunArchive,
-        seal: Mapping[str, Any],
-        value: Any,
-        label: str,
-    ) -> bytes:
-        if not isinstance(value, Mapping) or set(value) != {"path", "sha256"}:
-            raise ProfileRegistryError(f"{label} has an invalid artifact reference")
-        raw_path = value["path"]
-        claimed_hash = value["sha256"]
-        if not isinstance(raw_path, str) or not isinstance(claimed_hash, str):
-            raise ProfileRegistryError(f"{label} artifact reference values must be strings")
-        path_parts = PurePosixPath(raw_path.replace("\\", "/"))
-        if (
-            path_parts.is_absolute()
-            or not path_parts.parts
-            or any(part in {"", ".", ".."} for part in path_parts.parts)
-        ):
-            raise ProfileRegistryError(f"{label} contains an unsafe artifact path")
-        entries = seal.get("files")
-        if not isinstance(entries, list):
-            raise ProfileRegistryError("qualification seal file inventory is invalid")
-        indexed = {
-            item.get("path"): item
-            for item in entries
-            if isinstance(item, Mapping) and isinstance(item.get("path"), str)
-        }
-        entry = indexed.get(path_parts.as_posix())
-        if not isinstance(entry, Mapping) or entry.get("sha256") != claimed_hash:
-            raise ProfileRegistryError(f"{label} is not bound to the sealed file inventory")
-        path = archive.path.joinpath(*path_parts.parts)
-        try:
-            path.resolve().relative_to(archive.path.resolve())
-        except ValueError as exc:
-            raise ProfileRegistryError(f"{label} artifact path escapes its run") from exc
-        if path.is_symlink() or not path.is_file():
-            raise ProfileRegistryError(f"{label} artifact path is unsafe or missing")
-        payload = path.read_bytes()
-        if sha256_bytes(payload) != claimed_hash or len(payload) != entry.get("size"):
-            raise ProfileRegistryError(f"{label} artifact bytes do not match the seal")
-        return payload
-
-    def _validate_evaluation(
-        self,
-        evaluation: Mapping[str, Any],
-        *,
-        archive: RunArchive,
-        seal: Mapping[str, Any],
-        source: Mapping[str, Any],
-        target: Mapping[str, Any],
-        transition: str,
-        seen: set[tuple[str, str, str]],
-    ) -> None:
-        required = {
-            "schema_version",
-            "evaluation_kind",
-            "run_id",
-            "source_profile",
-            "comparison_profiles",
-            "qualification_binding",
-            "workload_ids",
-            "binding_artifacts",
-            "hard_gates",
-            "objective",
-            "metrics",
-            "known_failures",
-            "decision_reason",
-            "decision",
-            "winner_profile",
-        }
-        if set(evaluation) != required:
-            raise ProfileRegistryError("qualification evaluation has an invalid shape")
-        expected_kind = "QUALIFICATION" if transition == "QUALIFY" else "HEAD_TO_HEAD"
-        if evaluation["schema_version"] != _EVALUATION_SCHEMA:
-            raise ProfileRegistryError("qualification evaluation schema_version is invalid")
-        if evaluation["evaluation_kind"] != expected_kind:
-            raise ProfileRegistryError(f"qualification evaluation kind must be {expected_kind}")
-        if evaluation["run_id"] != archive.run_id:
-            raise ProfileRegistryError("qualification evaluation run_id mismatch")
-        source_ref = _identity_ref(
-            evaluation["source_profile"], label="evaluation.source_profile"
-        )
-        if source_ref != _profile_identity(source):
-            raise ProfileRegistryError("qualification evaluation is not bound to the source profile")
-        winner_ref = _identity_ref(
-            evaluation["winner_profile"], label="evaluation.winner_profile"
-        )
-        if winner_ref != source_ref:
-            raise ProfileRegistryError("qualification evaluation does not name the source as winner")
-
-        binding = evaluation["qualification_binding"]
-        if binding != target["qualification"]["qualification_binding"]:
-            raise ProfileRegistryError("qualification evaluation binding does not match target")
-        if transition == "PREFER" and binding != source["qualification"]["qualification_binding"]:
-            raise ProfileRegistryError("head-to-head changed the source qualification binding")
-        artifacts = evaluation["binding_artifacts"]
-        if not isinstance(artifacts, Mapping) or set(artifacts) != {
-            "evidence_kernel",
-            "tool_contract",
-            "benchmark_pack",
-        }:
-            raise ProfileRegistryError("qualification binding_artifacts has an invalid shape")
-        kernel_bytes = self._sealed_member(
-            archive, seal, artifacts["evidence_kernel"], "evidence_kernel"
-        )
-        tool_bytes = self._sealed_member(
-            archive, seal, artifacts["tool_contract"], "tool_contract"
-        )
-        benchmark_bytes = self._sealed_member(
-            archive, seal, artifacts["benchmark_pack"], "benchmark_pack"
-        )
-        if sha256_bytes(kernel_bytes) != binding["kernel_sha256"]:
-            raise ProfileRegistryError("qualification kernel hash does not match sealed bytes")
-        if sha256_bytes(tool_bytes) != binding["tool_contract_sha256"]:
-            raise ProfileRegistryError(
-                "qualification tool contract hash does not match sealed bytes"
-            )
-        if sha256_bytes(benchmark_bytes) != binding["benchmark_pack"]["content_sha256"]:
-            raise ProfileRegistryError(
-                "qualification benchmark pack hash does not match sealed bytes"
-            )
-        if _semantic_sha256(source["output_schema"]) != binding["output_schema_sha256"]:
-            raise ProfileRegistryError("qualification output schema hash does not match the profile")
-        if binding["scope"].get("domain") != source["domain"]:
-            raise ProfileRegistryError("qualification scope domain does not match the profile")
-        try:
-            tool_contract = json.loads(tool_bytes.decode("utf-8"))
-            benchmark = json.loads(benchmark_bytes.decode("utf-8"))
-        except (UnicodeError, json.JSONDecodeError) as exc:
-            raise ProfileRegistryError(
-                f"qualification binding artifact is invalid JSON: {exc}"
-            ) from exc
-        if binding["tool_contract_version"] == "profile-qualification-execution.v1":
-            expected_tool_contract = PROFILE_QUALIFICATION_EXECUTION_CONTRACT
-        else:
-            # Historical qualified snapshots remain verifiable under their
-            # original WEB-only contract. New U3 qualification writes the
-            # composed acquisition-WEB/analysis-NONE contract above.
-            expected_tool_contract = {
-                "version": binding["tool_contract_version"],
-                "allowed_tools": ["WebSearch", "WebFetch"],
-                "reasoning_effort": "provider_default",
-                "subagents": False,
-            }
-        if tool_contract != expected_tool_contract:
-            raise ProfileRegistryError(
-                "sealed tool contract is not the qualification contract named by the binding"
-            )
-        contract_tools = (
-            tool_contract["acquisition"]["allowed_tools"]
-            if binding["tool_contract_version"] == "profile-qualification-execution.v1"
-            else tool_contract["allowed_tools"]
-        )
-        if not set(source["required_tools"]) <= set(contract_tools):
-            raise ProfileRegistryError("profile requires tools outside the sealed tool contract")
-        if not isinstance(benchmark, Mapping):
-            raise ProfileRegistryError("sealed benchmark pack must be an object")
-        pack_binding = binding["benchmark_pack"]
-        if (
-            set(benchmark) != {"schema_version", "pack_id", "version", "workloads"}
-            or benchmark.get("schema_version")
-            != "specialist-profile-benchmark-pack.v1"
-        ):
-            raise ProfileRegistryError("sealed specialist benchmark pack has an invalid shape")
-        if benchmark.get("pack_id") != pack_binding["pack_id"] or benchmark.get(
-            "version"
-        ) != pack_binding["version"]:
-            raise ProfileRegistryError(
-                "sealed benchmark identity does not match qualification binding"
-            )
-        benchmark_workloads = benchmark.get("workloads")
-        if not isinstance(benchmark_workloads, list) or not benchmark_workloads:
-            raise ProfileRegistryError("sealed benchmark pack has no workloads")
-        workload_fields = {
-            "workload_id",
-            "question",
-            "deliverable",
-            "capability",
-            "objective",
-        }
-        if any(
-            not isinstance(item, Mapping)
-            or set(item) != workload_fields
-            or any(
-                not isinstance(item[name], str) or not item[name].strip()
-                for name in workload_fields
-            )
-            or item["capability"] != source["capability"]
-            for item in benchmark_workloads
-        ):
-            raise ProfileRegistryError("sealed specialist benchmark workloads are invalid")
-        benchmark_ids = [item["workload_id"] for item in benchmark_workloads]
-        workloads = evaluation["workload_ids"]
-        if (
-            not isinstance(workloads, list)
-            or not workloads
-            or any(not isinstance(item, str) or not item.strip() for item in workloads)
-            or len(workloads) != len(set(workloads))
-            or workloads != benchmark_ids
-        ):
-            raise ProfileRegistryError(
-                "evaluation workloads do not match the sealed benchmark pack"
-            )
-
-        hard_gates = evaluation["hard_gates"]
-        if (
-            not isinstance(hard_gates, Mapping)
-            or set(hard_gates) != _HARD_GATES
-            or any(value is not True for value in hard_gates.values())
-        ):
-            raise ProfileRegistryError("every required qualification hard gate must pass")
-        objective = evaluation["objective"]
-        if not isinstance(objective, Mapping) or set(objective) != {
-            "baseline_score",
-            "treatment_score",
-            "minimum_material_gain",
-            "direction",
-        }:
-            raise ProfileRegistryError("qualification objective has an invalid shape")
-        numbers = [
-            objective["baseline_score"],
-            objective["treatment_score"],
-            objective["minimum_material_gain"],
-        ]
-        if any(
-            isinstance(item, bool)
-            or not isinstance(item, (int, float))
-            or not math.isfinite(float(item))
-            for item in numbers
-        ):
-            raise ProfileRegistryError("qualification objective scores must be finite numbers")
-        minimum = float(objective["minimum_material_gain"])
-        if minimum <= 0:
-            raise ProfileRegistryError("minimum_material_gain must be positive")
-        if objective["direction"] == "higher_is_better":
-            gain = float(objective["treatment_score"]) - float(objective["baseline_score"])
-        elif objective["direction"] == "lower_is_better":
-            gain = float(objective["baseline_score"]) - float(objective["treatment_score"])
-        else:
-            raise ProfileRegistryError("qualification objective direction is invalid")
-        if gain < minimum:
-            raise ProfileRegistryError("qualification did not demonstrate the material gain")
-        if evaluation["decision"] != transition:
-            raise ProfileRegistryError(f"qualification evaluation decision must be {transition}")
-        if not isinstance(evaluation["metrics"], Mapping):
-            raise ProfileRegistryError("qualification evaluation metrics must be an object")
-        known_failures = evaluation["known_failures"]
-        if not isinstance(known_failures, list) or any(
-            not isinstance(item, str) or not item.strip() for item in known_failures
-        ):
-            raise ProfileRegistryError("qualification evaluation known_failures is invalid")
-        reason = evaluation["decision_reason"]
-        if not isinstance(reason, str) or not reason.strip():
-            raise ProfileRegistryError("qualification evaluation decision_reason is required")
-
-        comparisons = evaluation["comparison_profiles"]
-        if not isinstance(comparisons, list):
-            raise ProfileRegistryError("qualification comparison_profiles must be an array")
-        run_uri = f"research://runs/{archive.run_id}"
-        if transition == "QUALIFY":
-            if comparisons:
-                raise ProfileRegistryError("baseline qualification cannot claim profile comparators")
-            expected_qualification = {
-                "workload_ids": workloads,
-                "run_ids": [archive.run_id],
-                "metrics": dict(evaluation["metrics"]),
-                "known_failures": known_failures,
-                "decision_reason": reason.strip(),
-                "qualification_binding": binding,
-                "head_to_head_refs": [],
-            }
-        else:
-            if not comparisons:
-                raise ProfileRegistryError("PREFERRED requires at least one head-to-head comparator")
-            comparison_refs = [
-                _identity_ref(item, label="evaluation.comparison_profiles")
-                for item in comparisons
-            ]
-            if len({item["content_sha256"] for item in comparison_refs}) != len(comparison_refs):
-                raise ProfileRegistryError("head-to-head comparator profiles must be distinct")
-            if any(item == source_ref for item in comparison_refs):
-                raise ProfileRegistryError("head-to-head cannot compare a profile with itself")
-            for item in comparison_refs:
-                if item["qualification_state"] != "QUALIFIED":
-                    raise ProfileRegistryError("head-to-head comparators must be QUALIFIED")
-                comparator = self._load_profile_identity(item, seen=seen)
-                if comparator["qualification"]["qualification_binding"] != binding:
-                    raise ProfileRegistryError(
-                        "head-to-head comparator binding is not equivalent"
-                    )
-            expected_qualification = {
-                "workload_ids": list(
-                    dict.fromkeys(source["qualification"]["workload_ids"] + workloads)
-                ),
-                "run_ids": list(
-                    dict.fromkeys(source["qualification"]["run_ids"] + [archive.run_id])
-                ),
-                "metrics": {
-                    "qualification": source["qualification"]["metrics"],
-                    "head_to_head": dict(evaluation["metrics"]),
-                },
-                "known_failures": list(
-                    dict.fromkeys(source["qualification"]["known_failures"] + known_failures)
-                ),
-                "decision_reason": reason.strip(),
-                "qualification_binding": binding,
-                "head_to_head_refs": list(
-                    dict.fromkeys(source["qualification"]["head_to_head_refs"] + [run_uri])
-                ),
-            }
-        if target["qualification"] != expected_qualification:
-            raise ProfileRegistryError(
-                "target qualification metadata is not derived exactly from sealed evaluation evidence"
-            )
-
-    def _load_profile_identity(
-        self,
-        profile_ref: Mapping[str, Any],
-        *,
-        seen: set[tuple[str, str, str]],
-    ) -> dict[str, Any]:
-        normalized_ref = _identity_ref(profile_ref, label="profile_ref")
-        path = self.profiles_dir / _identity_name(
-            normalized_ref["profile_id"], normalized_ref["version"]
-        )
-        if not path.exists():
-            raise ProfileRegistryError(
-                f"head-to-head profile is not registered: "
-                f"{normalized_ref['profile_id']}@{normalized_ref['version']}"
-            )
-        snapshot = self._read_unverified(path)
-        if _profile_identity(snapshot) != normalized_ref:
-            raise ProfileRegistryError("registered profile does not match head-to-head identity")
-        if snapshot["qualification_state"] in {"QUALIFIED", "PREFERRED"}:
-            self._verify_stored_promotion(snapshot, seen=seen)
-        return snapshot
-
-    def _verify_stored_promotion(
-        self,
-        snapshot: Mapping[str, Any],
-        *,
-        seen: set[tuple[str, str, str]],
-    ) -> None:
-        key = (
-            str(snapshot["profile_id"]),
-            str(snapshot["version"]),
-            str(snapshot["content_sha256"]),
-        )
-        if key in seen:
-            raise ProfileRegistryError("promotion evidence contains a profile cycle")
-        seen.add(key)
-        try:
-            receipt_path = self.receipts_dir / _identity_name(
-                snapshot["profile_id"], snapshot["version"]
-            )
-            receipt = self._read_receipt(receipt_path)
-            source_ref = _identity_ref(receipt.get("source_profile"), label="source_profile")
-            source = self._load_profile_identity(source_ref, seen=seen)
-            self._validate_promotion_receipt(
-                receipt,
-                source=source,
-                target=snapshot,
-                seen=seen,
-            )
-        finally:
-            seen.remove(key)
+        prepared = drop_historical_qualification_state(adapted_snapshot)
+        target = validate_specialist_profile_snapshot(prepared)
+        if target['profile_id'] != profile_id:
+            raise ProfileRegistryError('profile adaptations cannot change profile_id')
+        if target['version'] == version:
+            raise ProfileRegistryError('profile adaptations require a new immutable version')
+        if target['capability'] != source['capability']:
+            raise ProfileRegistryError('profile adaptations cannot silently change capability')
+        return self._store(target)
 
     @staticmethod
     def _write_once(path: Path, content: bytes) -> None:
@@ -1590,10 +926,7 @@ class ProfileRegistry:
             temporary.unlink(missing_ok=True)
 
     def _read(self, path: Path) -> dict[str, Any]:
-        normalized = self._read_unverified(path)
-        if normalized["qualification_state"] in {"QUALIFIED", "PREFERRED"}:
-            self._verify_stored_promotion(normalized, seen=set())
-        return normalized
+        return self._read_unverified(path)
 
     @staticmethod
     def _read_unverified(path: Path) -> dict[str, Any]:
@@ -1611,23 +944,10 @@ class ProfileRegistry:
             raise ProfileRegistryError(f"registry identity/path mismatch: {path.name}")
         return normalized
 
-    @staticmethod
-    def _read_receipt(path: Path) -> dict[str, Any]:
-        if path.is_symlink() or not path.is_file():
-            raise ProfileRegistryError(f"verified promotion receipt is missing or unsafe: {path.name}")
-        try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-            raise ProfileRegistryError(f"invalid promotion receipt {path.name}: {exc}") from exc
-        if not isinstance(value, dict):
-            raise ProfileRegistryError(f"invalid promotion receipt {path.name}: expected object")
-        return value
-
 
 __all__ = [
     "ProfileRegistry",
     "ProfileRegistryError",
     "ProfileSelection",
     "inspect_candidate_bundle",
-    "promotion_receipt_content_sha256",
 ]

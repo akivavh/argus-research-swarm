@@ -96,13 +96,12 @@ def branch(branch_id, capability, objective=None, **kwargs):
     )
 
 
-def profile_snapshot(state="CANDIDATE", capability="SCIENTIFIC_METHOD"):
+def profile_snapshot(capability="SCIENTIFIC_METHOD"):
     value = {
         "schema_version": "specialist-profile-snapshot.v1",
         "profile_id": "systematic-reviewer",
         "version": "1.0.0",
         "content_sha256": "",
-        "qualification_state": state,
         "domain": "scientific literature",
         "capability": capability,
         "mission": "Assess study methods against a reproducible checklist.",
@@ -132,24 +131,6 @@ def profile_snapshot(state="CANDIDATE", capability="SCIENTIFIC_METHOD"):
             "head_to_head_refs": [],
         },
     }
-    if state in {"QUALIFIED", "PREFERRED"}:
-        value["qualification"]["qualification_binding"] = {
-            "kernel_sha256": "1" * 64,
-            "requested_model": "grok-4.6",
-            "resolved_model": "grok-4.6",
-            "observed_backend_model": "grok-4.6-build",
-            "tool_contract_version": "web-tools.v1",
-            "tool_contract_sha256": "4" * 64,
-            "output_schema_sha256": "2" * 64,
-            "benchmark_pack": {
-                "pack_id": "science-held-out",
-                "version": "1",
-                "content_sha256": "3" * 64,
-            },
-            "scope": {"domain": "scientific literature"},
-        }
-        if state == "PREFERRED":
-            value["qualification"]["head_to_head_refs"] = ["benchmark:comparison:1"]
     value["content_sha256"] = specialist_profile_content_sha256(value)
     return value
 
@@ -290,26 +271,21 @@ def test_attempt_model_resolution_is_exact_and_fail_closed():
 
 
 def test_specialist_profile_snapshot_binding_is_hash_bound_and_schema_valid():
-    snapshot = profile_snapshot("QUALIFIED")
+    snapshot = profile_snapshot()
     assert validate_specialist_profile_snapshot(snapshot) == snapshot
     schema_path = ROOT / "schemas" / "specialist-profile-snapshot.v1.schema.json"
     if schema_path.is_file():
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
         jsonschema.validate(snapshot, schema)
     drifted = deepcopy(snapshot)
-    drifted["qualification"]["qualification_binding"]["tool_contract_version"] = "web-tools.v2"
+    drifted["mission"] = "drifted mission"
     with pytest.raises(RouteValidationError, match="content_sha256 mismatch"):
         validate_specialist_profile_snapshot(drifted)
-    missing_binding = profile_snapshot("QUALIFIED")
-    missing_binding["qualification"]["qualification_binding"] = None
-    missing_binding["content_sha256"] = specialist_profile_content_sha256(missing_binding)
+    historical = deepcopy(snapshot)
+    historical["qualification_state"] = "QUALIFIED"
+    historical["content_sha256"] = specialist_profile_content_sha256(historical)
     with pytest.raises(RouteValidationError, match="require qualification_binding"):
-        validate_specialist_profile_snapshot(missing_binding)
-    preferred = profile_snapshot("PREFERRED")
-    preferred["qualification"]["head_to_head_refs"] = []
-    preferred["content_sha256"] = specialist_profile_content_sha256(preferred)
-    with pytest.raises(RouteValidationError, match="head_to_head_refs"):
-        validate_specialist_profile_snapshot(preferred)
+        validate_specialist_profile_snapshot(historical)
 
 
 def test_professional_profile_snapshot_selection_is_sealed_and_immutable(tmp_path):

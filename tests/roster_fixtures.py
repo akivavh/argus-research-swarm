@@ -13,7 +13,6 @@ from tests.test_specialist_profiles import profile as make_profile
 MINIMAL_ROSTER_PROFILE: dict[str, Any] = make_profile(
     profile_id="test-generic-kernel",
     version="1.0.0",
-    state="CANDIDATE",
     capability="DISCOVERY",
     required_inputs=[],
 )

@@ -1,9 +1,8 @@
-"""Pinned agency-agents roster imported only as CANDIDATE source bundles.
+"""Pinned agency-agents roster imported as source bundles with provenance.
 
 The living library is the evaluated repository, not per-run YAML
 lanes. This module copies every agent markdown from the audited
-agency-agents commit, adapts it into a source-first method, and never
-promotes. PROFILE_QUALIFICATION_LIVE remains a later sealed gate.
+agency-agents commit and adapts it into a source-first method.
 """
 
 from __future__ import annotations
@@ -18,7 +17,11 @@ from typing import Any, Mapping
 import yaml
 
 from .archive import canonical_json, sha256_bytes
-from .models import specialist_profile_content_sha256, validate_specialist_profile_snapshot
+from .models import (
+    drop_historical_qualification_state,
+    specialist_profile_content_sha256,
+    validate_specialist_profile_snapshot,
+)
 from .profiles import inspect_candidate_bundle
 
 CATALOG_RELATIVE = "catalogs/agency-agents-candidates-v1"
@@ -537,7 +540,6 @@ def _snapshot(spec: Mapping[str, Any], inspection: Mapping[str, Any]) -> dict[st
         "profile_id": spec["profile_id"],
         "version": "0.1.0-agency-agents",
         "content_sha256": "",
-        "qualification_state": "CANDIDATE",
         "domain": spec["domain"],
         "capability": spec["capability"],
         "mission": spec["mission"],
@@ -616,7 +618,7 @@ def _transformation_manifest(
             "Copy one agent markdown plus the MIT LICENSE; do not vendor the git history.",
             "Write CLAUDE.md as a source-first method; strip persona and install steps.",
             "Store original bytes under references/upstream-agent.md.",
-            "Record unified adaptation.diff and import only as CANDIDATE.",
+            "Record unified adaptation.diff and import with provenance.",
         ],
     }
 
@@ -730,7 +732,11 @@ def agency_candidate_snapshots(catalog_root: str | Path | None = None) -> list[d
         if not path.is_file():
             return []
         payload = json.loads(path.read_text(encoding="utf-8"))
-        snapshots.append(validate_specialist_profile_snapshot(payload))
+        snapshots.append(
+            validate_specialist_profile_snapshot(
+                drop_historical_qualification_state(payload)
+            )
+        )
     return snapshots
 
 

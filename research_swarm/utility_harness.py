@@ -28,7 +28,7 @@ from .utility_evaluation import evaluate_adaptive_utility
 ARMS = ("SINGLE_DIRECT", "AUTO_ADAPTIVE")
 WORKLOAD_CLASSES = ("SIMPLE", "SOCIAL_BATCH", "PANEL_SCIENCE")
 EXECUTION_MODES = ("MECHANISM_DRY_RUN", "LIVE_UTILITY")
-U3_STAGE_IDS = ("C0", "C1", "CAPACITY", "C2", "PROFILE", "C3")
+U3_STAGE_IDS = ("C0", "C1", "CAPACITY", "C2", "C3")
 
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
