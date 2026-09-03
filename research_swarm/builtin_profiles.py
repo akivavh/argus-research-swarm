@@ -1,8 +1,6 @@
-"""Clean-room specialist candidates and their held-out qualification packs.
+"""Clean-room specialist methods and their held-out packs.
 
 These records are methods, not personas and not claims of professional quality.
-They intentionally enter the registry as ``CANDIDATE``.  Promotion remains the
-job of the sealed live qualification boundary in :mod:`research_swarm.profiles`.
 """
 
 from __future__ import annotations
@@ -31,7 +29,6 @@ def _candidate(
         "profile_id": profile_id,
         "version": "0.1.0",
         "content_sha256": "",
-        "qualification_state": "CANDIDATE",
         "domain": "human empirical research and evidence synthesis",
         "capability": capability,
         "mission": mission,
@@ -67,7 +64,7 @@ def _candidate(
             "run_ids": [],
             "metrics": {},
             "known_failures": [],
-            "decision_reason": "Awaiting sealed live qualification against the generic kernel.",
+            "decision_reason": "Clean-room method snapshot.",
             "qualification_binding": None,
             "head_to_head_refs": [],
         },

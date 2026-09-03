@@ -21,14 +21,7 @@ heading on this page.
 | How wide a roster has actually been run? | [How wide a roster](#how-wide-a-roster) |
 | Is there a template for a specialist? | [Authoring template](#authoring-template) |
 | `create_profile` or `adapt_profile`? | [Create or adapt](#create-or-adapt) |
-| In what state is a profile born, and how does it leave? | [Qualification states](#qualification-states) |
-| What artifacts does a promotion produce? | [Promotion artifacts](#promotion-artifacts) |
-| Can I use a CANDIDATE for real work? | [Using a CANDIDATE](#using-a-candidate) |
-| Are research and qualification the same process? | [Research is not qualification](#research-is-not-qualification) |
-| Does a run of good swarms auto-promote a profile? | [Nothing auto-promotes](#nothing-auto-promotes) |
-| What is PREFERRED, and when? | [PREFERRED is a second promotion](#preferred-is-a-second-promotion) |
-| What happens if I edit a qualified profile? | [A material edit is a new CANDIDATE](#a-material-edit-is-a-new-candidate) |
-| When should I qualify a profile? | [When to qualify — not decided](#when-to-qualify--not-decided) |
+| How does the catalog work without certification states? | [Catalog without states](#catalog-without-states) |
 
 ## Order of operations
 
@@ -190,11 +183,9 @@ SINGLE, BATCHES, and PANEL cannot use that opt-in: they still need a roster
 (`ROSTER_REQUIRED`). Supplying a roster always wins; the flag cannot downgrade
 a run to `LEGACY_DYNAMIC`.
 
-On `LEGACY_DYNAMIC` PANEL, the controller may auto-select a
-`QUALIFIED`/`PREFERRED` registry match (`ProfileRegistry.select`). CANDIDATE
-profiles are not eligible for that selection. Client-selected rosters bind the
-pinned snapshot instead, including acknowledged CANDIDATEs
-(`_bind_professional_profile`).
+On `LEGACY_DYNAMIC` PANEL, the controller may auto-select a registry match
+(`ProfileRegistry.select`) by capability, domain, and tools. Client-selected
+rosters bind the pinned snapshot instead.
 
 ## Concurrency
 
@@ -287,20 +278,20 @@ This is the default path. MCP `get_profile_template` returns
 `research_swarm/legacy_finance_catalog.py`). Fill it, `create_profile`, then
 `resolve_roster` with explicit members and a focus written for this request.
 
-The scaffold is a `specialist-profile-snapshot.v1` with
-`qualification_state: CANDIDATE`, empty `qualification_binding`, and
-instructions to fill mission, checklist, limits, and `output_schema`. It is a
-method scaffold, not a persona and not a claim of professional quality.
+The scaffold is a `specialist-profile-snapshot.v1` with empty
+`qualification_binding` and instructions to fill mission, checklist, limits,
+and `output_schema`. It is a method scaffold, not a persona and not a claim of
+professional quality. There is no `qualification_state`.
 
 Capabilities a profile may declare are the router set: `DISCOVERY`,
 `SOURCE_TRACE`, `PRIMARY_DOC_ANALYSIS`, `SCIENTIFIC_METHOD`,
 `QUANTITATIVE_ANALYSIS`, `DOMAIN_ADJUDICATION`, `ADVERSARIAL_CHECK`.
 
 `list_profiles` also surfaces the pinned agency-agents catalog under
-`catalogs/agency-agents-candidates-v1/`. Those snapshots are CANDIDATE source
-bundles. Popularity, an upstream "production-ready" label, or a merge is not
-qualification (`research_swarm/agency_agents_catalog.py`). Two clean-room
-methods ship in-tree as CANDIDATE:
+`catalogs/agency-agents-candidates-v1/`. Those snapshots are imported source
+bundles with provenance. Popularity, an upstream "production-ready" label, or
+a merge is not a certification (`research_swarm/agency_agents_catalog.py`).
+Two clean-room methods ship in-tree:
 `evidence-study-design-reviewer` and `evidence-effect-size-analyst`
 (`research_swarm/builtin_profiles.py`).
 
@@ -316,183 +307,39 @@ personal or privileged data to a provider.
 
 | Tool | When | What it writes |
 |---|---|---|
-| `create_profile` | New method, new `profile_id` | One immutable CANDIDATE. `qualification_state` other than CANDIDATE → `CANDIDATE_ONLY` |
-| `adapt_profile` | Change an existing method | New version (trailing number bumped), **always** CANDIDATE. `qualification` is reset: empty workloads/run_ids, `qualification_binding: null`, `head_to_head_refs: []` |
-| `create_panel` / `adapt_panel` | Same pattern for panel templates | CANDIDATE only; adapt bumps version and resets state |
+| `create_profile` | New method, new `profile_id` | One immutable version, pinned by `content_sha256`. Historical `qualification_state` is stripped. |
+| `adapt_profile` | Change an existing method | New version (trailing number bumped). `qualification` is reset: empty workloads/run_ids, `qualification_binding: null`, `head_to_head_refs: []` |
+| `create_panel` / `adapt_panel` | Same pattern for panel templates | New immutable version; adapt bumps version |
 
 `adapt_profile` refuses adaptations that set `profile_id`, `content_sha256`,
 `qualification_state`, `qualification`, or `schema_version`.
 
 CLI equivalents live under `research-swarm profiles` (owner/admin; **not** MCP
-tools): `register`, `import-candidate`, `import-candidate-bundle`, `adapt`,
-`qualify`, `prefer`, `retire`. `register` and both import verbs also refuse
-anything but CANDIDATE. `import-candidate` stores the source bytes and checks
+tools): `register`, `import-candidate`, `import-candidate-bundle`, `adapt`.
+`import-candidate` stores the source bytes and checks
 `provenance.upstream_sha256`. `import-candidate-bundle` seals a rebase
-directory inventoried by `manifest.v1.json`.
+directory inventoried by `manifest.v1.json`. There are no `qualify`,
+`prefer`, or `retire` verbs.
 
 MCP `create_profile` / `adapt_profile` call the same registry `register` path
-through `ClientCatalog`. There is nothing on this surface to promote to;
-roster.v2 records origin and sharpening, not a certification state. Issue
-#48 is closed in reading by the design in #56 (the remaining ladder lives
-until part B).
+through `ClientCatalog`. Roster.v2 records origin and sharpening, not a
+certification state.
 
-## Qualification states
+## Catalog without states
 
-Four states (`PROFILE_QUALIFICATION_STATES`): `CANDIDATE`, `QUALIFIED`,
-`PREFERRED`, `RETIRED`. `list_profiles(states=…)` filters on them.
-Every new `roster.v2` member carries `lens_origin` (`authored_for_run`,
-`registry`, or `catalog`) and `sharpened` (true when the member `focus` is not
-the factory text of the profile or panel). Sealed `roster.v1` members still
-carry `qualification_state`; readers accept both.
+New writes do not carry `qualification_state`. `list_profiles` has no
+`states` filter. Catalog import ignores the historical field and does not
+write it. Every new `roster.v2` member carries `lens_origin`
+(`authored_for_run`, `registry`, or `catalog`) and `sharpened` (true when
+the member `focus` is not the factory text of the profile or panel). Sealed
+`roster.v1` members still carry `qualification_state`; readers accept both.
 
-```text
-create / import / adapt
-        │
-        ▼
-   CANDIDATE ──qualify──► QUALIFIED ──prefer──► PREFERRED
-        │                      │                     │
-        └──────────retire──────┴────────retire───────┘
-                              ▼
-                           RETIRED
-```
+Identity `(profile_id, version)` is immutable on disk and pinned by
+`content_sha256`. `adapt` always writes a new version. The usage ledger that
+would answer "what this lens contributed" is part C of #56, not this page.
 
-A profile is **born CANDIDATE**. There is no generic write of QUALIFIED or
-PREFERRED. `ProfileRegistry.register` says so; `ClientCatalog.create_profile`
-says so; both import verbs say so.
-
-How it leaves CANDIDATE:
-
-| Transition | From | To | Gate |
-|---|---|---|---|
-| `qualify` | CANDIDATE | QUALIFIED | Sealed `specialist-profile-promotion-receipt.v1` whose evaluation is `QUALIFICATION` |
-| `prefer` | QUALIFIED | PREFERRED | Sealed receipt whose evaluation is `HEAD_TO_HEAD`, with at least one other **QUALIFIED** comparator |
-| `adapt` | CANDIDATE, QUALIFIED, or PREFERRED | CANDIDATE (new version) | New immutable version; method may change; qualification does not carry over |
-| `retire` | CANDIDATE, QUALIFIED, or PREFERRED | RETIRED (new version) | Method content and qualification metadata must be unchanged |
-
-`qualify` and `prefer` refuse a method-content change: "professional promotion
-cannot change the evaluated method; adapt to a new CANDIDATE and qualify that
-exact version." Transitions always require a new `version`. Identity
-`(profile_id, version)` is immutable on disk.
-
-CLI:
-
-```text
-research-swarm profiles qualify <profile_id> <source_version> --snapshot @qualified.json --receipt @receipt.json
-research-swarm profiles prefer  <profile_id> <source_version> --snapshot @preferred.json --receipt @receipt.json
-research-swarm profiles retire  <profile_id> <source_version> --snapshot @retired.json
-```
-
-MCP has none of those verbs. An MCP client can create CANDIDATE profiles
-forever and never move one out. See [Nothing auto-promotes](#nothing-auto-promotes)
-and issue #48.
-
-### Using a CANDIDATE
-
-Yes. A productive swarm may run entirely on CANDIDATE profiles. New
-`roster.v2` documents do not carry `qualification_state` or a candidate
-acknowledgement. `resolve_roster` by `panel_id` requires a per-run `focus`
-for every member (`ROSTER_FOCUS_REQUIRED`); it no longer fills a canned
-acknowledgement. The explicit-`members` path already requires `focus`.
-
-Pin `profile_content_sha256` from `get_profile`; do not invent it. Hash
-mismatch is `ROSTER_PROFILE_HASH_MISMATCH`. Sealed `roster.v1` documents
-still validate, including their acknowledgement fields.
-
-### Research is not qualification
-
-Starting swarms and promoting a profile are separate processes. A sealed
-research run does not write `QUALIFIED`. Ten successful swarms do not write
-`QUALIFIED`. The registry only promotes when `qualify` / `prefer` receives a
-receipt that binds a sealed evaluation artifact in a local run.
-
-### Nothing auto-promotes
-
-No MCP tool, no `start_research` completion, no `live-campaign` side effect
-outside the PROFILE stage, and no "N green runs" counter promotes a profile.
-`create_profile` returns `promoted: false`. Agency-agent imports stay
-CANDIDATE: "No PROFILE_QUALIFICATION_LIVE receipt. Popularity is not
-qualification."
-
-The U3 `live-campaign` CLI (`research-swarm live-campaign … --stage PROFILE`)
-is owner/admin, never MCP. Its PROFILE executor currently accepts **only** the
-two in-tree clean-room candidates (`PROFILE_CAMPAIGN_CANDIDATE_MISMATCH` if
-the campaign names anyone else). On success it writes the evaluation, seals
-the run, builds the receipt, and calls `registry.qualify`. That is a
-qualification campaign, not a research swarm, and it is not a general
-"qualify the profile I just created on MCP" button.
-
-For an arbitrary CANDIDATE, the registry gate is still the same: a sealed
-`specialist-profile-evaluation.v1` plus a bound
-`specialist-profile-promotion-receipt.v1`, applied with
-`research-swarm profiles qualify`. There is no MCP tool that produces those
-artifacts. Issue #48 is the decision about whether that restriction is
-intended and how a client should learn that a profile is ready to evaluate.
-
-### Promotion artifacts
-
-A successful `qualify` / `prefer` publishes two files under the archive's
-`profile-registry/`:
-
-1. `promotion-receipts/profile-<idhash>.json` —
-   `specialist-profile-promotion-receipt.v1`
-2. `profiles/profile-<idhash>.json` — the new QUALIFIED or PREFERRED snapshot
-
-The receipt has a closed shape: `schema_version`, `transition` (`QUALIFY` or
-`PREFER`), `source_profile`, `target_profile`, `evaluation_artifact`,
-`receipt_sha256`. `evaluation_artifact` names a **sealed** local run
-(`run_id`, `artifact_path`, `artifact_sha256`, `seal_sha256`). An unsealed or
-hash-mismatched run is refused.
-
-The evaluation (`specialist-profile-evaluation.v1`) must:
-
-- name the source profile as `winner_profile`
-- pass every hard gate: `citation_fidelity`, `critical_claim_support`,
-  `social_authority`, `scope_control`, `provenance_license`,
-  `trace_model_binding` (all `true`)
-- demonstrate a positive `minimum_material_gain` on the declared objective
-- bind kernel, tool contract, and benchmark-pack bytes inside that same sealed
-  run (`qualification_binding`)
-- for QUALIFY: `comparison_profiles` empty (baseline vs treatment of **this**
-  method, not another profile)
-- for PREFER: at least one distinct comparator whose state is QUALIFIED and
-  whose `qualification_binding` matches
-
-`CANDIDATE` snapshots cannot claim a `qualification_binding`. `QUALIFIED` and
-`PREFERRED` must have one. `PREFERRED` must also have `head_to_head_refs`.
-
-The live PROFILE campaign writes the evaluation at
-`artifacts/profile-evaluation.v1.json` inside its qualification run, then the
-receipt. Tests use simulated receipts to prove the gate; they do not prove
-professional quality of any profile.
-
-### PREFERRED is a second promotion
-
-`prefer` only accepts `from_states={"QUALIFIED"}`. Head-to-head comparators
-must already be QUALIFIED. First promotion is QUALIFY (candidate vs generic
-kernel / baseline). PREFERRED is a later comparison between qualified methods
-of overlapping scope. The two are not mixed in one receipt.
-
-### A material edit is a new CANDIDATE
-
-`adapt_profile` (MCP) and `profiles adapt` (CLI) always write CANDIDATE and
-clear `qualification_binding`. Qualification does not inherit across versions.
-To change a QUALIFIED method, adapt, then qualify the new version against a
-new sealed evaluation. Retirement cannot silently change the evaluated method.
-
-## When to qualify — not decided
-
-The mechanism above is implemented and fail-closed. **When** to run it is not.
-
-The session that produced this issue recorded a pending operational trigger:
-re-use across many swarms, high-stakes decisions, several sealed comparable
-runs, competition between profiles, a measurable improvement, a need for
-automatic QUALIFIED/PREFERRED selection. None of that is code, configuration,
-or a documented owner policy in this repository.
-
-This page will not invent that policy. If someone commissions swarm after
-swarm and never says "qualify", the engine keeps using the profiles as
-pinned. The usage ledger that would answer "is there enough evidence about
-this lens" is part C of #56, not this page.
+The U3 `live-campaign` CLI keeps stages `C0`, `C1`, `CAPACITY`, `C2`, and
+`C3`. There is no `PROFILE` stage.
 
 ## After start
 
@@ -513,14 +360,12 @@ substitute for reading claims and sources.
 | Topic | Status |
 |---|---|
 | Live provider capacity for a roster wider than 2 | Unverified. Issue #49 |
-| When qualification is worth running | Owner policy, not documented. Issue #48 |
-| MCP path to QUALIFIED | None today. Issue #48 |
-| Turnkey qualification campaign for an arbitrary MCP-created profile | Not productized. The registry gate is general; the U3 PROFILE executor is not |
+| Usage ledger for a profile | Part C of #56 |
 | Controller-owned AUTO from MCP or CLI | Not exposed. Python keyword only |
 
 Checked against: `research_swarm/mcp_server.py`, `client_catalog.py`,
 `roster.py`, `service.py`, `controller.py`, `routing.py`, `profiles.py`,
-`profile_evaluation.py`, `builtin_profiles.py`, `agency_agents_catalog.py`,
+`builtin_profiles.py`, `agency_agents_catalog.py`,
 `catalog.py` (capacity profile), `cli.py`, `intake.py`, `lots.py`,
-`live_execution.py` (PROFILE stage), `models.py` (snapshot and states).
+`live_execution.py`, `models.py`.
 )

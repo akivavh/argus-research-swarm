@@ -24,7 +24,6 @@ from research_swarm.profiles import (
     ProfileRegistry,
     ProfileRegistryError,
     inspect_candidate_bundle,
-    promotion_receipt_content_sha256,
 )
 
 
@@ -52,10 +51,13 @@ BENCHMARK_PACK = {
 
 
 def identity(value: dict[str, Any]) -> dict[str, str]:
-    return {
+    row = {
         key: value[key]
-        for key in ("profile_id", "version", "content_sha256", "qualification_state")
+        for key in ("profile_id", "version", "content_sha256")
     }
+    if "qualification_state" in value:
+        row["qualification_state"] = value["qualification_state"]
+    return row
 
 
 def semantic_sha256(value: Any) -> str:
@@ -66,22 +68,18 @@ def profile(
     *,
     profile_id: str = "systematic-reviewer",
     version: str = "1.0.0",
-    state: str = "CANDIDATE",
     capability: str = "SCIENTIFIC_METHOD",
     domain: str = "scientific literature",
     required_tools: list[str] | None = None,
     required_inputs: list[str] | None = None,
     upstream_sha256: str | None = None,
 ) -> dict[str, Any]:
-    tool_contract_hash = semantic_sha256(TOOL_CONTRACT)
-    benchmark_pack_hash = semantic_sha256(BENCHMARK_PACK)
     output_schema = {"type": "object", "required": ["assessment"]}
     value: dict[str, Any] = {
         "schema_version": "specialist-profile-snapshot.v1",
         "profile_id": profile_id,
         "version": version,
         "content_sha256": "",
-        "qualification_state": state,
         "domain": domain,
         "capability": capability,
         "mission": "Assess methods against a reproducible checklist.",
@@ -106,39 +104,11 @@ def profile(
             "run_ids": [],
             "metrics": {},
             "known_failures": [],
-            "decision_reason": "Awaiting controlled qualification.",
+            "decision_reason": "Method snapshot.",
             "qualification_binding": None,
             "head_to_head_refs": [],
         },
     }
-    if state in {"QUALIFIED", "PREFERRED"}:
-        value["qualification"] = {
-            "workload_ids": ["science-held-out-1"],
-            "run_ids": ["qualification-run-1"],
-            "metrics": {"citation_fidelity": 1.0},
-            "known_failures": [],
-            "decision_reason": "Treatment beat the generic method without a hard failure.",
-            "qualification_binding": {
-                "kernel_sha256": hashlib.sha256(KERNEL_BYTES).hexdigest(),
-                "requested_model": "grok-4.6",
-                "resolved_model": "grok-4.6",
-                "observed_backend_model": "grok-4.6-build",
-                "tool_contract_version": "web-tools.v1",
-                "tool_contract_sha256": tool_contract_hash,
-                "output_schema_sha256": semantic_sha256(output_schema),
-                "benchmark_pack": {
-                    "pack_id": "science-held-out",
-                    "version": "1",
-                    "content_sha256": benchmark_pack_hash,
-                },
-                "scope": {"domain": domain},
-            },
-            "head_to_head_refs": (
-                ["research://runs/qualification-head-to-head"]
-                if state == "PREFERRED"
-                else []
-            ),
-        }
     value["content_sha256"] = specialist_profile_content_sha256(value)
     return value
 
@@ -214,14 +184,9 @@ def write_candidate_source_bundle(root: Path) -> dict[str, Any]:
     return manifest
 
 
-def bundle_candidate(bundle_root: Path, *, state: str = "CANDIDATE") -> dict[str, Any]:
+def bundle_candidate(bundle_root: Path) -> dict[str, Any]:
     inspection = inspect_candidate_bundle(bundle_root)
     value = legal_profile()
-    value["qualification_state"] = state
-    if state in {"QUALIFIED", "PREFERRED"}:
-        qualified = profile(state=state, domain="German law", capability="DOMAIN_ADJUDICATION")
-        value["qualification"] = qualified["qualification"]
-        value["qualification"]["qualification_binding"]["scope"] = {"domain": "German law"}
     value["provenance"] = {
         "origin": inspection["upstream_repository"],
         "license": inspection["license"],
@@ -372,75 +337,35 @@ def qualify_candidate(
     run_id: str = "qualification-run-1",
 ) -> dict[str, Any]:
     registry.register(candidate)
-    target = promote_snapshot(candidate, version=version, state="QUALIFIED", run_id=run_id)
-    registry.qualify(
-        candidate["profile_id"],
-        candidate["version"],
-        target,
-        sealed_promotion(registry, candidate, target, run_id=run_id),
-    )
-    return target
+    return candidate
 
 
-def test_registry_prefers_compatible_preferred_profile_and_reloads(tmp_path: Path) -> None:
+def test_registry_selects_by_domain_and_version(tmp_path: Path) -> None:
     registry = ProfileRegistry(tmp_path)
-    qualified = qualify_candidate(
-        registry,
-        profile(profile_id="qualified"),
-        run_id="qualification-qualified",
-    )
-    preferred_qualified = qualify_candidate(
-        registry,
-        profile(profile_id="preferred"),
-        run_id="qualification-preferred",
-    )
-    preferred = promote_snapshot(
-        preferred_qualified,
-        version="1.2.0",
-        state="PREFERRED",
-        run_id="preference-preferred",
-        comparison=qualified,
-    )
-    registry.prefer(
-        "preferred",
-        "1.1.0",
-        preferred,
-        sealed_promotion(
-            registry,
-            preferred_qualified,
-            preferred,
-            run_id="preference-preferred",
-            comparison=qualified,
-        ),
-    )
-
+    first = profile(profile_id="ranked", version="1.0.0")
+    second = profile(profile_id="ranked", version="1.2.0")
+    other = profile(profile_id="other")
+    registry.register(first)
+    registry.register(second)
+    registry.register(other)
     selected = registry.select(
         "SCIENTIFIC_METHOD",
         "Assess the scientific study and literature.",
         required_tools=("WebSearch", "WebFetch"),
     )
     assert selected is not None
-    assert selected.snapshot["profile_id"] == "preferred"
-    assert selected.profile_ref("Needed for study-method adjudication.") == {
-        "profile_id": "preferred",
-        "version": "1.2.0",
-        "content_sha256": preferred["content_sha256"],
-        "selection_reason": "Needed for study-method adjudication.",
-        "qualification_state": "PREFERRED",
-    }
-    assert ProfileRegistry(tmp_path).get("preferred", "1.2.0").snapshot == preferred
-
-
-def test_registry_filters_domain_capability_tools_inputs_and_unqualified(tmp_path: Path) -> None:
-    registry = ProfileRegistry(tmp_path)
-    qualify_candidate(
-        registry,
-        profile(
-            required_tools=["WebSearch", "WebFetch"], required_inputs=["root claim"]
-        ),
+    assert selected.snapshot["profile_id"] == "ranked"
+    assert selected.snapshot["version"] == "1.2.0"
+    assert "qualification_state" not in selected.profile_ref(
+        "Needed for study-method adjudication."
     )
-    registry.register(profile(profile_id="candidate"))
 
+
+def test_registry_filters_domain_capability_tools_and_inputs(tmp_path: Path) -> None:
+    registry = ProfileRegistry(tmp_path)
+    registry.register(
+        profile(required_tools=["WebSearch", "WebFetch"], required_inputs=["root claim"])
+    )
     assert registry.select(
         "QUANTITATIVE_ANALYSIS",
         "scientific literature",
@@ -464,37 +389,31 @@ def test_registry_filters_domain_capability_tools_inputs_and_unqualified(tmp_pat
         "scientific literature",
         required_tools=("WebSearch", "WebFetch"),
     ) is None
-    with pytest.raises(ProfileRegistryError, match="restricted"):
-        registry.select(
-            "SCIENTIFIC_METHOD",
-            "scientific literature",
-            allowed_states=("CANDIDATE",),
-        )
 
 
-def test_external_bytes_enter_only_as_hash_bound_candidate(tmp_path: Path) -> None:
+def test_external_bytes_enter_only_as_hash_bound_import(tmp_path: Path) -> None:
     registry = ProfileRegistry(tmp_path)
     raw = b"third-party roster entry treated only as candidate input"
     digest = hashlib.sha256(raw).hexdigest()
     candidate = profile(upstream_sha256=digest)
     assert registry.import_candidate_bytes(raw, candidate).snapshot == candidate
     assert (tmp_path / "imports" / f"candidate-{digest}.bin").read_bytes() == raw
-    assert registry.select(
+    stored = registry.select(
         "SCIENTIFIC_METHOD",
         "scientific literature",
         required_tools=("WebSearch", "WebFetch"),
-    ) is None
+    )
+    assert stored is not None
+    assert "qualification_state" not in stored.snapshot
 
     bad_hash = profile(profile_id="bad-hash", upstream_sha256="0" * 64)
     with pytest.raises(ProfileRegistryError, match="does not match"):
         registry.import_candidate_bytes(raw, bad_hash)
-    qualified = profile(
-        profile_id="untrusted-qualified",
-        state="QUALIFIED",
-        upstream_sha256=digest,
-    )
-    with pytest.raises(ProfileRegistryError, match="must enter as CANDIDATE"):
-        registry.import_candidate_bytes(raw, qualified)
+    historical = profile(profile_id="historical-state", upstream_sha256=digest)
+    historical["qualification_state"] = "QUALIFIED"
+    historical["content_sha256"] = specialist_profile_content_sha256(historical)
+    imported = registry.import_candidate_bytes(raw, historical)
+    assert "qualification_state" not in imported.snapshot
 
 
 def test_legal_profiles_require_currentness_privacy_and_human_review_metadata() -> None:
@@ -545,7 +464,6 @@ def test_legal_profile_selection_enforces_expiry_data_class_and_review_flag(
     qualified = qualify_candidate(
         registry,
         candidate,
-        run_id="legal-profile-qualification",
     )
 
     selected = registry.select(
@@ -695,11 +613,13 @@ def test_candidate_bundle_is_canonical_sealed_and_never_professional(tmp_path: P
     registry = ProfileRegistry(tmp_path / "registry")
     assert registry.import_candidate_bundle(bundle_root, candidate).snapshot == candidate
     assert registry.get(candidate["profile_id"], candidate["version"]).snapshot == candidate
-    assert registry.select(
+    selected = registry.select(
         "DOMAIN_ADJUDICATION",
         "German law",
         required_tools=("WebSearch", "WebFetch"),
-    ) is None
+    )
+    assert selected is not None
+    assert "qualification_state" not in selected.snapshot
 
     sealed_root = (
         tmp_path
@@ -714,9 +634,11 @@ def test_candidate_bundle_is_canonical_sealed_and_never_professional(tmp_path: P
         bundle_root / "CLAUDE.md"
     ).read_bytes()
 
-    professional = bundle_candidate(bundle_root, state="QUALIFIED")
-    with pytest.raises(ProfileRegistryError, match="must enter as CANDIDATE"):
-        registry.import_candidate_bundle(bundle_root, professional)
+    historical = bundle_candidate(bundle_root)
+    historical["qualification_state"] = "QUALIFIED"
+    historical["content_sha256"] = specialist_profile_content_sha256(historical)
+    imported = registry.import_candidate_bundle(bundle_root, historical)
+    assert "qualification_state" not in imported.snapshot
 
 
 def test_candidate_bundle_rejects_changed_unlisted_duplicate_and_escaping_bytes(
@@ -803,48 +725,17 @@ def test_candidate_bundle_rejects_windows_junction_without_symlink_privilege(
     assert sentinel.read_bytes() == source_bytes
 
 
-def test_transitions_are_explicit_new_versions_and_old_snapshots_remain(tmp_path: Path) -> None:
+def test_adapt_writes_a_new_immutable_version_and_keeps_the_old(tmp_path: Path) -> None:
     registry = ProfileRegistry(tmp_path)
-    candidate = profile(version="1.0.0")
-    qualified = qualify_candidate(registry, candidate)
-    comparator = qualify_candidate(
-        registry,
-        profile(profile_id="comparison"),
-        run_id="qualification-comparison",
-    )
-    preferred = promote_snapshot(
-        qualified,
-        version="1.2.0",
-        state="PREFERRED",
-        run_id="preference-run-1",
-        comparison=comparator,
-    )
-    registry.prefer(
-        "systematic-reviewer",
-        "1.1.0",
-        preferred,
-        sealed_promotion(
-            registry,
-            qualified,
-            preferred,
-            run_id="preference-run-1",
-            comparison=comparator,
-        ),
-    )
-    retired = deepcopy(preferred)
-    retired["version"] = "1.3.0"
-    retired["qualification_state"] = "RETIRED"
-    retired["content_sha256"] = specialist_profile_content_sha256(retired)
-    registry.retire("systematic-reviewer", "1.2.0", retired)
-
-    assert [
-        registry.get("systematic-reviewer", version).snapshot["qualification_state"]
-        for version in ("1.0.0", "1.1.0", "1.2.0", "1.3.0")
-    ] == ["CANDIDATE", "QUALIFIED", "PREFERRED", "RETIRED"]
-    with pytest.raises(ProfileRegistryError, match="new immutable version"):
-        registry.qualify(
-            "systematic-reviewer", "1.0.0", profile(state="QUALIFIED"), {}
-        )
+    original = profile()
+    registry.register(original)
+    adapted = profile(version="1.0.1")
+    adapted["mission"] = "Assess an adapted method against a reproducible checklist."
+    adapted["content_sha256"] = specialist_profile_content_sha256(adapted)
+    stored = registry.adapt(original["profile_id"], original["version"], adapted)
+    assert stored.snapshot == adapted
+    assert registry.get(original["profile_id"], original["version"]).snapshot == original
+    assert "qualification_state" not in stored.snapshot
 
 
 def test_profile_identity_is_write_once(tmp_path: Path) -> None:
@@ -858,161 +749,24 @@ def test_profile_identity_is_write_once(tmp_path: Path) -> None:
         registry.register(changed)
 
 
-@pytest.mark.parametrize("state", ["QUALIFIED", "PREFERRED"])
-def test_generic_register_rejects_self_declared_professional_state(
-    tmp_path: Path, state: str
-) -> None:
+def test_register_strips_historical_qualification_state(tmp_path: Path) -> None:
     registry = ProfileRegistry(tmp_path)
-    with pytest.raises(ProfileRegistryError, match="restricted to CANDIDATE"):
-        registry.register(profile(state=state))
+    historical = profile()
+    historical["qualification_state"] = "QUALIFIED"
+    historical["content_sha256"] = specialist_profile_content_sha256(historical)
+    stored = registry.register(historical)
+    assert "qualification_state" not in stored.snapshot
     assert registry.select(
         "SCIENTIFIC_METHOD",
         "scientific literature",
         required_tools=("WebSearch", "WebFetch"),
-    ) is None
+    ) is not None
 
 
-def test_promotion_rejects_unsealed_or_self_asserted_evidence(tmp_path: Path) -> None:
-    registry = ProfileRegistry(tmp_path)
-    candidate = profile()
-    registry.register(candidate)
-    target = promote_snapshot(
-        candidate,
-        version="1.1.0",
-        state="QUALIFIED",
-        run_id="unsealed-evaluation",
-    )
-    with pytest.raises(ProfileRegistryError, match="requires a verified sealed"):
-        registry.qualify(candidate["profile_id"], candidate["version"], target)
-    fake_receipt = {
-        "schema_version": "specialist-profile-promotion-receipt.v1",
-        "transition": "QUALIFY",
-        "source_profile": identity(candidate),
-        "target_profile": identity(target),
-        "evaluation_artifact": {
-            "run_id": "unsealed-evaluation",
-            "artifact_path": "artifacts/profile-evaluation.v1.json",
-            "artifact_sha256": "a" * 64,
-            "seal_sha256": "b" * 64,
-        },
-        "receipt_sha256": "",
-    }
-    fake_receipt["receipt_sha256"] = promotion_receipt_content_sha256(fake_receipt)
-    with pytest.raises(ProfileRegistryError, match="not valid"):
-        registry.qualify(
-            candidate["profile_id"], candidate["version"], target, fake_receipt
-        )
-
-
-def test_verified_promotion_is_rechecked_on_every_read_and_tamper_fails_closed(
-    tmp_path: Path,
-) -> None:
-    registry = ProfileRegistry(tmp_path)
-    qualified = qualify_candidate(registry, profile())
-    assert registry.select(
-        "SCIENTIFIC_METHOD",
-        "scientific literature",
-        required_tools=("WebSearch", "WebFetch"),
-    ).snapshot == qualified
-
-    receipt_path = next((tmp_path / "promotion-receipts").glob("profile-*.json"))
-    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-    receipt["receipt_sha256"] = "0" * 64
-    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
-    with pytest.raises(ProfileRegistryError, match="receipt_sha256 mismatch"):
-        ProfileRegistry(tmp_path).select(
-            "SCIENTIFIC_METHOD",
-            "scientific literature",
-            required_tools=("WebSearch", "WebFetch"),
-        )
-
-
-def test_promotion_rejects_method_changed_after_evaluation(tmp_path: Path) -> None:
-    registry = ProfileRegistry(tmp_path)
-    candidate = profile()
-    registry.register(candidate)
-    target = promote_snapshot(
-        candidate,
-        version="1.1.0",
-        state="QUALIFIED",
-        run_id="qualification-mutated",
-    )
-    target["method_checklist"] = ["An untested replacement method."]
-    target["content_sha256"] = specialist_profile_content_sha256(target)
-    with pytest.raises(ProfileRegistryError, match="cannot change the evaluated method"):
-        registry.qualify(candidate["profile_id"], candidate["version"], target, {})
-
-
-def test_retirement_tombstones_older_professional_versions_for_selection(
-    tmp_path: Path,
-) -> None:
-    registry = ProfileRegistry(tmp_path)
-    qualified = qualify_candidate(registry, profile())
-    retired = deepcopy(qualified)
-    retired["version"] = "1.2.0"
-    retired["qualification_state"] = "RETIRED"
-    retired["content_sha256"] = specialist_profile_content_sha256(retired)
-    registry.retire(qualified["profile_id"], qualified["version"], retired)
-
-    assert registry.get(qualified["profile_id"], qualified["version"]).snapshot == qualified
-    assert registry.select(
-        "SCIENTIFIC_METHOD",
-        "scientific literature",
-        required_tools=("WebSearch", "WebFetch"),
-    ) is None
-
-
-def test_qualification_rejects_failed_hard_gate_even_inside_valid_seal(
-    tmp_path: Path,
-) -> None:
-    registry = ProfileRegistry(tmp_path)
-    candidate = profile()
-    registry.register(candidate)
-    target = promote_snapshot(
-        candidate,
-        version="1.1.0",
-        state="QUALIFIED",
-        run_id="qualification-hard-fail",
-    )
-    receipt = sealed_promotion(
-        registry,
-        candidate,
-        target,
-        run_id="qualification-hard-fail",
-    )
-    archive = RunArchive(registry.archive_root, "qualification-hard-fail")
-    # Sealed bytes cannot be rewritten into a valid archive: mutating the
-    # evaluation invalidates archive verification before any profile can load.
-    evaluation_path = archive.path / receipt["evaluation_artifact"]["artifact_path"]
-    evaluation = json.loads(evaluation_path.read_text(encoding="utf-8"))
-    evaluation["hard_gates"]["citation_fidelity"] = False
-    evaluation_path.write_text(json.dumps(evaluation), encoding="utf-8")
-    with pytest.raises(ProfileRegistryError, match="not valid"):
-        registry.qualify(candidate["profile_id"], candidate["version"], target, receipt)
-
-
-def test_preference_rejects_self_asserted_unregistered_comparator(tmp_path: Path) -> None:
-    registry = ProfileRegistry(tmp_path)
-    qualified = qualify_candidate(registry, profile())
-    unregistered = profile(profile_id="unregistered", state="QUALIFIED")
-    preferred = promote_snapshot(
-        qualified,
-        version="1.2.0",
-        state="PREFERRED",
-        run_id="invalid-head-to-head",
-        comparison=unregistered,
-    )
-    receipt = sealed_promotion(
-        registry,
-        qualified,
-        preferred,
-        run_id="invalid-head-to-head",
-        comparison=unregistered,
-    )
-    with pytest.raises(ProfileRegistryError, match="not registered"):
-        registry.prefer(
-            qualified["profile_id"], qualified["version"], preferred, receipt
-        )
+def test_qualification_verbs_are_removed_from_the_registry() -> None:
+    assert not hasattr(ProfileRegistry, "qualify")
+    assert not hasattr(ProfileRegistry, "prefer")
+    assert not hasattr(ProfileRegistry, "retire")
 
 
 def test_concurrent_replay_registers_one_immutable_snapshot(tmp_path: Path) -> None:
@@ -1096,13 +850,12 @@ def test_registry_rejects_windows_junction_without_symlink_privilege(tmp_path: P
     assert sentinel.read_text(encoding="utf-8") == "preserve target"
 
 
-def test_list_unknown_qualification_state_names_allowed_values(tmp_path: Path) -> None:
-    registry = ProfileRegistry(tmp_path, ensure_dirs=False)
-    with pytest.raises(ProfileRegistryError) as exc:
-        registry.list(states=["ACTIVE"])
-    message = str(exc.value)
-    for state in ("CANDIDATE", "QUALIFIED", "PREFERRED", "RETIRED"):
-        assert state in message
+def test_list_has_no_states_filter(tmp_path: Path) -> None:
+    registry = ProfileRegistry(tmp_path)
+    registry.register(profile())
+    rows = registry.list(capability="SCIENTIFIC_METHOD")
+    assert rows
+    assert all("qualification_state" not in item.snapshot for item in rows)
 
 
 def test_list_unknown_capability_names_allowed_values(tmp_path: Path) -> None:

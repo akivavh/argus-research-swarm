@@ -21,7 +21,6 @@ from research_swarm.cli import main
 from research_swarm.mcp_server import create_server
 from tests.roster_fixtures import ensure_minimal_roster_profile, minimal_qualified_roster
 from research_swarm.models import (
-    PROFILE_QUALIFICATION_STATES,
     Capability,
     specialist_profile_content_sha256,
 )
@@ -44,9 +43,6 @@ from research_swarm.provider import (
 from research_swarm.provider import ProviderArtifact
 from tests.test_specialist_profiles import (
     profile as candidate_profile,
-    promote_snapshot,
-    qualify_candidate,
-    sealed_promotion,
 )
 
 
@@ -149,6 +145,9 @@ class FakeService:
 
     def cancel_research(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         return self._call("cancel_research", *args, **kwargs)
+
+    def list_profiles(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"profiles": [], "count": 0, "guidance": "", "dropped": []}
 
     def list_runs(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"runs": [], "warnings": []}
@@ -450,7 +449,6 @@ def test_interface_verification_attest_rejects_nonpass_receipt_and_missing_confi
 def _admin_profile(
     *,
     version: str = "1.0.0",
-    state: str = "CANDIDATE",
     upstream_sha256: str | None = None,
 ) -> dict[str, Any]:
     value: dict[str, Any] = {
@@ -458,7 +456,6 @@ def _admin_profile(
         "profile_id": "cli-systematic-reviewer",
         "version": version,
         "content_sha256": "",
-        "qualification_state": state,
         "domain": "scientific literature",
         "capability": "SCIENTIFIC_METHOD",
         "mission": "Audit study methods against a reproducible checklist.",
@@ -483,37 +480,11 @@ def _admin_profile(
             "run_ids": [],
             "metrics": {},
             "known_failures": [],
-            "decision_reason": "Awaiting qualification.",
+            "decision_reason": "Method snapshot.",
             "qualification_binding": None,
             "head_to_head_refs": [],
         },
     }
-    if state in {"QUALIFIED", "PREFERRED"}:
-        value["qualification"] = {
-            "workload_ids": ["held-out-1"],
-            "run_ids": ["qualification-run-1"],
-            "metrics": {"citation_fidelity": 1.0},
-            "known_failures": [],
-            "decision_reason": "Controlled treatment beat the generic baseline.",
-            "qualification_binding": {
-                "kernel_sha256": "1" * 64,
-                "requested_model": "grok-4.6",
-                "resolved_model": "grok-4.6",
-                "observed_backend_model": "grok-4.6-build",
-                "tool_contract_version": "web-tools.v1",
-                "tool_contract_sha256": "4" * 64,
-                "output_schema_sha256": "2" * 64,
-                "benchmark_pack": {
-                    "pack_id": "held-out",
-                    "version": "1",
-                    "content_sha256": "3" * 64,
-                },
-                "scope": {"domain": "scientific literature"},
-            },
-            "head_to_head_refs": (
-                ["research://runs/head-to-head"] if state == "PREFERRED" else []
-            ),
-        }
     value["content_sha256"] = specialist_profile_content_sha256(value)
     return value
 
@@ -543,8 +514,6 @@ def test_profile_admin_cli_register_list_get_and_replay_are_json_only(
             "list",
             "--capability",
             "SCIENTIFIC_METHOD",
-            "--state",
-            "CANDIDATE",
         ]
     ) == 0
     listed = json.loads(capsys.readouterr().out)
@@ -609,12 +578,13 @@ def test_profile_admin_cli_import_requires_explicit_source_and_candidate_hash(
     capsys.readouterr()
     assert len(list((root / "profile-registry" / "imports").glob("candidate-*.bin"))) == 1
 
-    qualified = _admin_profile(
+    replayed = _admin_profile(
         version="2.0.0",
-        state="QUALIFIED",
         upstream_sha256=hashlib.sha256(raw).hexdigest(),
     )
-    qualified_ref = _write_profile(tmp_path / "qualified-import.json", qualified)
+    replayed["qualification_state"] = "CANDIDATE"
+    replayed["content_sha256"] = specialist_profile_content_sha256(replayed)
+    replayed_ref = _write_profile(tmp_path / "historical-state-import.json", replayed)
     assert main(
         [
             "--root",
@@ -624,12 +594,11 @@ def test_profile_admin_cli_import_requires_explicit_source_and_candidate_hash(
             "--source",
             str(source),
             "--snapshot",
-            qualified_ref,
+            replayed_ref,
         ]
-    ) == 2
-    error = json.loads(capsys.readouterr().out)["error"]
-    assert error["code"] == "PROFILE_OPERATION_FAILED"
-    assert "must enter as CANDIDATE" in error["message"]
+    ) == 0
+    imported = json.loads(capsys.readouterr().out)["profile"]
+    assert "qualification_state" not in imported
 
 
 def test_profile_admin_cli_lifecycle_is_explicit_and_fail_closed(
@@ -641,14 +610,15 @@ def test_profile_admin_cli_lifecycle_is_explicit_and_fail_closed(
     assert main(["--root", str(root), "profiles", "register", "--snapshot", candidate_ref]) == 0
     capsys.readouterr()
 
-    self_declared = _admin_profile(version="9.0.0", state="QUALIFIED")
-    self_declared_ref = _write_profile(tmp_path / "self-declared-qualified.json", self_declared)
+    historical = _admin_profile(version="9.0.0")
+    historical["qualification_state"] = "QUALIFIED"
+    historical["content_sha256"] = specialist_profile_content_sha256(historical)
+    historical_ref = _write_profile(tmp_path / "historical-state.json", historical)
     assert main(
-        ["--root", str(root), "profiles", "register", "--snapshot", self_declared_ref]
-    ) == 2
-    self_declared_error = json.loads(capsys.readouterr().out)["error"]
-    assert self_declared_error["code"] == "PROFILE_OPERATION_FAILED"
-    assert "restricted to CANDIDATE" in self_declared_error["message"]
+        ["--root", str(root), "profiles", "register", "--snapshot", historical_ref]
+    ) == 0
+    stored = json.loads(capsys.readouterr().out)["profile"]
+    assert "qualification_state" not in stored
 
     adapted = candidate_profile(profile_id="cli-systematic-reviewer", version="1.0.1")
     adapted["mission"] = "Audit an adapted method against a reproducible checklist."
@@ -662,83 +632,10 @@ def test_profile_admin_cli_lifecycle_is_explicit_and_fail_closed(
     ) == 0
     assert json.loads(capsys.readouterr().out)["profile"] == adapted
 
-    registry = ProfileRegistry(root / "profile-registry")
-    qualified = promote_snapshot(
-        adapted, version="1.1.0", state="QUALIFIED", run_id="cli-qualification"
-    )
-    qualified_receipt = sealed_promotion(
-        registry, adapted, qualified, run_id="cli-qualification"
-    )
-    comparator = qualify_candidate(
-        registry,
-        candidate_profile(profile_id="cli-comparator"),
-        run_id="cli-comparator-qualification",
-    )
-    preferred = promote_snapshot(
-        qualified,
-        version="1.2.0",
-        state="PREFERRED",
-        run_id="cli-preference",
-        comparison=comparator,
-    )
-    preferred_receipt = sealed_promotion(
-        registry,
-        qualified,
-        preferred,
-        run_id="cli-preference",
-        comparison=comparator,
-    )
-    transitions = [
-        ("qualify", "1.0.1", qualified, qualified_receipt),
-        ("prefer", "1.1.0", preferred, preferred_receipt),
-    ]
-    for command, source_version, target, receipt in transitions:
-        target_ref = _write_profile(tmp_path / f"{command}.json", target)
-        receipt_ref = _write_profile(tmp_path / f"{command}-receipt.json", receipt)
-        assert main(
-            [
-                "--root",
-                str(root),
-                "profiles",
-                command,
-                candidate["profile_id"],
-                source_version,
-                "--snapshot",
-                target_ref,
-                "--receipt",
-                receipt_ref,
-            ]
-        ) == 0
-        assert json.loads(capsys.readouterr().out)["profile"] == target
-        # Exact replay is idempotent and returns the same immutable target.
-        assert main(
-            [
-                "--root",
-                str(root),
-                "profiles",
-                command,
-                candidate["profile_id"],
-                source_version,
-                "--snapshot",
-                target_ref,
-                "--receipt",
-                receipt_ref,
-            ]
-        ) == 0
-        assert json.loads(capsys.readouterr().out)["profile"] == target
-
-    retired = json.loads(json.dumps(preferred))
-    retired["version"] = "1.3.0"
-    retired["qualification_state"] = "RETIRED"
-    retired["content_sha256"] = specialist_profile_content_sha256(retired)
-    retired_ref = _write_profile(tmp_path / "retire.json", retired)
-    assert main(
-        [
-            "--root", str(root), "profiles", "retire", candidate["profile_id"], "1.2.0",
-            "--snapshot", retired_ref,
-        ]
-    ) == 0
-    assert json.loads(capsys.readouterr().out)["profile"] == retired
+    for gone in ("qualify", "prefer", "retire"):
+        with pytest.raises(SystemExit) as captured:
+            main(["--root", str(root), "profiles", gone])
+        assert captured.value.code == 2
 
     assert main(
         ["--root", str(root), "profiles", "register", "--snapshot", json.dumps(candidate)]
@@ -1154,26 +1051,23 @@ def test_mcp_list_and_search_output_schemas_name_drops_and_warnings() -> None:
         assert field in _schema_property_names(schema, schema), (name, field)
 
 
-def test_mcp_list_profiles_schema_closes_states_and_capability() -> None:
+def test_mcp_list_profiles_schema_closes_capability_without_states() -> None:
     server = create_server(service=FakeService())  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     schema = {tool.name: tool for tool in tools}["list_profiles"].input_schema
     properties = schema["properties"]
-    assert any(
-        PROFILE_QUALIFICATION_STATES <= values
-        for values in _schema_enums(properties["states"], schema)
-    )
+    assert "states" not in properties
     assert any(
         {item.value for item in Capability} <= values
         for values in _schema_enums(properties["capability"], schema)
     )
 
 
-def test_mcp_list_profiles_unknown_state_names_allowed_values() -> None:
+def test_mcp_list_profiles_schema_omits_states_parameter() -> None:
     server = create_server(service=FakeService())  # type: ignore[arg-type]
-    message = _call_tool_message(server, "list_profiles", {"states": ["ACTIVE"]})
-    for state in PROFILE_QUALIFICATION_STATES:
-        assert state in message
+    tools = asyncio.run(server.list_tools())
+    schema = {tool.name: tool for tool in tools}["list_profiles"].input_schema
+    assert "states" not in (schema.get("properties") or {})
 
 
 def test_mcp_resolve_roster_schema_closes_client_kind_members_and_topology() -> None:
@@ -1934,7 +1828,8 @@ def test_supervisor_persists_terminal_branch_and_attempt_graph(tmp_path: Any) ->
 def test_supervisor_archives_and_rebuilds_qualified_panel_profile(tmp_path: Path) -> None:
     root = tmp_path / "runtime"
     registry = ProfileRegistry(root / "profile-registry")
-    snapshot = qualify_candidate(registry, candidate_profile(required_inputs=[]))
+    snapshot = candidate_profile(required_inputs=[])
+    registry.register(snapshot)
 
     def empty_output(summary: str) -> dict[str, Any]:
         return {
@@ -2084,16 +1979,7 @@ def test_supervisor_archives_and_rebuilds_qualified_panel_profile(tmp_path: Path
         database = Path(str(root / "catalog.sqlite") + suffix)
         if database.exists():
             database.unlink()
-    # Qualification archives are sealed evidence referenced by the registry,
-    # not research runs in the shared operational catalog. Rebuild only the
-    # canonical run set; the registry continues to verify its own references.
-    qualification_archive = root / "runs" / "qualification-run-1"
-    qualification_hold = root / "qualification-run-1.held"
-    qualification_archive.rename(qualification_hold)
-    try:
-        rebuilt = Catalog.rebuild_from_archives(root)
-    finally:
-        qualification_hold.rename(qualification_archive)
+    rebuilt = Catalog.rebuild_from_archives(root)
     assert rebuilt.verify_run(started["run_id"], "owner", "cursor").valid
     assert rebuilt.list_profile_selections(
         started["run_id"], "owner", "cursor"

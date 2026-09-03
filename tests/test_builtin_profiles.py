@@ -23,7 +23,7 @@ def test_builtin_profiles_are_valid_distinct_candidates_with_held_out_packs() ->
 
     for candidate in candidates:
         assert validate_specialist_profile_snapshot(candidate) == candidate
-        assert candidate["qualification_state"] == "CANDIDATE"
+        assert "qualification_state" not in candidate
         assert candidate["qualification"]["run_ids"] == []
         pack = builtin_qualification_pack(candidate["profile_id"])
         assert pack["schema_version"] == "specialist-profile-benchmark-pack.v1"

@@ -201,13 +201,21 @@ same code if lookup fails at bootstrap.
 
 Call `list_profiles` / `get_profile` and pin an identity that exists.
 
-### `ROSTER_PROFILE_STATE_MISMATCH`
+### `ROSTER_PROFILE_STATE_MISMATCH` (historical)
 
-New `roster.v2` documents do not carry `qualification_state`; the supervisor
-does not compare state on them. Sealed `roster.v1` members still have the
-field, and the supervisor still compares it to the catalog snapshot. If you
-see this code, the asserted v1 state does not match `get_profile`. The
-certification ladder itself is part B of #56.
+Removed with the certification ladder (issue #56 part B). New `roster.v2`
+documents do not carry `qualification_state`, and the supervisor does not
+compare state. Sealed `roster.v1` members may still have the field; readers
+tolerate it. If an old log shows this code, it was a v1 pin whose asserted
+state did not match the catalog snapshot at the time.
+
+### Campaign `PROFILE` codes (historical)
+
+The live-campaign `PROFILE` stage is gone. Codes such as
+`CAMPAIGN_PROFILE_INPUT_INVALID`, `PROFILE_QUALIFICATION_FAILED`,
+`PROFILE_CAMPAIGN_CANDIDATE_MISMATCH`, and `PROFILE_OFFLINE_JUDGES_NOT_CONFIGURED`
+were emitted only by that stage. Remaining stages are `C0`, `C1`, `CAPACITY`,
+`C2`, and `C3`.
 
 ### Declared audit source inaccessible
 

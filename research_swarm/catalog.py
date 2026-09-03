@@ -1753,8 +1753,9 @@ class Catalog:
             "version": snapshot["version"],
             "content_sha256": snapshot["content_sha256"],
             "selection_reason": profile_ref["selection_reason"],
-            "qualification_state": snapshot["qualification_state"],
         }
+        if "qualification_state" in snapshot:
+            expected_ref["qualification_state"] = snapshot["qualification_state"]
         if snapshot.get("human_review_required") is True:
             expected_ref["human_review_required"] = True
         if profile_ref != expected_ref:
@@ -2544,7 +2545,6 @@ class Catalog:
             "version": normalized["version"],
             "content_sha256": normalized["content_sha256"],
             "selection_reason": selection_reason.strip(),
-            "qualification_state": normalized["qualification_state"],
         }
         if normalized.get("human_review_required") is True:
             profile_ref["human_review_required"] = True

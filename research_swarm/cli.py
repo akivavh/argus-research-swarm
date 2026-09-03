@@ -30,9 +30,6 @@ PROFILE_CAPABILITIES = (
     "DOMAIN_ADJUDICATION",
     "ADVERSARIAL_CHECK",
 )
-PROFILE_STATES = ("CANDIDATE", "QUALIFIED", "PREFERRED", "RETIRED")
-
-
 def _json_value(value: str, *, label: str) -> dict[str, Any]:
     try:
         if value == "-":
@@ -61,15 +58,6 @@ def _profile_snapshot(value: str) -> dict[str, Any]:
             "--snapshot must be an explicit @path to a JSON file",
         )
     return _json_value(value, label="specialist profile snapshot")
-
-
-def _promotion_receipt(value: str) -> dict[str, Any]:
-    if not value.startswith("@") or len(value) == 1:
-        raise ServiceError(
-            "PROFILE_RECEIPT_FILE_REQUIRED",
-            "--receipt must be an explicit @path to a sealed-evidence receipt JSON file",
-        )
-    return _json_value(value, label="specialist profile promotion receipt")
 
 
 def _u2_receipt_path(value: str) -> Path:
@@ -342,12 +330,12 @@ def build_parser() -> argparse.ArgumentParser:
     live_authorize.add_argument(
         "--stage",
         required=True,
-        choices=("C1", "CAPACITY", "C2", "PROFILE", "C3"),
+        choices=("C1", "CAPACITY", "C2", "C3"),
     )
     live_authorize.add_argument("--idempotency-key", required=True)
     live_run = live_sub.add_parser("run")
     live_run.add_argument("campaign_id")
-    live_run.add_argument("--stage", required=True, choices=("C0", "C1", "CAPACITY", "C2", "PROFILE", "C3"))
+    live_run.add_argument("--stage", required=True, choices=("C0", "C1", "CAPACITY", "C2", "C3"))
     live_run.add_argument("--idempotency-key", required=True)
     live_mode = live_run.add_mutually_exclusive_group(required=True)
     live_mode.add_argument(
@@ -396,7 +384,6 @@ def build_parser() -> argparse.ArgumentParser:
     profile_list = profile_sub.add_parser("list")
     profile_list.add_argument("--capability", choices=PROFILE_CAPABILITIES)
     profile_list.add_argument("--domain")
-    profile_list.add_argument("--state", action="append", choices=PROFILE_STATES)
 
     profile_get = profile_sub.add_parser("get")
     profile_get.add_argument("profile_id")
@@ -413,13 +400,10 @@ def build_parser() -> argparse.ArgumentParser:
     profile_bundle.add_argument("--bundle", required=True, type=Path)
     profile_bundle.add_argument("--snapshot", required=True, metavar="@FILE")
 
-    for name in ("adapt", "qualify", "prefer", "retire"):
-        transition = profile_sub.add_parser(name)
-        transition.add_argument("profile_id")
-        transition.add_argument("version", help="immutable source version")
-        transition.add_argument("--snapshot", required=True, metavar="@FILE")
-        if name in {"qualify", "prefer"}:
-            transition.add_argument("--receipt", required=True, metavar="@FILE")
+    adapt = profile_sub.add_parser("adapt")
+    adapt.add_argument("profile_id")
+    adapt.add_argument("version", help="immutable source version")
+    adapt.add_argument("--snapshot", required=True, metavar="@FILE")
 
     sub.add_parser("mcp")
 
@@ -445,7 +429,6 @@ def _dispatch_profiles(args: argparse.Namespace) -> dict[str, Any]:
             selected = registry.list(
                 capability=args.capability,
                 domain=args.domain,
-                states=args.state,
             )
             snapshots = [item.snapshot for item in selected]
             snapshots.sort(key=lambda item: (item["profile_id"], item["version"]))
@@ -479,16 +462,14 @@ def _dispatch_profiles(args: argparse.Namespace) -> dict[str, Any]:
                 "profile": selected.snapshot,
                 "bundle": str(Path(args.bundle).expanduser().resolve()),
             }
-        else:
-            transition = getattr(registry, command)
-            arguments: list[Any] = [
+        elif command == "adapt":
+            selected = registry.adapt(
                 args.profile_id,
                 args.version,
                 _profile_snapshot(args.snapshot),
-            ]
-            if command in {"qualify", "prefer"}:
-                arguments.append(_promotion_receipt(args.receipt))
-            selected = transition(*arguments)
+            )
+        else:
+            raise ServiceError("PROFILE_OPERATION_FAILED", f"unknown profile command: {command}")
         return {"operation": command, "profile": selected.snapshot}
     except ServiceError:
         raise

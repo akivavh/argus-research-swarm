@@ -167,7 +167,6 @@ def qualified_profile(
         "profile_id": "systematic-reviewer",
         "version": "1.0.0",
         "content_sha256": "",
-        "qualification_state": "QUALIFIED",
         "domain": "scientific literature",
         "capability": capability,
         "mission": "Audit study design against a reproducible method.",
@@ -225,7 +224,11 @@ class FakeProfileSelection:
             "version": self.snapshot["version"],
             "content_sha256": self.snapshot["content_sha256"],
             "selection_reason": selection_reason,
-            "qualification_state": self.snapshot["qualification_state"],
+            **(
+                {"qualification_state": self.snapshot["qualification_state"]}
+                if "qualification_state" in self.snapshot
+                else {}
+            ),
         }
 
 
@@ -241,7 +244,7 @@ class FakeProfileRegistry:
         *,
         required_tools: tuple[str, ...],
         required_inputs: tuple[str, ...],
-        allowed_states: tuple[str, ...],
+        allowed_states: tuple[str, ...] | None = None,
     ) -> FakeProfileSelection | None:
         self.calls.append(
             {
@@ -1972,7 +1975,7 @@ def test_panel_selects_and_prompt_binds_only_compatible_qualified_profile() -> N
     professional = next(item for item in children if item.role == "professional")
     generic = next(item for item in children if item.role == "panel")
     assert professional.profile_ref is not None
-    assert professional.profile_ref["qualification_state"] == "QUALIFIED"
+    assert "qualification_state" not in professional.profile_ref
     assert generic.profile_ref is None
     assert len(result.profile_selections) == 1
     assert result.profile_selections[0]["attempt_id"] == professional.attempt_id
@@ -1990,7 +1993,7 @@ def test_panel_selects_and_prompt_binds_only_compatible_qualified_profile() -> N
         "content_sha256"
     ]
     assert generic_invocation.specialist_method is None
-    assert registry.calls[0]["allowed_states"] == ("QUALIFIED", "PREFERRED")
+    assert registry.calls[0]["allowed_states"] is None
     assert set(registry.calls[0]["required_tools"]) == {
         "WebSearch",
         "WebFetch",

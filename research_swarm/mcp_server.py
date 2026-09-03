@@ -19,7 +19,6 @@ from . import __version__
 from .models import Capability
 from .service import ResearchService
 
-QualificationState = Literal["CANDIDATE", "QUALIFIED", "PREFERRED", "RETIRED"]
 ClientKind = Literal["CODEX", "CLAUDE", "CURSOR", "CLI", "OTHER"]
 RosterTopology = Literal["SINGLE", "BATCH", "BATCHES", "PANEL"]
 
@@ -179,14 +178,12 @@ def create_server(
     def list_profiles(
         capability: Capability | None = None,
         domain: str | None = None,
-        states: list[QualificationState] | None = None,
     ) -> ListProfilesResult:
         """List sealed and registry specialist profiles without mutating state."""
 
         return current_service().list_profiles(
             capability=None if capability is None else str(capability),
             domain=domain,
-            states=states,
         )
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
@@ -247,7 +244,7 @@ def create_server(
         adaptations: dict[str, Any],
         version: str | None = None,
     ) -> dict[str, Any]:
-        """Write a new CANDIDATE panel version adapted from an existing one."""
+        """Write a new immutable panel version adapted from an existing one."""
 
         return current_service().adapt_panel(panel_id, adaptations, version=version)
 

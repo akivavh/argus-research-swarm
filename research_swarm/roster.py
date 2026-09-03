@@ -14,7 +14,7 @@ import re
 from copy import deepcopy
 from typing import Any, Mapping
 
-from .models import PROFILE_QUALIFICATION_STATES, RouteValidationError, is_batch_mode
+from .models import HISTORICAL_QUALIFICATION_STATES, RouteValidationError, is_batch_mode
 
 ROSTER_SCHEMA_V1 = "roster.v1"
 ROSTER_SCHEMA_V2 = "roster.v2"
@@ -428,10 +428,10 @@ def _validate_roster_v1(normalized: dict[str, Any]) -> dict[str, Any]:
             member, label=label, seen_members=seen_members, profile_ids=profile_ids
         )
         state = member["qualification_state"]
-        if state not in PROFILE_QUALIFICATION_STATES:
+        if state not in HISTORICAL_QUALIFICATION_STATES:
             raise RouteValidationError(
                 f"{label}.qualification_state is invalid; expected "
-                + ", ".join(sorted(PROFILE_QUALIFICATION_STATES))
+                + ", ".join(sorted(HISTORICAL_QUALIFICATION_STATES))
             )
         if state == "RETIRED":
             raise RouteValidationError(f"{label} references a RETIRED profile")

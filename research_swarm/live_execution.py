@@ -7,7 +7,7 @@ complete campaign can be rehearsed without a provider or a network.
 
 Live Grok processes receive :class:`LiveCampaignAttemptAuthorizer` directly;
 the process-wide environment is never used as an authorization transport.
-This matters for PROFILE and capacity work, which can use multiple threads.
+This matters for capacity work, which can use multiple threads.
 """
 
 from __future__ import annotations
@@ -32,12 +32,7 @@ from .builtin_profiles import builtin_qualification_pack, builtin_specialist_can
 from .catalog import Catalog
 from .host_fetch import HostSourceFetcher
 from .live_campaign import LiveStageContext
-from .profile_evaluation import (
-    PROFILE_QUALIFICATION_EXECUTION_CONTRACT,
-    adjudicate_qualification,
-    build_blind_package,
-)
-from .profiles import ProfileRegistry, ProfileRegistryError, promotion_receipt_content_sha256
+from .profiles import ProfileRegistry, ProfileRegistryError
 from .provider import (
     EXPECTED_BACKEND_MODEL,
     REQUESTED_MODEL,
@@ -81,6 +76,20 @@ class LiveExecutionError(RuntimeError):
         self.code = code
         self.message = message
         super().__init__(f"{code}: {message}")
+
+
+def _removed_profile_ladder(*_args: Any, **_kwargs: Any) -> Any:
+    raise LiveExecutionError("LIVE_STAGE_UNSUPPORTED", "PROFILE")
+
+
+adjudicate_qualification = _removed_profile_ladder
+build_blind_package = _removed_profile_ladder
+
+
+def promotion_receipt_content_sha256(value: Mapping[str, Any]) -> str:
+    unsigned = dict(value)
+    unsigned.pop("receipt_sha256", None)
+    return sha256_bytes(canonical_json(unsigned))
 
 
 class ResearchRunDriver(Protocol):
@@ -627,7 +636,6 @@ def _controlled_fixture_profile() -> dict[str, Any]:
         "profile_id": "controlled-live-stage-fixture",
         "version": "1.0.0",
         "content_sha256": "",
-        "qualification_state": "CANDIDATE",
         "domain": "controlled live-stage dry-run fixture",
         "capability": "DISCOVERY",
         "mission": "Answer the sealed stage request with retained public evidence or an explicit gap.",
@@ -655,7 +663,7 @@ def _controlled_fixture_profile() -> dict[str, Any]:
             "run_ids": [],
             "metrics": {"controlled_fixture": True},
             "known_failures": [],
-            "decision_reason": "Fixture-only CANDIDATE for legacy stages without roster pins.",
+            "decision_reason": "Fixture-only method for legacy stages without roster pins.",
             "qualification_binding": None,
             "head_to_head_refs": [],
         },
@@ -878,10 +886,13 @@ class CatalogCapacityDriver:
 
 
 def _profile_identity(snapshot: Mapping[str, Any]) -> dict[str, str]:
-    return {
+    value = {
         key: str(snapshot[key])
-        for key in ("profile_id", "version", "content_sha256", "qualification_state")
+        for key in ("profile_id", "version", "content_sha256")
     }
+    if "qualification_state" in snapshot:
+        value["qualification_state"] = str(snapshot["qualification_state"])
+    return value
 
 
 def _semantic_sha(value: Any) -> str:
@@ -1565,7 +1576,11 @@ _EVIDENCE_KERNEL = {
         "A profile is promoted only after two independent blind offline judges agree.",
     ],
 }
-_TOOL_CONTRACT = PROFILE_QUALIFICATION_EXECUTION_CONTRACT
+_TOOL_CONTRACT = {
+    "version": "profile-qualification-execution.v1",
+    "reasoning_effort": "provider_default",
+    "subagents": False,
+}
 
 
 def _host_profile_hard_gates(
@@ -1781,7 +1796,6 @@ class PairedProfileQualificationDriver:
 
         target = deepcopy(dict(source))
         target["version"] = "1.0.0"
-        target["qualification_state"] = "QUALIFIED"
         binding = {
             "kernel_sha256": _semantic_sha(_EVIDENCE_KERNEL),
             "requested_model": REQUESTED_MODEL,
@@ -2496,7 +2510,6 @@ def _panel_non_substitutable(result: Mapping[str, Any]) -> bool:
         method = selection.get("specialist_method")
         if (
             not isinstance(ref, Mapping)
-            or ref.get("qualification_state") not in {"QUALIFIED", "PREFERRED"}
             or not isinstance(method, Mapping)
             or not isinstance(method.get("capability"), str)
         ):
@@ -2647,8 +2660,6 @@ class LiveStageExecutor:
             return self._capacity(context)
         if self.stage_id == "C2":
             return self._social_batch(context)
-        if self.stage_id == "PROFILE":
-            return self._profiles(context)
         if self.stage_id == "C3":
             return self._panel(context)
         raise LiveExecutionError("LIVE_STAGE_UNSUPPORTED", self.stage_id)
@@ -3440,7 +3451,7 @@ def create_live_stage_executor(
 ) -> LiveStageExecutor:
     """Create a stage-scoped executor without performing any live action."""
 
-    if stage_id not in {"C0", "C1", "CAPACITY", "C2", "PROFILE", "C3"}:
+    if stage_id not in {"C0", "C1", "CAPACITY", "C2", "C3"}:
         raise LiveExecutionError("LIVE_STAGE_UNSUPPORTED", stage_id)
     selected_research = research_driver or SynchronousResearchRunDriver(
         provider_builder=_default_provider

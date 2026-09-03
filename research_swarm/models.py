@@ -153,7 +153,9 @@ class ArchiveSealedError(ArchiveError):
     pass
 
 
-PROFILE_QUALIFICATION_STATES = frozenset(
+# Sealed roster.v1 members and archived snapshots may still carry these values.
+# New writes omit qualification_state; readers tolerate the historical field.
+HISTORICAL_QUALIFICATION_STATES = frozenset(
     {"CANDIDATE", "QUALIFIED", "PREFERRED", "RETIRED"}
 )
 
@@ -163,7 +165,6 @@ _PROFILE_SNAPSHOT_REQUIRED_FIELDS = frozenset(
         "profile_id",
         "version",
         "content_sha256",
-        "qualification_state",
         "domain",
         "capability",
         "mission",
@@ -180,6 +181,7 @@ _PROFILE_SNAPSHOT_REQUIRED_FIELDS = frozenset(
         "qualification",
     }
 )
+_PROFILE_SNAPSHOT_HISTORICAL_FIELDS = frozenset({"qualification_state"})
 
 _PROFILE_SNAPSHOT_LEGAL_FIELDS = frozenset(
     {
@@ -193,7 +195,10 @@ _PROFILE_SNAPSHOT_LEGAL_FIELDS = frozenset(
     }
 )
 _PROFILE_SNAPSHOT_FIELDS = (
-    _PROFILE_SNAPSHOT_REQUIRED_FIELDS | _PROFILE_SNAPSHOT_LEGAL_FIELDS | {"regulated_domain"}
+    _PROFILE_SNAPSHOT_REQUIRED_FIELDS
+    | _PROFILE_SNAPSHOT_LEGAL_FIELDS
+    | _PROFILE_SNAPSHOT_HISTORICAL_FIELDS
+    | {"regulated_domain"}
 )
 _LEGAL_DATA_CLASSES = frozenset(
     {
@@ -262,6 +267,21 @@ def specialist_profile_content_sha256(value: Mapping[str, Any]) -> str:
     unsigned = dict(value)
     unsigned.pop("content_sha256", None)
     return hashlib.sha256(_canonical_model_json(unsigned)).hexdigest()
+
+
+def drop_historical_qualification_state(value: Mapping[str, Any]) -> dict[str, Any]:
+    """Strip qualification_state from a write-path snapshot and rehash if needed."""
+
+    try:
+        out = json.loads(_canonical_model_json(dict(value)))
+    except (TypeError, ValueError):
+        out = dict(value)
+    if "qualification_state" not in out:
+        return out
+    out.pop("qualification_state")
+    if out.get("content_sha256"):
+        out["content_sha256"] = specialist_profile_content_sha256(out)
+    return out
 
 
 def validate_specialist_profile_snapshot(value: Mapping[str, Any]) -> dict[str, Any]:
@@ -364,7 +384,8 @@ def validate_specialist_profile_snapshot(value: Mapping[str, Any]) -> dict[str, 
         Capability(str(normalized["capability"]))
     except ValueError as exc:
         raise RouteValidationError("specialist profile capability is not routable") from exc
-    if normalized["qualification_state"] not in PROFILE_QUALIFICATION_STATES:
+    historical_state = normalized.get("qualification_state")
+    if historical_state is not None and historical_state not in HISTORICAL_QUALIFICATION_STATES:
         raise RouteValidationError("invalid specialist profile qualification_state")
     for name in (
         "verifiable_deliverables",
@@ -460,7 +481,7 @@ def validate_specialist_profile_snapshot(value: Mapping[str, Any]) -> dict[str, 
     ].strip():
         raise RouteValidationError("specialist profile qualification.decision_reason is required")
     binding = qualification["qualification_binding"]
-    state = normalized["qualification_state"]
+    state = normalized.get("qualification_state")
     if state in {"QUALIFIED", "PREFERRED"} and binding is None:
         raise RouteValidationError(f"{state} specialist profiles require qualification_binding")
     if state == "CANDIDATE" and binding is not None:
@@ -534,9 +555,8 @@ def validate_profile_ref(value: Mapping[str, Any]) -> dict[str, Any]:
         "version",
         "content_sha256",
         "selection_reason",
-        "qualification_state",
     }
-    optional = {"human_review_required"}
+    optional = {"human_review_required", "qualification_state"}
     if (
         not isinstance(value, Mapping)
         or not required <= set(value)
@@ -554,9 +574,16 @@ def validate_profile_ref(value: Mapping[str, Any]) -> dict[str, Any]:
     content_hash = normalized["content_sha256"]
     if len(content_hash) != 64 or any(char not in "0123456789abcdef" for char in content_hash):
         raise RouteValidationError("profile_ref.content_sha256 must be lowercase SHA-256")
-    if normalized["qualification_state"] not in PROFILE_QUALIFICATION_STATES:
-        raise RouteValidationError("invalid profile qualification_state")
-    if "human_review_required" in normalized and normalized["human_review_required"] is not True:
+    if "qualification_state" in normalized:
+        if normalized["qualification_state"] not in HISTORICAL_QUALIFICATION_STATES:
+            raise RouteValidationError("invalid profile qualification_state")
+        if not isinstance(normalized["qualification_state"], str) or not normalized[
+            "qualification_state"
+        ].strip():
+            raise RouteValidationError("profile_ref values must be non-empty strings")
+    if "human_review_required" in normalized and normalized["human_review_required"] is True:
+        pass
+    elif "human_review_required" in normalized:
         raise RouteValidationError("profile_ref.human_review_required must be true when present")
     return normalized
 

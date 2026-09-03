@@ -611,11 +611,10 @@ class ResearchService:
         *,
         capability: str | None = None,
         domain: str | None = None,
-        states: list[str] | None = None,
     ) -> dict[str, Any]:
         try:
             return self.client_catalog.list_profiles(
-                capability=capability, domain=domain, states=states
+                capability=capability, domain=domain
             )
         except ClientCatalogError as exc:
             raise ServiceError(exc.code, exc.message) from exc
@@ -782,6 +781,11 @@ class ResearchService:
                 "worker_sandbox_unchanged": True,
             },
             "catalog_guidance": ROSTER_REQUIRED_GUIDANCE,
+            "lens_origin": {
+                "values": ["authored_for_run", "registry", "catalog"],
+                "derived_by": "server",
+                "roster_schema": "roster.v2",
+            },
         }
 
     def start_research(

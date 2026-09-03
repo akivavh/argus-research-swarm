@@ -33,7 +33,6 @@ def _batches_roster(*member_ids: str) -> tuple[dict[str, Any], dict[str, Any]]:
     tracer = candidate_profile(
         profile_id="fixture-batches-tracer",
         capability="DISCOVERY",
-        state="CANDIDATE",
         required_inputs=[],
     )
     return build_roster(
@@ -49,7 +48,6 @@ def _single_roster() -> tuple[dict[str, Any], dict[str, Any]]:
     tracer = candidate_profile(
         profile_id="fixture-single-local-tracer",
         capability="DISCOVERY",
-        state="CANDIDATE",
         required_inputs=[],
     )
     return build_roster(
@@ -65,13 +63,11 @@ def _panel_roster() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     librarian = candidate_profile(
         profile_id="fixture-lot-librarian",
         capability="DISCOVERY",
-        state="CANDIDATE",
         required_inputs=[],
     )
     red_team = candidate_profile(
         profile_id="fixture-lot-red-team",
         capability="ADVERSARIAL_CHECK",
-        state="CANDIDATE",
         required_inputs=[],
     )
     roster = build_roster(

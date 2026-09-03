@@ -56,13 +56,12 @@ SCHEMA_NAMES = (
     "live-campaign-attempt-token.v1.schema.json",
     "live-campaign-stage-receipt.v1.schema.json",
 )
-STAGE_ORDER = ("C0", "C1", "CAPACITY", "C2", "PROFILE", "C3")
+STAGE_ORDER = ("C0", "C1", "CAPACITY", "C2", "C3")
 STAGE_KINDS = {
     "C0": "TRACE_PROBE",
     "C1": "RESEARCH_CANARY",
     "CAPACITY": "CAPACITY_BENCHMARK",
     "C2": "RESEARCH_CANARY",
-    "PROFILE": "PROFILE_EVALUATION",
     "C3": "PANEL_CANARY",
 }
 STAGE_DEPENDENCIES = {
@@ -70,8 +69,7 @@ STAGE_DEPENDENCIES = {
     "C1": ("C0",),
     "CAPACITY": ("C1",),
     "C2": ("CAPACITY",),
-    "PROFILE": ("C2",),
-    "C3": ("C2", "PROFILE"),
+    "C3": ("C2",),
 }
 TERMINAL_STAGE_STATUSES = frozenset({"PASS", "FAIL", "BLOCKED", "INCONCLUSIVE"})
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
@@ -583,7 +581,7 @@ def _execution_policy(campaign: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def validate_live_campaign(value: Mapping[str, Any]) -> dict[str, Any]:
-    """Validate the exact six-stage campaign and its self-describing seal."""
+    """Validate the exact campaign stages and its self-describing seal."""
 
     if not isinstance(value, Mapping):
         raise LiveCampaignError("INVALID_CAMPAIGN", "live campaign must be an object")
@@ -593,7 +591,7 @@ def validate_live_campaign(value: Mapping[str, Any]) -> dict[str, Any]:
         raise LiveCampaignError("CAMPAIGN_HASH_MISMATCH", "live campaign hash does not match its content")
     stages = normalized["stages"]
     if tuple(stage["stage_id"] for stage in stages) != STAGE_ORDER:
-        raise LiveCampaignError("CAMPAIGN_STAGE_ORDER_INVALID", "stages must be C0,C1,CAPACITY,C2,PROFILE,C3")
+        raise LiveCampaignError("CAMPAIGN_STAGE_ORDER_INVALID", "stages must be C0,C1,CAPACITY,C2,C3")
     for stage in stages:
         stage_id = stage["stage_id"]
         if stage["kind"] != STAGE_KINDS[stage_id]:
@@ -632,35 +630,6 @@ def validate_live_campaign(value: Mapping[str, Any]) -> dict[str, Any]:
         validate_capacity_benchmark_pack(pack)
     except Exception as exc:
         raise LiveCampaignError("CAMPAIGN_CAPACITY_PACK_INVALID", str(exc)) from exc
-    profile_input = by_id["PROFILE"]["input"]
-    required_profile_fields = {
-        "candidate_profiles",
-        "qualification_workloads",
-        "baseline_mode",
-        "minimum_comparisons",
-    }
-    if set(profile_input) != required_profile_fields:
-        raise LiveCampaignError(
-            "CAMPAIGN_PROFILE_INPUT_INVALID",
-            "PROFILE input requires exactly baseline_mode, candidate_profiles, "
-            "minimum_comparisons, qualification_workloads",
-        )
-    candidates = profile_input["candidate_profiles"]
-    workloads = profile_input["qualification_workloads"]
-    if not isinstance(candidates, list) or len(candidates) != 2:
-        raise LiveCampaignError("CAMPAIGN_PROFILE_INPUT_INVALID", "PROFILE requires exactly two candidates")
-    if not isinstance(workloads, list) or len(workloads) != 3:
-        raise LiveCampaignError("CAMPAIGN_PROFILE_INPUT_INVALID", "PROFILE requires exactly three held-out workloads")
-    if profile_input["baseline_mode"] != "SINGLE_DIRECT" or profile_input["minimum_comparisons"] < 12:
-        raise LiveCampaignError("CAMPAIGN_PROFILE_INPUT_INVALID", "PROFILE requires SINGLE_DIRECT and at least 12 comparisons")
-    for index, workload in enumerate(workloads):
-        request = workload.get("request") if isinstance(workload, Mapping) else None
-        if not isinstance(request, Mapping):
-            raise LiveCampaignError("CAMPAIGN_PROFILE_INPUT_INVALID", f"qualification workload {index} has no request")
-        try:
-            validate_research_request(request)
-        except Exception as exc:
-            raise LiveCampaignError("CAMPAIGN_PROFILE_INPUT_INVALID", f"workload {index}: {exc}") from exc
     return normalized
 
 
