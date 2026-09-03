@@ -90,8 +90,18 @@ or replace members. `branch_proposals` from a worker are discarded with a
 warning.
 
 Set request `mode` to the same value as roster `topology` unless you have a
-reason not to. Mismatch is not always rejected:
+reason not to. How mismatch is handled:
 
+- `mode: AUTO` with a roster means **unspecified; the roster governs**. The
+  run is not rejected and `request_json.mode` is not rewritten. A note
+  `mode_resolution: {requested, effective, reason}` is sealed next to the
+  request (checkpoint, receipt, `get_research`). Reason:
+  `roster topology governs CLIENT_SELECTED runs`.
+- An explicit mode other than AUTO that contradicts `roster.topology` is
+  rejected in `start_research` **before the run is created**
+  (`MODE_TOPOLOGY_MISMATCH`). The message names both values and says that
+  with a roster, topology governs. `BATCH` and `BATCHES` are the same
+  topology (`capabilities().mode_aliases`).
 - `lots` are validated at intake against **request** `mode`
   (`research_swarm.intake` → `normalize_lots`). `PANEL` and `SINGLE` reject
   `lots` there (`LOTS_ONLY_FOR_BATCHES`).

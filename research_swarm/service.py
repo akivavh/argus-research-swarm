@@ -21,7 +21,12 @@ from typing import Any
 from . import __version__
 from .client_catalog import ROSTER_REQUIRED_GUIDANCE, ClientCatalog, ClientCatalogError
 from .contracts.policy import OWNER_CONTEXT_PROVENANCE
-from .roster import validate_roster
+from .roster import (
+    MODE_RESOLUTION_RELATIVE,
+    explicit_mode_contradicts_topology,
+    mode_resolution_for_roster,
+    validate_roster,
+)
 
 TERMINAL_STATES = frozenset(
     {"COMPLETED", "BLOCKED", "FAILED", "CANCELLED", "STALE_EXTERNAL_ARCHIVE"}
@@ -115,6 +120,17 @@ def _request(payload: Mapping[str, Any]) -> Any:
             str(getattr(exc, "code", "INVALID_RESEARCH_REQUEST")),
             str(exc),
         ) from exc
+
+
+def _load_mode_resolution(archive: Any) -> dict[str, Any] | None:
+    path = archive.path / MODE_RESOLUTION_RELATIVE
+    if not path.is_file():
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _request_dict(value: Any) -> dict[str, Any]:
@@ -781,6 +797,7 @@ class ResearchService:
             request=request_dict,
             allow_controller_owned_topology=allow_controller_owned_topology,
         )
+        mode_note = self._mode_resolution_note(request_dict, validated_roster)
         local_source_loader = None
         if parsed.local_sources:
             from .local_sources import MAX_LOCAL_SOURCE_TOTAL_BYTES, freeze_local_sources
@@ -836,6 +853,7 @@ class ResearchService:
             )
         except Exception as exc:
             raise self._translate(exc) from exc
+        self._write_mode_resolution(record.run_id, mode_note)
         response = self._run_response(record)
         response["roster_sha256"] = (
             validated_roster["roster_sha256"] if validated_roster is not None else None
@@ -995,9 +1013,11 @@ class ResearchService:
                 "continue_research requires either roster or roster_sha256 inheritance. "
                 + ROSTER_REQUIRED_GUIDANCE,
             )
+        request_dict = _request_dict(parsed)
+        mode_note = self._mode_resolution_note(request_dict, validated_roster)
         try:
             record = self.catalog.continue_run(
-                _request_dict(parsed),
+                request_dict,
                 owner_id=self.owner_id,
                 client_id=self.client_id,
                 idempotency_key=idempotency_key,
@@ -1007,6 +1027,7 @@ class ResearchService:
             )
         except Exception as exc:
             raise self._translate(exc) from exc
+        self._write_mode_resolution(record.run_id, mode_note)
         response = self._run_response(record)
         response["roster_sha256"] = validated_roster["roster_sha256"]
         response["selection_mode"] = validated_roster["selection_mode"]
@@ -1971,6 +1992,7 @@ class ResearchService:
         engine = receipt_engine(
             load_engine_identity(archive) or capture_engine_identity()
         )
+        mode_resolution = _load_mode_resolution(archive)
         result_dict = dict(result)
         contract_document: dict[str, Any] | None = None
         self._index_controller_evidence(run_id, result_dict)
@@ -2120,6 +2142,7 @@ class ResearchService:
             "state": state,
             "engine": engine,
             "requested_model": "grok-4.6",
+            **({"mode_resolution": mode_resolution} if mode_resolution else {}),
             "model_fallback": False,
             "contract_emitted": contract_document is not None,
             "local_source_bundle_sha256": result_dict.get(
@@ -2728,6 +2751,34 @@ class ResearchService:
             )
         return compact_ingest(canonical)
 
+    def _mode_resolution_note(
+        self,
+        request: Mapping[str, Any],
+        roster: Mapping[str, Any] | None,
+    ) -> dict[str, str] | None:
+        if roster is None:
+            return None
+        request_mode = str(request.get("mode") or "AUTO")
+        topology = str(roster.get("topology") or "")
+        if explicit_mode_contradicts_topology(request_mode, topology):
+            raise ServiceError(
+                "MODE_TOPOLOGY_MISMATCH",
+                f"request.mode={request_mode} contradicts roster.topology={topology}; "
+                "with a roster, topology governs",
+            )
+        return mode_resolution_for_roster(request_mode, topology)
+
+    def _write_mode_resolution(
+        self, run_id: str, note: Mapping[str, Any] | None
+    ) -> None:
+        if note is None:
+            return
+        archive = self.catalog.archive(run_id)
+        destination = archive.path / MODE_RESOLUTION_RELATIVE
+        if archive.sealed or destination.is_file():
+            return
+        archive.write_atomic(MODE_RESOLUTION_RELATIVE, dict(note))
+
     def _run_response(
         self,
         record: Any,
@@ -2778,6 +2829,13 @@ class ResearchService:
         if catalog is not None:
             response["archive_root"] = str(catalog.root)
             response["satellite"] = satellite
+        archive_catalog = catalog if catalog is not None else self.catalog
+        try:
+            note = _load_mode_resolution(archive_catalog.archive(run_id))
+        except Exception:
+            note = None
+        if note is not None:
+            response["mode_resolution"] = note
         return response
 
     def _configured_provider_context(self) -> dict[str, Any]:

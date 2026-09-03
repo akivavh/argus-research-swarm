@@ -497,6 +497,7 @@ class ControllerResult:
         payload["attempts"] = attempts
         payload["pending_input_requests"] = input_requests
         payload["input_bindings"] = input_bindings
+        payload.pop("mode_resolution", None)
         return cls(**payload)
 
     @classmethod

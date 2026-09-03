@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,8 +15,11 @@ from research_swarm.client_catalog import (
     ClientCatalogError,
 )
 from research_swarm.roster import build_roster, infer_roster_topology
+from research_swarm.profiles import ProfileRegistry
+from research_swarm.roster import build_roster
 from research_swarm.service import ResearchService, ServiceError
-from tests.roster_fixtures import minimal_qualified_roster
+from tests.roster_fixtures import MINIMAL_ROSTER_PROFILE, minimal_qualified_roster
+from tests.test_specialist_profiles import profile as make_profile
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -103,6 +107,226 @@ def test_resolve_roster_and_start_archives_roster_hash(tmp_path: Path) -> None:
         encoding="utf-8"
     )
     assert roster["roster_sha256"] in archived
+
+
+def _service(tmp_path: Path) -> ResearchService:
+    root = tmp_path / "archive"
+    return ResearchService(
+        root=root,
+        owner_id="owner",
+        client_id="cli",
+        catalog=Catalog(root),
+        launcher=lambda _: None,
+    )
+
+
+def _panel_roster(root: Path) -> dict[str, Any]:
+    first = MINIMAL_ROSTER_PROFILE
+    second = make_profile(
+        profile_id="test-panel-sibling",
+        version="1.0.0",
+        state="CANDIDATE",
+        capability="SOURCE_TRACE",
+        required_inputs=[],
+    )
+    ProfileRegistry(root / "profile-registry").register(second)
+    return build_roster(
+        roster_id="test-panel-roster",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            {
+                "member_id": "principal",
+                "profile_id": first["profile_id"],
+                "profile_version": first["version"],
+                "profile_content_sha256": first["content_sha256"],
+                "qualification_state": first["qualification_state"],
+                "mission": first["mission"],
+                "focus": "First method.",
+                "starter_queries": ["controlled offline query"],
+            },
+            {
+                "member_id": "sibling",
+                "profile_id": second["profile_id"],
+                "profile_version": second["version"],
+                "profile_content_sha256": second["content_sha256"],
+                "qualification_state": second["qualification_state"],
+                "mission": second["mission"],
+                "focus": "Second method.",
+                "starter_queries": ["controlled offline query"],
+            },
+        ],
+        selection_reason="Offline panel roster for mode/topology tests.",
+        panel_non_substitutability_reason="Two methods, not interchangeable personas.",
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Controlled fixture acknowledgement.",
+    )
+
+
+def _batches_roster() -> dict[str, Any]:
+    snapshot = MINIMAL_ROSTER_PROFILE
+    member = {
+        "profile_id": snapshot["profile_id"],
+        "profile_version": snapshot["version"],
+        "profile_content_sha256": snapshot["content_sha256"],
+        "qualification_state": snapshot["qualification_state"],
+        "mission": snapshot["mission"],
+        "focus": "One lot.",
+        "starter_queries": ["controlled offline query"],
+    }
+    return build_roster(
+        roster_id="test-batches-roster",
+        topology="BATCHES",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            {"member_id": "lot-a", **member},
+            {"member_id": "lot-b", **member},
+        ],
+        selection_reason="Offline BATCHES roster for mode/topology tests.",
+        candidate_experimental_acknowledgement=True,
+        candidate_acknowledgement_reason="Controlled fixture acknowledgement.",
+    )
+
+
+def test_auto_mode_with_roster_seals_mode_resolution_and_keeps_requested_mode(
+    tmp_path: Path,
+) -> None:
+    service = _service(tmp_path)
+    roster = minimal_qualified_roster()
+    started = service.start_research(
+        {"question": "q", "deliverable": "d"},
+        idempotency_key="auto-roster",
+        roster=roster,
+    )
+    note = {
+        "requested": "AUTO",
+        "effective": "SINGLE",
+        "reason": "roster topology governs CLIENT_SELECTED runs",
+    }
+    assert started["mode_resolution"] == note
+    record = service.catalog.get_run(
+        started["run_id"], owner_id="owner", client_id="cli"
+    )
+    assert record.request["mode"] == "AUTO"
+    live = service.get_research(started["run_id"])
+    assert live["mode_resolution"] == note
+    archived = service.catalog.archive(started["run_id"]).read_json(
+        "runtime/mode-resolution.v1.json"
+    )
+    assert archived == note
+
+    lease = service.catalog.acquire_lease(started["run_id"], "test-supervisor")
+    service.catalog.update_run(
+        started["run_id"],
+        state="RUNNING",
+        owner_id="owner",
+        fencing_token=lease.fencing_token,
+        client_id="cli",
+    )
+    service.catalog.save_controller_checkpoint(
+        started["run_id"],
+        {
+            "run_id": started["run_id"],
+            "branches": [],
+            "attempts": [],
+            "pending_input_requests": [],
+            "input_bindings": [],
+        },
+        owner_id="owner",
+        fencing_token=lease.fencing_token,
+        client_id="cli",
+    )
+    checkpoint = service.catalog.load_checkpoint(
+        started["run_id"], owner_id="owner", client_id="cli"
+    )
+    assert checkpoint is not None
+    assert checkpoint["mode_resolution"] == note
+    service._finalize(
+        started["run_id"],
+        "COMPLETED",
+        {
+            "run_id": started["run_id"],
+            "request": dict(record.request),
+            "state": "COMPLETED",
+            "route_mode": "SINGLE",
+            "route_reason": "No material expansion was useful.",
+            "branches": [],
+            "attempts": [],
+            "sources": [],
+            "claims": [],
+            "evidence": [],
+            "followups": [],
+            "coverage": [],
+            "retained_artifacts": [],
+            "source_aliases": {},
+            "staged_results": {},
+            "provider_receipts": [],
+            "summaries": [],
+            "warnings": [],
+            "stop_reason": "No useful next action.",
+            "error": None,
+            "created_at": record.created_at,
+            "completed_at": record.updated_at,
+        },
+        lease.fencing_token,
+    )
+    receipt = service.catalog.archive(started["run_id"]).read_json(
+        "final/run-receipt.v1.json"
+    )
+    assert receipt["mode_resolution"] == note
+
+
+def test_explicit_mode_matching_roster_topology_does_not_rewrite_or_annotate(
+    tmp_path: Path,
+) -> None:
+    service = _service(tmp_path)
+    started = service.start_research(
+        {"question": "q", "deliverable": "d", "mode": "SINGLE"},
+        idempotency_key="single-single",
+        roster=minimal_qualified_roster(),
+    )
+    assert "mode_resolution" not in started
+    record = service.catalog.get_run(
+        started["run_id"], owner_id="owner", client_id="cli"
+    )
+    assert record.request["mode"] == "SINGLE"
+    assert not (
+        service.catalog.archive(started["run_id"]).path
+        / "runtime"
+        / "mode-resolution.v1.json"
+    ).is_file()
+
+
+def test_explicit_mode_contradicting_roster_topology_is_rejected_before_run(
+    tmp_path: Path,
+) -> None:
+    service = _service(tmp_path)
+    with pytest.raises(ServiceError, match="MODE_TOPOLOGY_MISMATCH") as exc:
+        service.start_research(
+            {"question": "q", "deliverable": "d", "mode": "SINGLE"},
+            idempotency_key="single-panel",
+            roster=_panel_roster(service.root),
+        )
+    assert exc.value.code == "MODE_TOPOLOGY_MISMATCH"
+    assert "SINGLE" in exc.value.message
+    assert "PANEL" in exc.value.message
+    assert "topology" in exc.value.message
+    assert service.catalog.list_runs(owner_id="owner", client_id="cli") == []
+
+
+def test_legacy_batch_mode_matches_batches_roster(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    started = service.start_research(
+        {"question": "q", "deliverable": "d", "mode": "BATCH"},
+        idempotency_key="batch-batches",
+        roster=_batches_roster(),
+    )
+    assert started["state"] == "QUEUED"
+    assert "mode_resolution" not in started
+    record = service.catalog.get_run(
+        started["run_id"], owner_id="owner", client_id="cli"
+    )
+    assert record.request["mode"] == "BATCH"
 
 
 def test_start_without_roster_fails_before_run_creation(tmp_path: Path) -> None:

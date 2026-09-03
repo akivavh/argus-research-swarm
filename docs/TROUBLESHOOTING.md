@@ -78,6 +78,14 @@ credential file; those bytes are never read. MCP clients that register only
 has them. Set both, then `research-swarm doctor` to confirm binary, auth
 reference, and writability.
 
+### `MODE_TOPOLOGY_MISMATCH`
+
+`start_research` (or `continue_research`) received a roster and an explicit
+request `mode` other than `AUTO` that does not match `roster.topology`. The
+run is not created. `AUTO` is the unspecified default and is not a mismatch:
+it seals `mode_resolution` instead. `BATCH` is an alias of `BATCHES`. With a
+roster, topology governs — set `mode` to the same value or leave it `AUTO`.
+
 ### `UNDECLARED_LOCAL_SOURCE`
 
 Intake found a real local locator in the request text — drive-qualified,
