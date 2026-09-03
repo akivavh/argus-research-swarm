@@ -19,7 +19,7 @@ from .models import (
     specialist_profile_content_sha256,
     validate_specialist_profile_snapshot,
 )
-from .roster import build_roster, infer_roster_topology
+from .roster import build_roster, infer_roster_topology, seal_roster_member
 
 PANEL_ID = "finance-library-panel15-legacy-v1"
 PANEL_VERSION = "1"
@@ -512,9 +512,6 @@ def resolve_panel15_roster(
     selection_reason: str,
     catalog_root: str | Path | None = None,
     member_ids: list[str] | None = None,
-    candidate_acknowledgement_reason: str = (
-        "Pinned legacy CANDIDATE panel members used with explicit experimental acknowledgement."
-    ),
 ) -> dict[str, Any]:
     """Resolve a CLIENT_SELECTED roster from the finance panel template."""
 
@@ -534,16 +531,14 @@ def resolve_panel15_roster(
             raise LegacyFinanceCatalogError(f"unknown panel member_id: {member_id}")
         snapshot = profiles[member_id]
         members.append(
-            {
-                "member_id": member_id,
-                "profile_id": snapshot["profile_id"],
-                "profile_version": snapshot["version"],
-                "profile_content_sha256": snapshot["content_sha256"],
-                "qualification_state": snapshot["qualification_state"],
-                "mission": snapshot["mission"],
-                "focus": panel_member["default_focus"],
-                "starter_queries": list(panel_member["starter_queries"]),
-            }
+            seal_roster_member(
+                member_id=member_id,
+                profile=snapshot,
+                focus=str(panel_member["default_focus"]),
+                mission=snapshot["mission"],
+                starter_queries=list(panel_member["starter_queries"]),
+                panel_member=panel_member,
+            )
         )
     topology = infer_roster_topology(members)
     return build_roster(
@@ -562,6 +557,4 @@ def resolve_panel15_roster(
         panel_non_substitutability_reason=(
             panel["non_substitutability_reason"] if topology == "PANEL" else None
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason=candidate_acknowledgement_reason,
     )

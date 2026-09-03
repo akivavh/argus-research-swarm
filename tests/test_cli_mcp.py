@@ -28,9 +28,10 @@ from research_swarm.models import (
 from research_swarm.profiles import ProfileRegistry
 from research_swarm.roster import (
     ROSTER_CLIENT_KINDS,
+    ROSTER_MEMBER_CLIENT_FIELDS,
     ROSTER_TOPOLOGIES,
-    _MEMBER_REQUIRED,
     build_roster,
+    derive_lens_origin,
 )
 from research_swarm.service import ServiceError
 from research_swarm.catalog import Catalog, capacity_benchmark_pack_sha256
@@ -1185,7 +1186,9 @@ def test_mcp_resolve_roster_schema_closes_client_kind_members_and_topology() -> 
         ROSTER_CLIENT_KINDS <= values
         for values in _schema_enums(properties["selecting_client"], schema)
     )
-    assert _MEMBER_REQUIRED <= _schema_property_names(properties["members"], schema)
+    assert ROSTER_MEMBER_CLIENT_FIELDS <= _schema_property_names(properties["members"], schema)
+    assert "qualification_state" not in _schema_property_names(properties["members"], schema)
+    assert "member_focus" in properties
     assert any(
         ROSTER_TOPOLOGIES <= values
         for values in _schema_enums(properties["topology"], schema)
@@ -1195,6 +1198,8 @@ def test_mcp_resolve_roster_schema_closes_client_kind_members_and_topology() -> 
     assert "get_profile" in description
     assert "content_sha256" in description
     assert "OTHER" in description
+    assert "ROSTER_FOCUS_REQUIRED" in description
+    assert "never auto-promotes" not in description
 
 
 def test_mcp_resolve_roster_unknown_client_kind_names_allowed_values() -> None:
@@ -1214,7 +1219,6 @@ def test_mcp_resolve_roster_unknown_client_kind_names_allowed_values() -> None:
                     "profile_id": "p1",
                     "profile_version": "1.0.0",
                     "profile_content_sha256": "a" * 64,
-                    "qualification_state": "QUALIFIED",
                     "mission": "m",
                     "focus": "f",
                     "starter_queries": ["q"],
@@ -1240,7 +1244,6 @@ def test_mcp_resolve_roster_passes_plain_dicts_to_the_engine() -> None:
         "profile_id": "p1",
         "profile_version": "1.0.0",
         "profile_content_sha256": "a" * 64,
-        "qualification_state": "QUALIFIED",
         "mission": "m",
         "focus": "f",
         "starter_queries": ["q"],
@@ -2023,10 +2026,11 @@ def test_supervisor_archives_and_rebuilds_qualified_panel_profile(tmp_path: Path
                 "profile_id": snapshot["profile_id"],
                 "profile_version": snapshot["version"],
                 "profile_content_sha256": snapshot["content_sha256"],
-                "qualification_state": snapshot["qualification_state"],
                 "mission": snapshot["mission"],
                 "focus": "Assess the scientific literature and study method.",
                 "starter_queries": ["offline qualified method query"],
+                "lens_origin": derive_lens_origin(snapshot.get("provenance")),
+                "sharpened": True,
             }
         ],
         selection_reason=(
@@ -2271,8 +2275,13 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
             "RESEARCH_SWARM_TEST_PROVIDER_BARRIER_TIMEOUT_SECONDS",
         }
     }
+    repo_root = str(Path(__file__).resolve().parents[1])
+    pythonpath = os.pathsep.join(
+        part for part in (repo_root, inherited_environment.get("PYTHONPATH", "")) if part
+    )
     base_env = {
         **inherited_environment,
+        "PYTHONPATH": pythonpath,
         "RESEARCH_SWARM_ROOT": str(archive_root),
         "RESEARCH_SWARM_OWNER_ID": "wire-owner",
         "RESEARCH_SWARM_TEST_MODE": "1",

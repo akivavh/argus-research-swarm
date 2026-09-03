@@ -211,6 +211,8 @@ def test_run_receipt_records_engine_captured_at_run_start(
     receipt = _seal_receipt(tmp_path, monkeypatch=monkeypatch, started=started)
 
     assert receipt["schema_version"] == "run-receipt.v1"
+    assert "roster_members" in receipt
+    assert isinstance(receipt["roster_members"], list)
     assert receipt["engine"] == {
         "distribution_tree_sha256": started["distribution_tree_sha256"],
         "package_version": started["package_version"],

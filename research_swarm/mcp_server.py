@@ -35,10 +35,16 @@ class RosterMember(TypedDict):
     profile_id: str
     profile_version: str
     profile_content_sha256: str
-    qualification_state: QualificationState
     mission: str
     focus: str
     starter_queries: list[str]
+
+
+class RosterMemberFocus(TypedDict):
+    member_id: str
+    focus: str
+    mission: NotRequired[str]
+    starter_queries: NotRequired[list[str]]
 
 
 class CatalogDrop(TypedDict):
@@ -135,11 +141,11 @@ def create_server(
         title="Adaptive Research Swarm",
         description="Durable, source-first adaptive research with a shared evidence archive.",
         instructions=(
-            "Catalog flow before research: list_profiles / list_panels → "
-            "get_profile / get_panel → create_profile / adapt_profile or "
-            "create_panel / adapt_panel (optional) → resolve_roster → "
-            "start_research with the exact roster.v1 (passed separately from "
-            "research-request.v1). Grok is research-only and cannot invent the "
+            "Default catalog flow: get_profile_template → create_profile → "
+            "resolve_roster with explicit members and per-run focus → "
+            "start_research with the exact roster.v2 (passed separately from "
+            "research-request.v1). Imported catalogs are seed material, not the "
+            "short path. Grok is research-only and cannot invent the "
             "roster. Use start_research for a new run, then poll get_research no "
             "faster than poll_after_ms. While a run is active, treat its ledger as "
             "the canonical research record; when it is terminal, consume "
@@ -191,13 +197,17 @@ def create_server(
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     def get_profile_template() -> dict[str, Any]:
-        """Return the reusable authoring scaffold for a new CANDIDATE profile."""
+        """Return the authoring scaffold for a new profile.
+
+        Default path: fill the template, create_profile, then resolve_roster
+        with explicit members and a per-run focus.
+        """
 
         return current_service().get_profile_template()
 
     @server.tool(annotations=MUTATING, structured_output=True)
     def create_profile(snapshot: dict[str, Any]) -> dict[str, Any]:
-        """Store a new immutable CANDIDATE profile; never auto-promotes."""
+        """Store a new immutable profile versioned and pinned by content hash."""
 
         return current_service().create_profile(snapshot)
 
@@ -207,7 +217,7 @@ def create_server(
         adaptations: dict[str, Any],
         version: str | None = None,
     ) -> dict[str, Any]:
-        """Write a new CANDIDATE profile version adapted from an existing one."""
+        """Write a new immutable profile version adapted from an existing one."""
 
         return current_service().adapt_profile(
             profile_id, adaptations, version=version
@@ -227,7 +237,7 @@ def create_server(
 
     @server.tool(annotations=MUTATING, structured_output=True)
     def create_panel(panel: dict[str, Any]) -> dict[str, Any]:
-        """Store a new immutable CANDIDATE panel template; never auto-promotes."""
+        """Store a new immutable panel template versioned and pinned by hash."""
 
         return current_service().create_panel(panel)
 
@@ -249,21 +259,28 @@ def create_server(
         panel_version: str | None = None,
         member_ids: list[str] | None = None,
         members: list[RosterMember] | None = None,
+        member_focus: list[RosterMemberFocus] | None = None,
         topology: RosterTopology | None = None,
         panel_non_substitutability_reason: str | None = None,
-        candidate_acknowledgement_reason: str | None = None,
     ) -> dict[str, Any]:
-        """Resolve a CLIENT_SELECTED roster.v1 from a panel or explicit members.
+        """Resolve a CLIENT_SELECTED roster.v2 from a panel or explicit members.
 
         selecting_client.client_kind must be one of CODEX, CLAUDE, CURSOR, CLI,
         OTHER. An MCP host that is not those named clients uses OTHER.
 
+        Default path: get_profile_template → create_profile → explicit members
+        with a per-run focus. The panel_id path requires member_focus for every
+        member (mission and starter_queries optional; panel/profile defaults
+        apply). Missing focus fails with ROSTER_FOCUS_REQUIRED naming the
+        member and field.
+
         Explicit members require exactly these keys: member_id, profile_id,
-        profile_version, profile_content_sha256, qualification_state, mission,
-        focus, starter_queries. profile_content_sha256 is the profile's
+        profile_version, profile_content_sha256, mission, focus,
+        starter_queries. profile_content_sha256 is the profile's
         content_sha256 from get_profile; resolve_roster looks it up and
         rejects a pin that does not match (ROSTER_PROFILE_HASH_MISMATCH) or
         a profile that is not in the catalog (ROSTER_PROFILE_LOOKUP_FAILED).
+        The server derives lens_origin and sharpened; do not send them.
 
         topology, when set, must be one of SINGLE, BATCH, BATCHES, PANEL.
         """
@@ -275,9 +292,9 @@ def create_server(
             panel_version=panel_version,
             member_ids=member_ids,
             members=_json_objects(members),
+            member_focus=_json_objects(member_focus),
             topology=None if topology is None else str(topology),
             panel_non_substitutability_reason=panel_non_substitutability_reason,
-            candidate_acknowledgement_reason=candidate_acknowledgement_reason,
         )
 
     @server.tool(annotations=MUTATING, structured_output=True)

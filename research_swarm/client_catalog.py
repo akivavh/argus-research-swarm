@@ -1,8 +1,10 @@
 """Owner-scoped shared catalog for profiles, panels and roster resolution.
 
 Read tools never create directories. Create/adapt always write a new immutable
-``CANDIDATE`` version and never promote. Sealed finance panel15 remains visible
-from the workspace catalog without mutating the live registry.
+version. Default roster path: author a lens with the template, then
+``resolve_roster`` with explicit members and per-run focus. Sealed finance
+panel15 remains visible from the workspace catalog without mutating the live
+registry.
 """
 
 from __future__ import annotations
@@ -35,13 +37,18 @@ from .models import (
     validate_specialist_profile_snapshot,
 )
 from .profiles import ProfileRegistry, ProfileRegistryError
-from .roster import build_roster, infer_roster_topology, validate_roster
+from .roster import (
+    build_roster,
+    infer_roster_topology,
+    seal_roster_member,
+    validate_roster,
+)
 
 ROSTER_REQUIRED_GUIDANCE = (
-    "ROSTER_REQUIRED: start_research needs an exact resolved roster.v1 before any "
-    "provider call. Catalog flow: list_profiles / list_panels → get_profile / "
-    "get_panel → create_profile / adapt_profile or create_panel / adapt_panel "
-    "(optional) → resolve_roster → start_research(request, roster, idempotency_key). "
+    "ROSTER_REQUIRED: start_research needs an exact resolved roster.v2 before any "
+    "provider call. Default path: get_profile_template → create_profile → "
+    "resolve_roster with explicit members and per-run focus. Imported catalogs "
+    "are seed material. Then start_research(request, roster, idempotency_key). "
     "research-request.v1 stays byte-compatible; pass roster separately. Who the "
     "owner is belongs in request.owner_context, each line tagged owner_stated, "
     "inferred_by_client, or derived_from_session — never written into question "
@@ -220,8 +227,9 @@ class ClientCatalog:
             "profiles": profiles,
             "count": len(profiles),
             "guidance": (
-                "Select or adapt profiles, then resolve_roster, then start_research "
-                "with the exact roster.v1."
+                "Default path: get_profile_template, create_profile, then "
+                "resolve_roster with explicit members and per-run focus. "
+                "Imported catalogs are seed material, not the short path."
             ),
             "dropped": dropped,
         }
@@ -485,6 +493,12 @@ class ClientCatalog:
                     f"profile_content_sha256={pinned}, catalog has {actual}",
                 )
 
+    def _lookup_profile(
+        self, profile_id: str, version: str | None = None
+    ) -> tuple[dict[str, Any], str]:
+        fetched = self.get_profile(profile_id, version)
+        return fetched["profile"], str(fetched.get("source") or "")
+
     def resolve_roster(
         self,
         *,
@@ -494,9 +508,9 @@ class ClientCatalog:
         panel_version: str | None = None,
         member_ids: list[str] | None = None,
         members: list[Mapping[str, Any]] | None = None,
+        member_focus: list[Mapping[str, Any]] | None = None,
         topology: str | None = None,
         panel_non_substitutability_reason: str | None = None,
-        candidate_acknowledgement_reason: str | None = None,
     ) -> dict[str, Any]:
         if panel_id == PANEL_ID:
             raise ClientCatalogError(
@@ -514,6 +528,13 @@ class ClientCatalog:
             wanted = list(member_ids) if member_ids is not None else [
                 item["member_id"] for item in panel["members"]
             ]
+            overrides: dict[str, Mapping[str, Any]] = {}
+            for item in member_focus or []:
+                if not isinstance(item, Mapping):
+                    continue
+                member_key = str(item.get("member_id") or "")
+                if member_key:
+                    overrides[member_key] = item
             resolved_members = []
             for member_id in wanted:
                 panel_member = next(
@@ -525,41 +546,44 @@ class ClientCatalog:
                         "PANEL_MEMBER_NOT_FOUND",
                         f"unknown panel member_id: {member_id}",
                     )
-                profile = self.get_profile(
+                profile, source = self._lookup_profile(
                     panel_member["profile_id"], panel_member["profile_version"]
-                )["profile"]
+                )
                 if profile["content_sha256"] != panel_member["profile_content_sha256"]:
                     raise ClientCatalogError(
                         "PROFILE_HASH_DRIFT",
                         f"profile hash drift for {member_id}",
                     )
+                override = overrides.get(member_id, {})
+                focus = override.get("focus")
+                if not isinstance(focus, str) or not focus.strip():
+                    raise ClientCatalogError(
+                        "ROSTER_FOCUS_REQUIRED",
+                        f"{member_id}: field focus is required for panel_id resolution",
+                    )
+                mission = override.get("mission")
+                if not isinstance(mission, str) or not mission.strip():
+                    mission = profile["mission"]
+                queries = override.get("starter_queries")
+                if queries is None:
+                    queries = list(panel_member["starter_queries"])
                 resolved_members.append(
-                    {
-                        "member_id": member_id,
-                        "profile_id": profile["profile_id"],
-                        "profile_version": profile["version"],
-                        "profile_content_sha256": profile["content_sha256"],
-                        "qualification_state": profile["qualification_state"],
-                        "mission": profile["mission"],
-                        "focus": panel_member["default_focus"],
-                        "starter_queries": list(panel_member["starter_queries"]),
-                    }
+                    seal_roster_member(
+                        member_id=member_id,
+                        profile=profile,
+                        focus=focus,
+                        mission=mission,
+                        starter_queries=list(queries),
+                        catalog_source=source,
+                        panel_member=panel_member,
+                    )
                 )
             topo = infer_roster_topology(resolved_members, topology)
-            has_candidate = any(
-                item["qualification_state"] == "CANDIDATE" for item in resolved_members
-            )
             non_sub = None
             if topo == "PANEL":
                 non_sub = (
                     panel_non_substitutability_reason
                     or panel["non_substitutability_reason"]
-                )
-            ack_reason = None
-            if has_candidate:
-                ack_reason = (
-                    candidate_acknowledgement_reason
-                    or "Pinned CANDIDATE members with experimental acknowledgement."
                 )
             roster = build_roster(
                 roster_id=f"{panel_id}:{sha256_bytes(''.join(wanted).encode())[:12]}",
@@ -575,27 +599,34 @@ class ClientCatalog:
                 if topo == "PANEL"
                 else None,
                 panel_non_substitutability_reason=non_sub,
-                candidate_experimental_acknowledgement=has_candidate,
-                candidate_acknowledgement_reason=ack_reason,
             )
             return {"roster": roster, "source": "panel"}
 
-        explicit = [dict(item) for item in members]
-        self.verify_roster_profile_pins(explicit)
-        has_candidate = any(
-            item.get("qualification_state") == "CANDIDATE" for item in explicit
-        )
-        topo = infer_roster_topology(explicit, topology)
+        explicit_input = [dict(item) for item in members]
+        self.verify_roster_profile_pins(explicit_input)
+        sealed_members = []
+        for item in explicit_input:
+            profile, source = self._lookup_profile(
+                str(item.get("profile_id") or ""),
+                str(item.get("profile_version") or "") or None,
+            )
+            sealed_members.append(
+                seal_roster_member(
+                    member_id=str(item.get("member_id") or profile["profile_id"]),
+                    profile=profile,
+                    focus=str(item.get("focus") or ""),
+                    mission=str(item.get("mission") or profile["mission"]),
+                    starter_queries=list(item.get("starter_queries") or []),
+                    catalog_source=source,
+                )
+            )
+        topo = infer_roster_topology(sealed_members, topology)
         roster = build_roster(
-            roster_id=f"explicit:{sha256_bytes(canonical_json(explicit))[:12]}",
+            roster_id=f"explicit:{sha256_bytes(canonical_json(sealed_members))[:12]}",
             topology=topo,
             selecting_client=selecting_client,
-            members=explicit,
+            members=sealed_members,
             selection_reason=selection_reason,
             panel_non_substitutability_reason=panel_non_substitutability_reason,
-            candidate_experimental_acknowledgement=has_candidate,
-            candidate_acknowledgement_reason=candidate_acknowledgement_reason
-            if has_candidate
-            else None,
         )
         return {"roster": validate_roster(roster), "source": "explicit"}

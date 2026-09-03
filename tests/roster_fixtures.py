@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from research_swarm.profiles import ProfileRegistry, ProfileRegistryError
-from research_swarm.roster import build_roster
+from research_swarm.roster import build_roster, derive_lens_origin
 from tests.test_specialist_profiles import profile as make_profile
 
 # Real snapshot so CLIENT_SELECTED supervise can resolve and archive a method.
@@ -26,6 +26,7 @@ def minimal_qualified_roster(
     client_name: str = "offline-test",
 ) -> dict[str, Any]:
     snapshot = MINIMAL_ROSTER_PROFILE
+    focus = "Answer the request with retained evidence or an explicit gap."
     return build_roster(
         roster_id=roster_id,
         topology="SINGLE",
@@ -36,17 +37,14 @@ def minimal_qualified_roster(
                 "profile_id": snapshot["profile_id"],
                 "profile_version": snapshot["version"],
                 "profile_content_sha256": snapshot["content_sha256"],
-                "qualification_state": snapshot["qualification_state"],
                 "mission": snapshot["mission"],
-                "focus": "Answer the request with retained evidence or an explicit gap.",
+                "focus": focus,
                 "starter_queries": ["controlled offline query"],
+                "lens_origin": derive_lens_origin(snapshot.get("provenance")),
+                "sharpened": focus != snapshot["mission"],
             }
         ],
         selection_reason="Offline test roster; not a live qualification claim.",
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason=(
-            "Controlled fixture acknowledgement for test-generic-kernel CANDIDATE."
-        ),
     )
 
 

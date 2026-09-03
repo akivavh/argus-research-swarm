@@ -23,7 +23,7 @@ from research_swarm.lots import BATCHES_SYNTHESIS_BRANCH_ID
 from research_swarm.models import CatalogError
 from research_swarm.provider import ProviderInvocation, ScriptedProvider
 from research_swarm.retention import RetentionStore
-from research_swarm.roster import build_roster
+from research_swarm.roster import build_roster, derive_lens_origin
 from research_swarm.service import ResearchService, _ledger_sources_section
 from tests.test_dynamic_controller import (
     artifact,
@@ -39,15 +39,17 @@ from tests.test_specialist_profiles import profile as candidate_profile
 
 
 def _member_from_snapshot(snapshot: dict[str, Any], *, member_id: str) -> dict[str, Any]:
+    focus = "Pinned offline fixture focus."
     return {
         "member_id": member_id,
         "profile_id": snapshot["profile_id"],
         "profile_version": snapshot["version"],
         "profile_content_sha256": snapshot["content_sha256"],
-        "qualification_state": snapshot["qualification_state"],
         "mission": snapshot["mission"],
-        "focus": "Pinned offline fixture focus.",
+        "focus": focus,
         "starter_queries": ["offline client-selected query"],
+        "lens_origin": derive_lens_origin(snapshot.get("provenance")),
+        "sharpened": focus != snapshot["mission"],
     }
 
 
@@ -167,8 +169,6 @@ def _execute_three_member_panel(
         panel_non_substitutability_reason=(
             "Discovery, source trace and adversarial check are non-substitutable."
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
     provider = ScriptedProvider(
         script if callable(script) else _script_by_branch(script)
@@ -222,8 +222,6 @@ def _execute_two_member_panel(
         panel_non_substitutability_reason=(
             "Bibliographic discovery and adversarial check are non-substitutable."
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
     provider = ScriptedProvider(_script_by_branch(script))
     result = ResearchController(
@@ -278,8 +276,6 @@ def _execute_two_member_panel_catalog(
         panel_non_substitutability_reason=(
             "Bibliographic discovery and adversarial check are non-substitutable."
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
     catalog = Catalog(tmp_path / "catalog")
     retention = RetentionStore(tmp_path / "retention")
@@ -360,8 +356,6 @@ def test_client_selected_panel_materializes_synthetic_root_and_member_sessions()
         panel_non_substitutability_reason=(
             "Bibliographic discovery and adversarial check are non-substitutable."
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
     provider = ScriptedProvider(
         [
@@ -463,8 +457,6 @@ def test_client_selected_panel_members_overlap_without_calibrated_capacity() -> 
         panel_non_substitutability_reason=(
             "Bibliographic discovery and adversarial check are non-substitutable."
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
 
     def worker(invocation: Any) -> dict[str, Any]:
@@ -589,8 +581,6 @@ def test_client_selected_continues_after_one_member_provider_failure() -> None:
         panel_non_substitutability_reason=(
             "Bibliographic discovery and adversarial check are non-substitutable."
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
     from research_swarm.provider import ProviderError
 
@@ -662,8 +652,6 @@ def test_reconcile_identity_failure_does_not_wipe_sibling_lots() -> None:
         panel_non_substitutability_reason=(
             "Bibliographic discovery and adversarial check are non-substitutable."
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
 
     class ReconcileRaisesIdentity(ScriptedProvider):
@@ -1317,8 +1305,6 @@ def test_client_selected_catalog_survives_claim_parent_missing(tmp_path: Path) -
         panel_non_substitutability_reason=(
             "Bibliographic discovery and adversarial check are non-substitutable."
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
     orphan = claim("child", "lead-1", "Child finding without its parent claim.", None)
     orphan["parent_claim_id"] = "ghost-parent"
@@ -1410,8 +1396,6 @@ def test_client_selected_panel_completes_with_followup_notes() -> None:
         panel_non_substitutability_reason=(
             "Bibliographic discovery and adversarial check are non-substitutable."
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
     provider = ScriptedProvider(
         [
@@ -1491,8 +1475,6 @@ def test_client_selected_single_member_finishes_with_notes() -> None:
         selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
         members=[_member_from_snapshot(principal, member_id="principal")],
         selection_reason="Offline proof that a one-member roster still delivers the report.",
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
     provider = ScriptedProvider(
         [
@@ -1558,8 +1540,6 @@ def test_client_selected_batches_runs_homogeneous_wave() -> None:
             _member_from_snapshot(tracer, member_id="official-docs"),
         ],
         selection_reason="Offline proof that BATCHES is two lanes of one profile.",
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
     barrier = threading.Barrier(2, timeout=5)
 
@@ -1735,8 +1715,6 @@ def test_client_selected_panel_report_survives_unbound_claim(tmp_path: Path) -> 
         panel_non_substitutability_reason=(
             "Bibliographic discovery and adversarial check are non-substitutable."
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
     provider = ScriptedProvider(
         [
@@ -1870,8 +1848,6 @@ def test_client_selected_representable_result_excludes_empty_completed_attempt(
         panel_non_substitutability_reason=(
             "Bibliographic discovery and adversarial check are non-substitutable."
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
     url = "https://example.com/official-empty-attempt-policy"
     quote = "The official policy names the current pipeline architecture."

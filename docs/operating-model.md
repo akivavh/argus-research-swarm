@@ -36,19 +36,23 @@ MCP and CLI both drive the same catalog and controller. The catalog has an
 order; the 22 MCP tools are not a menu.
 
 ```text
-list_profiles / list_panels
-  → get_profile / get_panel
-  → create_profile / adapt_profile   (optional)
-    or create_panel / adapt_panel    (optional)
-  → resolve_roster                   (produces roster.v1)
+get_profile_template
+  → create_profile                   (lenses written for this request)
+  → resolve_roster                   (explicit members + per-run focus → roster.v2)
   → start_research(request, roster, idempotency_key)
   → poll get_research no faster than poll_after_ms
 ```
 
+Imported catalogs (`list_profiles` / `list_panels`, the agency-agents tree)
+are seed material: a starting point to adapt or to compare against, not the
+short path. `adapt_profile` / `create_panel` remain available. Resolving by
+`panel_id` still requires a per-run `member_focus` for every member
+(`ROSTER_FOCUS_REQUIRED` names the member and field if one is missing).
+
 `start_research` takes two JSON documents: `research-request.v1` and the exact
-`roster.v1` from `resolve_roster`. The worker cannot invent the roster. Omitting
-it fails with `ROSTER_REQUIRED`. Mutating tools need a fresh `idempotency_key`
-for the intended operation.
+`roster.v2` from `resolve_roster` (sealed `roster.v1` documents still start).
+The worker cannot invent the roster. Omitting it fails with `ROSTER_REQUIRED`.
+Mutating tools need a fresh `idempotency_key` for the intended operation.
 
 That flow is the MCP server's own `instructions` string
 (`research_swarm/mcp_server.py`) and `ROSTER_REQUIRED_GUIDANCE` in
@@ -56,7 +60,7 @@ That flow is the MCP server's own `instructions` string
 `roster_required_for_start: true`.
 
 **CLI.** `research-swarm start --roster` is required. There is no
-`research-swarm resolve-roster` verb. Produce `roster.v1` through MCP, or
+`research-swarm resolve-roster` verb. Produce `roster.v2` through MCP, or
 assemble JSON that `research_swarm.roster.validate_roster` would accept, and
 pass it as an object, `@path`, or `-` on stdin.
 
@@ -134,7 +138,8 @@ otherwise → `PANEL`. Prefer setting `topology` explicitly.
 A panel template (`panel-template.v1`) is a reusable PANEL roster: at least
 two members, topology must be `PANEL`. `list_panels` / `get_panel` /
 `create_panel` / `adapt_panel` store those templates. `resolve_roster` can take
-`panel_id` + optional `member_ids`, or explicit `members`.
+`panel_id` + optional `member_ids` **and** `member_focus` (required per
+member), or explicit `members` that already carry `focus`.
 
 The sealed finance `finance-library-panel15-legacy-v1` is B1 evidence, not the
 living library. `resolve_roster` rejects it (`PANEL_NOT_FOUND`).
@@ -277,9 +282,10 @@ that width; it has not been measured.
 
 ## Authoring template
 
-Yes. MCP `get_profile_template` returns
+This is the default path. MCP `get_profile_template` returns
 `specialist-profile-authoring-template.v1` (`profile_authoring_template` in
-`research_swarm/legacy_finance_catalog.py`).
+`research_swarm/legacy_finance_catalog.py`). Fill it, `create_profile`, then
+`resolve_roster` with explicit members and a focus written for this request.
 
 The scaffold is a `specialist-profile-snapshot.v1` with
 `qualification_state: CANDIDATE`, empty `qualification_binding`, and
@@ -325,16 +331,19 @@ anything but CANDIDATE. `import-candidate` stores the source bytes and checks
 directory inventoried by `manifest.v1.json`.
 
 MCP `create_profile` / `adapt_profile` call the same registry `register` path
-through `ClientCatalog`. They never promote. The docstrings say "never
-auto-promotes"; they do not say "and nothing on MCP ever will." Promotion is
-CLI-only. That closed door is issue #48, not a missing tool you should keep
-searching for.
+through `ClientCatalog`. There is nothing on this surface to promote to;
+roster.v2 records origin and sharpening, not a certification state. Issue
+#48 is closed in reading by the design in #56 (the remaining ladder lives
+until part B).
 
 ## Qualification states
 
 Four states (`PROFILE_QUALIFICATION_STATES`): `CANDIDATE`, `QUALIFIED`,
 `PREFERRED`, `RETIRED`. `list_profiles(states=…)` filters on them.
-Every `roster.v1` member carries `qualification_state`.
+Every new `roster.v2` member carries `lens_origin` (`authored_for_run`,
+`registry`, or `catalog`) and `sharpened` (true when the member `focus` is not
+the factory text of the profile or panel). Sealed `roster.v1` members still
+carry `qualification_state`; readers accept both.
 
 ```text
 create / import / adapt
@@ -379,24 +388,15 @@ and issue #48.
 
 ### Using a CANDIDATE
 
-Yes. A productive swarm may run entirely on CANDIDATE members.
+Yes. A productive swarm may run entirely on CANDIDATE profiles. New
+`roster.v2` documents do not carry `qualification_state` or a candidate
+acknowledgement. `resolve_roster` by `panel_id` requires a per-run `focus`
+for every member (`ROSTER_FOCUS_REQUIRED`); it no longer fills a canned
+acknowledgement. The explicit-`members` path already requires `focus`.
 
-`validate_roster` requires, when any member is CANDIDATE:
-
-- `candidate_experimental_acknowledgement: true`
-- a non-empty `candidate_acknowledgement_reason`
-
-Without both, resolve/start fails. RETIRED members are rejected outright.
-QUALIFIED and PREFERRED members do not need the acknowledgement.
-
-Pass a real reason. The panel-id path of `resolve_roster` will fill in
-"Pinned CANDIDATE members with experimental acknowledgement." if you omit it;
-the explicit-`members` path will not. That fallback is not a substitute for
-knowing you are running unqualified methods.
-
-`qualification_state` on each member must match the registry snapshot at
-start (`ROSTER_PROFILE_STATE_MISMATCH` otherwise). Pin
-`profile_content_sha256` from `get_profile`; do not invent it.
+Pin `profile_content_sha256` from `get_profile`; do not invent it. Hash
+mismatch is `ROSTER_PROFILE_HASH_MISMATCH`. Sealed `roster.v1` documents
+still validate, including their acknowledgement fields.
 
 ### Research is not qualification
 
@@ -490,10 +490,9 @@ automatic QUALIFIED/PREFERRED selection. None of that is code, configuration,
 or a documented owner policy in this repository.
 
 This page will not invent that policy. If someone commissions swarm after
-swarm and never says "qualify", the engine keeps using CANDIDATEs and keeps
-demanding `candidate_acknowledgement_reason`. Nothing raises a
-"this investment is now justified" signal. Whether it should is issue #48,
-for the owner to decide.
+swarm and never says "qualify", the engine keeps using the profiles as
+pinned. The usage ledger that would answer "is there enough evidence about
+this lens" is part C of #56, not this page.
 
 ## After start
 

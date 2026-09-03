@@ -25,6 +25,7 @@ from .roster import (
     MODE_RESOLUTION_RELATIVE,
     explicit_mode_contradicts_topology,
     mode_resolution_for_roster,
+    public_roster_members,
     validate_roster,
 )
 
@@ -2141,11 +2142,16 @@ class ResearchService:
             self.owner_id,
             self.client_id,
         )
+        try:
+            sealed_roster = self.catalog.load_roster(run_id)
+        except Exception:
+            sealed_roster = None
         provider_receipts = list(result_dict.get("provider_receipts", []))
         receipt = {
             "schema_version": "run-receipt.v1",
             "run_id": run_id,
             "state": state,
+            "roster_members": public_roster_members(sealed_roster),
             "engine": engine,
             "requested_model": "grok-4.6",
             **({"mode_resolution": mode_resolution} if mode_resolution else {}),
@@ -2841,6 +2847,13 @@ class ResearchService:
         if catalog is not None:
             response["archive_root"] = str(catalog.root)
             response["satellite"] = satellite
+            try:
+                roster = catalog.load_roster(run_id)
+            except Exception:
+                roster = None
+            members = public_roster_members(roster)
+            if members:
+                response["roster_members"] = members
         archive_catalog = catalog if catalog is not None else self.catalog
         try:
             note = _load_mode_resolution(archive_catalog.archive(run_id))
@@ -3097,6 +3110,7 @@ class ResearchService:
 
         allowed = {
             "PATH",
+            "PYTHONPATH",
             "RESEARCH_SWARM_ROOT",
             "RESEARCH_SWARM_OWNER_ID",
             "RESEARCH_SWARM_CLIENT_ID",
