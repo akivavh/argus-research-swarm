@@ -168,9 +168,8 @@ a principal Grok session could not invent the team. ADR-0045 reopens exactly
 one door: `ResearchService.start_research(..., allow_controller_owned_topology=True)`
 with request `mode: AUTO` and **no** roster. The opt-in is a Python keyword,
 not a request field, so `research-request.v1` stays byte-compatible. Default
-is off. `capabilities().controller_owned_topology_opt_in` advertises it;
-passing that name to the MCP `start_research` tool does nothing — it is not a
-parameter of the tool.
+is off. `capabilities().controller_owned_topology_opt_in` advertises it with
+`reachable_from: python_api_only`; MCP and CLI do not accept the parameter.
 
 SINGLE, BATCHES, and PANEL cannot use that opt-in: they still need a roster
 (`ROSTER_REQUIRED`). Supplying a roster always wins; the flag cannot downgrade

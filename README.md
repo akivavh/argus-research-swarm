@@ -15,7 +15,7 @@ One swarm, four modes, source-first:
 | **SINGLE** | One lens, one report |
 | **BATCHES** | One task, split into declared lots in parallel; a synthesis step reasons over all lots |
 | **PANEL** | Same material, different lenses on a frozen topology |
-| **AUTO** | Discovery: the run grows itself |
+| **AUTO** | Discovery: the run grows itself (Python API opt-in; MCP/CLI pin a roster) |
 
 Which of those to pick, in what order, and what the choice means — including
 that MCP/CLI starts pin a `roster.v1` **topology**, that AUTO-as-growth is
@@ -42,15 +42,17 @@ question / signal / URL
 → sealed run, reusable from any client
 ```
 
-That growth path is AUTO under controller-owned topology (`LEGACY_DYNAMIC`).
-MCP and CLI starts are `CLIENT_SELECTED`: the roster is the team, and workers
-cannot add members. See [docs/operating-model.md](docs/operating-model.md).
+That growth path is AUTO under controller-owned topology (`LEGACY_DYNAMIC`),
+reachable only from `ResearchService.start_research(...,
+allow_controller_owned_topology=True)`. MCP and CLI starts are
+`CLIENT_SELECTED`: the roster is the team, and workers cannot add members.
+See [docs/operating-model.md](docs/operating-model.md).
 
 Four principles:
 
 1. Every claim binds a source.
 2. Honest absence over invented certainty.
-3. The topology grows itself (in AUTO).
+3. The topology grows itself (in AUTO, Python API only).
 4. Recall canaries decide whether a run is allowed to remember.
 
 A sealed contract freezes the terminal artifact. Absence is recorded in the ledger instead of being papered over. Branch genealogy keeps one logical branch, one physical attempt, and one reusable specialist profile as distinct entities. Profiles are versioned, qualified, and archived by hash; an external catalog only supplies candidates.

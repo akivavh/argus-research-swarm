@@ -542,7 +542,14 @@ class ResearchService:
         if roster is not None:
             return self._require_roster(roster)
         if not allow_controller_owned_topology:
-            raise ServiceError("ROSTER_REQUIRED", ROSTER_REQUIRED_GUIDANCE)
+            raise ServiceError(
+                "ROSTER_REQUIRED",
+                ROSTER_REQUIRED_GUIDANCE
+                + " Self-managed AUTO exists only from "
+                "ResearchService.start_research(..., "
+                "allow_controller_owned_topology=True); "
+                "MCP and CLI do not accept that parameter.",
+            )
         mode = str(request.get("mode") or "AUTO").upper()
         if mode != "AUTO":
             raise ServiceError(
@@ -712,6 +719,12 @@ class ResearchService:
                 "parameter": "allow_controller_owned_topology",
                 "selection_mode": "LEGACY_DYNAMIC",
                 "default": False,
+                "reachable_from": "python_api_only",
+                "guidance": (
+                    "MCP and CLI do not accept this parameter. "
+                    "Only ResearchService.start_research(..., "
+                    "allow_controller_owned_topology=True) does."
+                ),
             },
             "owner_context_provenance": sorted(OWNER_CONTEXT_PROVENANCE),
             "local_sources": {
