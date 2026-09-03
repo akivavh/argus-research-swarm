@@ -1127,7 +1127,11 @@ def test_mcp_resolve_roster_unknown_client_kind_names_allowed_values() -> None:
 class _RosterCaptureService(FakeService):
     def resolve_roster(self, **kwargs: Any) -> dict[str, Any]:
         self.calls.append(("resolve_roster", (), kwargs))
-        return {"roster": {"schema_version": "roster.v1"}}
+        return {
+            "roster": {"schema_version": "roster.v1"},
+            "source": "explicit",
+            "member_usage": [],
+        }
 
 
 def test_mcp_resolve_roster_passes_plain_dicts_to_the_engine() -> None:

@@ -28,6 +28,7 @@ from .roster import (
     public_roster_members,
     validate_roster,
 )
+from .usage_ledger import UsageLedgerComputer, attach_list_summaries
 
 TERMINAL_STATES = frozenset(
     {"COMPLETED", "BLOCKED", "FAILED", "CANCELLED", "STALE_EXTERNAL_ARCHIVE"}
@@ -606,6 +607,9 @@ class ResearchService:
             )
         return None
 
+    def _usage_computer(self) -> UsageLedgerComputer:
+        return UsageLedgerComputer(self.catalog, self.owner_id, self.client_id)
+
     def list_profiles(
         self,
         *,
@@ -613,17 +617,33 @@ class ResearchService:
         domain: str | None = None,
     ) -> dict[str, Any]:
         try:
-            return self.client_catalog.list_profiles(
+            listed = self.client_catalog.list_profiles(
                 capability=capability, domain=domain
             )
         except ClientCatalogError as exc:
             raise ServiceError(exc.code, exc.message) from exc
+        listed["profiles"] = attach_list_summaries(
+            list(listed.get("profiles") or []),
+            self._usage_computer(),
+        )
+        listed["count"] = len(listed["profiles"])
+        return listed
 
     def get_profile(self, profile_id: str, version: str | None = None) -> dict[str, Any]:
         try:
-            return self.client_catalog.get_profile(profile_id, version)
+            fetched = self.client_catalog.get_profile(profile_id, version)
         except ClientCatalogError as exc:
             raise ServiceError(exc.code, exc.message) from exc
+        snapshot = fetched.get("profile")
+        profile_id_value = profile_id
+        version_value = version
+        if isinstance(snapshot, Mapping):
+            profile_id_value = str(snapshot.get("profile_id") or profile_id)
+            version_value = str(snapshot.get("version") or version or "")
+        fetched["usage_ledger"] = self._usage_computer().ledger(
+            profile_id_value, version_value
+        )
+        return fetched
 
     def get_profile_template(self) -> dict[str, Any]:
         return self.client_catalog.get_profile_template()
@@ -681,6 +701,8 @@ class ResearchService:
             raise ServiceError(exc.code, exc.message) from exc
 
     def resolve_roster(self, **kwargs: Any) -> dict[str, Any]:
+        computer = self._usage_computer()
+        kwargs.setdefault("usage_lookup", computer.selection_summary_for)
         try:
             return self.client_catalog.resolve_roster(**kwargs)
         except ClientCatalogError as exc:

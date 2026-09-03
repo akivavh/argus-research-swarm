@@ -22,6 +22,7 @@ heading on this page.
 | Is there a template for a specialist? | [Authoring template](#authoring-template) |
 | `create_profile` or `adapt_profile`? | [Create or adapt](#create-or-adapt) |
 | How does the catalog work without certification states? | [Catalog without states](#catalog-without-states) |
+| What does the usage ledger measure? | [Usage ledger](#usage-ledger) |
 
 ## Order of operations
 
@@ -335,11 +336,51 @@ the member `focus` is not the factory text of the profile or panel). Sealed
 `roster.v1` members still carry `qualification_state`; readers accept both.
 
 Identity `(profile_id, version)` is immutable on disk and pinned by
-`content_sha256`. `adapt` always writes a new version. The usage ledger that
-would answer "what this lens contributed" is part C of #56, not this page.
+`content_sha256`. `adapt` always writes a new version. What the lens
+contributed is the [usage ledger](#usage-ledger), derived from sealed runs.
 
 The U3 `live-campaign` CLI keeps stages `C0`, `C1`, `CAPACITY`, `C2`, and
 `C3`. There is no `PROFILE` stage.
+
+## Usage ledger
+
+The ledger answers "what this lens did in sealed runs", not "is this lens
+good". It is computed on read from sealed run artifacts (roster → member →
+`branch:roster:<member_id>` → attempts and research record). There is no
+authoritative store. A per-run cache keyed by `run_id` and invalidated by
+`seal_sha256` is allowed; deleting it loses nothing.
+
+Keyed by `(profile_id, version)`, segmented by `topology`, with a total, and
+split again by `lens_origin` (`roster.v2`; a `roster.v1` member is
+`unknown`):
+
+| Field | What it counts |
+|---|---|
+| `participations` | Sealed runs that included the profile |
+| `last_used_at` | `sealed_at` of the most recent of those runs |
+| `sources_retrieved` / `sources_inaccessible` | Unique locators on the profile's roster branches |
+| `exclusive_sources` | Web URLs that branch brought and no sibling lens in the same run brought |
+| `claims_emitted` | `claim_id`s on those branches |
+| `claims_kept_by_synthesis` | Those `claim_id`s present in `synthesis.claims` |
+| `initial_phase_empty` | From `run-receipt.v1` `initial_phase_empty_by_profile_id` (issue #58) |
+
+A profile with no sealed runs the caller can see returns zeros
+(`participations: 0`), not `null`. `get_profile` returns the full
+`usage_ledger`. `list_profiles` adds `usage_ledger_summary`
+(`participations`, `claims_kept_by_synthesis`, `initial_phase_empty`,
+`last_used_at`). `resolve_roster` seals `members[].usage_at_selection`
+(participations and claims kept at selection time) and returns
+`member_usage` with that summary and `sharpened`. A lens with
+`participations: 0` is still selectable; the notice is "esta lente no tiene
+corridas selladas". No acknowledgement is required.
+
+The ledger respects catalog visibility (`owner_id` / `visibility` /
+`client_id`). An MCP client only sums runs it can see, so the same profile
+can show different numbers to different clients. A `private` run of another
+`client_id` does not count.
+
+It does not judge quality, rank lenses, or replace the width experiment.
+Issue #49 is where search diversity versus per-run `focus` is measured.
 
 ## After start
 
@@ -360,12 +401,12 @@ substitute for reading claims and sources.
 | Topic | Status |
 |---|---|
 | Live provider capacity for a roster wider than 2 | Unverified. Issue #49 |
-| Usage ledger for a profile | Part C of #56 |
+| Whether method text or per-run `focus` drives search diversity | Unseparated in the archive. Issue #49 |
 | Controller-owned AUTO from MCP or CLI | Not exposed. Python keyword only |
 
 Checked against: `research_swarm/mcp_server.py`, `client_catalog.py`,
 `roster.py`, `service.py`, `controller.py`, `routing.py`, `profiles.py`,
 `builtin_profiles.py`, `agency_agents_catalog.py`,
-`catalog.py` (capacity profile), `cli.py`, `intake.py`, `lots.py`,
-`live_execution.py`, `models.py`.
+`catalog.py` (capacity profile and visible runs), `usage_ledger.py`,
+`cli.py`, `intake.py`, `lots.py`, `live_execution.py`, `models.py`.
 )

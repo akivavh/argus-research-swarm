@@ -628,6 +628,30 @@ class Catalog:
             ).fetchall()
         return [self._record(row) for row in rows]
 
+    def list_visible_runs(
+        self,
+        owner_id: str | None = None,
+        client_id: str | None = None,
+    ) -> list[RunRecord]:
+        """Every run the caller may see. The usage ledger has no page size."""
+
+        if owner_id is not None and client_id is None:
+            raise CatalogError("client_id is required for owner-scoped run listing")
+        clauses: list[str] = []
+        params: list[Any] = []
+        if owner_id is not None:
+            clauses.append("owner_id=?")
+            params.append(owner_id)
+            clauses.append("(visibility='shared' OR client_id=?)")
+            params.append(client_id)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        with self._connection() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM runs{where} ORDER BY created_at DESC",
+                tuple(params),
+            ).fetchall()
+        return [self._record(row) for row in rows]
+
     def reserve_mutation(
         self, owner_id: str, operation: str, key: str, payload: Mapping[str, Any]
     ) -> MutationReservation:

@@ -55,7 +55,7 @@ Four principles:
 3. The topology grows itself (in AUTO, Python API only).
 4. Recall canaries decide whether a run is allowed to remember.
 
-A sealed contract freezes the terminal artifact. Absence is recorded in the ledger instead of being papered over. Branch genealogy keeps one logical branch, one physical attempt, and one reusable specialist profile as distinct entities. Profiles are versioned, hash-pinned, with provenance; an external catalog is seed material, not the short path.
+A sealed contract freezes the terminal artifact. Absence is recorded in the ledger instead of being papered over. Branch genealogy keeps one logical branch, one physical attempt, and one reusable specialist profile as distinct entities. Profiles are versioned, hash-pinned, with provenance and a usage ledger; an external catalog is seed material, not the short path.
 
 ## Requirements
 
