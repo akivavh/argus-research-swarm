@@ -19,7 +19,23 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+try:
+    from scripts.repo_root import derive_repo_root
+except ImportError:
+    from repo_root import derive_repo_root  # type: ignore[no-redef]
+
 DESTINO = Path(os.environ.get("GATE_LOG") or Path(__file__).parent.parent / ".grok" / "gate-ceded.jsonl")
+
+
+def log_path_for(payload: dict, *, script_file: Path | None = None) -> Path:
+    env = os.environ.get("GATE_LOG")
+    if env:
+        return Path(env)
+    root = derive_repo_root(
+        payload.get("cwd") or payload.get("workspaceRoot"),
+        script_file=script_file or Path(__file__),
+    )
+    return root / ".grok" / "gate-ceded.jsonl"
 
 
 def main() -> int:
@@ -34,9 +50,10 @@ def main() -> int:
         "session_id": payload.get("session_id"),
         "cwd": payload.get("cwd"),
     }
+    destino = log_path_for(payload)
     try:
-        DESTINO.parent.mkdir(parents=True, exist_ok=True)
-        with DESTINO.open("a", encoding="utf-8") as fh:
+        destino.parent.mkdir(parents=True, exist_ok=True)
+        with destino.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(fila, ensure_ascii=False) + "\n")
     except OSError:
         pass  # pasivo: si no puede escribir, no estorba el turno

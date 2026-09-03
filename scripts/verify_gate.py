@@ -13,6 +13,10 @@ Uso desde .grok/config.toml:
       command = "python C:/Users/akiva/argus-research-swarm/scripts/verify_gate.py"
       timeout = 900
 
+El hook lo invoca por ruta absoluta al checkout principal. La suite y el
+recibo se aplican al cwd del payload cuando ese directorio tiene
+pyproject.toml y research_swarm/; si no, a la ubicacion de este script.
+
 Contrato de salida (documentado en el user-guide de Grok):
   - stdout {"decision":"block","reason":"..."}  -> el turno NO termina
   - salida vacia / exit 0                        -> el turno puede terminar
@@ -35,6 +39,11 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+try:
+    from scripts.repo_root import derive_repo_root
+except ImportError:
+    from repo_root import derive_repo_root  # type: ignore[no-redef]
+
 REPO = Path(__file__).resolve().parent.parent
 REPEAT = int(os.environ.get("VERIFY_REPEAT", "1"))
 EXTRA = os.environ.get("VERIFY_ARGS", "").split()
@@ -43,8 +52,19 @@ EXTRA = os.environ.get("VERIFY_ARGS", "").split()
 GATE_RECEIPT = REPO / ".grok" / "gate-last.json"
 
 
-def escribir_recibo(passed: bool, reason: str | None = None) -> None:
-    GATE_RECEIPT.parent.mkdir(parents=True, exist_ok=True)
+def repo_from_event(evento: dict | None, *, script_file: Path | None = None) -> Path:
+    evento = evento or {}
+    return derive_repo_root(
+        evento.get("cwd") or evento.get("workspaceRoot"),
+        script_file=script_file or Path(__file__),
+    )
+
+
+def escribir_recibo(
+    passed: bool, reason: str | None = None, *, dest: Path | None = None
+) -> None:
+    path = dest if dest is not None else GATE_RECEIPT
+    path.parent.mkdir(parents=True, exist_ok=True)
     payload: dict[str, object] = {
         "passed": passed,
         "at": datetime.now(timezone.utc).isoformat(timespec="microseconds").replace(
@@ -53,11 +73,11 @@ def escribir_recibo(passed: bool, reason: str | None = None) -> None:
     }
     if reason:
         payload["reason"] = reason
-    GATE_RECEIPT.write_text(json.dumps(payload) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
 
 
-def bloquear(razon: str) -> None:
-    escribir_recibo(False, razon)
+def bloquear(razon: str, *, dest: Path | None = None) -> None:
+    escribir_recibo(False, razon, dest=dest)
     print(json.dumps({"decision": "block", "reason": razon}, ensure_ascii=False))
     sys.exit(0)
 
@@ -83,7 +103,7 @@ def leer_evento(espera: float = 2.0) -> dict:
     return resultado
 
 
-def correr(i: int) -> tuple[bool | None, str]:
+def correr(i: int, repo: Path) -> tuple[bool | None, str]:
     """Corre la suite. Devuelve (verde, salida).
 
     `verde` es True/False segun el RESUMEN de pytest, no segun su codigo de
@@ -104,7 +124,7 @@ def correr(i: int) -> tuple[bool | None, str]:
     r = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "--no-header", "--tb=no", "-rf",
          "--color=no", *EXTRA],
-        cwd=REPO, capture_output=True, text=True, encoding="utf-8",
+        cwd=repo, capture_output=True, text=True, encoding="utf-8",
         errors="replace", timeout=1800,
     )
     return leer_resumen((r.stdout or "") + (r.stderr or ""))
@@ -156,17 +176,22 @@ def main() -> int:
     # 90 segundos a la basura. La doc pide filtrar por end_turn.
     # Y stopHookActive avisa de que ya venimos de un bloqueo previo en este
     # turno; sirve para no insistir sobre algo que no va a resolverse.
-    razon_evento = (leer_evento() or {}).get("reason")
+    evento = leer_evento() or {}
+    razon_evento = evento.get("reason")
     if razon_evento and razon_evento != "end_turn":
         return 0
+
+    repo = repo_from_event(evento)
+    receipt = repo / ".grok" / "gate-last.json"
 
     rojas: dict[str, int] = {}
     for i in range(1, REPEAT + 1):
         try:
-            ok, salida = correr(i)
+            ok, salida = correr(i, repo)
         except subprocess.TimeoutExpired:
             bloquear(f"La suite excedio 30 min en la corrida {i}/{REPEAT}. "
-                     "Un test colgado cuenta como fallo, no como pase.")
+                     "Un test colgado cuenta como fallo, no como pase.",
+                     dest=receipt)
         if ok is True:
             continue                     # verde segun el resumen
         if ok is None:
@@ -178,7 +203,7 @@ def main() -> int:
             rojas[t] = rojas.get(t, 0) + 1
 
     if not rojas:
-        escribir_recibo(True)
+        escribir_recibo(True, dest=receipt)
         return 0
 
     lineas = [f"{t}  (falla en {n} de {REPEAT} corridas)"
@@ -191,7 +216,7 @@ def main() -> int:
                  "Un flaky NO se arregla borrandolo ni marcandolo skip — eso "
                  "quita el gate. Se arregla la carrera que lo causa.")
     bloquear(f"La suite no esta verde tras {REPEAT} corrida(s). No puedes "
-             f"terminar todavia.\n\n{detalle}{aviso}")
+             f"terminar todavia.\n\n{detalle}{aviso}", dest=receipt)
     return 0
 
 
