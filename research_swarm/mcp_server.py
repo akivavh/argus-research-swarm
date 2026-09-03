@@ -251,6 +251,9 @@ def create_server(
     ) -> dict[str, Any]:
         """Start a durable run with an exact roster; fails with ROSTER_REQUIRED if omitted.
 
+        Self-managed AUTO (allow_controller_owned_topology) is not a parameter
+        of this tool; it exists only on ResearchService.start_research.
+
         Any description of who the owner is belongs in request.owner_context, one
         entry per line, each carrying provenance: owner_stated for their own
         words, inferred_by_client for your inference, derived_from_session plus

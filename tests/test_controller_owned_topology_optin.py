@@ -54,6 +54,10 @@ def test_auto_without_roster_is_refused_by_default(service):
         service.start_research(_request(), idempotency_key="auto-default-1")
 
     assert excinfo.value.code == "ROSTER_REQUIRED"
+    assert "ResearchService.start_research" in excinfo.value.message
+    assert "allow_controller_owned_topology=True" in excinfo.value.message
+    assert "MCP" in excinfo.value.message
+    assert "CLI" in excinfo.value.message
 
 
 def test_opt_in_does_not_reach_the_client_selected_topologies(service):
@@ -100,3 +104,9 @@ def test_capabilities_advertises_the_opt_in(service):
     assert opt_in["mode"] == "AUTO"
     assert opt_in["default"] is False
     assert opt_in["selection_mode"] == "LEGACY_DYNAMIC"
+    assert opt_in["parameter"] == "allow_controller_owned_topology"
+    assert opt_in["reachable_from"] == "python_api_only"
+    guidance = opt_in["guidance"]
+    assert "MCP" in guidance
+    assert "CLI" in guidance
+    assert "do not accept" in guidance
