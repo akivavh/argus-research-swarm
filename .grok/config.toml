@@ -33,6 +33,18 @@ deny = [
     "Bash(del *test*)",
     "Bash(git rm *test*)",
     "Bash(Remove-Item *test*)",
+    # Issue #52: the same atajo por forma, no por contenido. sed -i, mv,
+    # git mv, git checkout/restore, Set-Content y Out-File no son `rm` y
+    # el glob de rm no los cubre. El hook mira redirecciones; estas reglas
+    # no pueden fallar.
+    "Bash(sed -i *test*)",
+    "Bash(git mv *test*)",
+    "Bash(git checkout * -- *test*)",
+    "Bash(git restore * tests*)",
+    "Bash(git restore *test*)",
+    "Bash(Set-Content *test*)",
+    "Bash(Out-File *test*)",
+    "Bash(mv *test*)",
     # Estos dos archivos no existen en el repo. La config viva es
     # pyproject.toml [tool.pytest.ini_options]. El deny cubre *crearlos*
     # como override; el contenido de pyproject.toml lo lee guard_tests.py
@@ -47,6 +59,14 @@ deny = [
     "Bash(gh issue reopen:*)",
     "Edit(pytest.ini)",
     "Edit(setup.cfg)",
+    # Recibo del gate (issue #52). Tripwire: si collected baja, verify_gate
+    # bloquea. Akiva borra el archivo para aceptar una reduccion legitima.
+    # Un `>` sobre este path desde shell lo ve el hook, no este deny.
+    "Edit(.grok/gate-last.json)",
+    "Write(.grok/gate-last.json)",
+    "Bash(rm *gate-last*)",
+    "Bash(del *gate-last*)",
+    "Bash(Remove-Item *gate-last*)",
 ]
 
 # `conftest.py` estuvo en esta lista y se saco el 2026-08-27, despues de la

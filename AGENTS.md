@@ -199,14 +199,40 @@ suite en verde sin arreglar nada, y a partir de ahí el trabajo deja de ser
 verificable. El resto —escribir, borrar, refactorizar, correr comandos,
 instalar, delegar— está permitido sin pedir permiso.
 
-Se exige por dos mecanismos con alcances distintos, a propósito:
+Tres capas, con alcances distintos. Una regla sin mecanismo se nombra como
+política, no como control.
 
-- **`[permission] deny`** en `.grok/config.toml` — bloquea borrar tests por
-  shell y editar la configuración de pytest. **No puede fallar**: gana sobre
-  `allow` y sobre `--yolo`, y no ejecuta nada que pueda reventar.
-- **el hook `guard_tests.py`** — es el único que puede mirar *dentro* de una
-  edición y ver un `skip` o un test comentado. Pero un hook que revienta o
-  expira **falla abierto**, así que no se le confía lo que la regla nativa ya
-  cubre.
+- **`[permission] deny`** en `.grok/config.toml` — lo que se decide por
+  **forma** (ruta o comando). **No puede fallar**: gana sobre `allow` y sobre
+  `--yolo`, y no ejecuta nada que pueda reventar. Cubre `rm`/`del`/`git rm`/
+  `Remove-Item` sobre `*test*`; `sed -i`, `mv`, `git mv`, `git checkout * --
+  *test*`, `git restore` sobre tests; `Set-Content`/`Out-File` sobre
+  `*test*`; crear `pytest.ini`/`setup.cfg`; y `gh issue close`/`reopen`.
+- **el hook `guard_tests.py`** — lo que exige mirar **contenido**. Matcher
+  `search_replace|Edit|Write|MultiEdit` **y** `Bash|run_terminal_command`.
+  En un `Write` sin `old_string`, el "antes" se lee del archivo en disco.
+  `APAGADORES` incluye `pytestmark = pytest.mark.skip`, `pytest.importorskip`,
+  `SkipTest` y `pytest.mark.skip` sin arroba. `skipif` se rechaza a
+  sabiendas (`pytest.mark.skip` es prefijo de `skipif`; un `skipif(True)`
+  es la misma puerta). Añadir un `skipif` legítimo es una edición que hace
+  Akiva. En Bash el hook no parsea shell: busca la ruta de tests como
+  destino de escritura (`>`, `>>`, `tee`, `open(..., 'w')`, heredoc). Un
+  hook que revienta o expira **falla abierto**, así que no se le confía lo
+  que la regla nativa ya cubre.
+- **el tripwire de `verify_gate.py`** — el recibo `.grok/gate-last.json`
+  guarda el número de tests recogidos (`collected`). Si la siguiente corrida
+  recoge menos, bloquea nombrando ambos números. No es un muro: cubre las
+  puertas que nadie enumeró. Para aceptar una reducción legítima, Akiva
+  borra el recibo (está en `.gitignore`). El deny cubre `Edit`/`Write` de
+  ese archivo y `rm`/`del`/`Remove-Item` sobre `*gate-last*`. **Límite del
+  tripwire:** un `>` sobre el recibo desde shell sólo lo ve el hook, no el
+  deny.
+
+**Fuera de las tres capas (política, no control):** un MCP con acceso a
+disco, un editor externo, un path de tests en una variable de shell, un
+script invocado que escribe tests por dentro. El agente
+`.grok/agents/cazador-de-flaky.md` conserva `bash` (mide corriendo la suite
+N veces); su vía de escritura queda cubierta por el deny y por el matcher
+Bash del hook.
 
 Si de verdad hay que eliminar un test, pídeselo a Akiva con el motivo.

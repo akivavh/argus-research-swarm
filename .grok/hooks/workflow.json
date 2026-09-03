@@ -26,6 +26,12 @@
             "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_issue_create.py\"",
             "timeout": 15,
             "statusMessage": "issue create con plantilla"
+          },
+          {
+            "type": "command",
+            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_tests.py\"",
+            "timeout": 15,
+            "statusMessage": "no apagar el gate por shell"
           }
         ]
       }

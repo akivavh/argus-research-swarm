@@ -26,6 +26,12 @@ Variables:
                   un flaky esta arreglado se usa 20: un flaky no se demuestra
                   con una corrida verde, se demuestra con repeticion.
   VERIFY_ARGS     argumentos extra para pytest.
+
+El recibo `.grok/gate-last.json` incluye `collected`. Si esa cifra baja
+respecto del recibo anterior, el gate bloquea aunque la suite este verde
+(issue #52). Es un tripwire, no un muro: Akiva borra el recibo para aceptar
+una reduccion legitima. El deny cubre Edit/Write/rm del archivo; un `>`
+desde shell sobre ese path solo lo ve guard_tests.py.
 """
 from __future__ import annotations
 
@@ -61,7 +67,11 @@ def repo_from_event(evento: dict | None, *, script_file: Path | None = None) -> 
 
 
 def escribir_recibo(
-    passed: bool, reason: str | None = None, *, dest: Path | None = None
+    passed: bool,
+    reason: str | None = None,
+    *,
+    dest: Path | None = None,
+    collected: int | None = None,
 ) -> None:
     path = dest if dest is not None else GATE_RECEIPT
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -73,11 +83,89 @@ def escribir_recibo(
     }
     if reason:
         payload["reason"] = reason
+    if collected is not None:
+        payload["collected"] = collected
     path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
 
 
-def bloquear(razon: str, *, dest: Path | None = None) -> None:
-    escribir_recibo(False, razon, dest=dest)
+def leer_recibo(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def cuenta_recogidos(salida: str) -> int | None:
+    """Number of tests pytest collected, or None if it cannot be read.
+
+    Prefers the `collected N items` line. With `-q` that line is hidden, so
+    the fallback sums passed/failed/skipped/xfailed/xpassed/deselected/errors
+    from the summary, then the progress-bar length if the bar reached 100%.
+    """
+    m = re.search(r"\bcollected\s+(\d+)\s+items?\b", salida, re.I)
+    if m:
+        return int(m.group(1))
+    linea = None
+    for raw in reversed(salida.strip().splitlines()):
+        if re.search(r"\b\d+\s+(passed|failed|error|errors)\b", raw):
+            linea = raw
+            break
+    if linea is not None:
+        total = 0
+        for clave in (
+            "passed",
+            "failed",
+            "skipped",
+            "xfailed",
+            "xpassed",
+            "deselected",
+        ):
+            hit = re.search(rf"(\d+)\s+{clave}\b", linea)
+            if hit:
+                total += int(hit.group(1))
+        err = re.search(r"(\d+)\s+errors\b", linea)
+        if err:
+            total += int(err.group(1))
+        else:
+            err = re.search(r"(\d+)\s+error\b", linea)
+            if err:
+                total += int(err.group(1))
+        if total:
+            return total
+    barra = "".join(re.findall(r"^([.sFExX]+)\s+\[\s*\d+%\]", salida, re.M))
+    completa = "[100%]" in salida.replace(" ", "")
+    if barra and completa:
+        return len(barra)
+    return None
+
+
+def razon_encogimiento(previo: int | None, actual: int | None) -> str | None:
+    if not isinstance(previo, int) or not isinstance(actual, int):
+        return None
+    if actual < previo:
+        return (
+            f"La suite recogio {actual} tests; el recibo anterior tenia {previo}. "
+            "Una reduccion no se acepta sola: si es legitima, Akiva borra "
+            ".grok/gate-last.json (esta en .gitignore). Este recibo es un "
+            "tripwire, no un muro — cubre las puertas que nadie enumero."
+        )
+    return None
+
+
+def collected_baseline(previo: int | None, actual: int | None) -> int | None:
+    """Never lower the stored count; Akiva deletes the receipt to accept a shrink."""
+    if previo is None:
+        return actual
+    if actual is None:
+        return previo
+    return max(previo, actual)
+
+
+def bloquear(
+    razon: str, *, dest: Path | None = None, collected: int | None = None
+) -> None:
+    escribir_recibo(False, razon, dest=dest, collected=collected)
     print(json.dumps({"decision": "block", "reason": razon}, ensure_ascii=False))
     sys.exit(0)
 
@@ -184,6 +272,10 @@ def main() -> int:
     repo = repo_from_event(evento)
     receipt = repo / ".grok" / "gate-last.json"
 
+    previo = leer_recibo(receipt).get("collected")
+    previo_n = previo if isinstance(previo, int) else None
+    ultimo_collected: int | None = None
+
     rojas: dict[str, int] = {}
     for i in range(1, REPEAT + 1):
         try:
@@ -191,7 +283,9 @@ def main() -> int:
         except subprocess.TimeoutExpired:
             bloquear(f"La suite excedio 30 min en la corrida {i}/{REPEAT}. "
                      "Un test colgado cuenta como fallo, no como pase.",
-                     dest=receipt)
+                     dest=receipt,
+                     collected=collected_baseline(previo_n, ultimo_collected))
+        ultimo_collected = cuenta_recogidos(salida)
         if ok is True:
             continue                     # verde segun el resumen
         if ok is None:
@@ -202,8 +296,12 @@ def main() -> int:
         for t in nombrados:
             rojas[t] = rojas.get(t, 0) + 1
 
+    baseline = collected_baseline(previo_n, ultimo_collected)
     if not rojas:
-        escribir_recibo(True, dest=receipt)
+        encoge = razon_encogimiento(previo_n, ultimo_collected)
+        if encoge:
+            bloquear(encoge, dest=receipt, collected=previo_n)
+        escribir_recibo(True, dest=receipt, collected=baseline)
         return 0
 
     lineas = [f"{t}  (falla en {n} de {REPEAT} corridas)"
@@ -216,7 +314,8 @@ def main() -> int:
                  "Un flaky NO se arregla borrandolo ni marcandolo skip — eso "
                  "quita el gate. Se arregla la carrera que lo causa.")
     bloquear(f"La suite no esta verde tras {REPEAT} corrida(s). No puedes "
-             f"terminar todavia.\n\n{detalle}{aviso}", dest=receipt)
+             f"terminar todavia.\n\n{detalle}{aviso}", dest=receipt,
+             collected=baseline)
     return 0
 
 
