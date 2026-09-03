@@ -13,7 +13,7 @@
         ]
       },
       {
-        "matcher": "Bash|run_terminal_command",
+        "matcher": "Bash|run_terminal_command|issue_write|create_pull_request|update_pull_request|merge_pull_request",
         "hooks": [
           {
             "type": "command",

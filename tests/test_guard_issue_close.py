@@ -125,3 +125,174 @@ def test_hook_is_registered_on_bash() -> None:
     assert any("Bash" in (g.get("matcher") or "") for g in groups)
     commands = [h["command"] for g in groups for h in g["hooks"]]
     assert any("guard_issue_close.py" in c for c in commands)
+
+
+def test_permission_deny_covers_gh_api_issues_and_pulls() -> None:
+    """Issue #54: gh api PATCH .../issues/N is not `gh issue close`."""
+    config = Path(__file__).resolve().parents[1] / ".grok" / "config.toml"
+    text = config.read_text(encoding="utf-8")
+    assert "Bash(gh api *issues*)" in text
+    assert "Bash(gh api *pulls*)" in text
+
+
+def test_hook_matcher_covers_measured_mcp_tool_names() -> None:
+    """Measured 2026-09-03: PreToolUse toolName is `server__tool`, not `use_tool`.
+
+    Grok dropped a matcher containing bare `*` globs. Unanchored literals
+    match `github__issue_write` because `issue_write` is a substring.
+    """
+    workflow = Path(__file__).resolve().parents[1] / ".grok" / "hooks" / "workflow.json"
+    data = json.loads(workflow.read_text(encoding="utf-8"))
+    matchers = " ".join(g.get("matcher") or "" for g in data["hooks"]["PreToolUse"])
+    for name in (
+        "issue_write",
+        "create_pull_request",
+        "update_pull_request",
+        "merge_pull_request",
+    ):
+        assert name in matchers, name
+
+
+def test_gh_pr_merge_body_with_keyword_is_denied() -> None:
+    reason = guard.evaluate('gh pr merge 50 --squash --body "fixes #54"')
+    assert reason is not None
+    assert "fixes #54" in reason.lower()
+
+
+def test_gh_pr_merge_without_keyword_is_allowed() -> None:
+    assert guard.evaluate("gh pr merge 50 --squash") is None
+
+
+def test_gh_api_pulls_files_passes_the_hook() -> None:
+    """Reading via gh api still passes the hook. The deny stops the command;
+    documented read path is `gh pr view` / `gh pr diff`.
+    """
+    assert (
+        guard.evaluate("gh api repos/akivavh/argus-research-swarm/pulls/50/files")
+        is None
+    )
+
+
+def test_gh_pr_create_fill_with_closing_commit_is_denied(tmp_path: Path) -> None:
+    repo = _repo_with_commit(tmp_path, "closes #54")
+    reason = guard.evaluate("gh pr create --fill --base main", cwd=repo)
+    assert reason is not None
+    assert "closes #54" in reason.lower()
+
+
+def test_gh_pr_create_fill_with_refs_commit_is_allowed(tmp_path: Path) -> None:
+    repo = _repo_with_commit(tmp_path, "Refs #54")
+    assert guard.evaluate("gh pr create --fill --base main", cwd=repo) is None
+
+
+def test_mcp_issue_write_closed_is_denied() -> None:
+    reason = guard.evaluate_mcp(
+        "github__issue_write",
+        {
+            "method": "update",
+            "owner": "akivavh",
+            "repo": "argus-research-swarm",
+            "issue_number": 54,
+            "state": "closed",
+        },
+    )
+    assert reason is not None
+    assert "cerrar" in reason.lower() or "closed" in reason.lower()
+
+
+def test_mcp_issue_write_open_is_denied() -> None:
+    reason = guard.evaluate_mcp(
+        "github__issue_write",
+        {"method": "update", "state": "open", "issue_number": 54},
+    )
+    assert reason is not None
+
+
+def test_mcp_create_pull_request_body_with_keyword_is_denied() -> None:
+    reason = guard.evaluate_mcp(
+        "github__create_pull_request",
+        {"title": "x", "body": "Does not close #33.", "head": "feat", "base": "main"},
+    )
+    assert reason is not None
+    assert "close #33" in reason.lower()
+
+
+def test_mcp_update_pull_request_body_with_keyword_is_denied() -> None:
+    reason = guard.evaluate_mcp(
+        "github__update_pull_request",
+        {"pull_number": 50, "body": "fixes #54"},
+    )
+    assert reason is not None
+    assert "fixes #54" in reason.lower()
+
+
+def test_mcp_merge_pull_request_message_with_keyword_is_denied() -> None:
+    reason = guard.evaluate_mcp(
+        "github__merge_pull_request",
+        {"pullNumber": 50, "commit_message": "fixes #54"},
+    )
+    assert reason is not None
+    assert "fixes #54" in reason.lower()
+
+
+def test_mcp_merge_pull_request_without_keyword_is_allowed() -> None:
+    assert (
+        guard.evaluate_mcp(
+            "github__merge_pull_request",
+            {"pullNumber": 50, "merge_method": "merge"},
+        )
+        is None
+    )
+
+
+def test_mcp_envelope_payload_shape_is_denied() -> None:
+    """The measured PreToolUse payload wraps args in toolInput.tool_input."""
+    payload = {
+        "hookEventName": "pre_tool_use",
+        "toolName": "github__issue_write",
+        "toolInput": {
+            "tool_name": "github__issue_write",
+            "tool_input": {
+                "method": "update",
+                "state": "closed",
+                "issue_number": 54,
+            },
+        },
+    }
+    reason = guard.evaluate_payload(payload)
+    assert reason is not None
+
+
+def _repo_with_commit(tmp_path: Path, message: str) -> Path:
+    import os
+    import subprocess
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@t.test",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@t.test",
+    }
+
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-c", "commit.gpgsign=false", *args],
+            cwd=repo,
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    git("init", "-b", "main")
+    (repo / "a.txt").write_text("a\n", encoding="utf-8")
+    git("add", "a.txt")
+    git("commit", "-m", "init")
+    git("checkout", "-b", "feat")
+    (repo / "b.txt").write_text("b\n", encoding="utf-8")
+    git("add", "b.txt")
+    git("commit", "-m", message)
+    return repo

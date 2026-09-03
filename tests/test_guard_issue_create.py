@@ -284,3 +284,59 @@ def test_hook_is_registered_on_bash() -> None:
     assert any("Bash" in (g.get("matcher") or "") for g in groups)
     commands = [h["command"] for g in groups for h in g["hooks"]]
     assert any("guard_issue_create.py" in c for c in commands)
+
+
+def test_gh_api_issues_title_is_denied() -> None:
+    """Issue #54: `gh api repos/o/r/issues -f title=` is not `gh issue create`."""
+    reason = _reason(
+        "gh api repos/akivavh/argus-research-swarm/issues -f title=bare"
+    )
+    assert reason is not None
+    assert "type/bug" in reason or "type/feature" in reason
+
+
+def test_gh_api_pulls_files_is_not_an_issue_create() -> None:
+    assert (
+        _reason("gh api repos/akivavh/argus-research-swarm/pulls/50/files")
+        is None
+    )
+
+
+def test_mcp_issue_write_create_without_type_is_denied() -> None:
+    reason = guard.evaluate_mcp(
+        "github__issue_write",
+        {
+            "method": "create",
+            "owner": "akivavh",
+            "repo": "argus-research-swarm",
+            "title": "bare",
+            "body": FILLED_BUG_BODY,
+        },
+    )
+    assert reason is not None
+    assert "type/bug" in reason or "type/feature" in reason
+
+
+def test_mcp_issue_write_create_with_template_is_allowed() -> None:
+    assert (
+        guard.evaluate_mcp(
+            "github__issue_write",
+            {
+                "method": "create",
+                "title": "[bug] api skips templates",
+                "labels": ["type/bug", "P2"],
+                "body": FILLED_BUG_BODY,
+            },
+        )
+        is None
+    )
+
+
+def test_mcp_issue_write_update_without_create_is_not_this_hook() -> None:
+    assert (
+        guard.evaluate_mcp(
+            "github__issue_write",
+            {"method": "update", "state": "closed", "issue_number": 54},
+        )
+        is None
+    )
