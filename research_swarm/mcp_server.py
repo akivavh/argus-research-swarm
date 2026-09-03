@@ -56,6 +56,49 @@ class ExternalRootWarning(TypedDict):
     reason: str
 
 
+class UsageLedgerSummary(TypedDict):
+    participations: int
+    claims_kept_by_synthesis: int
+    initial_phase_empty: NotRequired[int]
+    last_used_at: str | None
+    notice: NotRequired[str]
+
+
+class UsageLedgerCounts(TypedDict):
+    participations: int
+    last_used_at: str | None
+    sources_retrieved: int
+    sources_inaccessible: int
+    exclusive_sources: int
+    claims_emitted: int
+    claims_kept_by_synthesis: int
+    initial_phase_empty: int
+
+
+class UsageLedger(UsageLedgerCounts):
+    by_topology: dict[str, UsageLedgerCounts]
+    by_lens_origin: dict[str, UsageLedgerCounts]
+
+
+class GetProfileResult(TypedDict):
+    profile: dict[str, Any]
+    source: str
+    usage_ledger: UsageLedger
+
+
+class MemberUsage(TypedDict):
+    member_id: str
+    usage_ledger_summary: UsageLedgerSummary
+    sharpened: bool
+    notice: NotRequired[str]
+
+
+class ResolveRosterResult(TypedDict):
+    roster: dict[str, Any]
+    source: str
+    member_usage: list[MemberUsage]
+
+
 class ListProfilesResult(TypedDict):
     profiles: list[dict[str, Any]]
     count: int
@@ -179,7 +222,13 @@ def create_server(
         capability: Capability | None = None,
         domain: str | None = None,
     ) -> ListProfilesResult:
-        """List sealed and registry specialist profiles without mutating state."""
+        """List sealed and registry specialist profiles without mutating state.
+
+        Each profile includes a derived usage_ledger_summary (participations,
+        claims_kept_by_synthesis, initial_phase_empty, last_used_at). A profile
+        with no sealed runs the caller can see returns zeros, not null. The
+        ledger is not a quality judgement.
+        """
 
         return current_service().list_profiles(
             capability=None if capability is None else str(capability),
@@ -187,8 +236,13 @@ def create_server(
         )
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
-    def get_profile(profile_id: str, version: str | None = None) -> dict[str, Any]:
-        """Fetch one specialist profile by id (and optional version)."""
+    def get_profile(profile_id: str, version: str | None = None) -> GetProfileResult:
+        """Fetch one specialist profile by id (and optional version), with usage_ledger.
+
+        usage_ledger is computed from sealed runs this client can see, segmented
+        by topology and lens_origin. It is activity and synthesis survival, not
+        a certification. A profile with no visible sealed runs returns zeros.
+        """
 
         return current_service().get_profile(profile_id, version)
 
@@ -259,7 +313,7 @@ def create_server(
         member_focus: list[RosterMemberFocus] | None = None,
         topology: RosterTopology | None = None,
         panel_non_substitutability_reason: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> ResolveRosterResult:
         """Resolve a CLIENT_SELECTED roster.v2 from a panel or explicit members.
 
         selecting_client.client_kind must be one of CODEX, CLAUDE, CURSOR, CLI,
@@ -278,6 +332,12 @@ def create_server(
         rejects a pin that does not match (ROSTER_PROFILE_HASH_MISMATCH) or
         a profile that is not in the catalog (ROSTER_PROFILE_LOOKUP_FAILED).
         The server derives lens_origin and sharpened; do not send them.
+
+        Each member of the sealed roster carries usage_at_selection
+        (participations and claims_kept_by_synthesis at resolve time). The
+        response also has member_usage with usage_ledger_summary and
+        sharpened. A lens with participations 0 is still selectable; the
+        notice says it has no sealed runs. No acknowledgement is required.
 
         topology, when set, must be one of SINGLE, BATCH, BATCHES, PANEL.
         """

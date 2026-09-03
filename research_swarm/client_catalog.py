@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Mapping
@@ -484,6 +485,37 @@ class ClientCatalog:
         fetched = self.get_profile(profile_id, version)
         return fetched["profile"], str(fetched.get("source") or "")
 
+    def _usage_at_selection(
+        self,
+        profile: Mapping[str, Any],
+        usage_lookup: Callable[[str, str], Mapping[str, Any]] | None,
+    ) -> dict[str, Any] | None:
+        if usage_lookup is None:
+            return None
+        return dict(
+            usage_lookup(str(profile["profile_id"]), str(profile["version"]))
+        )
+
+    @staticmethod
+    def _member_usage_rows(roster: Mapping[str, Any]) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for item in roster.get("members") or []:
+            if not isinstance(item, Mapping):
+                continue
+            summary = item.get("usage_at_selection")
+            if not isinstance(summary, Mapping):
+                continue
+            row = {
+                "member_id": item.get("member_id"),
+                "usage_ledger_summary": dict(summary),
+                "sharpened": bool(item.get("sharpened")),
+            }
+            notice = summary.get("notice")
+            if isinstance(notice, str) and notice:
+                row["notice"] = notice
+            rows.append(row)
+        return rows
+
     def resolve_roster(
         self,
         *,
@@ -496,6 +528,7 @@ class ClientCatalog:
         member_focus: list[Mapping[str, Any]] | None = None,
         topology: str | None = None,
         panel_non_substitutability_reason: str | None = None,
+        usage_lookup: Callable[[str, str], Mapping[str, Any]] | None = None,
     ) -> dict[str, Any]:
         if panel_id == PANEL_ID:
             raise ClientCatalogError(
@@ -561,6 +594,9 @@ class ClientCatalog:
                         starter_queries=list(queries),
                         catalog_source=source,
                         panel_member=panel_member,
+                        usage_at_selection=self._usage_at_selection(
+                            profile, usage_lookup
+                        ),
                     )
                 )
             topo = infer_roster_topology(resolved_members, topology)
@@ -585,7 +621,11 @@ class ClientCatalog:
                 else None,
                 panel_non_substitutability_reason=non_sub,
             )
-            return {"roster": roster, "source": "panel"}
+            return {
+                "roster": roster,
+                "source": "panel",
+                "member_usage": self._member_usage_rows(roster),
+            }
 
         explicit_input = [dict(item) for item in members]
         self.verify_roster_profile_pins(explicit_input)
@@ -603,6 +643,9 @@ class ClientCatalog:
                     mission=str(item.get("mission") or profile["mission"]),
                     starter_queries=list(item.get("starter_queries") or []),
                     catalog_source=source,
+                    usage_at_selection=self._usage_at_selection(
+                        profile, usage_lookup
+                    ),
                 )
             )
         topo = infer_roster_topology(sealed_members, topology)
@@ -614,4 +657,9 @@ class ClientCatalog:
             selection_reason=selection_reason,
             panel_non_substitutability_reason=panel_non_substitutability_reason,
         )
-        return {"roster": validate_roster(roster), "source": "explicit"}
+        sealed = validate_roster(roster)
+        return {
+            "roster": sealed,
+            "source": "explicit",
+            "member_usage": self._member_usage_rows(sealed),
+        }

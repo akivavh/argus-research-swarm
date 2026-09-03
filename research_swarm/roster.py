@@ -69,7 +69,10 @@ ROSTER_MEMBER_CLIENT_FIELDS = frozenset(
         "starter_queries",
     }
 )
+_MEMBER_OPTIONAL_V2 = frozenset({"usage_at_selection"})
 _MEMBER_REQUIRED = _MEMBER_REQUIRED_V2
+_USAGE_AT_SELECTION_REQUIRED = frozenset({"participations", "claims_kept_by_synthesis"})
+_USAGE_AT_SELECTION_OPTIONAL = frozenset({"notice"})
 _ROSTER_REQUIRED_V1 = frozenset(
     {
         "schema_version",
@@ -201,7 +204,7 @@ def public_roster_members(roster: Mapping[str, Any] | None) -> list[dict[str, An
             "focus": item.get("focus"),
             "starter_queries": item.get("starter_queries"),
         }
-        for key in ("lens_origin", "sharpened", "qualification_state"):
+        for key in ("lens_origin", "sharpened", "qualification_state", "usage_at_selection"):
             if key in item:
                 row[key] = item[key]
         rows.append(row)
@@ -257,11 +260,12 @@ def seal_roster_member(
     starter_queries: list[str],
     catalog_source: str | None = None,
     panel_member: Mapping[str, Any] | None = None,
+    usage_at_selection: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a roster.v2 member; lens_origin and sharpened are derived, not client-set."""
 
     factory = factory_focus_text(profile, panel_member)
-    return {
+    row = {
         "member_id": member_id,
         "profile_id": profile["profile_id"],
         "profile_version": profile["version"],
@@ -275,6 +279,9 @@ def seal_roster_member(
         ),
         "sharpened": str(focus).strip() != factory,
     }
+    if usage_at_selection is not None:
+        row["usage_at_selection"] = dict(usage_at_selection)
+    return row
 
 
 def _require_nonempty_str(value: Any, *, label: str) -> str:
@@ -376,6 +383,26 @@ def _validate_member_identity(
     ):
         raise RouteValidationError(f"{label}.starter_queries must be strings")
     return profile_id
+
+
+def _validate_usage_at_selection(value: Any, *, label: str) -> None:
+    if not isinstance(value, dict):
+        raise RouteValidationError(f"{label}.usage_at_selection must be an object")
+    keys = set(value)
+    allowed = _USAGE_AT_SELECTION_REQUIRED | _USAGE_AT_SELECTION_OPTIONAL
+    if not _USAGE_AT_SELECTION_REQUIRED <= keys or not keys <= allowed:
+        raise RouteValidationError(
+            f"{label}.usage_at_selection has an invalid shape; required keys: "
+            + ", ".join(sorted(_USAGE_AT_SELECTION_REQUIRED))
+        )
+    for field in ("participations", "claims_kept_by_synthesis"):
+        number = value[field]
+        if type(number) is not int or number < 0:
+            raise RouteValidationError(f"{label}.usage_at_selection.{field} must be a count")
+    if "notice" in value:
+        notice = value["notice"]
+        if not isinstance(notice, str) or not notice.strip():
+            raise RouteValidationError(f"{label}.usage_at_selection.notice must be a string")
 
 
 def _validate_topology_constraints(
@@ -486,7 +513,14 @@ def _validate_roster_v2(normalized: dict[str, Any]) -> dict[str, Any]:
     profile_ids: set[str] = set()
     for index, member in enumerate(normalized["members"]):
         label = f"members[{index}]"
-        if not isinstance(member, dict) or set(member) != _MEMBER_REQUIRED_V2:
+        if not isinstance(member, dict):
+            raise RouteValidationError(
+                f"{label} has an invalid shape; required keys: "
+                + ", ".join(sorted(_MEMBER_REQUIRED_V2))
+            )
+        keys = set(member)
+        allowed = _MEMBER_REQUIRED_V2 | _MEMBER_OPTIONAL_V2
+        if not _MEMBER_REQUIRED_V2 <= keys or not keys <= allowed:
             raise RouteValidationError(
                 f"{label} has an invalid shape; required keys: "
                 + ", ".join(sorted(_MEMBER_REQUIRED_V2))
@@ -502,6 +536,10 @@ def _validate_roster_v2(normalized: dict[str, Any]) -> dict[str, Any]:
             )
         if not isinstance(member["sharpened"], bool):
             raise RouteValidationError(f"{label}.sharpened must be a boolean")
+        if "usage_at_selection" in member:
+            _validate_usage_at_selection(
+                member["usage_at_selection"], label=label
+            )
     _validate_topology_constraints(topology, profile_ids, normalized)
 
     digest = roster_content_sha256(normalized)
