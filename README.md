@@ -18,8 +18,10 @@ One swarm, four modes, source-first:
 | **AUTO** | Discovery: the run grows itself |
 
 Which of those to pick, in what order, and what the choice means — including
-that MCP/CLI starts pin a `roster.v1` **topology** and that AUTO-as-growth is
-not on those surfaces — is [docs/operating-model.md](docs/operating-model.md).
+that MCP/CLI starts pin a `roster.v1` **topology**, that AUTO-as-growth is
+not on those surfaces, and that `chosen_max_concurrency` does not cap a
+CLIENT_SELECTED wave — is [docs/operating-model.md](docs/operating-model.md).
+The wave itself is [Concurrency](docs/operating-model.md#concurrency).
 Do not reconstruct it from `controller.py`.
 
 Social posts and community content can open a lead. They are never enough authority for a claim about the world. If a reference cannot be followed, the run keeps the gap, the cause, and the next possible step. It does not invent a close.
