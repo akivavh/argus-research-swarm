@@ -1065,6 +1065,7 @@ class ProviderInvocation:
     resume: bool = False
     incomplete_retry: bool = False
     contract_retry_code: str | None = None
+    retry_instruction: str | None = None
     prior_research_record: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
@@ -3617,6 +3618,8 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
                 "Your first action must be a WebSearch, WebFetch, XSearch, or paper-search-mcp call.",
                 *prefix_lines,
             ]
+        if invocation.retry_instruction:
+            prefix_lines = [invocation.retry_instruction, *prefix_lines]
     encoded_payload = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
     if not local_documents:
         return "\n".join(prefix_lines) + "\n\n" + encoded_payload

@@ -202,6 +202,30 @@ def _search_queries_from_receipts(
     return queries
 
 
+def _initial_phase_empty_by_profile_id(
+    result_dict: Mapping[str, Any],
+) -> dict[str, int]:
+    """Count INITIAL_PHASE_EMPTY attempts per profile_id; omit zeros."""
+
+    counts: dict[str, int] = {}
+    for attempt in result_dict.get("attempts") or []:
+        if not isinstance(attempt, Mapping):
+            continue
+        outcome = attempt.get("outcome") or {}
+        if not isinstance(outcome, Mapping):
+            continue
+        if outcome.get("code") != "INITIAL_PHASE_EMPTY":
+            continue
+        profile_ref = attempt.get("profile_ref") or {}
+        if not isinstance(profile_ref, Mapping):
+            continue
+        profile_id = profile_ref.get("profile_id")
+        if not isinstance(profile_id, str) or not profile_id.strip():
+            continue
+        counts[profile_id] = counts.get(profile_id, 0) + 1
+    return counts
+
+
 def _http_url(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
@@ -2110,6 +2134,9 @@ class ResearchService:
             "search_queries": _search_queries_from_receipts(provider_receipts),
             "branch_genealogy": list(result_dict.get("branch_genealogy") or []),
             "profile_selections": profile_selections,
+            "initial_phase_empty_by_profile_id": _initial_phase_empty_by_profile_id(
+                result_dict
+            ),
             "terminal_artifact_ids": [
                 "controller-result-v1",
                 RECORD_ARTIFACT_ID,

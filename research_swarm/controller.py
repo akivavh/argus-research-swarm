@@ -15,7 +15,7 @@ import json
 import uuid
 from collections import deque
 from collections.abc import Callable, Collection, Mapping
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
 from datetime import datetime, timezone
@@ -161,6 +161,47 @@ def _receipt_tool_count(receipt: Any) -> int:
         len(getattr(receipt, "tool_receipts", ()) or ()),
         len(getattr(receipt, "tool_names", ()) or ()),
     )
+
+
+def initial_phase_empty_retry_step(
+    output: Mapping[str, Any],
+    receipt: Any,
+    *,
+    assigned_local_documents: bool = False,
+) -> str | None:
+    """Return the retry instruction when this output is INITIAL_PHASE_EMPTY.
+
+    Pure: no writes to the controller result. Intra-wave retry dispatch and
+    `_fail_initial_phase_empty` must share this decision so a retry is never
+    sent for one reason and recorded for another.
+
+    The worker schema leaves `stop_reason` a free string. Classification is
+    the literal set, `_stop_reason_is_unfinished`, and the zero-tools /
+    `num_turns <= 1` fallback — not a closed enum.
+    """
+
+    if _worker_output_fails_contract(
+        output, assigned_local_documents=assigned_local_documents
+    ):
+        if assigned_local_documents:
+            return (
+                "Read the assigned documents in the prompt and emit claims or gaps."
+            )
+        return "Use tools before returning JSON."
+    stop = str(output.get("stop_reason") or "").strip()
+    if assigned_local_documents and _stop_reason_is_unfinished(stop):
+        return "Read the assigned documents in the prompt and emit claims or gaps."
+    if receipt.tool_contract == TOOL_CONTRACT_NONE:
+        return None
+    tools = _receipt_tool_count(receipt)
+    num_turns = receipt.num_turns
+    if tools == 0 and num_turns is not None and num_turns <= 1:
+        return "Use tools before returning JSON."
+    if tools == 0 and receipt.provider == "grok-cli":
+        return "Use tools before returning JSON."
+    if _stop_reason_is_unfinished(stop):
+        return "Use tools before returning JSON."
+    return None
 
 
 def _serialise(value: Any) -> Any:
@@ -539,6 +580,9 @@ class ResearchController:
         self.provider_kind = provider_kind or inferred_kind
         self.test_mode = inferred_test_mode if test_mode is None else bool(test_mode)
         self._active_result: ControllerResult | None = None
+        self._active_local_source_documents: tuple[Mapping[str, Any], ...] = ()
+        self._active_local_source_bundle: Mapping[str, Any] | None = None
+        self._active_lot_by_member: dict[str, Mapping[str, Any]] = {}
 
     def execute(
         self,
@@ -644,6 +688,9 @@ class ResearchController:
             lot_by_member = assign_lots_to_members(
                 payload["lots"], list(result.roster_bindings.values())
             )
+        self._active_local_source_documents = local_source_documents
+        self._active_local_source_bundle = local_source_bundle
+        self._active_lot_by_member = lot_by_member
 
         try:
             self._recover_checkpoint(result, branch_index)
@@ -687,118 +734,8 @@ class ResearchController:
                     branch = branch_index[branch_id]
                     attempt = self._planned_attempt(result, branch)
                     self._consume_branch_inputs(result, branch, attempt)
-                    profile_selection = self._profile_selection_for_attempt(result, attempt)
-                    assigned_docs = local_source_documents
-                    assigned_urls: tuple[str, ...] = ()
-                    tool_contract = None
-                    failed_branches: tuple[Mapping[str, Any], ...] = ()
-                    partition_shape: Mapping[str, Any] | None = None
-                    known_sources = tuple(result.sources)
-                    known_claims = tuple(result.claims)
-                    current_dispositions = tuple(self._latest_dispositions(result))
-                    if is_batch_mode(result.route_mode):
-                        member = result.roster_bindings.get(branch.branch_id)
-                        if branch.branch_id == BATCHES_SYNTHESIS_BRANCH_ID:
-                            assigned_docs = ()
-                            assigned_urls = ()
-                            tool_contract = TOOL_CONTRACT_NONE
-                            failed_branches = tuple(result.failed_branches)
-                        elif member is not None:
-                            lot = lot_by_member.get(str(member.get("member_id")))
-                            assigned_docs = (
-                                documents_for_lot(lot, local_source_bundle or {})
-                                if lot is not None
-                                else ()
-                            )
-                            assigned_urls = seed_urls_for_lot(lot) if lot is not None else ()
-                            tool_contract = (
-                                TOOL_CONTRACT_ASSIGNED
-                                if assigned_urls
-                                else TOOL_CONTRACT_NONE
-                            )
-                            # Lot workers differ only by their lot. Sibling
-                            # conclusions on a retry would be an instruction channel.
-                            known_claims = ()
-                            current_dispositions = ()
-                            if lot is not None:
-                                run_source_count = len(
-                                    (local_source_bundle or {}).get("sources") or []
-                                )
-                                partition_shape = build_partition_shape(
-                                    lot=lot,
-                                    lots=tuple(payload.get("lots") or ()),
-                                    assigned_source_count=len(assigned_docs),
-                                    run_source_count=run_source_count,
-                                )
-                                assigned_ids = {
-                                    str(item.get("source_id"))
-                                    for item in assigned_docs
-                                }
-                                known_sources = tuple(
-                                    source
-                                    for source in result.sources
-                                    if str(source.get("source_id")) in assigned_ids
-                                )
-                    elif assigned_docs and not any(
-                        str(url).strip() for url in (payload.get("seed_urls") or ())
-                    ):
-                        # Local files and empty seed_urls have nothing to fetch, in any topology.
-                        tool_contract = TOOL_CONTRACT_NONE
-                    invocation = ProviderInvocation(
-                        run_id=run_id,
-                        attempt_id=attempt.attempt_id,
-                        session_id=attempt.session_id,
-                        branch=branch.to_dict(),
-                        request=payload,
-                        known_sources=known_sources,
-                        known_claims=known_claims,
-                        current_dispositions=current_dispositions,
-                        research_inputs=tuple(
-                            binding.to_dict()
-                            for binding in result.input_bindings
-                            if binding.consumed_by_attempt_id == attempt.attempt_id
-                        ),
-                        local_source_documents=assigned_docs,
-                        assigned_urls=assigned_urls,
-                        failed_branches=failed_branches,
-                        partition_shape=partition_shape,
-                        **(
-                            {"tool_contract": tool_contract}
-                            if tool_contract is not None
-                            else {}
-                        ),
-                        specialist_method=(
-                            profile_selection["specialist_method"]
-                            if profile_selection is not None
-                            else None
-                        ),
-                        specialist_method_sha256=(
-                            profile_selection["profile_ref"]["content_sha256"]
-                            if profile_selection is not None
-                            else None
-                        ),
-                        trace_dir=self._trace_dir(),
-                        resume=any(
-                            previous.session_id == attempt.session_id
-                            and previous.attempt_id != attempt.attempt_id
-                            for previous in result.attempts
-                        ),
-                        incomplete_retry=bool(attempt.retry_of_attempt_id),
-                        contract_retry_code=(
-                            next(
-                                (
-                                    str((previous.outcome or {}).get("code"))
-                                    for previous in result.attempts
-                                    if previous.attempt_id == attempt.retry_of_attempt_id
-                                    and (previous.outcome or {}).get("code")
-                                    in CONTRACT_RETRY_CODES
-                                ),
-                                None,
-                            )
-                            if attempt.retry_of_attempt_id
-                            else None
-                        ),
-                        prior_research_record=result.prior_research_record,
+                    invocation = self._build_provider_invocation(
+                        result, branch, attempt
                     )
                     wave.append((branch, attempt, invocation))
                     self._emit("attempt_planned", attempt.to_dict())
@@ -818,7 +755,7 @@ class ResearchController:
                 # A crash after this checkpoint is ambiguous and must reconcile
                 # the trace rather than blindly repeat the call.
                 self._checkpoint(result)
-                outcomes = self._invoke_wave(wave)
+                outcomes = self._invoke_wave(result, wave)
                 provider_failures = False
                 for branch, attempt, invocation in wave:
                     outcome = outcomes[attempt.attempt_id]
@@ -1001,6 +938,9 @@ class ResearchController:
                 self._aggregate_telemetry(result)
                 self._checkpoint(result)
             self._active_result = None
+            self._active_local_source_documents = ()
+            self._active_local_source_bundle = None
+            self._active_lot_by_member = {}
         return result
 
     run = execute
@@ -1224,34 +1164,275 @@ class ResearchController:
         )
         return existing or self._new_attempt(result, branch)
 
+    def _contract_retry_code_for(
+        self, result: ControllerResult, attempt: DynamicAttempt
+    ) -> str | None:
+        if not attempt.retry_of_attempt_id:
+            return None
+        previous = next(
+            (
+                item
+                for item in result.attempts
+                if item.attempt_id == attempt.retry_of_attempt_id
+            ),
+            None,
+        )
+        if previous is None:
+            return None
+        code = (previous.outcome or {}).get("code")
+        if code in CONTRACT_RETRY_CODES:
+            return str(code)
+        # Intra-wave retry is planned before `_fail_initial_phase_empty`
+        # writes the outcome; the classifier already decided the code.
+        if previous.status in {"RUNNING", "PLANNED"}:
+            return "INITIAL_PHASE_EMPTY"
+        return None
+
+    def _build_provider_invocation(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+    ) -> ProviderInvocation:
+        payload = result.request
+        profile_selection = self._profile_selection_for_attempt(result, attempt)
+        assigned_docs = self._active_local_source_documents
+        assigned_urls: tuple[str, ...] = ()
+        tool_contract = None
+        failed_branches: tuple[Mapping[str, Any], ...] = ()
+        partition_shape: Mapping[str, Any] | None = None
+        known_sources = tuple(result.sources)
+        known_claims = tuple(result.claims)
+        current_dispositions = tuple(self._latest_dispositions(result))
+        local_source_bundle = self._active_local_source_bundle
+        lot_by_member = self._active_lot_by_member
+        if is_batch_mode(result.route_mode):
+            member = result.roster_bindings.get(branch.branch_id)
+            if branch.branch_id == BATCHES_SYNTHESIS_BRANCH_ID:
+                assigned_docs = ()
+                assigned_urls = ()
+                tool_contract = TOOL_CONTRACT_NONE
+                failed_branches = tuple(result.failed_branches)
+            elif member is not None:
+                lot = lot_by_member.get(str(member.get("member_id")))
+                assigned_docs = (
+                    documents_for_lot(lot, local_source_bundle or {})
+                    if lot is not None
+                    else ()
+                )
+                assigned_urls = seed_urls_for_lot(lot) if lot is not None else ()
+                tool_contract = (
+                    TOOL_CONTRACT_ASSIGNED if assigned_urls else TOOL_CONTRACT_NONE
+                )
+                # Lot workers differ only by their lot. Sibling
+                # conclusions on a retry would be an instruction channel.
+                known_claims = ()
+                current_dispositions = ()
+                if lot is not None:
+                    run_source_count = len(
+                        (local_source_bundle or {}).get("sources") or []
+                    )
+                    partition_shape = build_partition_shape(
+                        lot=lot,
+                        lots=tuple(payload.get("lots") or ()),
+                        assigned_source_count=len(assigned_docs),
+                        run_source_count=run_source_count,
+                    )
+                    assigned_ids = {
+                        str(item.get("source_id")) for item in assigned_docs
+                    }
+                    known_sources = tuple(
+                        source
+                        for source in result.sources
+                        if str(source.get("source_id")) in assigned_ids
+                    )
+        elif assigned_docs and not any(
+            str(url).strip() for url in (payload.get("seed_urls") or ())
+        ):
+            # Local files and empty seed_urls have nothing to fetch, in any topology.
+            tool_contract = TOOL_CONTRACT_NONE
+        return ProviderInvocation(
+            run_id=result.run_id,
+            attempt_id=attempt.attempt_id,
+            session_id=attempt.session_id,
+            branch=branch.to_dict(),
+            request=payload,
+            known_sources=known_sources,
+            known_claims=known_claims,
+            current_dispositions=current_dispositions,
+            research_inputs=tuple(
+                binding.to_dict()
+                for binding in result.input_bindings
+                if binding.consumed_by_attempt_id == attempt.attempt_id
+            ),
+            local_source_documents=assigned_docs,
+            assigned_urls=assigned_urls,
+            failed_branches=failed_branches,
+            partition_shape=partition_shape,
+            **({"tool_contract": tool_contract} if tool_contract is not None else {}),
+            specialist_method=(
+                profile_selection["specialist_method"]
+                if profile_selection is not None
+                else None
+            ),
+            specialist_method_sha256=(
+                profile_selection["profile_ref"]["content_sha256"]
+                if profile_selection is not None
+                else None
+            ),
+            trace_dir=self._trace_dir(),
+            resume=any(
+                previous.session_id == attempt.session_id
+                and previous.attempt_id != attempt.attempt_id
+                for previous in result.attempts
+            ),
+            incomplete_retry=bool(attempt.retry_of_attempt_id),
+            contract_retry_code=self._contract_retry_code_for(result, attempt),
+            retry_instruction=(
+                branch.next_possible_step
+                if attempt.retry_of_attempt_id
+                else None
+            ),
+            prior_research_record=result.prior_research_record,
+        )
+
+    def _maybe_plan_intra_wave_retry(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        completed: DynamicAttempt,
+        outcome: ProviderResult | ProviderError,
+        invocation: ProviderInvocation,
+        *,
+        in_flight: int,
+    ) -> tuple[DynamicBranch, DynamicAttempt, ProviderInvocation] | None:
+        """Plan a contract retry as soon as this attempt's worker returns.
+
+        Called from the main thread while sibling futures still run. The
+        PLANNED checkpoint still proves the retry has not been invoked:
+        workers only call `provider.invoke` and do not touch `result`.
+        """
+
+        if isinstance(outcome, ProviderError):
+            return None
+        if (
+            result.selection_mode != "CLIENT_SELECTED"
+            and in_flight >= self.max_concurrent_workers
+        ):
+            return None
+        retry_step = initial_phase_empty_retry_step(
+            outcome.output.to_dict(),
+            outcome.receipt,
+            assigned_local_documents=bool(invocation.local_source_documents),
+        )
+        if retry_step is None:
+            return None
+        if not self._empty_retry_applies(result, branch):
+            return None
+        if any(
+            existing.retry_of_attempt_id == completed.attempt_id
+            for existing in result.attempts
+        ):
+            return None
+        if any(
+            existing.branch_id == branch.branch_id
+            and existing.attempt_id != completed.attempt_id
+            and existing.status in {"PLANNED", "RUNNING"}
+            for existing in result.attempts
+        ):
+            return None
+        contract_failures = sum(
+            1
+            for existing in result.attempts
+            if existing.branch_id == branch.branch_id
+            and existing.status == "FAILED"
+            and (existing.outcome or {}).get("code") in CONTRACT_RETRY_CODES
+        )
+        if contract_failures >= 1:
+            return None
+        branch.next_possible_step = retry_step
+        branch.stop_reason = None
+        attempt = self._new_attempt(
+            result, branch, retry_of_attempt_id=completed.attempt_id
+        )
+        self._consume_branch_inputs(result, branch, attempt)
+        retry_invocation = self._build_provider_invocation(result, branch, attempt)
+        self._emit("attempt_planned", attempt.to_dict())
+        self._checkpoint(result)
+        self._fault(
+            "after_attempt_planned_before_invoke",
+            {"attempt_ids": [attempt.attempt_id]},
+        )
+        branch.status = "RUNNING"
+        branch.updated_at = _utc_now()
+        attempt.status = "RUNNING"
+        attempt.started_at = _utc_now()
+        self._emit("attempt_started", attempt.to_dict())
+        return (branch, attempt, retry_invocation)
+
     def _invoke_wave(
         self,
+        result: ControllerResult,
         wave: list[tuple[DynamicBranch, DynamicAttempt, ProviderInvocation]],
     ) -> dict[str, ProviderResult | ProviderError]:
-        if len(wave) == 1:
-            _, attempt, invocation = wave[0]
-            try:
-                return {attempt.attempt_id: self.provider.invoke(invocation)}
-            except ProviderError as exc:
-                return {attempt.attempt_id: exc}
         outcomes: dict[str, ProviderResult | ProviderError] = {}
-        with ThreadPoolExecutor(max_workers=len(wave), thread_name_prefix="research-wave") as pool:
-            futures: dict[Future[ProviderResult], DynamicAttempt] = {
-                pool.submit(self.provider.invoke, invocation): attempt
-                for _, attempt, invocation in wave
-            }
-            # Iterate in submitted branch order so the durable merge/journal is
-            # deterministic even when physical workers finish out of order.
-            by_attempt = {attempt.attempt_id: future for future, attempt in futures.items()}
-            for _, attempt, _ in wave:
-                try:
-                    outcomes[attempt.attempt_id] = by_attempt[attempt.attempt_id].result()
-                except ProviderError as exc:
-                    outcomes[attempt.attempt_id] = exc
-                except Exception as exc:
-                    outcomes[attempt.attempt_id] = ProviderError(
-                        "PROVIDER_INVOCATION_FAILED", str(exc), ambiguous=True
+        if not wave:
+            return outcomes
+        # CLIENT_SELECTED has no wave ceiling; size the pool for one in-wave
+        # retry per original member. BATCHES/LEGACY keep the calibrated cap
+        # and only submit a retry when a slot is free.
+        if result.selection_mode == "CLIENT_SELECTED":
+            max_workers = max(len(wave) * 2, 1)
+        else:
+            max_workers = max(len(wave), 1)
+        item_by_attempt = {
+            attempt.attempt_id: (branch, attempt, invocation)
+            for branch, attempt, invocation in wave
+        }
+        with ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="research-wave"
+        ) as pool:
+            futures: dict[Future[ProviderResult], str] = {}
+
+            def submit(
+                item: tuple[DynamicBranch, DynamicAttempt, ProviderInvocation],
+            ) -> Future[ProviderResult]:
+                _branch, attempt, invocation = item
+                future = pool.submit(self.provider.invoke, invocation)
+                futures[future] = attempt.attempt_id
+                return future
+
+            pending: set[Future[ProviderResult]] = {submit(item) for item in wave}
+            # wait(FIRST_COMPLETED) is as_completed over a set that grows when
+            # a contract retry is submitted mid-wave. as_completed(original)
+            # would freeze the first list and miss the retry future.
+            while pending:
+                done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    attempt_id = futures[future]
+                    try:
+                        outcomes[attempt_id] = future.result()
+                    except ProviderError as exc:
+                        outcomes[attempt_id] = exc
+                    except Exception as exc:
+                        outcomes[attempt_id] = ProviderError(
+                            "PROVIDER_INVOCATION_FAILED", str(exc), ambiguous=True
+                        )
+                    branch, attempt, invocation = item_by_attempt[attempt_id]
+                    retry_item = self._maybe_plan_intra_wave_retry(
+                        result,
+                        branch,
+                        attempt,
+                        outcomes[attempt_id],
+                        invocation,
+                        in_flight=len(pending),
                     )
+                    if retry_item is None:
+                        continue
+                    wave.append(retry_item)
+                    retry_attempt = retry_item[1]
+                    item_by_attempt[retry_attempt.attempt_id] = retry_item
+                    pending.add(submit(retry_item))
         return outcomes
 
     def _block_provider_failure(
@@ -1334,24 +1515,14 @@ class ResearchController:
         always has URLs, so zero tools is incomplete the same as WEB.
         """
 
-        if _worker_output_fails_contract(
-            output, assigned_local_documents=assigned_local_documents
-        ):
-            return True
-        stop = str(output.get("stop_reason") or "").strip()
-        if assigned_local_documents and _stop_reason_is_unfinished(stop):
-            return True
-        if receipt.tool_contract == TOOL_CONTRACT_NONE:
-            return False
-        tools = _receipt_tool_count(receipt)
-        num_turns = receipt.num_turns
-        if tools == 0 and num_turns is not None and num_turns <= 1:
-            return True
-        if tools == 0 and receipt.provider == "grok-cli":
-            return True
-        if _stop_reason_is_unfinished(stop):
-            return True
-        return False
+        return (
+            initial_phase_empty_retry_step(
+                output,
+                receipt,
+                assigned_local_documents=assigned_local_documents,
+            )
+            is not None
+        )
 
     @staticmethod
     def _empty_retry_applies(
@@ -1457,17 +1628,22 @@ class ResearchController:
         ):
             result.provider_receipts.append(receipt.to_dict())
         result.attempt_outputs.setdefault(attempt.attempt_id, deepcopy(dict(output)))
+        retry_step = initial_phase_empty_retry_step(
+            output,
+            receipt,
+            assigned_local_documents=assigned_local_documents,
+        ) or (
+            "Read the assigned documents in the prompt and emit claims or gaps."
+            if assigned_local_documents
+            else "Use tools before returning JSON."
+        )
         if assigned_local_documents:
             message = (
                 "Lens had assigned local sources and returned no claim and no gap; "
                 "this is not a finished title."
             )
-            retry_step = (
-                "Read the assigned documents in the prompt and emit claims or gaps."
-            )
         else:
             message = "Lens stopped without using tools; this is not a finished title."
-            retry_step = "Use tools before returning JSON."
         attempt.outcome = {
             "staged": False,
             "summary": output.get("summary"),
@@ -2518,7 +2694,13 @@ class ResearchController:
             f"no profile lookup configured for {profile_id}@{version}",
         )
 
-    def _new_attempt(self, result: ControllerResult, branch: DynamicBranch) -> DynamicAttempt:
+    def _new_attempt(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        *,
+        retry_of_attempt_id: str | None = None,
+    ) -> DynamicAttempt:
         if branch.branch_id == ROSTER_ROOT_BRANCH_ID:
             raise ControllerError(
                 "ROSTER_ROOT_NOT_EXECUTABLE",
@@ -2589,13 +2771,17 @@ class ResearchController:
             ),
             topology_mode=result.route_mode,
             retry_of_attempt_id=(
-                last_on_branch.attempt_id
-                if (
-                    last_on_branch is not None
-                    and last_on_branch.status == "FAILED"
-                    and (last_on_branch.outcome or {}).get("code") in CONTRACT_RETRY_CODES
+                retry_of_attempt_id
+                or (
+                    last_on_branch.attempt_id
+                    if (
+                        last_on_branch is not None
+                        and last_on_branch.status == "FAILED"
+                        and (last_on_branch.outcome or {}).get("code")
+                        in CONTRACT_RETRY_CODES
+                    )
+                    else None
                 )
-                else None
             ),
             idempotency_key=_safe_id("attempt-key", f"{result.run_id}:{branch.branch_id}:{ordinal}"),
         )
