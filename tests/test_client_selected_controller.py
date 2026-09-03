@@ -140,6 +140,7 @@ def _execute_three_member_panel(
     suffix: str,
     script: dict[str, list[Any]] | Callable[[ProviderInvocation], Any],
     run_id: str | None = None,
+    payload: dict[str, Any] | None = None,
 ) -> tuple[Any, ScriptedProvider]:
     librarian = candidate_profile(
         profile_id=f"fixture-librarian-{suffix}",
@@ -183,7 +184,7 @@ def _execute_three_member_panel(
         ),
         capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
     ).execute(
-        request(mode="AUTO"),
+        payload if payload is not None else request(mode="AUTO"),
         run_id or f"run-client-selected-{suffix}",
         roster=roster,
     )
