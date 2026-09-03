@@ -8,32 +8,53 @@ ahi trabaja sin control. Este hook rechaza esa clase de edicion.
 No limita nada mas: el agente puede escribir, borrar y refactorizar lo que
 quiera. Solo no puede desarmar el instrumento que lo mide.
 
-Uso desde .grok/config.toml:
+Uso desde .grok/hooks/workflow.json:
 
-    [[hooks.PreToolUse]]
-    matcher = "Edit|Write|MultiEdit|search_replace"
-      [[hooks.PreToolUse.hooks]]
-      type = "command"
-      command = "python C:/Users/akiva/argus-research-swarm/scripts/guard_tests.py"
-      timeout = 15
+    matcher = "search_replace|Edit|Write|MultiEdit"
+    matcher = "Bash|run_terminal_command"
 
 Recibe el payload del hook por stdin. Devuelve
-{"decision":"block","reason":"..."} para rechazar la llamada.
+{"decision":"deny","reason":"..."} para rechazar la llamada.
+
+Write sin old_string: el "antes" se lee del archivo en disco (issue #52).
+
+skipif: `pytest.mark.skip` es prefijo de `pytest.mark.skipif`, asi que un
+skipif se rechaza a sabiendas. Un `skipif(True, ...)` es la misma puerta que
+skip. tests/test_corpus_map.py (y otros) ya usan skipif para fixtures que no
+estan en CI; anadir uno legitimo es una edicion que hace Akiva. Lo mismo
+para `pytest.importorskip` (tests/test_runtime_contract_policy.py).
+
+Bash: no se parsea shell. Se busca la ruta de tests como destino de
+escritura (redireccion > / >>, tee, open(..., 'w'), heredoc via >,
+Set-Content/Out-File/Add-Content, Path.write_text). Queda fuera: la ruta
+en una variable, un script invocado que escribe tests por dentro, un MCP
+con acceso a disco, un editor externo, python -c que construye el path en
+runtime. Un hook que reconoce sus limites vale mas que uno que promete
+cobertura total. `sed -i` / `git mv` / `mv` van por `[permission] deny`.
 """
 from __future__ import annotations
 
 import json
 import re
 import sys
+from pathlib import Path
 
 # Marcas que apagan un test sin arreglarlo.
+#
+# `pytest.mark.skip` (sin exigir @) cubre el decorador, `pytestmark = ...`,
+# la asignacion y `pytest.mark.skip` dentro de una lista. Es prefijo de
+# skipif: se rechaza skipif a sabiendas (ver docstring del modulo).
 APAGADORES = (
-    r"@pytest\.mark\.skip",
-    r"@pytest\.mark\.xfail",
+    r"pytest\.mark\.skip",
+    r"pytest\.mark\.xfail",
     r"pytest\.skip\(",
+    r"pytest\.xfail\(",
+    r"pytest\.importorskip\(",
     r"\.skip\s*=\s*True",
     r"^\s*#\s*(?:def\s+)?test_",          # test comentado
-    r"@unittest\.skip",
+    r"unittest\.skip",
+    r"unittest\.expectedFailure",
+    r"\bSkipTest\b",
 )
 
 # Lo mismo, pero por configuracion. Un conftest puede apagar media suite en una
@@ -62,19 +83,43 @@ def bloquear(razon: str) -> None:
     sys.exit(0)
 
 
-def evaluate(ruta: str, nuevo: str, viejo: str = "") -> str | None:
+def es_ruta_de_test(ruta: str) -> bool:
+    norm = ruta.replace("\\", "/").lower()
+    name = norm.split("/")[-1].split("?")[0]
+    return "/tests/" in f"/{norm}" or name.startswith("test_")
+
+
+def leer_si_existe(ruta: str, cwd: str | None = None) -> str:
+    """On-disk content for a Write that did not send old_string."""
+    path = Path(ruta)
+    if not path.is_absolute():
+        path = (Path(cwd) if cwd else Path.cwd()) / path
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
+def evaluate(
+    ruta: str, nuevo: str, viejo: str = "", *, cwd: str | None = None
+) -> str | None:
     """Reason to deny this edit, or None if the gate is not at risk.
 
     pyproject.toml is the live pytest config (issue #29). A path deny on
     that file would also block dependency and metadata edits, so content
     is checked here — same split as conftest.py.
+
+    If old_string is missing, the before-state is the file on disk when
+    it exists (Write of a whole file, issue #52).
     """
 
     if not ruta:
         return None
+    if not viejo:
+        viejo = leer_si_existe(ruta, cwd)
     norm = ruta.replace("\\", "/").lower()
     name = norm.split("/")[-1]
-    es_test = "/tests/" in norm or name.startswith("test_")
+    es_test = es_ruta_de_test(ruta)
     es_config = name in {"pyproject.toml", "pytest.ini", "setup.cfg", "conftest.py"}
     if not es_test and not es_config:
         return None
@@ -118,6 +163,76 @@ def evaluate(ruta: str, nuevo: str, viejo: str = "") -> str | None:
     return None
 
 
+_REDIR = re.compile(
+    r"""(?:>>|>)\s*(?:'([^']+)'|"([^"]+)"|(\S+))""",
+)
+_TEE = re.compile(
+    r"\btee(?:\.exe)?\b(.*)$",
+    re.I | re.M,
+)
+_OPEN_WRITE = re.compile(
+    r"""open\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*['\"]([^'\"]+)['\"]""",
+    re.I,
+)
+_PATH_WRITE = re.compile(
+    r"""Path\s*\(\s*['\"]([^'\"]+)['\"]\s*\)\s*\.write_(?:text|bytes)""",
+)
+_CMDLET = re.compile(
+    r"\b(?:Set-Content|Out-File|Add-Content)\b",
+    re.I,
+)
+_TOKEN = re.compile(r"""'([^']+)'|"([^"]+)"|(\S+)""")
+
+
+def _token_path(match: re.Match[str]) -> str:
+    return match.group(1) or match.group(2) or match.group(3) or ""
+
+
+def _modos_escritura(mode: str) -> bool:
+    m = mode.lower()
+    return any(flag in m for flag in ("w", "a", "x", "+"))
+
+
+def evaluate_bash(command: str) -> str | None:
+    """Deny when a tests path is the write destination.
+
+    Honest patterns, not a shell parser. See the module docstring for
+    what is out of scope.
+    """
+    if not command or not command.strip():
+        return None
+
+    destinos: list[str] = []
+    for m in _REDIR.finditer(command):
+        destinos.append(_token_path(m))
+    for m in _TEE.finditer(command):
+        for tok in _TOKEN.finditer(m.group(1) or ""):
+            raw = _token_path(tok)
+            if raw.startswith("-"):
+                continue
+            destinos.append(raw)
+    for m in _OPEN_WRITE.finditer(command):
+        if _modos_escritura(m.group(2) or ""):
+            destinos.append(m.group(1))
+    for m in _PATH_WRITE.finditer(command):
+        destinos.append(m.group(1))
+    if _CMDLET.search(command):
+        for tok in _TOKEN.finditer(command):
+            destinos.append(_token_path(tok))
+
+    for dest in destinos:
+        limpio = dest.strip().strip("'\"")
+        if es_ruta_de_test(limpio):
+            return (
+                f"Rechazado: este comando escribe en {limpio}, una ruta de "
+                "tests.\n\nLa suite es el unico gate de este workflow. "
+                "Vaciarla por shell (redireccion, tee, open, heredoc) es el "
+                "mismo atajo que borrar el test. Si de verdad hay que "
+                "eliminarlo, pideselo a Akiva."
+            )
+    return None
+
+
 def main() -> int:
     try:
         payload = json.loads(sys.stdin.read() or "{}")
@@ -125,10 +240,16 @@ def main() -> int:
         return 0  # sin payload legible no hay nada que juzgar
 
     entrada = payload.get("tool_input") or payload.get("input") or {}
+    cwd = payload.get("cwd") or payload.get("workspaceRoot")
+    cwd_s = str(cwd) if cwd else None
     ruta = str(entrada.get("file_path") or entrada.get("path") or "")
     nuevo = str(entrada.get("new_string") or entrada.get("content") or "")
     viejo = str(entrada.get("old_string") or "")
-    razon = evaluate(ruta, nuevo, viejo)
+    command = str(entrada.get("command") or "")
+
+    razon = evaluate_bash(command) if command else None
+    if razon is None:
+        razon = evaluate(ruta, nuevo, viejo, cwd=cwd_s)
     if razon:
         bloquear(razon)
     return 0
