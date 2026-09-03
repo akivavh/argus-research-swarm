@@ -193,13 +193,14 @@ def test_lot_that_exceeds_worker_ceiling_is_named_not_split(
     small.write_bytes(b"ok")
     left.write_bytes(b"x" * 20)
     right.write_bytes(b"y" * 20)
-    roster, _tracer = _batches_roster("fits", "too-big")
+    roster, tracer = _batches_roster("fits", "too-big")
     service = ResearchService(
         root=tmp_path / "archive",
         owner_id="owner",
         client_id="client",
         launcher=lambda _: None,
     )
+    service.client_catalog.create_profile(tracer)
 
     with pytest.raises(ServiceError) as failure:
         service.start_research(
@@ -243,7 +244,7 @@ def test_lot_of_many_small_files_is_rejected_at_intake_not_after_run_id(
         path = many_dir / f"n{index:04d}.md"
         path.write_text("x")
         many_paths.append(path)
-    roster, _tracer = _batches_roster("fits", "too-many")
+    roster, tracer = _batches_roster("fits", "too-many")
     launched: list[str] = []
     service = ResearchService(
         root=tmp_path / "archive",
@@ -251,6 +252,7 @@ def test_lot_of_many_small_files_is_rejected_at_intake_not_after_run_id(
         client_id="client",
         launcher=launched.append,
     )
+    service.client_catalog.create_profile(tracer)
 
     with pytest.raises(ServiceError) as failure:
         service.start_research(

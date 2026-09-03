@@ -226,7 +226,9 @@ def create_server(
         Explicit members require exactly these keys: member_id, profile_id,
         profile_version, profile_content_sha256, qualification_state, mission,
         focus, starter_queries. profile_content_sha256 is the profile's
-        content_sha256 from get_profile; it cannot be invented.
+        content_sha256 from get_profile; resolve_roster looks it up and
+        rejects a pin that does not match (ROSTER_PROFILE_HASH_MISMATCH) or
+        a profile that is not in the catalog (ROSTER_PROFILE_LOOKUP_FAILED).
 
         topology, when set, must be one of SINGLE, BATCH, BATCHES, PANEL.
         """

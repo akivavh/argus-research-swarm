@@ -518,9 +518,14 @@ class ResearchService:
         if roster is None:
             raise ServiceError("ROSTER_REQUIRED", ROSTER_REQUIRED_GUIDANCE)
         try:
-            return validate_roster(roster)
+            validated = validate_roster(roster)
         except Exception as exc:
             raise ServiceError("INVALID_ROSTER", str(exc)) from exc
+        try:
+            self.client_catalog.verify_roster_profile_pins(validated["members"])
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+        return validated
 
     def _start_roster(
         self,

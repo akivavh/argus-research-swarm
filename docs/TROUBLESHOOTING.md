@@ -110,6 +110,37 @@ in `local_sources.py`).
 
 Shrink the lot or add members. The engine does not split a causal group.
 
+### `ROSTER_PROFILE_HASH_MISMATCH`
+
+`resolve_roster` (explicit `members`) or `start_research` refused a pin
+whose `profile_content_sha256` is a valid sha256 hex but does not match the
+catalog snapshot for that `profile_id`@`version`. The message names the
+member, the hash that was sent, and the catalog hash. No run is created.
+
+This used to surface only later, in the supervisor, after a `run_id` already
+existed. The supervisor still emits the same code if a pin drifts between
+start and bootstrap.
+
+Take `content_sha256` from `get_profile`; do not invent it. If you adapted the
+profile, pin the new version's hash.
+
+### `ROSTER_PROFILE_LOOKUP_FAILED`
+
+`resolve_roster` (explicit `members`) or `start_research` could not load the
+pinned `profile_id`@`version` from the catalog. The message names the member
+and the hash that was sent. No run is created. The supervisor still emits the
+same code if lookup fails at bootstrap.
+
+Call `list_profiles` / `get_profile` and pin an identity that exists.
+
+### `ROSTER_PROFILE_STATE_MISMATCH`
+
+The supervisor (not `resolve_roster`) still compares `qualification_state` on
+the roster member to the catalog snapshot and fails the run with this code
+when they differ. That check is not part of pin verification at resolve/start;
+`qualification_state` is leaving the roster under #56, and this code goes with
+it. Until then, if you see it, the asserted state does not match `get_profile`.
+
 ### Declared audit source inaccessible
 
 If a declared audit target (including a seed URL) reaches terminal state as
