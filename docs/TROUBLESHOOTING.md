@@ -276,6 +276,47 @@ Both variants are recognized as legitimate WebSearch results in current
 versions. On old runs: reprocess. A genuinely unknown tool identity still
 fails — that part is deliberate.
 
+### `ATTEMPT_ID_COLLISION`
+
+Planning produced an attempt id that already exists on the run (typically a
+terminal row). The controller refuses **before** invoking the provider. The
+catalog immutability guard is unchanged: a terminal attempt still cannot be
+rewritten. Continuation ids are run-scoped (`attempt:<run_id>:branch:…:n`) so
+they cannot collide with the parent's `attempt:branch:roster:mN:1`. If this
+code appears, the planner reused an id — inspect `runtime/checkpoint.v1.json`
+→ `attempts` (extract fields with `python -c`) and do not retry the same
+identity.
+
+### `SUPERVISOR_FAILED`
+
+The supervisor died after the controller returned, or a `CatalogError` leaked
+out of `execute()` (historically: rewriting a `COMPLETED` retrieval as
+`FAILED` when merge hit `SOURCE_PARENT_MISSING`). The sealed
+`final/controller-result.v1.json` used to be an empty stub (`0` claims, `0`
+sources) even when `runtime/checkpoint.v1.json` still held `staged_results`
+and `attempt_outputs`.
+
+Observed on `continue_research` of a sealed PANEL (`rs_01M1MNRVTY4P7BZ6RYCH792VHM`,
+`rs_01M1MPMNZS7DDZXYRNS5A9J3F9`, continuation of `rs_01M1MMDGFS64DFNMQ0EZG014Q0`):
+workers finished; `sync_execution_graph` then raised `terminal attempt
+attempt:branch:roster:m1:1 is immutable` (same shape as the parent ids, but
+the colliding row was **this** run's own staged `COMPLETED` retrieval, not a
+copied parent row).
+
+Current versions: continuation attempt ids cannot match the parent's; a
+planned id that is already terminal fails closed as `ATTEMPT_ID_COLLISION`
+before any provider call; merge no longer tries `COMPLETED` → `FAILED`; and
+a supervisor exception seals the checkpoint's `staged_results` /
+`attempt_outputs` instead of an empty record. To recover claims from an old
+empty seal without paying for a new run:
+
+```
+python scripts/reprocess_reference_run.py --run <path-to-run-dir>
+```
+
+That path merges leftover `staged_results` in memory and does not rewrite
+the original archive.
+
 ### `SOURCE_PARENT_MISSING`
 
 A source or claim references a parent `source_id` that is not registered in the
@@ -290,7 +331,12 @@ run. Three observed causes:
 
 The runtime retries `SOURCE_PARENT_MISSING` **once** at the worker boundary
 (`CONTRACT_RETRY_CODES` in `controller.py`). A second miss blocks that
-branch alone; siblings are preserved.
+branch alone; siblings are preserved. Retrieval has already sealed the
+attempt `COMPLETED`; the retry is a new attempt id. The catalog will not
+accept `COMPLETED` → `FAILED` (that rewrite was `SUPERVISOR_FAILED` on
+continue of a sealed PANEL — see above). A continuation worker that cites
+`source_id`s from `prior_research_record` (the parent's namespaced ids) is
+the fourth observed cause: those ids are not in the new run's ledger.
 
 ### `COVERAGE_ITEM_DUPLICATE`
 
@@ -509,12 +555,13 @@ python scripts/reprocess_reference_run.py --run <path-to-run-dir>
 
 Re-merges the intact ledger under the current engine rules and attempts the
 frozen `SharedResearchContract` **without provider calls**. Use this when the
-run failed at seal (`COVERAGE_ITEM_DUPLICATE`, a now-fixed merge rule, a
-namespacing bug) after the workers had already finished. The script reads
-`runtime/checkpoint.v1.json`, applies current `_finalize_coverage`, and
-prints state, claims, sources, `merged_rows`, and whether a contract would
-emit. It does not write back into a sealed archive — copy the run directory
-if you need new `final/` bytes.
+run failed at seal (`COVERAGE_ITEM_DUPLICATE`, `SUPERVISOR_FAILED` after
+workers, a now-fixed merge rule, a namespacing bug) after the workers had
+already finished. The script reads `runtime/checkpoint.v1.json`, merges any
+leftover `staged_results`, applies current `_finalize_coverage`, and prints
+state, claims, sources, `merged_rows`, and whether a contract would emit. It
+does not write back into a sealed archive — copy the run directory if you
+need new `final/` bytes.
 
 A sealed FAILED run in the live archive is left untouched on purpose: the
 campaign that produced it may still be reading it. Reprocess a copy.

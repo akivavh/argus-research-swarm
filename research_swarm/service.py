@@ -1816,12 +1816,32 @@ class ResearchService:
                 state = "FAILED"
                 result_data.setdefault("warnings", []).append("controller returned a nonterminal state")
         except Exception as exc:
+            error_code = getattr(exc, "code", "SUPERVISOR_FAILED")
+            if not isinstance(error_code, str) or error_code == "":
+                error_code = "SUPERVISOR_FAILED"
+            error = {"code": error_code, "message": str(exc)}
             result_data = {
                 "run_id": run_id,
                 "state": "FAILED",
-                "error": {"code": getattr(exc, "code", "SUPERVISOR_FAILED"), "message": str(exc)},
+                "error": error,
             }
             state = "FAILED"
+            try:
+                preserved = self.catalog.load_checkpoint(
+                    run_id,
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                )
+            except Exception:
+                preserved = None
+            if isinstance(preserved, dict) and (
+                preserved.get("attempt_outputs")
+                or preserved.get("staged_results")
+                or preserved.get("attempts")
+            ):
+                result_data = dict(preserved)
+                result_data["state"] = "FAILED"
+                result_data["error"] = error
         finally:
             stop_heartbeat.set()
             heartbeat_thread.join(timeout=5)
