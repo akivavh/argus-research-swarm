@@ -389,6 +389,34 @@ class ClientCatalog:
         adapted["content_sha256"] = panel_content_sha256(adapted)
         return self.create_panel(adapted)
 
+    def verify_roster_profile_pins(self, members: list[Mapping[str, Any]]) -> None:
+        """Compare each member pin to the catalog. Does not check qualification_state."""
+
+        for member in members:
+            member_id = str(member.get("member_id") or "")
+            profile_id = member.get("profile_id")
+            version = member.get("profile_version")
+            pinned = member.get("profile_content_sha256")
+            if not isinstance(profile_id, str) or not isinstance(version, str):
+                continue
+            if not isinstance(pinned, str):
+                continue
+            label = member_id or profile_id
+            try:
+                actual = str(self.get_profile(profile_id, version)["profile"]["content_sha256"])
+            except ClientCatalogError as exc:
+                raise ClientCatalogError(
+                    "ROSTER_PROFILE_LOOKUP_FAILED",
+                    f"{label} ({profile_id}@{version}): catalog lookup failed "
+                    f"(sent profile_content_sha256={pinned}): {exc.message}",
+                ) from exc
+            if actual != pinned:
+                raise ClientCatalogError(
+                    "ROSTER_PROFILE_HASH_MISMATCH",
+                    f"{label} ({profile_id}@{version}): sent "
+                    f"profile_content_sha256={pinned}, catalog has {actual}",
+                )
+
     def resolve_roster(
         self,
         *,
@@ -485,6 +513,7 @@ class ClientCatalog:
             return {"roster": roster, "source": "panel"}
 
         explicit = [dict(item) for item in members]
+        self.verify_roster_profile_pins(explicit)
         has_candidate = any(
             item.get("qualification_state") == "CANDIDATE" for item in explicit
         )

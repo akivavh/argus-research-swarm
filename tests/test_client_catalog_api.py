@@ -6,12 +6,14 @@ from pathlib import Path
 
 import pytest
 
+from research_swarm.archive import canonical_json, sha256_bytes
 from research_swarm.catalog import Catalog
 from research_swarm.client_catalog import (
     ROSTER_REQUIRED_GUIDANCE,
     ClientCatalog,
     ClientCatalogError,
 )
+from research_swarm.roster import build_roster, infer_roster_topology
 from research_swarm.service import ResearchService, ServiceError
 from tests.roster_fixtures import minimal_qualified_roster
 
@@ -182,9 +184,8 @@ def test_continue_requires_roster_or_inheritance(tmp_path: Path) -> None:
 def test_resolve_roster_infers_batches_for_homogeneous_explicit_members(
     tmp_path: Path,
 ) -> None:
-    from tests.roster_fixtures import MINIMAL_ROSTER_PROFILE
-
-    snapshot = MINIMAL_ROSTER_PROFILE
+    catalog = ClientCatalog(tmp_path / "archive")
+    snapshot = catalog.get_profile("agency-academic-statistician")["profile"]
 
     def member(member_id: str, focus: str) -> dict:
         return {
@@ -198,15 +199,240 @@ def test_resolve_roster_infers_batches_for_homogeneous_explicit_members(
             "starter_queries": [f"query:{member_id}"],
         }
 
-    catalog = ClientCatalog(tmp_path / "archive")
+    members = [
+        member("x-posts", "Public X discussion of the tool."),
+        member("official-docs", "Official xAI documentation of the tool."),
+    ]
     resolved = catalog.resolve_roster(
         selecting_client={"client_kind": "CURSOR", "client_name": "offline"},
         selection_reason="Same topic split into two lanes.",
-        members=[
-            member("x-posts", "Public X discussion of the tool."),
-            member("official-docs", "Official xAI documentation of the tool."),
-        ],
-        candidate_acknowledgement_reason="Fixture CANDIDATE acknowledgement.",
+        members=members,
+        **_ack_kwargs(members),
     )
     assert resolved["roster"]["topology"] == "BATCHES"
     assert resolved["source"] == "explicit"
+
+
+_FAKE_PIN = "a" * 64
+_KNOWN_PROFILE_ID = "agency-academic-statistician"
+
+
+def _explicit_member(
+    catalog: ClientCatalog,
+    profile_id: str,
+    *,
+    member_id: str | None = None,
+    profile_content_sha256: str | None = None,
+    qualification_state: str | None = None,
+    profile_id_override: str | None = None,
+) -> dict:
+    profile = catalog.get_profile(profile_id)["profile"]
+    return {
+        "member_id": member_id or profile["profile_id"],
+        "profile_id": profile_id_override or profile["profile_id"],
+        "profile_version": profile["version"],
+        "profile_content_sha256": (
+            profile["content_sha256"]
+            if profile_content_sha256 is None
+            else profile_content_sha256
+        ),
+        "qualification_state": (
+            profile["qualification_state"]
+            if qualification_state is None
+            else qualification_state
+        ),
+        "mission": profile["mission"],
+        "focus": "pin verification",
+        "starter_queries": ["q"],
+    }
+
+
+def _ack_kwargs(members: list[dict]) -> dict:
+    if any(item.get("qualification_state") == "CANDIDATE" for item in members):
+        return {
+            "candidate_acknowledgement_reason": (
+                "Pinned CANDIDATE members with experimental acknowledgement."
+            )
+        }
+    return {}
+
+
+def _selecting_client() -> dict:
+    return {"client_kind": "OTHER", "client_name": "x"}
+
+
+def test_resolve_roster_rejects_unverified_hash_against_catalog(tmp_path: Path) -> None:
+    catalog = ClientCatalog(tmp_path / "archive")
+    profile = catalog.get_profile(_KNOWN_PROFILE_ID)["profile"]
+    members = [
+        _explicit_member(
+            catalog,
+            _KNOWN_PROFILE_ID,
+            member_id="m1",
+            profile_content_sha256=_FAKE_PIN,
+        )
+    ]
+    with pytest.raises(ClientCatalogError, match="ROSTER_PROFILE_HASH_MISMATCH") as exc:
+        catalog.resolve_roster(
+            selecting_client=_selecting_client(),
+            selection_reason="r",
+            members=members,
+            **_ack_kwargs(members),
+        )
+    assert exc.value.code == "ROSTER_PROFILE_HASH_MISMATCH"
+    assert "m1" in exc.value.message
+    assert _FAKE_PIN in exc.value.message
+    assert profile["content_sha256"] in exc.value.message
+
+
+def test_resolve_roster_rejects_unknown_profile_pin(tmp_path: Path) -> None:
+    catalog = ClientCatalog(tmp_path / "archive")
+    members = [
+        _explicit_member(
+            catalog,
+            _KNOWN_PROFILE_ID,
+            member_id="m1",
+            profile_id_override="no-such-profile",
+            profile_content_sha256=_FAKE_PIN,
+            qualification_state="QUALIFIED",
+        )
+    ]
+    with pytest.raises(ClientCatalogError, match="ROSTER_PROFILE_LOOKUP_FAILED") as exc:
+        catalog.resolve_roster(
+            selecting_client=_selecting_client(),
+            selection_reason="r",
+            members=members,
+        )
+    assert exc.value.code == "ROSTER_PROFILE_LOOKUP_FAILED"
+    assert "m1" in exc.value.message
+    assert "no-such-profile" in exc.value.message
+
+
+def test_resolve_roster_matching_pin_keeps_canonical_roster_sha256(
+    tmp_path: Path,
+) -> None:
+    catalog = ClientCatalog(tmp_path / "archive")
+    members = [_explicit_member(catalog, _KNOWN_PROFILE_ID, member_id="m1")]
+    ack = _ack_kwargs(members)
+    resolved = catalog.resolve_roster(
+        selecting_client=_selecting_client(),
+        selection_reason="r",
+        members=members,
+        **ack,
+    )
+    expected = build_roster(
+        roster_id=f"explicit:{sha256_bytes(canonical_json(members))[:12]}",
+        topology=infer_roster_topology(members),
+        selecting_client=_selecting_client(),
+        members=members,
+        selection_reason="r",
+        candidate_experimental_acknowledgement=bool(ack),
+        candidate_acknowledgement_reason=ack.get("candidate_acknowledgement_reason"),
+    )
+    assert resolved["source"] == "explicit"
+    assert resolved["roster"]["roster_sha256"] == expected["roster_sha256"]
+    assert resolved["roster"] == expected
+
+
+def test_resolve_roster_does_not_verify_qualification_state(tmp_path: Path) -> None:
+    """State pins are #56, not this issue. Hash match is enough."""
+
+    catalog = ClientCatalog(tmp_path / "archive")
+    profile = catalog.get_profile(_KNOWN_PROFILE_ID)["profile"]
+    asserted = "QUALIFIED" if profile["qualification_state"] != "QUALIFIED" else "PREFERRED"
+    members = [
+        _explicit_member(
+            catalog,
+            _KNOWN_PROFILE_ID,
+            member_id="m1",
+            qualification_state=asserted,
+        )
+    ]
+    resolved = catalog.resolve_roster(
+        selecting_client=_selecting_client(),
+        selection_reason="r",
+        members=members,
+        **_ack_kwargs(members),
+    )
+    assert resolved["roster"]["members"][0]["qualification_state"] == asserted
+    assert resolved["roster"]["members"][0]["profile_content_sha256"] == profile[
+        "content_sha256"
+    ]
+
+
+def _hand_built_roster(members: list[dict], *, roster_id: str) -> dict:
+    ack = _ack_kwargs(members)
+    return build_roster(
+        roster_id=roster_id,
+        topology=infer_roster_topology(members),
+        selecting_client=_selecting_client(),
+        members=members,
+        selection_reason="hand-built without resolve_roster",
+        candidate_experimental_acknowledgement=bool(ack),
+        candidate_acknowledgement_reason=ack.get("candidate_acknowledgement_reason"),
+    )
+
+
+def _service(tmp_path: Path) -> ResearchService:
+    root = tmp_path / "archive"
+    return ResearchService(
+        root=root,
+        owner_id="owner",
+        client_id="cli",
+        catalog=Catalog(root),
+        launcher=lambda _: None,
+    )
+
+
+def test_start_research_rejects_hand_built_mismatched_pin(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    catalog = service.client_catalog
+    profile = catalog.get_profile(_KNOWN_PROFILE_ID)["profile"]
+    members = [
+        _explicit_member(
+            catalog,
+            _KNOWN_PROFILE_ID,
+            member_id="m1",
+            profile_content_sha256=_FAKE_PIN,
+        )
+    ]
+    roster = _hand_built_roster(members, roster_id="hand-built-mismatch")
+    with pytest.raises(ServiceError, match="ROSTER_PROFILE_HASH_MISMATCH") as exc:
+        service.start_research(
+            {"question": "q", "deliverable": "d"},
+            idempotency_key="hand-built-mismatch",
+            roster=roster,
+        )
+    assert exc.value.code == "ROSTER_PROFILE_HASH_MISMATCH"
+    assert "m1" in exc.value.message
+    assert _FAKE_PIN in exc.value.message
+    assert profile["content_sha256"] in exc.value.message
+    runs = tmp_path / "archive" / "runs"
+    assert not runs.exists() or not any(runs.iterdir())
+
+
+def test_start_research_rejects_hand_built_unknown_profile(tmp_path: Path) -> None:
+    service = _service(tmp_path)
+    catalog = service.client_catalog
+    members = [
+        _explicit_member(
+            catalog,
+            _KNOWN_PROFILE_ID,
+            member_id="m1",
+            profile_id_override="no-such-profile",
+            profile_content_sha256=_FAKE_PIN,
+            qualification_state="QUALIFIED",
+        )
+    ]
+    roster = _hand_built_roster(members, roster_id="hand-built-unknown")
+    with pytest.raises(ServiceError, match="ROSTER_PROFILE_LOOKUP_FAILED") as exc:
+        service.start_research(
+            {"question": "q", "deliverable": "d"},
+            idempotency_key="hand-built-unknown",
+            roster=roster,
+        )
+    assert exc.value.code == "ROSTER_PROFILE_LOOKUP_FAILED"
+    assert "m1" in exc.value.message
+    assert "no-such-profile" in exc.value.message
+    runs = tmp_path / "archive" / "runs"
+    assert not runs.exists() or not any(runs.iterdir())
