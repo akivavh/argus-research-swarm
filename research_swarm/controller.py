@@ -1870,7 +1870,9 @@ class ResearchController:
         # cannot leave COMPLETED without finished_at/outcome (checkpoint poison).
         before = set(retained_index)
         try:
-            self._merge_artifacts(artifacts, result, retained_index)
+            self._merge_artifacts(
+                artifacts, result, retained_index, branch_id=branch.branch_id
+            )
         except (ControllerError, RetentionError) as exc:
             if result.selection_mode != "CLIENT_SELECTED":
                 raise
@@ -3175,14 +3177,18 @@ class ResearchController:
         reason: str,
         url: str | None,
         origin_source_id: str | None,
+        branch_id: str | None = None,
     ) -> dict[str, Any]:
-        return {
+        row = {
             "item_id": item_id,
             "state": state,
             "reason": reason,
             "url": url,
             "origin_source_id": origin_source_id,
         }
+        if branch_id:
+            row["branch_id"] = branch_id
+        return row
 
     def _trace_dir(self) -> Path | None:
         if self.retention is None:
@@ -3196,6 +3202,8 @@ class ResearchController:
         artifacts: tuple[Any, ...],
         result: ControllerResult,
         retained_index: dict[str, dict[str, Any]],
+        *,
+        branch_id: str | None = None,
     ) -> None:
         if not artifacts:
             return
@@ -3219,6 +3227,7 @@ class ResearchController:
                         ),
                         url=artifact.url,
                         origin_source_id=artifact.source_id,
+                        branch_id=branch_id,
                     )
                 )
                 continue
@@ -3259,6 +3268,7 @@ class ResearchController:
                         ),
                         url=artifact.url,
                         origin_source_id=drifted_from,
+                        branch_id=branch_id,
                     )
                 )
                 result.warnings.append(
@@ -3992,6 +4002,15 @@ class ResearchController:
 
     @staticmethod
     def _finalize_coverage(result: ControllerResult) -> None:
+        """One item_id, one terminal row. Merge identical sibling rows at seal.
+
+        Append paths (artifacts, sources, worker output, rejected proposals)
+        do not share a uniqueness gate; this method already did. Send order
+        is append order. ``processed`` beats ``duplicate``; other soft
+        terminal states keep the first row; ``processed`` vs any other
+        terminal state still raises ``COVERAGE_ITEM_DUPLICATE``.
+        """
+
         terminal = {
             "processed",
             "duplicate",
@@ -4000,20 +4019,76 @@ class ResearchController:
             "failed",
             "drift",
         }
-        counts = {state: 0 for state in sorted(terminal)}
-        seen: set[str] = set()
+        soft = {"duplicate", "inaccessible", "excluded", "failed", "drift"}
+        groups: dict[str, list[dict[str, Any]]] = {}
+        order: list[str] = []
         for row in result.coverage:
-            if row["item_id"] in seen:
-                raise ControllerError("COVERAGE_ITEM_DUPLICATE", row["item_id"])
-            seen.add(row["item_id"])
-            if row["state"] not in terminal:
-                raise ControllerError("COVERAGE_STATE_NON_TERMINAL", row["item_id"])
+            item_id = str(row["item_id"])
+            if item_id not in groups:
+                order.append(item_id)
+                groups[item_id] = []
+            groups[item_id].append(row)
+        merged: list[dict[str, Any]] = []
+        extra_rows = 0
+        for item_id in order:
+            rows = groups[item_id]
+            for row in rows:
+                if row["state"] not in terminal:
+                    raise ControllerError("COVERAGE_STATE_NON_TERMINAL", item_id)
+            if len(rows) == 1:
+                merged.append(rows[0])
+                continue
+            winner_state = str(rows[0]["state"])
+            for row in rows[1:]:
+                state = str(row["state"])
+                if state == winner_state:
+                    continue
+                pair = {winner_state, state}
+                if pair == {"processed", "duplicate"}:
+                    winner_state = "processed"
+                    continue
+                if winner_state in soft and state in soft:
+                    continue
+                raise ControllerError(
+                    "COVERAGE_ITEM_DUPLICATE",
+                    f"{item_id} ({winner_state} vs {state})",
+                )
+            base = next(row for row in rows if row["state"] == winner_state)
+            value = deepcopy(base)
+            branch_ids: list[str] = []
+            merged_from: list[dict[str, Any]] = []
+            for row in rows:
+                branch_id = row.get("branch_id")
+                if isinstance(branch_id, str) and branch_id and branch_id not in branch_ids:
+                    branch_ids.append(branch_id)
+                if row is base:
+                    continue
+                note: dict[str, Any] = {"state": row["state"]}
+                if isinstance(branch_id, str) and branch_id:
+                    note["branch_id"] = branch_id
+                if row.get("reason"):
+                    note["reason"] = row["reason"]
+                if row.get("url") and row.get("url") != value.get("url"):
+                    note["url"] = row["url"]
+                merged_from.append(note)
+            value["state"] = winner_state
+            value["branch_ids"] = branch_ids
+            if merged_from:
+                value["merged_from"] = merged_from
+            merged.append(value)
+            extra_rows += len(rows) - 1
+        if extra_rows == 0:
+            extra_rows = int(result.coverage_manifest.get("merged_rows") or 0)
+        result.coverage = merged
+        counts = {state: 0 for state in sorted(terminal)}
+        for row in result.coverage:
             counts[row["state"]] += 1
         result.coverage_manifest = {
             "bounded_to": "provider_visible_result_set",
             "completeness_claim": False,
             "item_count": len(result.coverage),
             "counts": counts,
+            "merged_rows": extra_rows,
             "social_scope": result.request.get("social_scope"),
             "time_window": result.request.get("time_window"),
         }

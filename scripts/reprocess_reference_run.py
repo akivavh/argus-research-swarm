@@ -1,8 +1,14 @@
 """Offline replay of a sealed-run checkpoint through the controller.
 
-No provider call is made. Pass --run-dir (the run folder with
-runtime/checkpoint.v1.json), --raw-json (pre-namespace worker output),
-and --attempt-id.
+No provider call is made.
+
+Seal-time recovery (issue packet / TROUBLESHOOTING):
+
+    python scripts/reprocess_reference_run.py --run <path-to-run-dir>
+
+Single-attempt claim-merge replay:
+
+    python scripts/reprocess_reference_run.py --run-dir <path> --raw-json <worker.json> --attempt-id <id>
 """
 from __future__ import annotations
 
@@ -15,7 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from research_swarm.contracts.compiler import compile_shared_contract  # noqa: E402
+from research_swarm.contracts.compiler import (  # noqa: E402
+    client_selected_representable_result,
+    compile_shared_contract,
+)
 from research_swarm.controller import (  # noqa: E402
     ControllerError,
     ControllerResult,
@@ -30,26 +39,117 @@ from research_swarm.provider import (  # noqa: E402
 from research_swarm.retention import RetentionStore  # noqa: E402
 
 
+def reprocess_failed_run(run_dir: Path) -> int:
+    """Re-seal a checkpoint under current coverage-merge rules. No provider."""
+
+    checkpoint_path = run_dir / "runtime" / "checkpoint.v1.json"
+    wrapper = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+    inner = wrapper["checkpoint"] if "checkpoint" in wrapper else wrapper
+    result = ControllerResult.from_checkpoint(inner)
+
+    print("=== recorded checkpoint ===")
+    print("run_id         :", result.run_id)
+    print("state          :", result.state)
+    print("error          :", json.dumps(result.error))
+    print("claims         :", len(result.claims))
+    print("sources        :", len(result.sources))
+    print("coverage rows  :", len(result.coverage))
+    print("failed_branches:", [row.get("code") for row in result.failed_branches])
+
+    recorded_error = result.error
+    try:
+        ResearchController._finalize_coverage(result)
+        ResearchController._finalize_branch_genealogy(result)
+        ResearchController._aggregate_telemetry(result)
+    except ControllerError as exc:
+        print("\n=== finalize still failed ===")
+        print("code   :", exc.code)
+        print("detail :", str(exc))
+        return 1
+
+    result.state = "COMPLETED"
+    result.error = None
+    if recorded_error and recorded_error.get("code") == "COVERAGE_ITEM_DUPLICATE":
+        result.stop_reason = (
+            "Reprocessed under current coverage-merge rules; no provider calls."
+        )
+    manifest = result.coverage_manifest
+    print("\n=== after current _finalize_coverage ===")
+    print("state          :", result.state)
+    print("coverage rows  :", len(result.coverage))
+    print("merged_rows    :", manifest.get("merged_rows"))
+    print("item_count     :", manifest.get("item_count"))
+    print("counts         :", json.dumps(manifest.get("counts")))
+
+    print("\n=== contract ===")
+    contract_document = None
+    try:
+        contract = compile_shared_contract(result, artifact_root=run_dir)
+        contract_document = contract.document
+        print("contract emitted:", contract_document["schema_version"])
+        print("synthesis claims:", len(contract_document["synthesis"]["claims"]))
+    except Exception as exc:  # noqa: BLE001
+        if result.selection_mode == "CLIENT_SELECTED":
+            subset, omitted = client_selected_representable_result(result)
+            print("full compile failed:", type(exc).__name__, str(exc)[:300])
+            print("omitted from subset:", omitted)
+            if subset is not None:
+                try:
+                    contract = compile_shared_contract(subset, artifact_root=run_dir)
+                    contract_document = contract.document
+                    print("subset contract emitted:", contract_document["schema_version"])
+                    print(
+                        "subset synthesis claims:",
+                        len(contract_document["synthesis"]["claims"]),
+                    )
+                except Exception as subset_exc:  # noqa: BLE001
+                    print(
+                        "subset contract NOT emitted:",
+                        type(subset_exc).__name__,
+                        str(subset_exc)[:400],
+                    )
+        else:
+            print("contract NOT emitted:", type(exc).__name__, str(exc)[:400])
+            return 1
+
+    print("\n=== recovered ledger ===")
+    print("state   :", result.state)
+    print("claims  :", len(result.claims))
+    print("sources :", len(result.sources))
+    print("contract:", "emitted" if contract_document is not None else "not emitted")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--run",
+        type=Path,
+        help="run directory to re-seal from checkpoint (no provider calls)",
+    )
+    parser.add_argument(
         "--run-dir",
-        required=True,
         type=Path,
         help="sealed run directory containing runtime/checkpoint.v1.json",
     )
     parser.add_argument(
         "--raw-json",
-        required=True,
         type=Path,
         help="pre-namespace worker output JSON",
     )
     parser.add_argument(
         "--attempt-id",
-        required=True,
         help="attempt_id to roll back and replay",
     )
     args = parser.parse_args(argv)
+
+    if args.run is not None:
+        return reprocess_failed_run(args.run.expanduser().resolve())
+    if args.run_dir is None or args.raw_json is None or args.attempt_id is None:
+        parser.error(
+            "pass --run <path> to re-seal a failed run, or "
+            "--run-dir, --raw-json and --attempt-id for single-attempt replay"
+        )
 
     run_dir = args.run_dir.expanduser().resolve()
     checkpoint = json.loads((run_dir / "runtime" / "checkpoint.v1.json").read_text("utf-8"))

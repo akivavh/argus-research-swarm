@@ -2198,6 +2198,7 @@ class ResearchService:
             "initial_phase_empty_by_profile_id": _initial_phase_empty_by_profile_id(
                 result_dict
             ),
+            "coverage_manifest": dict(result_dict.get("coverage_manifest") or {}),
             "terminal_artifact_ids": [
                 "controller-result-v1",
                 RECORD_ARTIFACT_ID,

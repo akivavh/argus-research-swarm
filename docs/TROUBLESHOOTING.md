@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -292,6 +292,39 @@ The runtime retries `SOURCE_PARENT_MISSING` **once** at the worker boundary
 (`CONTRACT_RETRY_CODES` in `controller.py`). A second miss blocks that
 branch alone; siblings are preserved.
 
+### `COVERAGE_ITEM_DUPLICATE`
+
+At seal, `_finalize_coverage` requires one terminal row per coverage
+`item_id`. Identical extra fetches of the same `source_id` (the #15
+convergence path) used to append one `duplicate` row per sibling branch
+with the same `item_id` (`source:seed:N:call:<sha-or-call>`). Width 2–8
+almost never collided; a 16-lens PANEL hit it twice (`rs_01M1MH0WHQAB5Z8RYN4DRF5SEW`,
+`rs_01M1MHZYFSFCDSG7S1887HAA8Q`) and threw away all provider work.
+
+Current versions merge those rows at seal: `processed` wins over
+`duplicate`; among `duplicate` / `inaccessible` / `excluded` / `failed` /
+`drift` the first row in send order keeps its state and the rest are
+listed on `merged_from` with `branch_ids`. `coverage_manifest.merged_rows`
+counts how many extra rows were collapsed. The run receipt copies that
+manifest.
+
+The code is still raised when the same `item_id` has **incompatible**
+terminal states the rule does not cover: `processed` versus
+`inaccessible`, `excluded`, `failed`, or `drift`. The message names the
+item and the two states. That is a real ledger inconsistency, not width
+cost. Inspect `runtime/checkpoint.v1.json` → `coverage` for that
+`item_id` (extract fields with `python -c`, never open the whole file).
+On old runs that only collided on identical `duplicate` rows: reprocess.
+
+### `COVERAGE_STATE_NON_TERMINAL`
+
+A coverage row reached seal with a state outside `{processed, duplicate,
+inaccessible, excluded, failed, drift}`. The engine cannot claim the
+visible result set is closed. The error names the `item_id`. Inspect the
+checkpoint coverage row for that id; the worker or host-fetch path left a
+non-terminal state. Fix the emitter; on old runs, reprocess only after
+the current engine maps that state to a terminal one.
+
 ### `CLAIM_ID_COLLISION`
 
 Two claims ended up with the same id (historically: a rooted branch inheriting
@@ -422,11 +455,26 @@ happened, with pointers to this file.
 python scripts/reprocess_reference_run.py --run <path-to-run-dir>
 ```
 
-Re-merges the intact ledger under the current engine rules, emits the frozen
-`SharedResearchContract` and regenerates `report.md`. Costs nothing: no
-provider calls are made. If a branch still fails its validation, it is
-excluded from the representable subset and named in the receipt — honest
-absence over invented certainty.
+Re-merges the intact ledger under the current engine rules and attempts the
+frozen `SharedResearchContract` **without provider calls**. Use this when the
+run failed at seal (`COVERAGE_ITEM_DUPLICATE`, a now-fixed merge rule, a
+namespacing bug) after the workers had already finished. The script reads
+`runtime/checkpoint.v1.json`, applies current `_finalize_coverage`, and
+prints state, claims, sources, `merged_rows`, and whether a contract would
+emit. It does not write back into a sealed archive — copy the run directory
+if you need new `final/` bytes.
+
+A sealed FAILED run in the live archive is left untouched on purpose: the
+campaign that produced it may still be reading it. Reprocess a copy.
+
+If a branch still fails its validation, it is excluded from the
+representable subset — honest absence over invented certainty.
+
+Single-attempt claim-merge replay (older path) still works:
+
+```
+python scripts/reprocess_reference_run.py --run-dir <path-to-run-dir> --raw-json <worker.json> --attempt-id <id>
+```
 
 ## Quick worker health check
 
