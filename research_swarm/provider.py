@@ -97,6 +97,11 @@ TOOL_CONTRACTS = frozenset(
 ASSIGNED_TOOLS = frozenset({"WebFetch"})
 DEFAULT_PROVIDER_WATCHDOG_SECONDS = 90 * 60
 DEFAULT_AUXILIARY_TIMEOUT_SECONDS = 120
+CAPABILITY_PROBE_RETRY_DELAY_SECONDS = 5
+PREFLIGHT_CAPTURE_LIMIT_BYTES = 64 * 1024
+PREFLIGHT_TRUNCATION_MARK = "\n[truncated to 65536 bytes]\n"
+PREFLIGHT_FAILURE_FILENAME = "preflight-failure.json"
+PREFLIGHT_FAILURE_SCHEMA = "preflight-failure.v1"
 PROCESS_TREE_TERMINATION_TIMEOUT_SECONDS = 30
 PROCESS_TREE_DRAIN_TIMEOUT_SECONDS = 5
 # Security rules once: host flags enforce sandbox/Sci-Hub; prose stays short.
@@ -1206,6 +1211,7 @@ class ProviderReceipt:
     physical_attempt_slug: str | None = None
     provider_artifact_paths: dict[str, str] = field(default_factory=dict)
     num_turns: int | None = None
+    capability_probe_retried: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         value = asdict(self)
@@ -1541,6 +1547,9 @@ class GrokCLIProvider:
                 "the unisolated provider switch is restricted to fully injected test runners",
             )
         self._preflight: dict[str, Any] | None = None
+        self._evidence_dir: Path | None = None
+        self._ephemeral_preflight_failure_path: Path | None = None
+        self._capability_probe_retried = False
         # Serialize isolation prepare + inspect against one shared Grok home.
         # Inference (_run_command for the model) stays outside this gate so
         # wave concurrency is preserved after the sterile check passes.
@@ -2002,6 +2011,7 @@ class GrokCLIProvider:
         trace_parent.mkdir(parents=True, exist_ok=True)
         attempt_slug = physical_attempt_slug(invocation.attempt_id)
         provider_dir = trace_parent / attempt_slug
+        self._evidence_dir = provider_dir
         gate_tags = _isolation_gate_tags(invocation)
         env_probes: dict[str, Any] | None = None
         preflight: dict[str, Any] | None = None
@@ -2478,6 +2488,7 @@ class GrokCLIProvider:
                 "receipt": str(provider_dir / "receipt.json"),
             },
             num_turns=num_turns,
+            capability_probe_retried=self._capability_probe_retried,
         )
         _write_once(provider_dir / "receipt.json", _canonical_bytes(receipt.to_dict()))
         # A caller-supplied trace directory preserves the export.  Temporary
@@ -2765,6 +2776,99 @@ class GrokCLIProvider:
             ),
         )
 
+    def _preflight_grok_home(self) -> str | None:
+        context = self._isolation_context
+        if context is not None:
+            return str(context.home)
+        return self._base_env().get("GROK_HOME")
+
+    def _preflight_failure_path(self) -> Path:
+        if self._evidence_dir is not None:
+            return Path(self._evidence_dir) / PREFLIGHT_FAILURE_FILENAME
+        if self.cwd is not None:
+            return Path(self.cwd) / PREFLIGHT_FAILURE_FILENAME
+        if self._ephemeral_preflight_failure_path is None:
+            directory = Path(tempfile.mkdtemp(prefix="research-swarm-preflight-"))
+            self._ephemeral_preflight_failure_path = (
+                directory / PREFLIGHT_FAILURE_FILENAME
+            )
+        return self._ephemeral_preflight_failure_path
+
+    def _persist_preflight_failure(
+        self, captures: Sequence[Mapping[str, Any]]
+    ) -> Path:
+        path = self._preflight_failure_path()
+        document = {
+            "schema_version": PREFLIGHT_FAILURE_SCHEMA,
+            "written_at": _utc_now(),
+            "grok_home": self._preflight_grok_home(),
+            "captures": [dict(row) for row in captures],
+        }
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = _canonical_bytes(document)
+        temporary = path.with_name(f".{uuid.uuid4().hex[:12]}.tmp")
+        temporary.write_bytes(payload)
+        os.replace(temporary, path)
+        return path
+
+    def _raise_with_preflight_evidence(
+        self,
+        code: str,
+        message: str,
+        captures: Sequence[Mapping[str, Any]],
+        *,
+        details: dict[str, Any] | None = None,
+        cause: BaseException | None = None,
+    ) -> None:
+        path = self._persist_preflight_failure(captures)
+        payload = dict(details) if details is not None else {}
+        payload["preflight_failure_path"] = str(path)
+        error = ProviderError(code, f"{message} [{path}]", details=payload)
+        if cause is not None:
+            raise error from cause
+        raise error
+
+    def _run_preflight_command(
+        self,
+        command: Sequence[str],
+        captures: list[dict[str, Any]],
+        *,
+        probe_attempt: int,
+        timeout_code: str,
+        timeout_message: str,
+    ) -> subprocess.CompletedProcess[str]:
+        try:
+            completed = self._run_command(
+                command,
+                env=self._base_env(),
+                timeout=min(self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS),
+                catalog=True,
+            )
+        except subprocess.TimeoutExpired as exc:
+            captures.append(
+                _capture_preflight_command(
+                    command,
+                    exit_code=None,
+                    stdout=_timeout_stream(exc, "stdout"),
+                    stderr=_timeout_stream(exc, "stderr"),
+                    probe_attempt=probe_attempt,
+                )
+            )
+            self._raise_with_preflight_evidence(
+                timeout_code, timeout_message, captures, cause=exc
+            )
+            raise
+        captures.append(
+            _capture_preflight_command(
+                command,
+                exit_code=completed.returncode,
+                stdout=completed.stdout or "",
+                stderr=completed.stderr or "",
+                probe_attempt=probe_attempt,
+            )
+        )
+        return completed
+
     def preflight(self) -> dict[str, Any]:
         """Verify model and native web capability before paid/live invocation."""
 
@@ -2776,63 +2880,106 @@ class GrokCLIProvider:
             return self._build_preflight()
 
     def _build_preflight(self) -> dict[str, Any]:
+        self._capability_probe_retried = False
+        captures: list[dict[str, Any]] = []
+        isolation_runner = self._isolation_preflight_runner
+
+        def recording_isolation_runner(
+            command: Sequence[str], **kwargs: Any
+        ) -> subprocess.CompletedProcess[str]:
+            try:
+                completed = isolation_runner(command, **kwargs)
+            except subprocess.TimeoutExpired as exc:
+                captures.append(
+                    _capture_preflight_command(
+                        command,
+                        exit_code=None,
+                        stdout=_timeout_stream(exc, "stdout"),
+                        stderr=_timeout_stream(exc, "stderr"),
+                        probe_attempt=1,
+                    )
+                )
+                raise
+            captures.append(
+                _capture_preflight_command(
+                    command,
+                    exit_code=completed.returncode,
+                    stdout=completed.stdout or "",
+                    stderr=completed.stderr or "",
+                    probe_attempt=1,
+                )
+            )
+            return completed
+
         context = self._ensure_isolation_context()
         isolation: dict[str, Any] | None = None
         if context is not None:
             try:
                 isolation = preflight_grok_isolation(
                     context,
-                    runner=self._isolation_preflight_runner,
+                    runner=recording_isolation_runner,
                     timeout_seconds=min(
                         self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS
                     ),
                 )
             except GrokIsolationError as exc:
-                raise _provider_error_from_isolation(exc) from exc
-        try:
-            completed = self._run_command(
-                [self.executable, "models"],
-                env=self._base_env(),
-                timeout=min(self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS),
-                catalog=True,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise ProviderError(
-                "BLOCKED_MODEL_OR_TRACE", "grok models preflight watchdog expired"
-            ) from exc
+                self._raise_with_preflight_evidence(
+                    exc.code, exc.message, captures, details=exc.details, cause=exc
+                )
+        models_command = [self.executable, "models"]
+        completed = self._run_preflight_command(
+            models_command,
+            captures,
+            probe_attempt=1,
+            timeout_code="BLOCKED_MODEL_OR_TRACE",
+            timeout_message="grok models preflight watchdog expired",
+        )
         output = completed.stdout or completed.stderr or ""
         if completed.returncode != 0:
-            raise ProviderError(
+            self._raise_with_preflight_evidence(
                 "BLOCKED_MODEL_OR_TRACE",
                 f"grok models preflight failed: {_safe_error(output)}",
+                captures,
             )
         aliases = set(re.findall(r"(?<![A-Za-z0-9_.-])grok-[A-Za-z0-9_.-]+", output))
         if self.requested_model not in aliases:
-            raise ProviderError(
+            self._raise_with_preflight_evidence(
                 "BLOCKED_MODEL_OR_TRACE",
                 f"requested alias {self.requested_model!r} is absent from the live model catalog",
+                captures,
             )
         capability_command = [self.executable, "--no-auto-update", "--help"]
-        try:
-            capability_completed = self._run_command(
-                capability_command,
-                env=self._base_env(),
-                timeout=min(self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS),
-                catalog=True,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise ProviderError(
-                "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
-                "grok capability-help watchdog expired",
-            ) from exc
-        capability_probe = _build_grok_web_capability_probe(
+        capability_completed = self._run_preflight_command(
             capability_command,
-            capability_completed,
-            binary_path=(context.executable if context is not None else None),
-            expected_binary_sha256=(
-                context.binary_pin.sha256 if context is not None else None
-            ),
+            captures,
+            probe_attempt=1,
+            timeout_code="BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+            timeout_message="grok capability-help watchdog expired",
         )
+        if _help_probe_needs_retry(capability_completed):
+            time.sleep(CAPABILITY_PROBE_RETRY_DELAY_SECONDS)
+            capability_completed = self._run_preflight_command(
+                capability_command,
+                captures,
+                probe_attempt=2,
+                timeout_code="BLOCKED_WEB_CAPABILITY_UNVERIFIED",
+                timeout_message="grok capability-help watchdog expired",
+            )
+            self._capability_probe_retried = True
+        try:
+            capability_probe = _build_grok_web_capability_probe(
+                capability_command,
+                capability_completed,
+                binary_path=(context.executable if context is not None else None),
+                expected_binary_sha256=(
+                    context.binary_pin.sha256 if context is not None else None
+                ),
+            )
+        except ProviderError as exc:
+            self._raise_with_preflight_evidence(
+                exc.code, exc.message, captures, details=exc.details, cause=exc
+            )
+            raise
         if context is not None:
             # ``models`` and ``--help`` also pass through Grok's process init.
             # Re-run the complete local isolation inventory after both probes
@@ -2841,19 +2988,22 @@ class GrokCLIProvider:
             try:
                 post_capability_isolation = preflight_grok_isolation(
                     context,
-                    runner=self._isolation_preflight_runner,
+                    runner=recording_isolation_runner,
                     timeout_seconds=min(
                         self.timeout_seconds, DEFAULT_AUXILIARY_TIMEOUT_SECONDS
                     ),
                 )
             except GrokIsolationError as exc:
-                raise _provider_error_from_isolation(exc) from exc
+                self._raise_with_preflight_evidence(
+                    exc.code, exc.message, captures, details=exc.details, cause=exc
+                )
             if not _same_grok_isolation_security_state(
                 isolation, post_capability_isolation
             ):
-                raise ProviderError(
+                self._raise_with_preflight_evidence(
                     "BLOCKED_PROVIDER_ISOLATION",
                     "the Grok config/discovery inventory changed during model/capability preflight",
+                    captures,
                     details={
                         "failure_kind": "preflight_drift",
                         "env_probe": isolation_env_probe(context),
@@ -2868,6 +3018,8 @@ class GrokCLIProvider:
             # Retain the final exact raw-output seal after every zero-inference
             # probe; the semantic state above must remain identical.
             isolation = post_capability_isolation
+        if self._capability_probe_retried:
+            self._persist_preflight_failure(captures)
         document = {
             "schema_version": "grok-provider-preflight.v2",
             "requested_model": self.requested_model,
@@ -2889,6 +3041,61 @@ class GrokCLIProvider:
         verify_grok_provider_preflight_receipt(document)
         self._preflight = document
         return deepcopy(document)
+
+
+def _clip_preflight_stream(value: str | None) -> tuple[str, bool]:
+    text = value or ""
+    raw = text.encode("utf-8")
+    if len(raw) <= PREFLIGHT_CAPTURE_LIMIT_BYTES:
+        return text, False
+    clipped = raw[:PREFLIGHT_CAPTURE_LIMIT_BYTES].decode("utf-8", errors="ignore")
+    return clipped + PREFLIGHT_TRUNCATION_MARK, True
+
+
+def _help_marker_counts(stdout: str, stderr: str) -> dict[str, int]:
+    raw = stdout + ("\n" if stdout and stderr else "") + stderr
+    return {
+        name: raw.count(literal) for name, literal in _GROK_WEB_HELP_MARKERS.items()
+    }
+
+
+def _help_probe_needs_retry(completed: subprocess.CompletedProcess[str]) -> bool:
+    if completed.returncode != 0:
+        return True
+    counts = _help_marker_counts(completed.stdout or "", completed.stderr or "")
+    return any(count != 1 for count in counts.values())
+
+
+def _timeout_stream(exc: subprocess.TimeoutExpired, name: str) -> str:
+    value = getattr(exc, name, None)
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
+def _capture_preflight_command(
+    command: Sequence[str],
+    *,
+    exit_code: int | None,
+    stdout: str,
+    stderr: str,
+    probe_attempt: int,
+) -> dict[str, Any]:
+    clipped_out, out_truncated = _clip_preflight_stream(stdout)
+    clipped_err, err_truncated = _clip_preflight_stream(stderr)
+    return {
+        "probe_attempt": probe_attempt,
+        "command": [str(item) for item in command],
+        "exit_code": exit_code,
+        "stdout": clipped_out,
+        "stderr": clipped_err,
+        "stdout_truncated": out_truncated,
+        "stderr_truncated": err_truncated,
+        "marker_counts": _help_marker_counts(stdout or "", stderr or ""),
+        "timestamp": _utc_now(),
+    }
 
 
 def _exact_token_count(value: str | bytes, token: str | bytes) -> int:

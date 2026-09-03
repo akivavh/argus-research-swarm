@@ -367,6 +367,41 @@ For a current failure, inspect the attempt's
 the exact external rows rejected by the gate, and `env_probes` records the
 home and invocation endpoint used for the decision.
 
+### `BLOCKED_WEB_CAPABILITY_UNVERIFIED`
+
+Preflight refused to start a worker because Grok's native web surface could
+not be proved. The probe is `grok --no-auto-update --help` under the sealed
+isolation home. The engine requires each of these literals **exactly once**
+in `stdout + stderr`:
+
+- `--tools <TOOLS>`
+- `--disable-web-search`
+- `Disable web search and web fetch tools`
+
+The exact-once rule is not relaxed. A marker missing, duplicated, or joined
+with other help text still blocks.
+
+The probe is retried **once after 5 seconds** when the first `--help` exits
+non-zero or the marker counts fail. Only the second failure produces this
+code. `--version`, `inspect`, `plugin list`, and `models` are not retried;
+they still persist evidence when they fail.
+
+**Where the evidence is:** `provider/<attempt-slug>/preflight-failure.json`
+(the attempt directory, created when the probe fails — even if no worker
+ran). If preflight ran before an attempt existed, the same file is in the
+run's `provider/` directory. The error message names the path. The file
+holds command, exit code, full stdout/stderr (truncated at 64 KiB with a
+mark), marker counts, timestamp, isolated `GROK_HOME`, and probe attempt
+number. A retried `--help` stores **both** captures. A first-fail /
+second-pass preflight continues; the attempt receipt then has
+`capability_probe_retried: true` and the file is still retained.
+
+This block happens before paid invocation. Reprocess will not re-run the
+probe. Inspect `preflight-failure.json`, then **relaunch** a new run. If the
+file shows a duplicated or truncated help page under load, retrying after
+the competing workers finish is the documented recovery; if the markers are
+genuinely missing, the pinned Grok binary is the defect.
+
 ### `CLAIM_PARENT_MISSING`
 
 A claim names a `parent_claim_id` that is not in the run ledger. The offending

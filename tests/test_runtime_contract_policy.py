@@ -10,6 +10,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Any
 
 import pytest
@@ -2290,7 +2291,10 @@ def test_model_catalog_preflight_seals_alias_and_expected_backend() -> None:
 )
 def test_preflight_blocks_missing_ambiguous_or_unbound_web_capability(
     bad_help: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("research_swarm.provider.time.sleep", lambda _seconds: None)
+
     def catalog(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
         output = (
             bad_help
@@ -2356,6 +2360,172 @@ def test_model_catalog_absent_alias_blocks_before_invocation() -> None:
         provider.preflight()
     assert captured.value.code == "BLOCKED_MODEL_OR_TRACE"
     assert invoked is False
+
+
+def _trace_exporting_runner() -> Any:
+    def runner(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        if len(command) > 1 and command[1] == "trace":
+            trace_path = Path(command[command.index("--output") + 1])
+            trace_path.parent.mkdir(parents=True, exist_ok=True)
+            raw = io.BytesIO()
+            with tarfile.open(fileobj=raw, mode="w:gz") as archive:
+                content = json.dumps(
+                    {
+                        "session_id": command[2],
+                        "requested_model": "grok-4.6",
+                        "resolved_model": "grok-4.6-build",
+                    }
+                ).encode()
+                info = tarfile.TarInfo("trace/events.json")
+                info.size = len(content)
+                archive.addfile(info, io.BytesIO(content))
+            trace_path.write_bytes(raw.getvalue())
+            return subprocess.CompletedProcess(command, 0, "{}", "")
+        return subprocess.CompletedProcess(command, 0, json.dumps(empty_output()), "")
+
+    return runner
+
+
+def _help_captures(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [
+        row
+        for row in document.get("captures", [])
+        if isinstance(row, Mapping)
+        and list(row.get("command") or [])[1:] == ["--no-auto-update", "--help"]
+    ]
+
+
+def test_preflight_retries_transient_help_probe_and_retains_both_captures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slept: list[float] = []
+    monkeypatch.setattr(
+        "research_swarm.provider.time.sleep", lambda seconds: slept.append(seconds)
+    )
+    help_calls = {"n": 0}
+    duplicated = GROK_WEB_CAPABILITY_HELP + "\n--disable-web-search\n"
+
+    def catalog(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        if command[1:] == ["--no-auto-update", "--help"]:
+            help_calls["n"] += 1
+            if help_calls["n"] == 1:
+                return subprocess.CompletedProcess(command, 0, duplicated, "")
+            return catalog_result(command)
+        return catalog_result(command)
+
+    provider = GrokCLIProvider(
+        runner=_trace_exporting_runner(),
+        catalog_runner=catalog,
+        allow_unisolated_test_provider=True,
+    )
+    result = provider.invoke(invocation(tmp_path))
+    assert result.receipt.capability_probe_retried is True
+    assert slept == [5]
+    failure_path = (
+        tmp_path / str(result.receipt.physical_attempt_slug) / "preflight-failure.json"
+    )
+    assert failure_path.is_file()
+    document = json.loads(failure_path.read_text(encoding="utf-8"))
+    helps = _help_captures(document)
+    assert len(helps) == 2
+    assert helps[0]["probe_attempt"] == 1
+    assert helps[1]["probe_attempt"] == 2
+    assert helps[0]["stdout"] == duplicated
+    assert helps[1]["stdout"] == GROK_WEB_CAPABILITY_HELP
+    assert helps[0]["marker_counts"]["web_disable_flag"] == 2
+    assert helps[1]["marker_counts"]["web_disable_flag"] == 1
+    assert "grok_home" in document
+    assert "written_at" in document
+    assert help_calls["n"] == 2
+
+
+def test_preflight_blocks_after_two_help_probe_failures_and_names_evidence_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slept: list[float] = []
+    monkeypatch.setattr(
+        "research_swarm.provider.time.sleep", lambda seconds: slept.append(seconds)
+    )
+    duplicated = GROK_WEB_CAPABILITY_HELP + "\n--disable-web-search\n"
+
+    def catalog(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        output = (
+            duplicated
+            if command[1:] == ["--no-auto-update", "--help"]
+            else "grok-4.6\n"
+        )
+        return subprocess.CompletedProcess(command, 0, output, "")
+
+    def forbidden(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        raise AssertionError(f"blocked preflight must not invoke {command!r}")
+
+    provider = GrokCLIProvider(
+        runner=forbidden,
+        catalog_runner=catalog,
+        allow_unisolated_test_provider=True,
+    )
+    inv = invocation(tmp_path)
+    with pytest.raises(ProviderError) as captured:
+        provider.invoke(inv)
+    assert captured.value.code == "BLOCKED_WEB_CAPABILITY_UNVERIFIED"
+    assert slept == [5]
+    failure_path = (
+        tmp_path / physical_attempt_slug(inv.attempt_id) / "preflight-failure.json"
+    )
+    assert failure_path.is_file()
+    assert str(failure_path) in captured.value.message
+    assert (
+        "Grok help is missing or ambiguously repeats the native web capability contract"
+        in captured.value.message
+    )
+    document = json.loads(failure_path.read_text(encoding="utf-8"))
+    helps = _help_captures(document)
+    assert len(helps) == 2
+    assert helps[0]["stdout"] == duplicated
+    assert helps[1]["stdout"] == duplicated
+    assert helps[0]["stderr"] == ""
+    assert helps[1]["stderr"] == ""
+    assert helps[0]["exit_code"] == 0
+    assert helps[1]["exit_code"] == 0
+
+
+def test_preflight_retains_models_stderr_when_catalog_returns_nonzero(
+    tmp_path: Path,
+) -> None:
+    stderr = "models catalog exploded\n"
+
+    def catalog(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        if command[1:] == ["models"]:
+            return subprocess.CompletedProcess(command, 2, "", stderr)
+        return catalog_result(command)
+
+    def forbidden(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        raise AssertionError(f"blocked preflight must not invoke {command!r}")
+
+    provider = GrokCLIProvider(
+        runner=forbidden,
+        catalog_runner=catalog,
+        allow_unisolated_test_provider=True,
+    )
+    inv = invocation(tmp_path)
+    with pytest.raises(ProviderError) as captured:
+        provider.invoke(inv)
+    assert captured.value.code == "BLOCKED_MODEL_OR_TRACE"
+    failure_path = (
+        tmp_path / physical_attempt_slug(inv.attempt_id) / "preflight-failure.json"
+    )
+    assert failure_path.is_file()
+    assert str(failure_path) in captured.value.message
+    document = json.loads(failure_path.read_text(encoding="utf-8"))
+    models = [
+        row
+        for row in document["captures"]
+        if isinstance(row, Mapping) and list(row.get("command") or [])[-1:] == ["models"]
+    ]
+    assert models
+    assert models[0]["stderr"] == stderr
+    assert models[0]["exit_code"] == 2
+    assert models[0]["stdout"] == ""
 
 
 @pytest.mark.parametrize("resolved", ["grok-4.5", "grok-beta", "grok-4.6-latest"])
