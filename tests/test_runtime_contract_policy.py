@@ -431,6 +431,20 @@ def test_incomplete_retry_prefix_is_web_only_and_keeps_json_payload(
     assert "This lens stopped without using tools" not in frozen_retry
 
 
+def test_retry_prompt_includes_branch_retry_instruction(tmp_path: Path) -> None:
+    instruction = "Use tools before returning JSON."
+    prompt = _build_prompt(
+        replace(
+            invocation(tmp_path),
+            incomplete_retry=True,
+            retry_instruction=instruction,
+        )
+    )
+    assert instruction in prompt
+    assert prompt.startswith(instruction + "\n")
+    assert "This lens stopped without using tools" in prompt
+
+
 def test_source_parent_missing_retry_prefix_names_the_graph_contract(
     tmp_path: Path,
 ) -> None:

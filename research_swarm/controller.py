@@ -1288,6 +1288,11 @@ class ResearchController:
             ),
             incomplete_retry=bool(attempt.retry_of_attempt_id),
             contract_retry_code=self._contract_retry_code_for(result, attempt),
+            retry_instruction=(
+                branch.next_possible_step
+                if attempt.retry_of_attempt_id
+                else None
+            ),
             prior_research_record=result.prior_research_record,
         )
 

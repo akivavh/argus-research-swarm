@@ -2184,6 +2184,45 @@ def test_client_selected_contract_retry_is_planned_before_slow_sibling_completes
     assert tracer_attempts[1].retry_of_attempt_id == tracer_attempts[0].attempt_id
 
 
+def test_client_selected_retry_prompt_contains_next_possible_step(
+    tmp_path: Path,
+) -> None:
+    from research_swarm.provider import _build_prompt
+
+    quote = "The official policy names the current pipeline architecture."
+    result, provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="retry-instruction",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(
+                    "https://example.com/retry-instruction-lib",
+                    quote,
+                    source_id="lib-lead",
+                )
+            ],
+            "branch:roster:red-team": [
+                _hollow_envelope("in_progress"),
+                _librarian_envelope(
+                    "https://example.com/retry-instruction-red",
+                    quote,
+                    source_id="fetched",
+                    claim_id="retry-policy",
+                ),
+            ],
+        },
+    )
+    assert result.state == "COMPLETED"
+    retry = next(
+        invocation
+        for invocation in _red_team_invocations(provider)
+        if invocation.incomplete_retry
+    )
+    assert retry.retry_instruction == "Use tools before returning JSON."
+    prompt = _build_prompt(retry)
+    assert "Use tools before returning JSON." in prompt
+
+
 def test_client_selected_incomplete_retry_does_not_pending_a_running_branch_under_catalog(
     tmp_path: Path,
 ) -> None:
