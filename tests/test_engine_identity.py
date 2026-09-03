@@ -15,7 +15,9 @@ from typing import Any
 import pytest
 
 from research_swarm.catalog import Catalog
-from research_swarm.service import ResearchService
+from research_swarm.models import RunState
+from research_swarm.service import ResearchService, ServiceError
+from tests.roster_fixtures import minimal_qualified_roster
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -64,6 +66,9 @@ def _patch_capture(monkeypatch: pytest.MonkeyPatch, current: dict[str, Any]) -> 
     def fake_capture(**_kwargs: object) -> dict[str, Any]:
         return dict(current["value"])
 
+    monkeypatch.setattr(
+        "research_swarm.engine_identity.capture_engine_identity", fake_capture
+    )
     monkeypatch.setattr(
         "research_swarm.catalog.capture_engine_identity", fake_capture, raising=False
     )
@@ -281,3 +286,96 @@ def test_copied_package_inside_a_foreign_git_repo_does_not_seal_that_commit(
     assert identity["commit"] != foreign_head
     assert identity["package_version"]
     assert len(identity["distribution_tree_sha256"]) == 64
+
+
+def test_identities_match_compares_receipt_fields() -> None:
+    from research_swarm.engine_identity import identities_match
+
+    left = _identity("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "feat/one", False)
+    same = dict(left)
+    same["schema_version"] = "engine-identity.v1"
+    different = _identity("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "feat/one", False)
+
+    assert identities_match(left, same) is True
+    assert identities_match(left, different) is False
+    assert identities_match(None, left) is False
+    assert identities_match(left, None) is False
+
+
+def test_supervisor_refuses_mismatched_engine_identity_before_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = _identity("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "feat/worktree", False)
+    running = _identity("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "main", False)
+    current = {"value": started}
+    _patch_capture(monkeypatch, current)
+
+    catalog = Catalog(tmp_path)
+    service = ResearchService(
+        root=tmp_path,
+        owner_id="owner",
+        client_id="codex",
+        catalog=catalog,
+        launcher=lambda _: None,
+        provider_factory=lambda: (_ for _ in ()).throw(
+            AssertionError("provider must not be constructed on ENGINE_IDENTITY_MISMATCH")
+        ),
+    )
+    run = catalog.create_run(
+        {"question": "q", "deliverable": "d"},
+        owner_id="owner",
+        client_id="codex",
+    )
+    current["value"] = running
+
+    with pytest.raises(ServiceError) as failure:
+        service.supervise(run.run_id)
+
+    assert failure.value.code == "ENGINE_IDENTITY_MISMATCH"
+    record = catalog.get_run(run.run_id, "owner", "codex")
+    assert record.state is RunState.QUEUED
+    assert record.lease_owner is None
+    assert record.result is not None
+    assert record.result["error"]["code"] == "ENGINE_IDENTITY_MISMATCH"
+    assert record.result["error"]["expected"]["commit"] == started["commit"]
+    assert record.result["error"]["actual"]["commit"] == running["commit"]
+    from research_swarm.engine_identity import ENGINE_IDENTITY_MISMATCH_RELATIVE
+
+    mismatch = catalog.archive(run.run_id).read_json(ENGINE_IDENTITY_MISMATCH_RELATIVE)
+    assert mismatch["code"] == "ENGINE_IDENTITY_MISMATCH"
+    events = [
+        json.loads(line)
+        for line in catalog.archive(run.run_id).events_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert any(event["event_type"] == "ENGINE_IDENTITY_MISMATCH" for event in events)
+    polled = service.get_research(run.run_id)
+    assert polled["state"] == "QUEUED"
+    assert polled["result"]["error"]["code"] == "ENGINE_IDENTITY_MISMATCH"
+    assert "recovery_requested" not in polled
+
+
+def test_create_run_stamps_engine_identity_for_cli_and_mcp_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started = _identity("cccccccccccccccccccccccccccccccccccccccc", "feat/issue-69", False)
+    _patch_capture(monkeypatch, {"value": started})
+    catalog = Catalog(tmp_path)
+    service = ResearchService(
+        root=tmp_path,
+        owner_id="owner",
+        client_id="codex",
+        catalog=catalog,
+        launcher=lambda _: None,
+    )
+    created = service.start_research(
+        {"question": "q", "deliverable": "d"},
+        idempotency_key="stamp-identity",
+        roster=minimal_qualified_roster(),
+    )
+    from research_swarm.engine_identity import ENGINE_IDENTITY_RELATIVE, load_engine_identity
+
+    stamped = load_engine_identity(catalog.archive(created["run_id"]))
+    assert stamped is not None
+    assert stamped["commit"] == started["commit"]
+    assert (catalog.archive(created["run_id"]).path / ENGINE_IDENTITY_RELATIVE).is_file()
