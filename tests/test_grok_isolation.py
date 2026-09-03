@@ -235,6 +235,7 @@ def test_prepare_is_process_scoped_immutable_and_does_not_run_grok(tmp_path: Pat
     assert context.env["GROK_CLAUDE_AGENTS_ENABLED"] == "false"
     assert context.env["GROK_CODEX_SESSIONS_ENABLED"] == "false"
     assert context.env["GROK_OFFICIAL_MARKETPLACE_AUTO_REGISTER"] == "false"
+    assert context.env["NO_COLOR"] == "1"
     assert context.env["PAPER_SEARCH_MCP_SCI_HUB"] == "0"
     assert context.env["PAPER_SEARCH_MCP_UNPAYWALL_EMAIL"] == DEFAULT_UNPAYWALL_EMAIL
     assert "[mcp_servers.paper-search-mcp]" in config
