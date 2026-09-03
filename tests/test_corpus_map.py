@@ -122,11 +122,25 @@ REAL_CORPUS = Path(
 )
 
 
+def _independent_corpus_totals(base: Path) -> tuple[int, int]:
+    n_files = 0
+    n_bytes = 0
+    for path in base.rglob("*"):
+        if path.is_file():
+            n_files += 1
+            n_bytes += path.stat().st_size
+    return n_files, n_bytes
+
+
 @pytest.mark.skipif(not REAL_CORPUS.is_dir(), reason="corpus fixture not on this machine")
 def test_real_corpus_surfaces_over_ceiling_units_without_splitting_them() -> None:
+    # REAL_CORPUS is outside the repo and mutable. On 2026-09-03 the gate went
+    # red because 19 empty files vanished there (1375 vs a 1394 literal from
+    # 2026-08-28). Count files and bytes here; do not pin a snapshot of that tree.
     mapped = map_corpus(REAL_CORPUS)
-    assert mapped["files"] == 1394
-    assert mapped["bytes"] == 166706138
+    files, nbytes = _independent_corpus_totals(REAL_CORPUS)
+    assert mapped["files"] == files
+    assert mapped["bytes"] == nbytes
     assert mapped["over_ceiling"]
     assert all(
         unit["weight_bytes"] > mapped["ceiling_bytes"] for unit in mapped["over_ceiling"]
