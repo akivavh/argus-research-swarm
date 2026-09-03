@@ -6,14 +6,20 @@ Cerrar un issue es declarar el problema resuelto, y ese juicio es de Akiva.
 si el título, el cuerpo o el mensaje de commit contienen una de sus nueve
 keywords seguida de una referencia — y no lee la negación: `Does not close #33.`
 cerró el #33 (issue #37). Este hook mira el contenido de `gh pr create`,
-`gh pr edit` y `git commit`.
+`gh pr edit`, `gh pr merge` y `git commit`. Con `--fill`, lee
+`git log <base>..HEAD --format=%B`. También mira MCP `issue_write` (cierre
+y reapertura), `create_pull_request` / `update_pull_request` (cuerpo) y
+`merge_pull_request` (mensaje de commit).
 
-Uso desde .grok/hooks/workflow.json, matcher Bash|run_terminal_command.
+Uso desde .grok/hooks/workflow.json. Matcher Bash|run_terminal_command más
+los nombres MCP medidos el 2026-09-03: toolName llega como `server__tool`,
+no como `use_tool`.
 """
 from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -42,16 +48,42 @@ _CLOSING_REF = re.compile(
     re.I,
 )
 
-_PR_WRITE = re.compile(r"\bgh(?:\.exe)?\s+pr\s+(?:create|edit)\b", re.I)
+_PR_WRITE = re.compile(r"\bgh(?:\.exe)?\s+pr\s+(?:create|edit|merge)\b", re.I)
+_PR_CREATE = re.compile(r"\bgh(?:\.exe)?\s+pr\s+create\b", re.I)
 _GIT_COMMIT = re.compile(r"\bgit(?:\.exe)?\s+commit\b", re.I)
+_FILL = re.compile(r"(?:^|\s)--fill(?:-first|-verbose)?(?:\s|=|$)", re.I)
+_BASE = re.compile(r"(?:^|\s)--base(?:\s+|=)(\S+)", re.I)
 _FILE_FLAG = re.compile(
     r"""(?:--body-file|--file|-F)(?:\s*=\s*|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))""",
     re.I,
 )
+_MCP_PR_TOOLS = frozenset(
+    {"create_pull_request", "update_pull_request", "merge_pull_request"}
+)
+_MCP_STATE_TOOL = "issue_write"
 
 
 def find_closing_refs(text: str) -> list[str]:
     return [m.group(0) for m in _CLOSING_REF.finditer(text or "")]
+
+
+def _reject(shown: str) -> str:
+    return (
+        f"Rechazado: este comando cerraría issue(s) al mergear por keyword "
+        f"de GitHub ({shown}).\n\n"
+        "Cerrar un issue es de Akiva: es declarar el problema resuelto. "
+        "GitHub no lee la negación; la frase que dice que no cierra es la que "
+        "cierra. Para referenciar sin cerrar usa 'Refs #N' o 'See #N'."
+    )
+
+
+def _hits_reason(texts: list[str]) -> str | None:
+    hits: list[str] = []
+    for text in texts:
+        hits.extend(find_closing_refs(text))
+    if not hits:
+        return None
+    return _reject(", ".join(hits))
 
 
 def _body_files(command: str) -> list[str]:
@@ -61,6 +93,46 @@ def _body_files(command: str) -> list[str]:
         if path and path != "-":
             paths.append(path)
     return paths
+
+
+def _fill_messages(command: str, cwd: Path) -> list[str]:
+    if not _PR_CREATE.search(command) or not _FILL.search(command):
+        return []
+    specified = ""
+    match = _BASE.search(command)
+    if match:
+        specified = match.group(1).strip("\"'")
+    seen: set[str] = set()
+    for ref in (specified, "origin/main", "main", "master"):
+        if not ref or ref in seen:
+            continue
+        seen.add(ref)
+        try:
+            proc = subprocess.run(
+                ["git", "log", f"{ref}..HEAD", "--format=%B"],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode == 0:
+            return [proc.stdout]
+    return []
+
+
+def _mcp_basename(name: str) -> str:
+    return (name or "").rsplit("__", 1)[-1].lower()
+
+
+def _mcp_args(tool_input: object) -> dict:
+    if not isinstance(tool_input, dict):
+        return {}
+    inner = tool_input.get("tool_input") or tool_input.get("toolInput")
+    if isinstance(inner, dict):
+        return inner
+    return tool_input
 
 
 def evaluate(command: str, cwd: str | Path | None = None) -> str | None:
@@ -78,21 +150,59 @@ def evaluate(command: str, cwd: str | Path | None = None) -> str | None:
             texts.append(path.read_text(encoding="utf-8"))
         except OSError:
             continue
+    texts.extend(_fill_messages(command, root))
+    return _hits_reason(texts)
 
-    hits: list[str] = []
-    for text in texts:
-        hits.extend(find_closing_refs(text))
-    if not hits:
+
+def evaluate_mcp(tool_name: str, tool_input: dict | None = None) -> str | None:
+    """Reason to deny this MCP call, or None if it cannot auto-close."""
+    raw = tool_input or {}
+    args = _mcp_args(raw)
+    name = tool_name
+    if isinstance(raw, dict) and raw.get("tool_name"):
+        name = str(raw.get("tool_name") or name)
+    base = _mcp_basename(name)
+    if base == _MCP_STATE_TOOL:
+        state = str(args.get("state") or "").strip().lower()
+        if state in ("closed", "open"):
+            return _reject(f"state={state}")
         return None
+    if base not in _MCP_PR_TOOLS:
+        return None
+    texts = [
+        str(args.get("title") or args.get("Title") or ""),
+        str(args.get("body") or args.get("Body") or ""),
+        str(args.get("commit_title") or args.get("commitTitle") or ""),
+        str(args.get("commit_message") or args.get("commitMessage") or ""),
+    ]
+    return _hits_reason(texts)
 
-    shown = ", ".join(hits)
-    return (
-        f"Rechazado: este comando cerraría issue(s) al mergear por keyword "
-        f"de GitHub ({shown}).\n\n"
-        "Cerrar un issue es de Akiva: es declarar el problema resuelto. "
-        "GitHub no lee la negación; la frase que dice que no cierra es la que "
-        "cierra. Para referenciar sin cerrar usa 'Refs #N' o 'See #N'."
+
+def evaluate_payload(payload: dict) -> str | None:
+    """Dispatch a PreToolUse payload: Bash command and/or MCP envelope."""
+    entrada = (
+        payload.get("tool_input")
+        or payload.get("toolInput")
+        or payload.get("input")
+        or {}
     )
+    cwd = payload.get("cwd") or payload.get("workspaceRoot") or None
+    command = ""
+    if isinstance(entrada, dict):
+        command = str(entrada.get("command") or "")
+    if command:
+        razon = evaluate(command, cwd=cwd)
+        if razon:
+            return razon
+    tool_name = str(
+        payload.get("tool_name")
+        or payload.get("toolName")
+        or (entrada.get("tool_name") if isinstance(entrada, dict) else "")
+        or ""
+    )
+    if tool_name or isinstance(entrada, dict):
+        return evaluate_mcp(tool_name, entrada if isinstance(entrada, dict) else {})
+    return None
 
 
 def bloquear(razon: str) -> None:
@@ -105,16 +215,9 @@ def main() -> int:
         payload = json.loads(sys.stdin.read() or "{}")
     except json.JSONDecodeError:
         return 0
-
-    entrada = (
-        payload.get("tool_input")
-        or payload.get("toolInput")
-        or payload.get("input")
-        or {}
-    )
-    command = str(entrada.get("command") or "")
-    cwd = payload.get("cwd") or payload.get("workspaceRoot") or None
-    razon = evaluate(command, cwd=cwd)
+    if not isinstance(payload, dict):
+        return 0
+    razon = evaluate_payload(payload)
     if razon:
         bloquear(razon)
     return 0

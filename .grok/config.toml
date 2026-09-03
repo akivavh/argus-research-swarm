@@ -57,6 +57,11 @@ deny = [
     "Bash(gh issue close:*)",
     # Reabrir es el mismo juicio: si el problema sigue resuelto o no.
     "Bash(gh issue reopen:*)",
+    # Issue #54: `gh api -X PATCH …/issues/N -f state=closed` no es
+    # `gh issue close`. La lectura de issues y PRs sigue por
+    # `gh issue view` / `gh pr view` / `gh pr diff`.
+    "Bash(gh api *issues*)",
+    "Bash(gh api *pulls*)",
     "Edit(pytest.ini)",
     "Edit(setup.cfg)",
     # Recibo del gate (issue #52). Tripwire: si collected baja, verify_gate

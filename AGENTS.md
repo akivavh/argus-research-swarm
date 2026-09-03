@@ -172,17 +172,40 @@ antes va un canario. Si no lo afecta —un refactor, un mensaje de error, una
 regla de intake— la suite basta y mergeas.
 
 Cerrar issues sigue siendo de Akiva: cerrar es declarar el problema resuelto, y
-ese juicio no lo hace quien lo arregló.
+ese juicio no lo hace quien lo arregló. No hay un mecanismo que cubra **todas**
+las vías; hay tres capas con alcances distintos, y lo que queda fuera se nombra.
 
-Dos vías, dos mecanismos. El comando `gh issue close` lo cubre `[permission]
-deny` `Bash(gh issue close:*)` — no puede fallar. GitHub cierra también al
-mergear si el título, el cuerpo o el mensaje de commit contienen una de las
-nueve keywords (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`,
-`resolve`, `resolves`, `resolved`) seguida de una referencia. Esa vía no pasa
-por el comando, y GitHub no lee la negación: la frase escrita para no cerrar
-el #33 es la que lo cerró. El hook `scripts/guard_issue_close.py` mira el
-contenido de `gh pr create`, `gh pr edit` y `git commit`. Para referenciar
-sin cerrar: `Refs #N` o `See #N`.
+- **`[permission] deny` (forma, no puede fallar).** `Bash(gh issue close:*)`
+  y `Bash(gh issue reopen:*)`. Issue #54: también `Bash(gh api *issues*)` y
+  `Bash(gh api *pulls*)` — `gh api -X PATCH …/issues/N -f state=closed` no
+  es `gh issue close`. La lectura de issues y PRs sigue por `gh issue view`,
+  `gh pr view` y `gh pr diff`; un `gh api …/pulls/50/files` lo para el deny
+  aunque el hook lo deje pasar.
+- **el hook (contenido, falla abierto).** `scripts/guard_issue_close.py`
+  mira `gh pr create|edit|merge` y `git commit`. GitHub cierra al mergear
+  si el título, el cuerpo o el mensaje contienen una de las nueve keywords
+  (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`,
+  `resolves`, `resolved`) seguida de una referencia — y no lee la negación:
+  la frase escrita para no cerrar el #33 es la que lo cerró. Con
+  `gh pr create --fill` el hook lee `git log <base>..HEAD --format=%B`.
+  Para referenciar sin cerrar: `Refs #N` o `See #N`.
+- **MCP, medido el 2026-09-03.** PreToolUse **sí** ve las llamadas. El
+  `toolName` llega como `server__tool` (p. ej.
+  `argus-research-swarm__list_profiles`), no como `use_tool`. El
+  `toolInput` es el sobre `{tool_name, tool_input}`. Matcher
+  `issue_write|create_pull_request|update_pull_request|merge_pull_request`
+  (regex sin anclar: casa `github__issue_write`). El hook rechaza
+  `issue_write` con `state=closed`/`open`, y las tres herramientas de PR
+  si el cuerpo o el mensaje llevan keyword. `guard_issue_create.py` rechaza
+  `issue_write` con `method=create` sin plantilla, y `gh api …/issues -f
+  title=`. Un matcher con globs `*` desnudos Grok lo descarta en silencio.
+
+**Fuera de esas capas:** `gh api graphql` u otra ruta que no case
+`*issues*`/`*pulls*`; una herramienta GitHub cuyo nombre no contenga esos
+cuatro literales (p. ej. `update_issue_state` granular); un conector
+GitHub que el subagente herede por `mcpInheritance` si su matcher no los
+nombra. Un límite declarado es un control; uno sobredeclarado es peor que
+ninguno.
 
 Abrir un issue por `gh issue create` no pasa por las plantillas ni por
 `blank_issues_enabled` (issue #38). El agente pone `--label type/bug` o
@@ -207,7 +230,8 @@ política, no como control.
   `--yolo`, y no ejecuta nada que pueda reventar. Cubre `rm`/`del`/`git rm`/
   `Remove-Item` sobre `*test*`; `sed -i`, `mv`, `git mv`, `git checkout * --
   *test*`, `git restore` sobre tests; `Set-Content`/`Out-File` sobre
-  `*test*`; crear `pytest.ini`/`setup.cfg`; y `gh issue close`/`reopen`.
+  `*test*`; crear `pytest.ini`/`setup.cfg`; `gh issue close`/`reopen`; y
+  `gh api *issues*` / `gh api *pulls*`.
 - **el hook `guard_tests.py`** — lo que exige mirar **contenido**. Matcher
   `search_replace|Edit|Write|MultiEdit` **y** `Bash|run_terminal_command`.
   En un `Write` sin `old_string`, el "antes" se lee del archivo en disco.
