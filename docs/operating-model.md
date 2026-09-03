@@ -18,7 +18,7 @@ heading on this page.
 | AUTO, SINGLE, BATCHES, or PANEL — which, and why? | [Two fields, not one](#two-fields-not-one) and [Which topology](#which-topology) |
 | What does AUTO actually do? | [AUTO](#auto) |
 | Does `chosen_max_concurrency: 1` block a wide panel? | [Concurrency](#concurrency) |
-| Can the engine run 15 specialists? | [How wide a roster](#how-wide-a-roster) |
+| How wide a roster has actually been run? | [How wide a roster](#how-wide-a-roster) |
 | Is there a template for a specialist? | [Authoring template](#authoring-template) |
 | `create_profile` or `adapt_profile`? | [Create or adapt](#create-or-adapt) |
 | In what state is a profile born, and how does it leave? | [Qualification states](#qualification-states) |
@@ -212,17 +212,59 @@ So `chosen_max_concurrency: 1` does **not** mean "this engine will not run a
 wide CLIENT_SELECTED panel." It means adaptive fan-out is uncalibrated. The
 panel still schedules every pending member in one wave.
 
+Where that wave shows up, without opening `controller.py`:
+
+- Event journal `runtime/events.v1.jsonl`: a cluster of `attempt_started`
+  events whose `payload.started_at` share the same second is one wave. The
+  stamps are sequential in a loop before `ThreadPoolExecutor` invoke, so a
+  large wave can straddle a second boundary (a 45-member BATCHES wave on
+  this archive spanned two consecutive seconds). A later cluster is a later
+  wave — retries, or the BATCHES synthesis worker.
+- Live `get_research`: `progress.attempt_counts`. During the wave, `RUNNING`
+  is the in-flight count; as attempts finish they move to `COMPLETED`,
+  `FAILED`, or `AMBIGUOUS`.
+
 ### How wide a roster
 
 `validate_roster` has a lower bound (SINGLE = 1, BATCHES/PANEL ≥ 2) and **no
-upper bound**. A 15-member PANEL is therefore a valid `roster.v1` document if
-it has 15 heterogeneous `profile_id`s and a non-substitutability reason.
+upper bound**. A 15-member PANEL is a valid `roster.v1` if it has 15
+heterogeneous `profile_id`s and a non-substitutability reason. Validity is
+not evidence that the provider survived the wave.
 
-Whether the live Grok provider survives a 15-wide wave is **unverified**.
-Issue #49 tracks that measurement. The largest CLIENT_SELECTED rosters
-observed in this repository's live canaries are 1 and 2 members. The 2026-08-28/29
-corpus went through BATCHES lots, not a wide PANEL. This page will not record
-15-member support as proven.
+Verified 2026-09-03 against this machine's sealed archive
+(`%LOCALAPPDATA%\ResearchSwarm\runs\*\roster.v1.json`; 145 sealed runs with
+a roster):
+
+| Topology | Largest sealed roster | Largest completed with claims |
+|---|---|---|
+| PANEL | 15 | 11 (10 with a contract) |
+| BATCHES | 60 | 45 (with a contract) |
+
+- PANEL 15 (`rs_01M0GF83AMJX9KP65KDAFFBH1N`) blocked at the live-token gate,
+  0 claims. 11 (`rs_01M0YNX8NTQC0GXKBZWTR01WEC`,
+  `rs_01M0YQ58BKZ8MTGA3B5Q4SDN25`) completed with claims but no contract.
+  10 (`rs_01M1E64YJGX6BAYX0Y83KX6FKM`) is the largest with
+  `contract_emitted`.
+- BATCHES 60 (`rs_01M150M6ZXQARWGQRDYZ200W8X`,
+  `rs_01M15XC521P3NPEPQ96QZR466P`) invoked the 60 lot workers, then failed
+  `BLOCKED_MODEL_OR_TRACE`. 45 (`rs_01M14ZQ2AC3W6BHNJA40VQCKWF`,
+  `rs_01M1C105TQ9A9JZRAYJ6TD97QF`) completed with a contract.
+
+Honest sentence: PANEL 11 verified completed with claims (10 with a
+contract); 15 only declared. BATCHES 45 verified completed with a contract;
+60 invoked then failed. Wider than that is assumed.
+
+Width also has a **convergence** cost, not only a capacity cost. Same
+material, different width, both sealed:
+
+- `rs_01M1GGPXM722WWAXN15KSMWTFH` — 1 lens, 32 claims emitted, synthesis
+  kept 32, `contract_emitted` true.
+- `rs_01M1GHD893X0ZRY3H31TCC1VAB` — 6 lenses, 192 claims emitted, sealed
+  record has no `synthesis` object, `contract_emitted` false.
+
+That is an observation, not a curve. Issue #49 tracks the experiment that
+asks at which width an extra lens stops adding. This page does not name
+that width; it has not been measured.
 
 ## Authoring template
 
