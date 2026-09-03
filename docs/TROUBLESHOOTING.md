@@ -78,6 +78,17 @@ credential file; those bytes are never read. MCP clients that register only
 has them. Set both, then `research-swarm doctor` to confirm binary, auth
 reference, and writability.
 
+### `PANEL_INVALID` / `PROFILE_INVALID`
+
+`get_panel` / `get_profile` found a file for that id, but it does not validate
+(stale `content_sha256`, broken JSON, missing fields). This is not
+`PANEL_NOT_FOUND` / `PROFILE_NOT_FOUND`: the record exists and is unusable.
+`list_panels` / `list_profiles` keep serving the rest of the catalog and put
+the broken entry in `dropped: [{id, reason}]`. A whole external catalog that
+fails to load appears in `dropped` with its path. `list_runs` /
+`search_evidence` put an unreadable `RESEARCH_SWARM_EXTERNAL_ROOTS` path in
+`warnings: [{root, reason}]` instead of returning a silent partial list.
+
 ### `MODE_TOPOLOGY_MISMATCH`
 
 `start_research` (or `continue_research`) received a roster and an explicit

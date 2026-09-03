@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -13,10 +14,10 @@ from research_swarm.client_catalog import (
     ROSTER_REQUIRED_GUIDANCE,
     ClientCatalog,
     ClientCatalogError,
+    panel_content_sha256,
 )
 from research_swarm.roster import build_roster, infer_roster_topology
 from research_swarm.profiles import ProfileRegistry
-from research_swarm.roster import build_roster
 from research_swarm.service import ResearchService, ServiceError
 from tests.roster_fixtures import MINIMAL_ROSTER_PROFILE, minimal_qualified_roster
 from tests.test_specialist_profiles import profile as make_profile
@@ -660,3 +661,121 @@ def test_start_research_rejects_hand_built_unknown_profile(tmp_path: Path) -> No
     assert "no-such-profile" in exc.value.message
     runs = tmp_path / "archive" / "runs"
     assert not runs.exists() or not any(runs.iterdir())
+
+
+def _valid_panel(panel_id: str = "temp-panel", version: str = "1.0.0") -> dict[str, Any]:
+    unsigned = {
+        "schema_version": "panel-template.v1",
+        "panel_id": panel_id,
+        "version": version,
+        "topology": "PANEL",
+        "qualification_state": "CANDIDATE",
+        "members": [
+            {"member_id": "a", "profile_id": "p1"},
+            {"member_id": "b", "profile_id": "p2"},
+        ],
+        "non_substitutability_reason": "Two methods.",
+        "historical_evidence": {},
+        "shared_prompt_sha256": "a" * 64,
+        "source_yaml_sha256": "b" * 64,
+    }
+    unsigned["content_sha256"] = panel_content_sha256(unsigned)
+    return unsigned
+
+
+def _corrupt_json_file(path: Path) -> None:
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    digest = str(payload["content_sha256"])
+    payload["content_sha256"] = ("0" if digest[0] != "0" else "1") + digest[1:]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_corrupt_panel_is_invalid_not_missing(tmp_path: Path) -> None:
+    catalog = ClientCatalog(tmp_path / "archive")
+    panel = _valid_panel()
+    catalog.create_panel(panel)
+    path = catalog.panels_dir / f"{panel['panel_id']}__{panel['version']}.json"
+    _corrupt_json_file(path)
+
+    with pytest.raises(ClientCatalogError, match="PANEL_INVALID") as fetched:
+        catalog.get_panel(panel["panel_id"])
+    assert fetched.value.code == "PANEL_INVALID"
+    listed = catalog.list_panels()
+    assert listed["panels"] == []
+    assert listed["dropped"]
+    assert listed["dropped"][0]["id"] == panel["panel_id"]
+    assert listed["dropped"][0]["reason"]
+
+
+def test_corrupt_profile_is_invalid_not_missing(tmp_path: Path) -> None:
+    root = tmp_path / "archive"
+    catalog = ClientCatalog(root)
+    snapshot = make_profile(
+        profile_id="temp-corrupt-profile",
+        version="1.0.0",
+        state="CANDIDATE",
+        capability="DISCOVERY",
+        required_inputs=[],
+    )
+    catalog.create_profile(snapshot)
+    paths = list((root / "profile-registry" / "profiles").glob("profile-*.json"))
+    assert paths
+    _corrupt_json_file(paths[0])
+
+    with pytest.raises(ClientCatalogError, match="PROFILE_INVALID") as fetched:
+        catalog.get_profile("temp-corrupt-profile")
+    assert fetched.value.code == "PROFILE_INVALID"
+    listed = catalog.list_profiles()
+    dropped_ids = {item["id"] for item in listed["dropped"]}
+    assert "temp-corrupt-profile" in dropped_ids
+    assert all(
+        item["profile_id"] != "temp-corrupt-profile" for item in listed["profiles"]
+    )
+
+
+def test_broken_agency_catalog_is_dropped_not_empty_silence(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "archive"
+    catalog = ClientCatalog(root)
+    broken = tmp_path / "broken-agency"
+    (broken / "sources").mkdir(parents=True)
+    (broken / "sources" / "LICENSE").write_text("x\n", encoding="utf-8")
+    (broken / "inventory.v1.json").write_text("{not-json", encoding="utf-8")
+    catalog.agency_catalog_root = broken
+
+    listed = catalog.list_profiles()
+    assert listed["dropped"]
+    assert str(broken) in listed["dropped"][0]["id"]
+    assert listed["dropped"][0]["reason"]
+
+    (broken / "profiles" / "agency-broken").mkdir(parents=True)
+    (broken / "profiles" / "agency-broken" / "snapshot.json").write_text(
+        "{}", encoding="utf-8"
+    )
+    with pytest.raises(ClientCatalogError, match="PROFILE_INVALID") as fetched:
+        catalog.get_profile("agency-broken")
+    assert fetched.value.code == "PROFILE_INVALID"
+
+
+def test_invalid_external_root_is_warned_on_list_runs_and_search(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    missing = tmp_path / "no-such-catalog"
+    monkeypatch.setenv("RESEARCH_SWARM_EXTERNAL_ROOTS", str(missing))
+    service = ResearchService(
+        root=tmp_path / "archive",
+        owner_id="owner",
+        client_id="cli",
+        catalog=Catalog(tmp_path / "archive"),
+        launcher=lambda _: None,
+    )
+    listed = service.list_runs()
+    assert listed["runs"] == []
+    assert listed["warnings"]
+    assert listed["warnings"][0]["root"] == str(missing.resolve())
+    assert listed["warnings"][0]["reason"]
+    searched = service.search_evidence("anything")
+    assert searched["matches"] == []
+    assert searched["warnings"]
+    assert searched["warnings"][0]["root"] == str(missing.resolve())

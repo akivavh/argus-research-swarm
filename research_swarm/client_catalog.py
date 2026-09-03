@@ -116,6 +116,29 @@ def validate_panel_template(value: Mapping[str, Any]) -> dict[str, Any]:
     return json.loads(canonical_json(value).decode("utf-8"))
 
 
+def _panel_stem_identity(path: Path) -> tuple[str | None, str | None]:
+    stem = path.stem
+    if "__" in stem:
+        panel_id, version = stem.rsplit("__", 1)
+        return panel_id, version
+    return stem, None
+
+
+def _load_panel_file(
+    path: Path,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        return None, None, str(exc)
+    if not isinstance(raw, dict):
+        return None, None, "panel template must be an object"
+    try:
+        return validate_panel_template(raw), raw, None
+    except ClientCatalogError as exc:
+        return None, raw, exc.message
+
+
 def _bump_version(version: str) -> str:
     match = _VERSION_BUMP_RE.match(version.strip())
     if not match:
@@ -147,14 +170,14 @@ class ClientCatalog:
     def _ensure_panel_dirs(self) -> None:
         self.panels_dir.mkdir(parents=True, exist_ok=True)
 
-    def _sealed_agency_profiles(self) -> list[dict[str, Any]]:
+    def _sealed_agency_profiles(self) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
         root = self.agency_catalog_root
         if not (root / "sources" / "LICENSE").is_file():
-            return []
+            return [], []
         try:
-            return agency_candidate_snapshots(root)
-        except Exception:
-            return []
+            return agency_candidate_snapshots(root), []
+        except Exception as exc:
+            return [], [{"id": str(root), "reason": str(exc)}]
 
     def list_profiles(
         self,
@@ -165,15 +188,17 @@ class ClientCatalog:
     ) -> dict[str, Any]:
         live = [
             item.snapshot
-            for item in self.profile_registry.list(
+            for item in self.profile_registry.list_readable(
                 capability=capability,
                 domain=domain,
                 states=states,
             )
             if item.snapshot.get("profile_id") not in NOT_LIVING_LIBRARY_PROFILE_IDS
         ]
+        dropped = list(self.profile_registry.dropped_entries())
         sealed_rows: list[dict[str, Any]] = []
-        extra_profiles = list(self._sealed_agency_profiles())
+        extra_profiles, catalog_drops = self._sealed_agency_profiles()
+        dropped.extend(catalog_drops)
         allowed = set(states) if states is not None else None
         for snapshot in extra_profiles:
             if allowed is not None and snapshot["qualification_state"] not in allowed:
@@ -198,6 +223,7 @@ class ClientCatalog:
                 "Select or adapt profiles, then resolve_roster, then start_research "
                 "with the exact roster.v1."
             ),
+            "dropped": dropped,
         }
 
     def get_profile(self, profile_id: str, version: str | None = None) -> dict[str, Any]:
@@ -209,9 +235,10 @@ class ClientCatalog:
         try:
             selected = self.profile_registry.get(profile_id, version)
             return {"profile": selected.snapshot, "source": "registry"}
-        except ProfileRegistryError:
-            pass
-        extras = list(self._sealed_agency_profiles())
+        except ProfileRegistryError as exc:
+            if getattr(exc, "code", None) == "PROFILE_INVALID":
+                raise ClientCatalogError("PROFILE_INVALID", str(exc)) from exc
+        extras, catalog_drops = self._sealed_agency_profiles()
         matches = [
             item
             for item in extras
@@ -221,6 +248,15 @@ class ClientCatalog:
         if matches:
             matches.sort(key=lambda item: item["version"], reverse=True)
             return {"profile": matches[0], "source": "agency_agents_catalog"}
+        snapshot_path = (
+            self.agency_catalog_root / "profiles" / profile_id / "snapshot.json"
+        )
+        if catalog_drops and snapshot_path.is_file():
+            raise ClientCatalogError(
+                "PROFILE_INVALID",
+                f"profile exists but does not validate: {profile_id}: "
+                f"{catalog_drops[0]['reason']}",
+            )
         raise ClientCatalogError("PROFILE_NOT_FOUND", f"profile not found: {profile_id}")
 
     def get_profile_template(self) -> dict[str, Any]:
@@ -292,12 +328,22 @@ class ClientCatalog:
 
     def list_panels(self) -> dict[str, Any]:
         panels: list[dict[str, Any]] = []
+        dropped: list[dict[str, str]] = []
         if self.panels_dir.is_dir():
             for path in sorted(self.panels_dir.glob("*.json")):
-                try:
-                    panels.append(validate_panel_template(json.loads(path.read_text(encoding="utf-8"))))
-                except (OSError, json.JSONDecodeError, ClientCatalogError):
+                panel, raw, error = _load_panel_file(path)
+                if error is not None:
+                    identity = path.name
+                    if isinstance(raw, dict) and raw.get("panel_id"):
+                        identity = str(raw["panel_id"])
+                    else:
+                        stem_id, _ = _panel_stem_identity(path)
+                        if stem_id:
+                            identity = stem_id
+                    dropped.append({"id": identity, "reason": error})
                     continue
+                if panel is not None:
+                    panels.append(panel)
         by_key = {(row["panel_id"], row["version"]): row for row in panels}
         rows = sorted(by_key.values(), key=lambda row: (row["panel_id"], row["version"]))
         return {
@@ -306,28 +352,50 @@ class ClientCatalog:
             "guidance": (
                 "Use get_panel, optionally adapt_panel, then resolve_roster before start_research."
             ),
+            "dropped": dropped,
         }
 
     def get_panel(self, panel_id: str, version: str | None = None) -> dict[str, Any]:
         matches: list[tuple[str, dict[str, Any]]] = []
+        invalids: list[str] = []
         if self.panels_dir.is_dir():
             for path in sorted(self.panels_dir.glob("*.json")):
-                try:
-                    panel = validate_panel_template(
-                        json.loads(path.read_text(encoding="utf-8"))
-                    )
-                except (OSError, json.JSONDecodeError, ClientCatalogError):
+                panel, raw, error = _load_panel_file(path)
+                if error is not None:
+                    candidate_id = None
+                    candidate_version = None
+                    if isinstance(raw, dict):
+                        if isinstance(raw.get("panel_id"), str):
+                            candidate_id = raw["panel_id"]
+                        if isinstance(raw.get("version"), str):
+                            candidate_version = raw["version"]
+                    if candidate_id is None:
+                        candidate_id, candidate_version = _panel_stem_identity(path)
+                    if candidate_id != panel_id:
+                        continue
+                    if (
+                        version is not None
+                        and candidate_version is not None
+                        and candidate_version != version
+                    ):
+                        continue
+                    invalids.append(error)
                     continue
-                if panel["panel_id"] != panel_id:
+                if panel is None or panel["panel_id"] != panel_id:
                     continue
                 if version is not None and panel["version"] != version:
                     continue
                 matches.append(("registry", panel))
-        if not matches:
-            raise ClientCatalogError("PANEL_NOT_FOUND", f"panel not found: {panel_id}")
-        matches.sort(key=lambda item: item[1]["version"], reverse=True)
-        source, panel = matches[0]
-        return {"panel": panel, "source": source}
+        if matches:
+            matches.sort(key=lambda item: item[1]["version"], reverse=True)
+            source, panel = matches[0]
+            return {"panel": panel, "source": source}
+        if invalids:
+            raise ClientCatalogError(
+                "PANEL_INVALID",
+                f"panel exists but does not validate: {panel_id}: {invalids[0]}",
+            )
+        raise ClientCatalogError("PANEL_NOT_FOUND", f"panel not found: {panel_id}")
 
     def create_panel(self, panel: Mapping[str, Any]) -> dict[str, Any]:
         normalized = validate_panel_template(panel)

@@ -41,6 +41,41 @@ class RosterMember(TypedDict):
     starter_queries: list[str]
 
 
+class CatalogDrop(TypedDict):
+    id: str
+    reason: str
+
+
+class ExternalRootWarning(TypedDict):
+    root: str
+    reason: str
+
+
+class ListProfilesResult(TypedDict):
+    profiles: list[dict[str, Any]]
+    count: int
+    guidance: str
+    dropped: list[CatalogDrop]
+
+
+class ListPanelsResult(TypedDict):
+    panels: list[dict[str, Any]]
+    count: int
+    guidance: str
+    dropped: list[CatalogDrop]
+
+
+class ListRunsResult(TypedDict):
+    runs: list[dict[str, Any]]
+    warnings: list[ExternalRootWarning]
+
+
+class SearchEvidenceResult(TypedDict):
+    query: str
+    matches: list[dict[str, Any]]
+    warnings: list[ExternalRootWarning]
+
+
 def _json_object(value: Any) -> dict[str, Any]:
     """Unwrap an MCP/Pydantic nested model so the engine sees a plain dict."""
 
@@ -139,7 +174,7 @@ def create_server(
         capability: Capability | None = None,
         domain: str | None = None,
         states: list[QualificationState] | None = None,
-    ) -> dict[str, Any]:
+    ) -> ListProfilesResult:
         """List sealed and registry specialist profiles without mutating state."""
 
         return current_service().list_profiles(
@@ -179,7 +214,7 @@ def create_server(
         )
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
-    def list_panels() -> dict[str, Any]:
+    def list_panels() -> ListPanelsResult:
         """List sealed and registry panel templates without mutating state."""
 
         return current_service().list_panels()
@@ -327,7 +362,7 @@ def create_server(
         return current_service().cancel_research(run_id, idempotency_key=idempotency_key)
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
-    def list_runs(limit: int = 20, state: str | None = None) -> dict[str, Any]:
+    def list_runs(limit: int = 20, state: str | None = None) -> ListRunsResult:
         """List runs visible to the configured local owner identity."""
 
         return current_service().list_runs(limit=limit, state=state)
@@ -337,7 +372,7 @@ def create_server(
         query: str,
         run_id: str | None = None,
         limit: int = 20,
-    ) -> dict[str, Any]:
+    ) -> SearchEvidenceResult:
         """Search the durable evidence catalog using structured and FTS lookup."""
 
         return current_service().search_evidence(query, run_id=run_id, limit=limit)
