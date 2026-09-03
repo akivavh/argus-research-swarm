@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (commit, branch, dirty at start). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (commit, branch, dirty at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -156,7 +156,9 @@ enum would drop. Classification is `initial_phase_empty_retry_step` in
    strings are not in the literal set.
 
 If you see many of these, the worker returned a plan or a progress title
-instead of using tools.
+instead of using tools. `final/run-receipt.v1.json` counts them per
+`profile_id` in `initial_phase_empty_by_profile_id` (only profiles that
+had at least one; input for #56 and #49).
 
 ### `TRACE_TOOL_RECEIPT_ORPHAN`
 

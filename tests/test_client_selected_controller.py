@@ -2184,6 +2184,77 @@ def test_client_selected_contract_retry_is_planned_before_slow_sibling_completes
     assert tracer_attempts[1].retry_of_attempt_id == tracer_attempts[0].attempt_id
 
 
+def test_run_receipt_counts_initial_phase_empty_by_profile_id(
+    tmp_path: Path,
+) -> None:
+    quote = "The official policy names the current pipeline architecture."
+    blocked, _provider = _execute_two_member_panel(
+        tmp_path / "blocked",
+        suffix="receipt-empty-blocked",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(
+                    "https://example.com/receipt-empty-lib",
+                    quote,
+                    source_id="lib-lead",
+                )
+            ],
+            "branch:roster:red-team": [
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+            ],
+        },
+    )
+    recovered, _ = _execute_two_member_panel(
+        tmp_path / "recovered",
+        suffix="receipt-empty-recovered",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(
+                    "https://example.com/receipt-empty-lib-ok",
+                    quote,
+                    source_id="lib-lead",
+                )
+            ],
+            "branch:roster:red-team": [
+                _hollow_envelope("in_progress"),
+                _librarian_envelope(
+                    "https://example.com/receipt-empty-red-ok",
+                    quote,
+                    source_id="fetched",
+                    claim_id="retry-policy",
+                ),
+            ],
+        },
+    )
+
+    def _profile_id(result: Any, branch_id: str) -> str:
+        attempt = next(
+            item
+            for item in result.attempts
+            if item.branch_id == branch_id and item.profile_ref
+        )
+        return str(attempt.profile_ref["profile_id"])
+
+    _terminal, _report, blocked_receipt = _seal_controller_result(
+        tmp_path / "seal-blocked", blocked
+    )
+    blocked_red = _profile_id(blocked, "branch:roster:red-team")
+    blocked_lib = _profile_id(blocked, "branch:roster:librarian")
+    blocked_counts = blocked_receipt["initial_phase_empty_by_profile_id"]
+    assert blocked_counts == {blocked_red: 2}
+    assert blocked_lib not in blocked_counts
+
+    _terminal, _report, recovered_receipt = _seal_controller_result(
+        tmp_path / "seal-recovered", recovered
+    )
+    recovered_red = _profile_id(recovered, "branch:roster:red-team")
+    recovered_lib = _profile_id(recovered, "branch:roster:librarian")
+    recovered_counts = recovered_receipt["initial_phase_empty_by_profile_id"]
+    assert recovered_counts == {recovered_red: 1}
+    assert recovered_lib not in recovered_counts
+
+
 def test_client_selected_retry_prompt_contains_next_possible_step(
     tmp_path: Path,
 ) -> None:
