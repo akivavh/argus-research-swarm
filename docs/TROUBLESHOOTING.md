@@ -4,8 +4,8 @@ Every error code the engine can emit at run close, with its cause and fix.
 All of these were observed, diagnosed and fixed on real runs — none are
 hypothetical.
 
-Before the first start — which mode, which catalog call, what a CANDIDATE
-acknowledgement means — see [operating-model.md](operating-model.md).
+Before the first start — which mode, which catalog call, how to author a
+lens for this request — see [operating-model.md](operating-model.md).
 
 **Golden rule:** a `FAILED` or `BLOCKED` run is usually **not lost work**. The
 evidence ledger (sources, claims, receipts) is written incrementally and
@@ -135,6 +135,17 @@ in `local_sources.py`).
 
 Shrink the lot or add members. The engine does not split a causal group.
 
+### `ROSTER_FOCUS_REQUIRED`
+
+`resolve_roster(panel_id=…)` was called without a per-run `focus` for every
+member. The message names the member and the field (`focus`). No roster is
+sealed and no run is created. Mission and `starter_queries` may be omitted
+(panel/profile defaults apply); `focus` may not.
+
+Pass `member_focus` with `{member_id, focus}` for each wanted member, or use
+the explicit-`members` path which already requires `focus`. Factory text is
+not filled in silently.
+
 ### `ROSTER_PROFILE_HASH_MISMATCH`
 
 `resolve_roster` (explicit `members`) or `start_research` refused a pin
@@ -160,11 +171,11 @@ Call `list_profiles` / `get_profile` and pin an identity that exists.
 
 ### `ROSTER_PROFILE_STATE_MISMATCH`
 
-The supervisor (not `resolve_roster`) still compares `qualification_state` on
-the roster member to the catalog snapshot and fails the run with this code
-when they differ. That check is not part of pin verification at resolve/start;
-`qualification_state` is leaving the roster under #56, and this code goes with
-it. Until then, if you see it, the asserted state does not match `get_profile`.
+New `roster.v2` documents do not carry `qualification_state`; the supervisor
+does not compare state on them. Sealed `roster.v1` members still have the
+field, and the supervisor still compares it to the catalog snapshot. If you
+see this code, the asserted v1 state does not match `get_profile`. The
+certification ladder itself is part B of #56.
 
 ### Declared audit source inaccessible
 

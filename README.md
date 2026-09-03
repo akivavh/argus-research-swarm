@@ -18,7 +18,7 @@ One swarm, four modes, source-first:
 | **AUTO** | Discovery: the run grows itself (Python API opt-in; MCP/CLI pin a roster) |
 
 Which of those to pick, in what order, and what the choice means — including
-that MCP/CLI starts pin a `roster.v1` **topology**, that AUTO-as-growth is
+that MCP/CLI starts pin a roster **topology**, that AUTO-as-growth is
 not on those surfaces, and that `chosen_max_concurrency` does not cap a
 CLIENT_SELECTED wave — is [docs/operating-model.md](docs/operating-model.md).
 The wave itself is [Concurrency](docs/operating-model.md#concurrency).
@@ -55,7 +55,7 @@ Four principles:
 3. The topology grows itself (in AUTO, Python API only).
 4. Recall canaries decide whether a run is allowed to remember.
 
-A sealed contract freezes the terminal artifact. Absence is recorded in the ledger instead of being papered over. Branch genealogy keeps one logical branch, one physical attempt, and one reusable specialist profile as distinct entities. Profiles are versioned, qualified, and archived by hash; an external catalog only supplies candidates.
+A sealed contract freezes the terminal artifact. Absence is recorded in the ledger instead of being papered over. Branch genealogy keeps one logical branch, one physical attempt, and one reusable specialist profile as distinct entities. Profiles are versioned, hash-pinned, with provenance; an external catalog is seed material, not the short path.
 
 ## Requirements
 
@@ -118,7 +118,7 @@ research-swarm start \
   --local-source "C:\path\to\audit.canvas" \
   --mode AUTO \
   --idempotency-key "unique-key-1" \
-  --roster @roster.v1.json
+  --roster @roster.json
 
 research-swarm get RUN_ID
 research-swarm list
@@ -127,7 +127,7 @@ research-swarm artifacts RUN_ID
 research-swarm verify RUN_ID
 ```
 
-`start` requires `--roster`: the exact resolved `roster.v1` JSON (object, `@path`, or `-` for stdin). Grok is research-only and cannot invent the roster. Catalog flow before a run: list/get profiles and panels → optional create/adapt → `resolve_roster` → `start` with that roster. There is no `research-swarm resolve-roster` verb; produce the roster through MCP or by assembling `roster.v1` JSON. What each catalog step *means* is [docs/operating-model.md](docs/operating-model.md).
+`start` requires `--roster`: the exact resolved `roster.v2` JSON (object, `@path`, or `-` for stdin; sealed `roster.v1` documents still start). Grok is research-only and cannot invent the roster. Default catalog flow: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start` with that roster. Imported catalogs are seed material. There is no `research-swarm resolve-roster` verb; produce the roster through MCP or by assembling roster JSON. What each catalog step *means* is [docs/operating-model.md](docs/operating-model.md).
 
 The request form is `"local_sources": ["C:\\path\\to\\audit.canvas"]`; the CLI
 flag `--local-source` is repeatable. Supported audit formats include `.canvas`,
@@ -181,7 +181,7 @@ Wire that into Claude Code, Codex, or Cursor. Same tools, same archive.
 
 MCP tools: `capabilities`, `list_profiles`, `get_profile`, `get_profile_template`, `create_profile`, `adapt_profile`, `list_panels`, `get_panel`, `create_panel`, `adapt_panel`, `resolve_roster`, `start_research`, `get_research`, `provide_research_input`, `resume_research`, `continue_research`, `cancel_research`, `list_runs`, `search_evidence`, `list_artifacts`, `read_artifact`, `verify_run`.
 
-Catalog flow before research: `list_profiles` / `list_panels` → `get_profile` / `get_panel` → optional `create_profile` / `adapt_profile` or `create_panel` / `adapt_panel` → `resolve_roster` → `start_research` with the exact `roster.v1` passed separately from `research-request.v1`. Operator meaning of that flow — mode vs topology, CANDIDATE vs QUALIFIED, concurrency — is [docs/operating-model.md](docs/operating-model.md).
+Default catalog flow: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start_research` with the exact `roster.v2` passed separately from `research-request.v1`. Imported catalogs are seed material, not the short path. Operator meaning of that flow — mode vs topology, concurrency — is [docs/operating-model.md](docs/operating-model.md).
 
 ## Papers
 

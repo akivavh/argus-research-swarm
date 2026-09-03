@@ -685,19 +685,16 @@ def _legacy_stage_fixture_roster(context: LiveStageContext) -> dict[str, Any]:
                 "profile_id": snapshot["profile_id"],
                 "profile_version": snapshot["version"],
                 "profile_content_sha256": snapshot["content_sha256"],
-                "qualification_state": snapshot["qualification_state"],
                 "mission": snapshot["mission"],
                 "focus": f"Execute sealed stage {stage_id}.",
                 "starter_queries": [f"controlled {stage_id} query"],
+                "lens_origin": "registry",
+                "sharpened": True,
             }
         ],
         selection_reason=(
             "Legacy sealed campaign stage omitted roster; controlled CLIENT_SELECTED "
             "fixture preserves ROSTER_REQUIRED at public start_research."
-        ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason=(
-            "Controlled dry-run/fixture acknowledgement for legacy stages."
         ),
     )
 

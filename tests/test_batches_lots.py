@@ -42,8 +42,6 @@ def _batches_roster(*member_ids: str) -> tuple[dict[str, Any], dict[str, Any]]:
         selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
         members=[_member_from_snapshot(tracer, member_id=item) for item in member_ids],
         selection_reason="Declared lots, one member per lot.",
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     ), tracer
 
 
@@ -60,8 +58,6 @@ def _single_roster() -> tuple[dict[str, Any], dict[str, Any]]:
         selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
         members=[_member_from_snapshot(tracer, member_id="principal")],
         selection_reason="One member, local files, empty seed_urls.",
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     ), tracer
 
 
@@ -90,8 +86,6 @@ def _panel_roster() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         panel_non_substitutability_reason=(
             "Discovery and adversarial check are non-substitutable."
         ),
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Fixture-only experimental acknowledgement.",
     )
     return roster, librarian, red_team
 

@@ -2563,7 +2563,7 @@ class ResearchController:
                     "ROSTER_PROFILE_HASH_MISMATCH",
                     f"{member['profile_id']}@{member['profile_version']} hash does not match roster pin",
                 )
-            if snapshot["qualification_state"] != member["qualification_state"]:
+            if "qualification_state" in member and snapshot["qualification_state"] != member["qualification_state"]:
                 raise ControllerError(
                     "ROSTER_PROFILE_STATE_MISMATCH",
                     f"{member['profile_id']}@{member['profile_version']} state does not match roster pin",
@@ -2915,7 +2915,7 @@ class ResearchController:
                 "ROSTER_PROFILE_HASH_MISMATCH",
                 f"{member['profile_id']}@{member['profile_version']} hash does not match roster pin",
             )
-        if snapshot["qualification_state"] != member["qualification_state"]:
+        if "qualification_state" in member and snapshot["qualification_state"] != member["qualification_state"]:
             raise ControllerError(
                 "ROSTER_PROFILE_STATE_MISMATCH",
                 f"{member['profile_id']}@{member['profile_version']} state does not match roster pin",
