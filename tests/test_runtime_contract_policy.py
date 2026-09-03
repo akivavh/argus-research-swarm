@@ -762,6 +762,7 @@ def test_grok_runtime_environment_enables_fetch_and_disables_non_web_extensions(
     assert env["GROK_SUBAGENTS"] == "0"
     assert env["GROK_TOOL_SEARCH"] == "0"
     assert env["GROK_LSP_TOOLS"] == "0"
+    assert env["NO_COLOR"] == "1"
 
 
 def test_frozen_corpus_none_command_has_zero_tools_and_hash_bound_prompt(
@@ -2526,6 +2527,133 @@ def test_preflight_retains_models_stderr_when_catalog_returns_nonzero(
     assert models[0]["stderr"] == stderr
     assert models[0]["exit_code"] == 2
     assert models[0]["stdout"] == ""
+
+
+def _ansi_wrap_help_markers(text: str) -> str:
+    """Insert CSI SGR inside the three help literals, as a colour TTY does."""
+
+    replacements = {
+        "--tools <TOOLS>": "--\x1b[1mtools <TOOLS>\x1b[0m",
+        "--disable-web-search": "--\x1b[1mdisable-web-search\x1b[0m",
+        "Disable web search and web fetch tools": (
+            "Disable web search and web fetch\x1b[1m tools\x1b[0m"
+        ),
+    }
+    wrapped = text
+    for literal, coloured in replacements.items():
+        wrapped = wrapped.replace(literal, coloured)
+    return wrapped
+
+
+def test_preflight_probe_env_sets_no_color() -> None:
+    seen: list[dict[str, str]] = []
+
+    def catalog(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        env = kwargs.get("env")
+        assert isinstance(env, dict)
+        seen.append(dict(env))
+        return catalog_result(command)
+
+    provider = GrokCLIProvider(
+        runner=catalog,
+        catalog_runner=catalog,
+        allow_unisolated_test_provider=True,
+    )
+    provider.preflight()
+    help_envs = [
+        env
+        for env, command in zip(
+            seen,
+            [
+                ["grok", "models"],
+                ["grok", "--no-auto-update", "--help"],
+            ],
+            strict=False,
+        )
+    ]
+    assert seen
+    assert all(env.get("NO_COLOR") == "1" for env in seen)
+    assert help_envs
+
+
+def test_preflight_accepts_help_markers_wrapped_in_ansi_csi(
+    tmp_path: Path,
+) -> None:
+    colored = _ansi_wrap_help_markers(GROK_WEB_CAPABILITY_HELP)
+    assert colored != GROK_WEB_CAPABILITY_HELP
+    assert colored.count("--disable-web-search") == 0
+
+    def catalog(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        output = (
+            colored
+            if command[1:] == ["--no-auto-update", "--help"]
+            else "Available: grok-4.6 grok-4.5\n"
+        )
+        return subprocess.CompletedProcess(command, 0, output, "")
+
+    provider = GrokCLIProvider(
+        runner=_trace_exporting_runner(),
+        catalog_runner=catalog,
+        allow_unisolated_test_provider=True,
+    )
+    inv = invocation(tmp_path)
+    result = provider.invoke(inv)
+    assert result.receipt.capability_probe_retried is False
+    failure_path = (
+        tmp_path / str(result.receipt.physical_attempt_slug) / "preflight-failure.json"
+    )
+    assert not failure_path.exists()
+    preflight = json.loads(
+        (tmp_path / str(result.receipt.physical_attempt_slug) / "preflight.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert preflight["capability_probe"]["stdout"] == colored
+    verify_grok_provider_preflight_receipt(preflight)
+
+
+def test_preflight_still_blocks_after_retry_when_a_help_marker_is_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slept: list[float] = []
+    monkeypatch.setattr(
+        "research_swarm.provider.time.sleep", lambda seconds: slept.append(seconds)
+    )
+    missing = GROK_WEB_CAPABILITY_HELP.replace("web fetch", "remote retrieval")
+
+    def catalog(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        output = (
+            missing
+            if command[1:] == ["--no-auto-update", "--help"]
+            else "grok-4.6\n"
+        )
+        return subprocess.CompletedProcess(command, 0, output, "")
+
+    def forbidden(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        raise AssertionError(f"blocked preflight must not invoke {command!r}")
+
+    provider = GrokCLIProvider(
+        runner=forbidden,
+        catalog_runner=catalog,
+        allow_unisolated_test_provider=True,
+    )
+    inv = invocation(tmp_path)
+    with pytest.raises(ProviderError) as captured:
+        provider.invoke(inv)
+    assert captured.value.code == "BLOCKED_WEB_CAPABILITY_UNVERIFIED"
+    assert slept == [5]
+    assert (
+        "Grok help is missing or ambiguously repeats the native web capability contract"
+        in captured.value.message
+    )
+    failure_path = (
+        tmp_path / physical_attempt_slug(inv.attempt_id) / "preflight-failure.json"
+    )
+    assert failure_path.is_file()
+    document = json.loads(failure_path.read_text(encoding="utf-8"))
+    helps = _help_captures(document)
+    assert len(helps) == 2
+    assert all(row["stdout"] == missing for row in helps)
 
 
 @pytest.mark.parametrize("resolved", ["grok-4.5", "grok-beta", "grok-4.6-latest"])

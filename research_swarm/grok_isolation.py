@@ -448,6 +448,9 @@ def prepare_isolated_grok(
     }
     child_env.update(_COMPAT_ENV)
     child_env.update(_PROCESS_CONTROLS)
+    # A colour-enabled parent console makes `grok --help` emit CSI inside
+    # option names; the capability probe then misses contiguous literals.
+    child_env["NO_COLOR"] = "1"
     # A caller cannot re-enable Sci-Hub by inheriting PAPER_SEARCH_MCP_SCI_HUB=1.
     child_env["PAPER_SEARCH_MCP_SCI_HUB"] = "0"
     child_env["PAPER_SEARCH_MCP_UNPAYWALL_EMAIL"] = unpaywall_email

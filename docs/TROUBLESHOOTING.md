@@ -372,7 +372,7 @@ home and invocation endpoint used for the decision.
 Preflight refused to start a worker because Grok's native web surface could
 not be proved. The probe is `grok --no-auto-update --help` under the sealed
 isolation home. The engine requires each of these literals **exactly once**
-in `stdout + stderr`:
+in `stdout + stderr` (after stripping ANSI CSI SGR sequences):
 
 - `--tools <TOOLS>`
 - `--disable-web-search`
@@ -380,6 +380,21 @@ in `stdout + stderr`:
 
 The exact-once rule is not relaxed. A marker missing, duplicated, or joined
 with other help text still blocks.
+
+**Known cause:** a supervisor started from a grok session inherits that
+session's colour-enabled console. `grok --help` then emits CSI sequences
+*inside* option names (`\x1b[1m--disable-web-search\x1b[0m`), so the three
+literals are no longer contiguous and the count fails. Reproductions from a
+plain shell (no colour) pass. A retry does not help while the child still
+sees a colour terminal.
+
+**Mechanism:** every auxiliary and worker child environment the provider
+builds (`_base_env` / `_provider_env_controls`, and the isolation
+`child_env`) sets `NO_COLOR=1`. The CLI has no `--no-color` flag; `NO_COLOR`
+is the switch it honours (confirmed: `NO_COLOR=1` on the supervisor was
+enough for the PR #75 canary; `TERM=dumb` is not required). As a second
+line, the probe strips CSI SGR (`\x1b[...m`) before counting so a leaked
+colour terminal cannot split the literals.
 
 The probe is retried **once after 5 seconds** when the first `--help` exits
 non-zero or the marker counts fail. Only the second failure produces this
@@ -390,17 +405,19 @@ they still persist evidence when they fail.
 (the attempt directory, created when the probe fails — even if no worker
 ran). If preflight ran before an attempt existed, the same file is in the
 run's `provider/` directory. The error message names the path. The file
-holds command, exit code, full stdout/stderr (truncated at 64 KiB with a
-mark), marker counts, timestamp, isolated `GROK_HOME`, and probe attempt
-number. A retried `--help` stores **both** captures. A first-fail /
-second-pass preflight continues; the attempt receipt then has
+holds the **raw** command, exit code, stdout/stderr (truncated at 64 KiB
+with a mark), marker counts taken after CSI stripping, timestamp, isolated
+`GROK_HOME`, and probe attempt number. When CSI had to be removed, the
+capture sets `ansi_stripped: true` and the error message says so if the
+stripped text still fails. A retried `--help` stores **both** captures. A
+first-fail / second-pass preflight continues; the attempt receipt then has
 `capability_probe_retried: true` and the file is still retained.
 
 This block happens before paid invocation. Reprocess will not re-run the
 probe. Inspect `preflight-failure.json`, then **relaunch** a new run. If the
-file shows a duplicated or truncated help page under load, retrying after
-the competing workers finish is the documented recovery; if the markers are
-genuinely missing, the pinned Grok binary is the defect.
+raw stdout contains CSI inside option names, the `NO_COLOR` control is the
+fix and a new engine with it should pass; if the markers are genuinely
+absent after stripping, the pinned Grok binary is the defect.
 
 ### `CLAIM_PARENT_MISSING`
 

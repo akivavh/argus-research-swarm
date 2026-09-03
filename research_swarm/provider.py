@@ -1734,6 +1734,9 @@ class GrokCLIProvider:
             "GROK_SUBAGENTS": "0",
             "GROK_TOOL_SEARCH": "0",
             "GROK_LSP_TOOLS": "0",
+            # Help and inspect emit CSI inside option names when the parent
+            # grok session handed the child a colour-enabled console (#76).
+            "NO_COLOR": "1",
         }
 
     def _base_env(self, tool_contract: str = TOOL_CONTRACT_WEB) -> dict[str, str]:
@@ -3043,6 +3046,9 @@ class GrokCLIProvider:
         return deepcopy(document)
 
 
+_ANSI_CSI_SGR = re.compile(r"\x1b\[[0-9;]*m")
+
+
 def _clip_preflight_stream(value: str | None) -> tuple[str, bool]:
     text = value or ""
     raw = text.encode("utf-8")
@@ -3052,10 +3058,20 @@ def _clip_preflight_stream(value: str | None) -> tuple[str, bool]:
     return clipped + PREFLIGHT_TRUNCATION_MARK, True
 
 
+def _strip_ansi_csi(value: str) -> tuple[str, bool]:
+    stripped = _ANSI_CSI_SGR.sub("", value or "")
+    return stripped, stripped != (value or "")
+
+
+def _joined_help_output(stdout: str, stderr: str) -> str:
+    return stdout + ("\n" if stdout and stderr else "") + stderr
+
+
 def _help_marker_counts(stdout: str, stderr: str) -> dict[str, int]:
-    raw = stdout + ("\n" if stdout and stderr else "") + stderr
+    stripped, _ = _strip_ansi_csi(_joined_help_output(stdout, stderr))
     return {
-        name: raw.count(literal) for name, literal in _GROK_WEB_HELP_MARKERS.items()
+        name: stripped.count(literal)
+        for name, literal in _GROK_WEB_HELP_MARKERS.items()
     }
 
 
@@ -3085,7 +3101,8 @@ def _capture_preflight_command(
 ) -> dict[str, Any]:
     clipped_out, out_truncated = _clip_preflight_stream(stdout)
     clipped_err, err_truncated = _clip_preflight_stream(stderr)
-    return {
+    _, ansi_stripped = _strip_ansi_csi(_joined_help_output(stdout or "", stderr or ""))
+    capture: dict[str, Any] = {
         "probe_attempt": probe_attempt,
         "command": [str(item) for item in command],
         "exit_code": exit_code,
@@ -3096,6 +3113,9 @@ def _capture_preflight_command(
         "marker_counts": _help_marker_counts(stdout or "", stderr or ""),
         "timestamp": _utc_now(),
     }
+    if ansi_stripped:
+        capture["ansi_stripped"] = True
+    return capture
 
 
 def _exact_token_count(value: str | bytes, token: str | bytes) -> int:
@@ -3142,14 +3162,21 @@ def _build_grok_web_capability_probe(
         )
     stdout = completed.stdout or ""
     stderr = completed.stderr or ""
-    raw = stdout + ("\n" if stdout and stderr else "") + stderr
+    raw = _joined_help_output(stdout, stderr)
+    stripped, ansi_stripped = _strip_ansi_csi(raw)
     marker_counts = {
-        name: raw.count(literal) for name, literal in _GROK_WEB_HELP_MARKERS.items()
+        name: stripped.count(literal)
+        for name, literal in _GROK_WEB_HELP_MARKERS.items()
     }
     if any(count != 1 for count in marker_counts.values()):
+        message = (
+            "Grok help is missing or ambiguously repeats the native web capability contract"
+        )
+        if ansi_stripped:
+            message += " after stripping ANSI CSI sequences"
         raise ProviderError(
             "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
-            "Grok help is missing or ambiguously repeats the native web capability contract",
+            message,
         )
 
     if binary_path is not None:
@@ -3181,7 +3208,7 @@ def _build_grok_web_capability_probe(
     else:
         tool_id_source = "injected_help_fixture"
         tool_id_counts = {
-            tool_id: _exact_token_count(raw, tool_id)
+            tool_id: _exact_token_count(stripped, tool_id)
             for tool_id in GROK_CLI_WEB_TOOL_IDS
         }
         # Exact-once keeps injected evidence intentionally stricter than the
@@ -3289,13 +3316,14 @@ def _verify_grok_web_capability_probe(
             "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
             "web capability raw-output hash is not reproducible",
         )
-    raw = stdout + ("\n" if stdout and stderr else "") + stderr
+    raw = _joined_help_output(stdout, stderr)
+    stripped, _ = _strip_ansi_csi(raw)
     expected_markers = {
         name: {"literal": literal, "count": 1}
         for name, literal in _GROK_WEB_HELP_MARKERS.items()
     }
     if probe.get("help_markers") != expected_markers or any(
-        raw.count(literal) != 1 for literal in _GROK_WEB_HELP_MARKERS.values()
+        stripped.count(literal) != 1 for literal in _GROK_WEB_HELP_MARKERS.values()
     ):
         raise ProviderError(
             "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
@@ -3335,7 +3363,8 @@ def _verify_grok_web_capability_probe(
                 "native web tool-ID evidence is incomplete",
             )
         if source == "injected_help_fixture" and (
-            row["exact_token_count"] != 1 or _exact_token_count(raw, tool_id) != 1
+            row["exact_token_count"] != 1
+            or _exact_token_count(stripped, tool_id) != 1
         ):
             raise ProviderError(
                 "BLOCKED_WEB_CAPABILITY_UNVERIFIED",
