@@ -199,7 +199,7 @@ suite en verde sin arreglar nada, y a partir de ahí el trabajo deja de ser
 verificable. El resto —escribir, borrar, refactorizar, correr comandos,
 instalar, delegar— está permitido sin pedir permiso.
 
-Dos capas, con alcances distintos. Una regla sin mecanismo se nombra como
+Tres capas, con alcances distintos. Una regla sin mecanismo se nombra como
 política, no como control.
 
 - **`[permission] deny`** en `.grok/config.toml` — lo que se decide por
@@ -219,8 +219,16 @@ política, no como control.
   destino de escritura (`>`, `>>`, `tee`, `open(..., 'w')`, heredoc). Un
   hook que revienta o expira **falla abierto**, así que no se le confía lo
   que la regla nativa ya cubre.
+- **el tripwire de `verify_gate.py`** — el recibo `.grok/gate-last.json`
+  guarda el número de tests recogidos (`collected`). Si la siguiente corrida
+  recoge menos, bloquea nombrando ambos números. No es un muro: cubre las
+  puertas que nadie enumeró. Para aceptar una reducción legítima, Akiva
+  borra el recibo (está en `.gitignore`). El deny cubre `Edit`/`Write` de
+  ese archivo y `rm`/`del`/`Remove-Item` sobre `*gate-last*`. **Límite del
+  tripwire:** un `>` sobre el recibo desde shell sólo lo ve el hook, no el
+  deny.
 
-**Fuera de las dos capas (política, no control):** un MCP con acceso a
+**Fuera de las tres capas (política, no control):** un MCP con acceso a
 disco, un editor externo, un path de tests en una variable de shell, un
 script invocado que escribe tests por dentro. El agente
 `.grok/agents/cazador-de-flaky.md` conserva `bash` (mide corriendo la suite

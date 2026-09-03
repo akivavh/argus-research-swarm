@@ -59,6 +59,14 @@ deny = [
     "Bash(gh issue reopen:*)",
     "Edit(pytest.ini)",
     "Edit(setup.cfg)",
+    # Recibo del gate (issue #52). Tripwire: si collected baja, verify_gate
+    # bloquea. Akiva borra el archivo para aceptar una reduccion legitima.
+    # Un `>` sobre este path desde shell lo ve el hook, no este deny.
+    "Edit(.grok/gate-last.json)",
+    "Write(.grok/gate-last.json)",
+    "Bash(rm *gate-last*)",
+    "Bash(del *gate-last*)",
+    "Bash(Remove-Item *gate-last*)",
 ]
 
 # `conftest.py` estuvo en esta lista y se saco el 2026-08-27, despues de la
