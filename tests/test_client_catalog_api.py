@@ -19,6 +19,7 @@ from research_swarm.client_catalog import (
 from research_swarm.roster import (
     ROSTER_SCHEMA_V2,
     build_roster,
+    derive_lens_origin,
     infer_roster_topology,
     public_roster_members,
     seal_roster_member,
@@ -140,6 +141,8 @@ def _panel_roster(root: Path) -> dict[str, Any]:
         required_inputs=[],
     )
     ProfileRegistry(root / "profile-registry").register(second)
+    first_focus = "First method."
+    second_focus = "Second method."
     return build_roster(
         roster_id="test-panel-roster",
         topology="PANEL",
@@ -150,39 +153,41 @@ def _panel_roster(root: Path) -> dict[str, Any]:
                 "profile_id": first["profile_id"],
                 "profile_version": first["version"],
                 "profile_content_sha256": first["content_sha256"],
-                "qualification_state": first["qualification_state"],
                 "mission": first["mission"],
-                "focus": "First method.",
+                "focus": first_focus,
                 "starter_queries": ["controlled offline query"],
+                "lens_origin": derive_lens_origin(first.get("provenance")),
+                "sharpened": first_focus != first["mission"],
             },
             {
                 "member_id": "sibling",
                 "profile_id": second["profile_id"],
                 "profile_version": second["version"],
                 "profile_content_sha256": second["content_sha256"],
-                "qualification_state": second["qualification_state"],
                 "mission": second["mission"],
-                "focus": "Second method.",
+                "focus": second_focus,
                 "starter_queries": ["controlled offline query"],
+                "lens_origin": derive_lens_origin(second.get("provenance")),
+                "sharpened": second_focus != second["mission"],
             },
         ],
         selection_reason="Offline panel roster for mode/topology tests.",
         panel_non_substitutability_reason="Two methods, not interchangeable personas.",
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Controlled fixture acknowledgement.",
     )
 
 
 def _batches_roster() -> dict[str, Any]:
     snapshot = MINIMAL_ROSTER_PROFILE
+    focus = "One lot."
     member = {
         "profile_id": snapshot["profile_id"],
         "profile_version": snapshot["version"],
         "profile_content_sha256": snapshot["content_sha256"],
-        "qualification_state": snapshot["qualification_state"],
         "mission": snapshot["mission"],
-        "focus": "One lot.",
+        "focus": focus,
         "starter_queries": ["controlled offline query"],
+        "lens_origin": derive_lens_origin(snapshot.get("provenance")),
+        "sharpened": focus != snapshot["mission"],
     }
     return build_roster(
         roster_id="test-batches-roster",
@@ -193,8 +198,6 @@ def _batches_roster() -> dict[str, Any]:
             {"member_id": "lot-b", **member},
         ],
         selection_reason="Offline BATCHES roster for mode/topology tests.",
-        candidate_experimental_acknowledgement=True,
-        candidate_acknowledgement_reason="Controlled fixture acknowledgement.",
     )
 
 
