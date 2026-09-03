@@ -317,6 +317,10 @@ def canonicalise(raw: bytes, media_type: str) -> str:
             pages = [(page.extract_text() or "").strip() for page in reader.pages]
         except Exception as exc:  # pypdf exposes several parser-specific exceptions
             raise RetentionError("PDF_EXTRACTION_FAILED", str(exc)) from exc
+        if not any(pages):
+            raise RetentionError(
+                "CANONICAL_TEXT_EMPTY", "source produced no retainable text"
+            )
         # Page markers are part of the canonical projection, making page
         # locators reproducible even when extraction whitespace changes.
         text = "\n\n".join(

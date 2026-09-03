@@ -129,7 +129,11 @@ research-swarm verify RUN_ID
 
 The request form is `"local_sources": ["C:\\path\\to\\audit.canvas"]`; the CLI
 flag `--local-source` is repeatable. Supported audit formats include `.canvas`,
-`.md`, `.json`, and `.pdf` (PDF text extraction is not OCR). If request text
+`.md`, `.json`, and `.pdf` (PDF text extraction is not OCR). The worker prompt
+budget is bytes of canonical text the host embeds, not the file's container
+size — a PDF may be large on disk and still fit, or fail with
+`LOCAL_SOURCE_NO_TEXT` when there is no extractable text. A separate 32 MiB
+host read ceiling bounds how many bytes are read from disk. If request text
 mentions a real local locator (drive-qualified, absolute, `file://`, or a path
 with separators) without declaring it, intake fails with
 `UNDECLARED_LOCAL_SOURCE` before a run or provider call exists. Bare filenames
