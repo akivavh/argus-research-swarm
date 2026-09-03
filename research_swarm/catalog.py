@@ -1230,6 +1230,14 @@ class Catalog:
             )
 
         archive = self.archive(run_id)
+        note_path = archive.path / "runtime" / "mode-resolution.v1.json"
+        if note_path.is_file():
+            try:
+                note = json.loads(note_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                note = None
+            if isinstance(note, dict):
+                checkpoint_value.setdefault("mode_resolution", note)
         destination = archive._safe_relative("runtime/checkpoint.v1.json")
         with _ExclusiveFileLock(archive._lock_path):
             if archive.sealed:

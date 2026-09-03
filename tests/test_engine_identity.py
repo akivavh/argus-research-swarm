@@ -51,6 +51,9 @@ def _init_repo(path: Path, *, branch: str, dirty: bool) -> str:
 def _identity(commit: str, branch: str, dirty: bool) -> dict[str, Any]:
     return {
         "schema_version": "engine-identity.v1",
+        "distribution_tree_sha256": "a" * 64,
+        "package_version": "0.1.0",
+        "source": "checkout",
         "commit": commit,
         "branch": branch,
         "dirty": dirty,
@@ -139,9 +142,12 @@ def test_capture_engine_identity_reads_commit_branch_and_dirty(tmp_path: Path) -
 
     identity = capture_engine_identity(root=repo)
 
+    assert identity["source"] == "checkout"
     assert identity["commit"] == head
     assert identity["branch"] == "canary/35-36"
     assert identity["dirty"] is True
+    assert identity["package_version"]
+    assert len(identity["distribution_tree_sha256"]) == 64
 
 
 def test_capture_engine_identity_reports_a_clean_tree(tmp_path: Path) -> None:
@@ -153,19 +159,25 @@ def test_capture_engine_identity_reports_a_clean_tree(tmp_path: Path) -> None:
 
     identity = capture_engine_identity(root=repo)
 
+    assert identity["source"] == "checkout"
     assert identity["commit"] == head
     assert identity["branch"] == "main"
     assert identity["dirty"] is False
 
 
 def test_capture_engine_identity_is_null_outside_a_git_repo(tmp_path: Path) -> None:
+    from research_swarm import __version__
     from research_swarm.engine_identity import capture_engine_identity
+    from research_swarm.verification import runtime_fingerprint
 
     identity = capture_engine_identity(root=tmp_path)
 
+    assert identity["source"] == "installed"
     assert identity["commit"] is None
     assert identity["branch"] is None
     assert identity["dirty"] is None
+    assert identity["package_version"] == __version__
+    assert identity["distribution_tree_sha256"] == runtime_fingerprint().tree_sha256
 
 
 def test_capture_invokes_git_against_the_package_source_not_cwd(
@@ -180,12 +192,16 @@ def test_capture_invokes_git_against_the_package_source_not_cwd(
         observed.append(list(argv))
         return subprocess.CompletedProcess(argv, 0, stdout="deadbeef\n", stderr="")
 
-    capture_engine_identity(runner=runner)
+    identity = capture_engine_identity(runner=runner)
 
     package_root = str(Path(__file__).resolve().parents[1])
     assert observed
     assert {cmd[2] for cmd in observed} == {package_root}
     assert all(cmd[:2] == ["git", "-C"] for cmd in observed)
+    assert any(cmd[3:] == ["rev-parse", "--show-toplevel"] for cmd in observed)
+    # The fake runner's toplevel is not the package root, so git fields stay null.
+    assert identity["source"] == "installed"
+    assert identity["commit"] is None
 
 
 def test_run_receipt_records_engine_captured_at_run_start(
@@ -198,6 +214,9 @@ def test_run_receipt_records_engine_captured_at_run_start(
     assert "roster_members" in receipt
     assert isinstance(receipt["roster_members"], list)
     assert receipt["engine"] == {
+        "distribution_tree_sha256": started["distribution_tree_sha256"],
+        "package_version": started["package_version"],
+        "source": "checkout",
         "commit": started["commit"],
         "branch": started["branch"],
         "dirty": True,
@@ -238,3 +257,27 @@ def test_two_engines_cannot_seal_identical_receipts(
     second.pop("run_id", None)
     assert first["engine"] != second["engine"]
     assert json.dumps(first, sort_keys=True) != json.dumps(second, sort_keys=True)
+
+
+def test_copied_package_inside_a_foreign_git_repo_does_not_seal_that_commit(
+    tmp_path: Path,
+) -> None:
+    from research_swarm.engine_identity import capture_engine_identity
+
+    foreign = tmp_path / "dotfiles"
+    foreign.mkdir()
+    foreign_head = _init_repo(foreign, branch="main", dirty=False)
+    nested = foreign / "uv" / "tools" / "research-swarm"
+    nested.mkdir(parents=True)
+    (nested / "research_swarm").mkdir()
+    (nested / "research_swarm" / "__init__.py").write_text("# copied wheel\n", encoding="utf-8")
+
+    identity = capture_engine_identity(root=nested)
+
+    assert identity["source"] == "installed"
+    assert identity["commit"] is None
+    assert identity["branch"] is None
+    assert identity["dirty"] is None
+    assert identity["commit"] != foreign_head
+    assert identity["package_version"]
+    assert len(identity["distribution_tree_sha256"]) == 64

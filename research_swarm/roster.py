@@ -139,6 +139,37 @@ def infer_roster_topology(
     return "PANEL"
 
 
+MODE_RESOLUTION_REASON = "roster topology governs CLIENT_SELECTED runs"
+MODE_RESOLUTION_RELATIVE = "runtime/mode-resolution.v1.json"
+
+
+def canonical_topology_name(value: str) -> str:
+    text = str(value).upper()
+    return "BATCHES" if text == "BATCH" else text
+
+
+def explicit_mode_contradicts_topology(request_mode: str, roster_topology: str) -> bool:
+    requested = str(request_mode or "AUTO").upper()
+    if requested == "AUTO":
+        return False
+    return canonical_topology_name(requested) != canonical_topology_name(roster_topology)
+
+
+def mode_resolution_for_roster(
+    request_mode: str, roster_topology: str
+) -> dict[str, str] | None:
+    """AUTO with a roster means unspecified: topology governs. Do not rewrite mode."""
+
+    requested = str(request_mode or "AUTO").upper()
+    if requested != "AUTO":
+        return None
+    return {
+        "requested": "AUTO",
+        "effective": canonical_topology_name(roster_topology),
+        "reason": MODE_RESOLUTION_REASON,
+    }
+
+
 def _canonical_bytes(value: Any) -> bytes:
     return json.dumps(
         value,
