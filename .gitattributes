@@ -1,0 +1,2 @@
+# Catalog source bytes are pinned by sha256. core.autocrlf must not rewrite them.
+catalogs/** -text

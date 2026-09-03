@@ -20,8 +20,22 @@ import re
 import sys
 from pathlib import Path
 
+try:
+    from scripts.repo_root import derive_repo_root
+except ImportError:
+    from repo_root import derive_repo_root  # type: ignore[no-redef]
+
 REPO = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = REPO / ".github" / "ISSUE_TEMPLATE"
+
+
+def templates_dir(cwd: str | Path | None = None, *, script_file: Path | None = None) -> Path:
+    return (
+        derive_repo_root(cwd, script_file=script_file or Path(__file__))
+        / ".github"
+        / "ISSUE_TEMPLATE"
+    )
+
 
 TYPE_BUG = "type/bug"
 TYPE_FEATURE = "type/feature"
@@ -192,8 +206,8 @@ def _body(tokens: list[str], cwd: Path) -> str | None:
     return _unescape_body(bodies[-1])
 
 
-def _template_defaults(filename: str) -> dict[str, str]:
-    path = TEMPLATE_DIR / filename
+def _template_defaults(filename: str, directory: Path | None = None) -> dict[str, str]:
+    path = (directory or TEMPLATE_DIR) / filename
     try:
         return parse_sections(path.read_text(encoding="utf-8"))
     except OSError:
@@ -239,7 +253,7 @@ def evaluate(command: str, cwd: str | Path | None = None) -> str | None:
             f".github/ISSUE_TEMPLATE/{filename}."
         )
 
-    defaults = _template_defaults(filename)
+    defaults = _template_defaults(filename, templates_dir(cwd))
     sections = parse_sections(body)
     missing = [
         heading

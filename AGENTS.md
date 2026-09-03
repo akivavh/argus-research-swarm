@@ -29,8 +29,10 @@ mientras el instrumento que lo mide sea poco fiable.
 **R2 · Carpeta trusted o los hooks se saltan en silencio.**
 Los hooks de `.grok/hooks/` solo corren si la carpeta está en
 `~/.grok/trusted_folders.toml` (`grok --trust` o `/hooks-trust`). Sin trust no
-fallan ni avisan: simplemente no existen. Comprueba con `grok inspect --json`
-que aparecen con `source: project` antes de fiarte de ellos.
+fallan ni avisan: simplemente no existen. **Cada worktree es una carpeta
+distinta: hay que añadirlo a `trusted_folders.toml` antes de lanzar grok en
+él.** Comprueba con `grok inspect --json` que `projectTrusted` es `true` y que
+los hooks aparecen con `source: project` antes de fiarte de ellos.
 
 **R3 · Se trabaja contra criterios de éxito, no contra pasos imperativos.**
 Antes de escribir código, di en una frase qué tiene que ser cierto al final.
