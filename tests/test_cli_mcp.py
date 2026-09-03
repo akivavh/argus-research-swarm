@@ -150,10 +150,10 @@ class FakeService:
         return self._call("cancel_research", *args, **kwargs)
 
     def list_runs(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        return {"runs": []}
+        return {"runs": [], "warnings": []}
 
     def search_evidence(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
-        return {"matches": []}
+        return {"query": "", "matches": [], "warnings": []}
 
     def list_artifacts(self, run_id: str) -> dict[str, Any]:
         return {
@@ -1137,6 +1137,20 @@ def _call_tool_message(server: Any, name: str, arguments: dict[str, Any]) -> str
     if getattr(result, "is_error", False):
         return _tool_error_text(result)
     raise AssertionError(f"{name} accepted invalid arguments: {result}")
+
+
+def test_mcp_list_and_search_output_schemas_name_drops_and_warnings() -> None:
+    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    tools = asyncio.run(server.list_tools())
+    by_name = {tool.name: tool for tool in tools}
+    for name, field in (
+        ("list_profiles", "dropped"),
+        ("list_panels", "dropped"),
+        ("list_runs", "warnings"),
+        ("search_evidence", "warnings"),
+    ):
+        schema = by_name[name].output_schema
+        assert field in _schema_property_names(schema, schema), (name, field)
 
 
 def test_mcp_list_profiles_schema_closes_states_and_capability() -> None:

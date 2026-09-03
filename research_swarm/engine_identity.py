@@ -1,8 +1,9 @@
-"""Git identity of the engine that will execute a run.
+"""Identity of the engine that will execute a run.
 
-The package is installed editable against the working tree, so the checked-out
-branch is the engine. Capture at run start; a later checkout must not rewrite
-what the receipt says ran.
+A checkout fills git fields only when this tree *is* the git toplevel. An
+installed wheel, ``uv tool install``, or a copy sitting inside someone else's
+repo must not inherit that repo's HEAD. Capture at run start; a later checkout
+must not rewrite what the receipt says ran.
 """
 
 from __future__ import annotations
@@ -13,7 +14,9 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from . import __version__
 from .archive import RunArchive
+from .verification import runtime_fingerprint
 
 ENGINE_IDENTITY_RELATIVE = "runtime/engine-identity.v1.json"
 ENGINE_IDENTITY_SCHEMA = "engine-identity.v1"
@@ -30,13 +33,24 @@ def capture_engine_identity(
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> dict[str, Any]:
     source_root = Path(root) if root is not None else package_source_root()
+    fingerprint = runtime_fingerprint()
     identity: dict[str, Any] = {
         "schema_version": ENGINE_IDENTITY_SCHEMA,
+        "distribution_tree_sha256": fingerprint.tree_sha256,
+        "package_version": __version__,
+        "source": "installed",
         "commit": None,
         "branch": None,
         "dirty": None,
     }
     try:
+        toplevel = _git(runner, source_root, "rev-parse", "--show-toplevel")
+    except _GitUnavailable:
+        return identity
+    if not _toplevel_is_engine_checkout(source_root, toplevel):
+        return identity
+    try:
+        identity["source"] = "checkout"
         identity["commit"] = _git(runner, source_root, "rev-parse", "HEAD") or None
         identity["branch"] = (
             _git(runner, source_root, "rev-parse", "--abbrev-ref", "HEAD") or None
@@ -46,8 +60,20 @@ def capture_engine_identity(
         )
         identity["dirty"] = bool(porcelain)
     except _GitUnavailable:
-        return identity
+        identity["source"] = "installed"
+        identity["commit"] = None
+        identity["branch"] = None
+        identity["dirty"] = None
     return identity
+
+
+def _toplevel_is_engine_checkout(source_root: Path, toplevel: str) -> bool:
+    if not toplevel:
+        return False
+    try:
+        return Path(toplevel).resolve() == source_root.resolve()
+    except OSError:
+        return False
 
 
 def write_engine_identity(archive: RunArchive, identity: Mapping[str, Any]) -> None:
@@ -67,6 +93,9 @@ def load_engine_identity(archive: RunArchive) -> dict[str, Any] | None:
 def receipt_engine(identity: Mapping[str, Any] | None) -> dict[str, Any]:
     payload = identity or {}
     return {
+        "distribution_tree_sha256": payload.get("distribution_tree_sha256"),
+        "package_version": payload.get("package_version"),
+        "source": payload.get("source"),
         "commit": payload.get("commit"),
         "branch": payload.get("branch"),
         "dirty": payload.get("dirty"),

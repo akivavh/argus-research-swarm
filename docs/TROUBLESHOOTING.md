@@ -19,32 +19,45 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (commit, branch, dirty at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
 | `runtime/checkpoint.v1.json` | live state while the run is executing |
-| `runtime/engine-identity.v1.json` | Snapshot of `commit` / `branch` / `dirty` taken at run **start**. The receipt copies this; a later checkout does not rewrite it. |
+| `runtime/engine-identity.v1.json` | Snapshot of tree hash, package version, `source`, and git fields taken at run **start**. The receipt copies this; a later checkout does not rewrite it. |
 
 ## Engine identity
 
 `final/run-receipt.v1.json` → `engine` names the code that produced the run.
-Two runs with the same material and model can still differ by engine.
+Two runs with the same material and model can still differ by engine. Two
+wheels of the same version are distinguished by `distribution_tree_sha256`.
 
 | Field | What it is |
 |---|---|
-| `commit` | `git rev-parse HEAD` of the package source tree at run start |
-| `branch` | `git rev-parse --abbrev-ref HEAD` at the same moment |
-| `dirty` | `true` when `git status --porcelain --untracked-files=all` is non-empty (untracked files count) |
+| `distribution_tree_sha256` | Hash of the installed runtime tree (`verification.runtime_fingerprint`). Always present. |
+| `package_version` | `research_swarm.__version__`. Always present. |
+| `source` | `checkout` when this tree *is* the git toplevel; `installed` otherwise (wheel, `uv tool install`, or a copy sitting inside another repo). |
+| `commit` | `git rev-parse HEAD` at run start. Filled only when `source` is `checkout`. |
+| `branch` | `git rev-parse --abbrev-ref HEAD` at the same moment. Filled only when `source` is `checkout`. |
+| `dirty` | `true` when `git status --porcelain --untracked-files=all` is non-empty. Filled only when `source` is `checkout`. |
 
 `catalog.py` writes `runtime/engine-identity.v1.json` when the run is created.
 The receipt copies that snapshot at seal (`receipt_engine` in
 `engine_identity.py`). Capture is at start on purpose: a checkout under a
 live run must not change what the receipt says ran.
 
-If git is unavailable at capture, all three fields are `null`. A receipt
-without an `engine` key predates this field (see #39, PR #42): the code that
-ran is not recoverable from the artifact.
+`source: "installed"` with null git fields is **not** the same as "git was
+unavailable":
+
+- The install is not an engine checkout (`uv tool install .`, a wheel, or a
+  copy nested inside someone else's `.git`). `git -C` would otherwise walk up
+  and seal a foreign commit. The tree hash still names the code that ran.
+- Git itself failed (`git` missing, timeout, or non-zero). Same null git
+  fields; distinguish by running `git --version` on the host.
+
+A receipt without an `engine` key predates this field (see #39, PR #42): the
+code that ran is not recoverable from the artifact. A receipt whose `engine`
+has only `commit` / `branch` / `dirty` predates the tree hash (see #55).
 
 ```text
 python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('engine'))"
@@ -64,6 +77,25 @@ credential file; those bytes are never read. MCP clients that register only
 `command` + `args` do not supply these unless the launching process already
 has them. Set both, then `research-swarm doctor` to confirm binary, auth
 reference, and writability.
+
+### `PANEL_INVALID` / `PROFILE_INVALID`
+
+`get_panel` / `get_profile` found a file for that id, but it does not validate
+(stale `content_sha256`, broken JSON, missing fields). This is not
+`PANEL_NOT_FOUND` / `PROFILE_NOT_FOUND`: the record exists and is unusable.
+`list_panels` / `list_profiles` keep serving the rest of the catalog and put
+the broken entry in `dropped: [{id, reason}]`. A whole external catalog that
+fails to load appears in `dropped` with its path. `list_runs` /
+`search_evidence` put an unreadable `RESEARCH_SWARM_EXTERNAL_ROOTS` path in
+`warnings: [{root, reason}]` instead of returning a silent partial list.
+
+### `MODE_TOPOLOGY_MISMATCH`
+
+`start_research` (or `continue_research`) received a roster and an explicit
+request `mode` other than `AUTO` that does not match `roster.topology`. The
+run is not created. `AUTO` is the unspecified default and is not a mismatch:
+it seals `mode_resolution` instead. `BATCH` is an alias of `BATCHES`. With a
+roster, topology governs — set `mode` to the same value or leave it `AUTO`.
 
 ### `UNDECLARED_LOCAL_SOURCE`
 

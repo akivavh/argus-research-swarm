@@ -35,6 +35,10 @@ from .profile_evaluation import PROFILE_QUALIFICATION_EXECUTION_CONTRACT
 class ProfileRegistryError(RuntimeError):
     """A profile cannot be stored or selected without weakening provenance."""
 
+    def __init__(self, message: str, code: str = "PROFILE_STORE_ERROR") -> None:
+        self.code = code
+        super().__init__(message)
+
 
 _PROMOTION_RECEIPT_SCHEMA = "specialist-profile-promotion-receipt.v1"
 _EVALUATION_SCHEMA = "specialist-profile-evaluation.v1"
@@ -142,6 +146,23 @@ def _identity_ref(value: Any, *, label: str) -> dict[str, str]:
 def _identity_name(profile_id: str, version: str) -> str:
     digest = hashlib.sha256(f"{profile_id}\0{version}".encode("utf-8")).hexdigest()
     return f"profile-{digest}.json"
+
+
+def _peek_profile_json(path: Path) -> dict[str, Any] | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _registry_error_is_fail_closed(exc: ProfileRegistryError) -> bool:
+    message = str(exc).lower()
+    return (
+        "unsafe" in message
+        or "receipt_sha256" in message
+        or "promotion" in message
+    )
 
 
 def _normal_words(value: str) -> frozenset[str]:
@@ -587,17 +608,54 @@ class ProfileRegistry:
         return ProfileSelection(dict(normalized))
 
     def get(self, profile_id: str, version: str | None = None) -> ProfileSelection:
-        matches = [
-            item
-            for item in self.list()
-            if item.snapshot["profile_id"] == profile_id
-            and (version is None or item.snapshot["version"] == version)
-        ]
-        if not matches:
+        matches: list[ProfileSelection] = []
+        invalid_reason: str | None = None
+        if self.profiles_dir.is_dir():
+            with self._lock:
+                for path in sorted(self.profiles_dir.glob("profile-*.json")):
+                    try:
+                        snapshot = self._read(path)
+                    except ProfileRegistryError as exc:
+                        raw = _peek_profile_json(path)
+                        if (
+                            isinstance(raw, dict)
+                            and raw.get("profile_id") == profile_id
+                            and (version is None or raw.get("version") == version)
+                        ):
+                            invalid_reason = str(exc)
+                        continue
+                    if snapshot["profile_id"] != profile_id:
+                        continue
+                    if version is not None and snapshot["version"] != version:
+                        continue
+                    matches.append(ProfileSelection(snapshot))
+        if matches:
+            matches.sort(key=lambda item: _version_key(item.snapshot["version"]), reverse=True)
+            return matches[0]
+        if invalid_reason is not None:
             suffix = f"@{version}" if version is not None else ""
-            raise ProfileRegistryError(f"profile not found: {profile_id}{suffix}")
-        matches.sort(key=lambda item: _version_key(item.snapshot["version"]), reverse=True)
-        return matches[0]
+            raise ProfileRegistryError(
+                f"profile exists but does not validate: {profile_id}{suffix}: {invalid_reason}",
+                code="PROFILE_INVALID",
+            )
+        suffix = f"@{version}" if version is not None else ""
+        raise ProfileRegistryError(f"profile not found: {profile_id}{suffix}")
+
+    def dropped_entries(self) -> list[dict[str, str]]:
+        dropped: list[dict[str, str]] = []
+        if not self.profiles_dir.is_dir():
+            return dropped
+        with self._lock:
+            for path in sorted(self.profiles_dir.glob("profile-*.json")):
+                try:
+                    snapshot = self._read(path)
+                except ProfileRegistryError as exc:
+                    raw = _peek_profile_json(path)
+                    identity = path.name
+                    if isinstance(raw, dict) and raw.get("profile_id"):
+                        identity = str(raw["profile_id"])
+                    dropped.append({"id": identity, "reason": str(exc)})
+        return dropped
 
     def list(
         self,
@@ -626,6 +684,53 @@ class ProfileRegistry:
         with self._lock:
             for path in sorted(self.profiles_dir.glob("profile-*.json")):
                 snapshot = self._read(path)
+                if capability is not None and snapshot["capability"] != capability:
+                    continue
+                if snapshot["qualification_state"] not in allowed:
+                    continue
+                if domain is not None and _domain_score(snapshot["domain"], domain) is None:
+                    continue
+                selections.append(ProfileSelection(snapshot))
+        return selections
+
+    def list_readable(
+        self,
+        *,
+        capability: str | None = None,
+        domain: str | None = None,
+        states: Iterable[str] | None = None,
+    ) -> list[ProfileSelection]:
+        """Like list(), but skip half-written files. Unsafe and promotion
+        failures still raise so professional tamper stays fail-closed.
+        """
+
+        selections: list[ProfileSelection] = []
+        if not self.profiles_dir.is_dir():
+            return self.list(
+                capability=capability, domain=domain, states=states
+            )
+        if capability is not None:
+            try:
+                capability = Capability(str(capability)).value
+            except ValueError as exc:
+                raise ProfileRegistryError(
+                    f"unknown capability: {capability}; expected "
+                    + ", ".join(sorted(item.value for item in Capability))
+                ) from exc
+        allowed = set(states) if states is not None else set(PROFILE_QUALIFICATION_STATES)
+        if not allowed <= set(PROFILE_QUALIFICATION_STATES):
+            raise ProfileRegistryError(
+                "states contains an unknown qualification state; expected "
+                + ", ".join(sorted(PROFILE_QUALIFICATION_STATES))
+            )
+        with self._lock:
+            for path in sorted(self.profiles_dir.glob("profile-*.json")):
+                try:
+                    snapshot = self._read(path)
+                except ProfileRegistryError as exc:
+                    if _registry_error_is_fail_closed(exc):
+                        raise
+                    continue
                 if capability is not None and snapshot["capability"] != capability:
                     continue
                 if snapshot["qualification_state"] not in allowed:
