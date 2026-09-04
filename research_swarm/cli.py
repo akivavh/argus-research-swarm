@@ -349,6 +349,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="explicitly authorize execution through the sealed campaign gate",
     )
 
+    campaign = sub.add_parser(
+        "campaign",
+        help="owner/admin campaign audit; never exposed as an MCP tool",
+    )
+    campaign_sub = campaign.add_subparsers(dest="campaign_command", required=True)
+    campaign_audit = campaign_sub.add_parser(
+        "audit",
+        help="aggregate capability_usage across sealed runs",
+    )
+    campaign_audit.add_argument("run_ids", nargs="*", metavar="RUN_ID")
+    campaign_audit.add_argument("--state", help="catalog filter: run state")
+    campaign_audit.add_argument(
+        "--since",
+        help="catalog filter: inclusive created_at lower bound (ISO-8601)",
+    )
+    campaign_audit.add_argument(
+        "--until",
+        help="catalog filter: exclusive created_at upper bound (ISO-8601)",
+    )
+    campaign_audit.add_argument("--limit", type=int, default=200)
+
     interface_verification = sub.add_parser(
         "interface-verification",
         help="owner/admin U2 interface attestation; never exposed as an MCP tool",
@@ -638,6 +659,37 @@ def _dispatch_live_campaign(
         raise ServiceError(exc.code, exc.message) from exc
 
 
+def _dispatch_campaign(
+    args: argparse.Namespace,
+    *,
+    service: ResearchService | None = None,
+) -> dict[str, Any]:
+    """Owner-side aggregation of sealed capability_usage blocks."""
+
+    from .capability_usage import CapabilityAuditError, audit_capability_usage
+
+    active = service or ResearchService.from_environment(
+        root=args.root, client_id="cli"
+    )
+    catalogs = [active.catalog]
+    extra, _warnings = active._satellite_scope()
+    catalogs.extend(extra)
+    command = args.campaign_command
+    try:
+        if command == "audit":
+            return audit_capability_usage(
+                catalogs,
+                run_ids=list(args.run_ids or ()),
+                state=args.state,
+                since=args.since,
+                until=args.until,
+                limit=args.limit,
+            )
+        raise AssertionError(f"unhandled campaign command: {command}")
+    except CapabilityAuditError as exc:
+        raise ServiceError(exc.code, exc.message) from exc
+
+
 def _dispatch(args: argparse.Namespace, service: ResearchService) -> dict[str, Any] | None:
     command = args.command
     if command == "capabilities":
@@ -796,6 +848,10 @@ def main(
                 preflight_checker=live_preflight_checker,
                 stage_executor=live_stage_executor,
             )
+            print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
+            return 0
+        if args.command == "campaign":
+            result = _dispatch_campaign(args, service=service)
             print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
             return 0
         if args.command == "benchmark-capacity":

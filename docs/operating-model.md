@@ -24,6 +24,9 @@ heading on this page.
 | How does the catalog work without certification states? | [Catalog without states](#catalog-without-states) |
 | What does the usage ledger measure? | [Usage ledger](#usage-ledger) |
 | How do I restrict WebSearch / WebFetch / XSearch for a run? | [Tool policy](#tool-policy) |
+| What did this campaign actually use? | [Capability usage](#capability-usage) |
+| How does a campaign close? | [Campaign closing](#campaign-closing) |
+| Where does the swarm ask about itself? | [Self-question arm](#self-question-arm) |
 | How do git worktrees interact with the editable install? | [Worktrees and the editable install](#worktrees-and-the-editable-install) |
 
 ## Order of operations
@@ -432,6 +435,86 @@ after allow/deny). Per-source host class (`x`, `web`, `local`) and the run
 summary `sources_by_origin` live on the same receipt; see
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md#sources_by_origin).
 
+## Capability usage
+
+Every sealed `final/run-receipt.v1.json` carries a derived `capability_usage`
+block. It does not call the provider. Native call counts are the same
+`sources_by_origin.tool_calls` already on the receipt; declared allow/deny stays
+on `tool_policy`. The block answers, per run, whether each authorised surface
+was used: `WebSearch` / `WebFetch` / `XSearch`, paper-search MCP tools, lens
+`branch_proposals` (emitted / executed / skipped), `continue_research` depth,
+owner questions, whether a `tool_policy` was applied, requested vs effective
+mode, source kinds including PDF local files, and TEAM (designed, not built).
+
+A receipt sealed before this field is still auditable: `research-swarm campaign
+audit` derives the same block from `runtime/events.v1.jsonl` and marks
+`derived_from_events`.
+
+```text
+research-swarm campaign audit RUN_ID [RUN_ID ...]
+research-swarm campaign audit --state COMPLETED --since 2026-09-03
+```
+
+Stdout is JSON (`campaign-audit.v1`) with a markdown `table` (authorised vs
+used) and `unused_capabilities` (each unused authorised surface plus the run
+ids where it was available and never exercised).
+
+## Campaign closing
+
+A campaign is incomplete until its closing comment includes both of the
+following. Paste the audit table; do not summarise it from memory.
+
+1. The `campaign audit` table for that campaign's run ids.
+2. At least one **improvement claim** per unused capability, phrased as a
+   testable experiment, or an explicit "not applicable" with the reason.
+
+Template:
+
+```markdown
+## Campaign close
+
+### Audit
+<paste payload["table"]>
+
+### Unused capabilities
+<paste payload["unused_capabilities"]>
+
+### Improvement claims
+
+#### <capability>
+- Arm: <what changes>
+- Cells: <what is held constant vs varied>
+- Frozen metric: <what the next receipt must show>
+```
+
+Example claim (XSearch authorised, never called):
+
+```markdown
+#### XSearch
+- Arm: X-first focus vs web-only `tool_policy.deny: ["XSearch"]` on the same question
+- Cells: identical roster, seeds, and engine; two runs
+- Frozen metric: `capability_usage.tools.XSearch.calls` > 0 on the X-first cell;
+  `sources_by_origin.x.retained` on that cell exceeds the web-only cell
+```
+
+"Not applicable" is allowed when the capability could not have been exercised
+on this material (example: paper-search on a run whose question has no
+scholarly record). The reason has to name the evidence, not the intention.
+
+Closing without this section is incomplete even if every run is `COMPLETED`.
+
+## Self-question arm
+
+Every campaign includes one standing cell whose research question is the swarm
+itself: what these receipts say the engine should change next. The audit JSON
+is local material (`local_sources`), not operator prose. Lenses on that cell
+emit the improvement claims; they seal like any other claim and are ingested
+with `continue_research` if the campaign has a depth round.
+
+The cell does not replace the closing template. It produces the claims the
+template requires, so a campaign that skips this arm still has to write them
+by hand — and that is the failure mode this page exists to stop.
+
 ## After start
 
 `capabilities().poll_after_ms` is 2000. Poll `get_research` no faster than
@@ -458,5 +541,6 @@ Checked against: `research_swarm/mcp_server.py`, `client_catalog.py`,
 `roster.py`, `service.py`, `controller.py`, `routing.py`, `profiles.py`,
 `builtin_profiles.py`, `agency_agents_catalog.py`,
 `catalog.py` (capacity profile and visible runs), `usage_ledger.py`,
-`cli.py`, `intake.py`, `lots.py`, `live_execution.py`, `models.py`.
+`capability_usage.py`, `cli.py`, `intake.py`, `lots.py`, `live_execution.py`,
+`models.py`.
 )
