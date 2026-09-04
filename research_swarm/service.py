@@ -14,7 +14,7 @@ import sys
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -1774,14 +1774,34 @@ class ResearchService:
         payload = load_engine_identity_mismatch(archive)
         return isinstance(payload, dict) and payload.get("code") == "ENGINE_IDENTITY_MISMATCH"
 
+    # CIM/PowerShell supervisor launch on Windows can take seconds. A newborn
+    # QUEUED run has no lease yet; polling must not treat that as an orphan.
+    _SUPERVISOR_LAUNCH_GRACE = timedelta(seconds=20)
+
     @staticmethod
-    def _run_needs_recovery(record: Any) -> bool:
+    def _run_created_at(record: Mapping[str, Any]) -> datetime | None:
+        raw = record.get("created_at")
+        if not isinstance(raw, str) or not raw.strip():
+            return None
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
+    @classmethod
+    def _run_needs_recovery(cls, record: Any) -> bool:
         """Detect an orphan without assuming that polling owns provider work."""
 
         value = _plain(record)
-        if str(value.get("state", "")).upper() not in {"QUEUED", "RUNNING"}:
+        state = str(value.get("state", "")).upper()
+        if state not in {"QUEUED", "RUNNING"}:
             return False
+        now = datetime.now(timezone.utc)
         if not value.get("lease_owner"):
+            if state == "QUEUED":
+                created = cls._run_created_at(value)
+                if created is None or now - created < cls._SUPERVISOR_LAUNCH_GRACE:
+                    return False
             return True
         expires_at = value.get("lease_expires_at")
         if not isinstance(expires_at, str):
@@ -1790,7 +1810,7 @@ class ResearchService:
             expires = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
         except ValueError:
             return True
-        return expires <= datetime.now(timezone.utc)
+        return expires <= now
 
     def verify_run(self, run_id: str) -> dict[str, Any]:
         try:
