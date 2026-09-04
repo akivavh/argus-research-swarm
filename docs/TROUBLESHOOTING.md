@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `branch_budget` (`max_per_lens` / `max_total` / `max_waves`, `0/0/0` when the request omitted it), `proposals` (`emitted` / `executed` / `skipped_by_reason` from worker `branch_proposals` and `branch_proposal_*` events), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds; native `calls` reuse `sources_by_origin.tool_calls`), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive/leads/verified_via/supporting_claims by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `branch_budget` (`max_per_lens` / `max_total` / `max_waves`, `0/0/0` when the request omitted it), `proposals` (`emitted` / `executed` / `skipped_by_reason` from worker `branch_proposals` and `branch_proposal_*` events), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds; native `calls` reuse `sources_by_origin.tool_calls`), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -387,7 +387,9 @@ See [operating-model.md](operating-model.md#branch-budget).
 
 `final/run-receipt.v1.json` (and `coverage_manifest` on the same document)
 carries a run-level summary derived from locators the ledger already stored.
-It does not change how sources are retrieved.
+It does not change how sources are retrieved. Contribution counters sit next
+to `retained`: `leads`, `verified_via`, and `supporting_claims`. They share
+the receipt with `capability_usage`.
 
 ```text
 python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('sources_by_origin')); print(r.get('tool_policy'))"
@@ -398,11 +400,36 @@ Each retained source also has `origin` (`x`, `web`, or `local`): `x.com`,
 owner-provided local files are `local`; other HTTP(S) locators are `web`.
 The same field appears on coverage rows and on `research-record.v1`
 sources. `retained` counts retrieved sources of that class; `exclusive`
-counts those whose locators are only that class. `tool_calls` lifts
-`XSearch` / `WebSearch` / `WebFetch` from `tool_called` events.
+counts those whose locators are only that class. `leads` counts discovery
+nodes (`lead` / `signal` / `echo`) of that class plus sources of that class
+that appear as `discovered_via` on another node. `verified_via` counts
+retained sources of a *different* class whose `discovered_via` chain
+includes this class. `supporting_claims` counts claims that have at least
+one retrieved evidence packet whose source, or whose `discovered_via`
+chain, has this class. `tool_calls` lifts `XSearch` / `WebSearch` /
+`WebFetch` from `tool_called` events.
 
-The frozen SharedResearchContract schema is unchanged; origin is an
-artifact field, not a contract field.
+`discovered_via` on a source graph node is the discovering lead (the source
+whose URL or discovery parent produced this retrieval). It is not
+`parent_source_id`, which remains the fetch chain.
+
+Each claim on the research record (and the contract synthesis notes) carries
+a verification class:
+
+- `only_x`: an x-origin packet or an x lead in the `discovered_via` chain,
+  and no web-origin packet.
+- `x_verified_web`: an x-origin packet or an x lead in the chain, plus a
+  web-origin packet.
+- `only_web`: a web-origin packet and no x packet or x lead in the chain.
+
+An `only_x` claim without an explicit `followup_required` mark is marked
+`followup_required` by the compiler (and recorded in warnings). Workers
+must cite the web source they verified against in the same claim, or mark
+the claim themselves.
+
+The frozen SharedResearchContract schema is unchanged; origin,
+`discovered_via`, and verification class are artifact / notes fields, not
+contract schema fields.
 
 ### `capability_usage`
 

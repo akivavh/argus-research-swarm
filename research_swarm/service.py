@@ -2511,6 +2511,16 @@ class ResearchService:
                     journal_events=result_dict.get("journal_events") or [],
                     provider_receipts=provider_receipts,
                 ),
+                evidence=[
+                    row
+                    for row in (result_dict.get("evidence") or [])
+                    if isinstance(row, Mapping)
+                ],
+                claims=[
+                    row
+                    for row in (result_dict.get("claims") or [])
+                    if isinstance(row, Mapping)
+                ],
             )
             manifest["sources_by_origin"] = origin_summary
         request_payload = result_dict.get("request")

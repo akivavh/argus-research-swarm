@@ -80,6 +80,7 @@ def _seed_rows(request: dict[str, Any], *, observed_at: str, branch_id: str) -> 
             {
                 "source_id": source_id,
                 "parent_source_id": None,
+                "discovered_via": None,
                 "kind": "signal" if social else "lead",
                 "url": canonical,
                 "title": "Owner-provided seed",
@@ -261,6 +262,7 @@ def merge_restaged(
     sync_evidence_to_sources(result)
     controller._stop_client_selected_root(result)
     result.state = "COMPLETED"
+    ResearchController._prepare_lineage(result)
     result.stop_reason = ResearchController._derive_stop_reason(result)
     ResearchController._finalize_coverage(result)
     ResearchController._finalize_branch_genealogy(result)
@@ -541,6 +543,27 @@ def measure_sources_and_claims(
             url_branches[url].add(match.group(1))
     exclusive = {url for url, members in url_branches.items() if len(members) == 1}
     failed = Counter(str(row.get("code") or "") for row in result.failed_branches)
+    origin = {}
+    manifest = result.coverage_manifest if isinstance(result.coverage_manifest, dict) else {}
+    raw_origin = manifest.get("sources_by_origin")
+    if isinstance(raw_origin, dict):
+        origin = {
+            key: deepcopy(value)
+            for key, value in raw_origin.items()
+            if key in {"x", "web", "local", "tool_calls"}
+        }
+    classes = Counter(
+        str(row.get("verification_class") or "")
+        for row in result.claims
+        if isinstance(row, dict) and row.get("verification_class")
+    )
+    discovered = sum(
+        1
+        for row in result.sources
+        if isinstance(row, dict)
+        and row.get("discovered_via")
+        and row.get("discovered_via") != row.get("source_id")
+    )
     return {
         "n_web_unique": len(unique),
         "n_web_exclusive": len(exclusive),
@@ -557,6 +580,13 @@ def measure_sources_and_claims(
             for row in result.sources
             if isinstance(row, dict) and row.get("parent_source_id") == row.get("source_id")
         ),
+        "sources_by_origin": origin,
+        "verification_class": {
+            "only_x": int(classes.get("only_x") or 0),
+            "x_verified_web": int(classes.get("x_verified_web") or 0),
+            "only_web": int(classes.get("only_web") or 0),
+        },
+        "n_discovered_via": discovered,
     }
 
 
