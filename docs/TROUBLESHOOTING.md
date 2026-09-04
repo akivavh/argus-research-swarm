@@ -642,10 +642,13 @@ branch) are required instead. They must not be dropped on the way to the
 stamp, and they must not fail the schema. If `contract_emitted` is still
 `false` with only worker-gap follow-ups on an otherwise clean ledger, that
 is a compiler bug, not an honest gap. Claim-bound follow-ups are unchanged
-(`claim_id` remains a string). This is an additive extension of
-`shared-research-contract.v1.0.0`: existing sealed documents still
-validate; new worker-gap rows would not validate against a copy of the
-schema from before this change.
+(`claim_id` remains a string). That shape ships as
+`shared-research-contract.v1.1.0`. A published schema file is immutable;
+a change is a new versioned file. Validation selects the schema from the
+document's `schema_version`, so sealed `v1.0.0` contracts still validate
+against `schemas/shared-research-contract.v1.0.0.schema.json` and a
+`v1.0.0` document with `claim_id: null` stays invalid. Unknown
+`schema_version` values are rejected. The compiler emits `v1.1.0`.
 
 ## Failed-branch surface
 

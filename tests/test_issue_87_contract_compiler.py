@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 
 import pytest
@@ -12,6 +13,7 @@ from research_swarm.contracts.compiler import (
     compile_shared_contract,
 )
 from research_swarm.contracts.shared_v1 import ledger_event_hash
+from scripts.shared_research_contract import ContractValidationError, validate_contract
 from tests.test_client_selected_controller import (
     _execute_two_member_panel,
     _librarian_envelope,
@@ -21,6 +23,53 @@ from tests.test_client_selected_controller import (
     output,
     source,
 )
+
+CONTRACT_V1_0_0 = "shared-research-contract.v1.0.0"
+CONTRACT_V1_1_0 = "shared-research-contract.v1.1.0"
+
+
+def _as_v1_0_0(document: dict[str, Any]) -> dict[str, Any]:
+    """Strip v1.1.0-only follow-up fields so the document is a v1.0.0 fixture."""
+
+    out = deepcopy(document)
+    out["schema_version"] = CONTRACT_V1_0_0
+    for row in out.get("followups") or []:
+        row.pop("kind", None)
+        row.pop("attempt_id", None)
+    for adapter in out.get("audit", {}).get("adapters") or []:
+        if str(adapter.get("target_schema", "")).startswith("shared-research-contract."):
+            adapter["target_schema"] = CONTRACT_V1_0_0
+    intake = out.get("intake")
+    if isinstance(intake, dict) and isinstance(intake.get("source_contract"), str):
+        intake["source_contract"] = intake["source_contract"].replace(
+            CONTRACT_V1_1_0, CONTRACT_V1_0_0
+        )
+    return out
+
+
+def _two_member_clean_result(tmp_path: Any, *, suffix: str) -> Any:
+    url = f"https://example.test/{suffix}-policy"
+    quote = "The official policy names the current pipeline architecture."
+    sibling_url = f"https://example.test/{suffix}-sibling"
+    sibling_quote = "Sibling paper remains the official policy."
+    result, _ = _execute_two_member_panel(
+        tmp_path,
+        suffix=suffix,
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(url, quote, source_id="official", claim_id="policy")
+            ],
+            "branch:roster:red-team": [
+                _librarian_envelope(
+                    sibling_url,
+                    sibling_quote,
+                    source_id="sibling",
+                    claim_id="sibling-claim",
+                )
+            ],
+        },
+    )
+    return result
 
 
 def _inject_unbound_claims(result: Any, count: int = 4) -> list[str]:
@@ -137,6 +186,7 @@ def test_worker_gap_followup_emits_full_contract(tmp_path: Any) -> None:
         result, artifact_root=tmp_path, verify_artifacts=False
     )
     assert contract.receipt["ok"] is True
+    assert contract.document["schema_version"] == CONTRACT_V1_1_0
     frozen = [
         row
         for row in contract.document["followups"]
@@ -258,3 +308,76 @@ def test_dual_compile_failure_names_both_errors_on_receipt_and_report(
     assert "UNBOUND_CLAIM_NOT_REPRESENTABLE" in warnings
     assert "source_graph_cycle" in warnings
     assert "Frozen contract not emitted" in warnings
+
+
+def test_v1_0_0_fixture_still_validates(tmp_path: Any) -> None:
+    result = _two_member_clean_result(tmp_path, suffix="v100-fixture")
+    contract = compile_shared_contract(
+        result, artifact_root=tmp_path, verify_artifacts=False
+    )
+    fixture = _as_v1_0_0(contract.document)
+    assert fixture["schema_version"] == CONTRACT_V1_0_0
+    assert all(row.get("claim_id") for row in fixture["followups"])
+    receipt = validate_contract(fixture, artifact_root=tmp_path, verify_artifacts=False)
+    assert receipt["ok"] is True
+    assert receipt["schema_version"] == CONTRACT_V1_0_0
+
+
+def test_v1_0_0_null_claim_id_is_rejected(tmp_path: Any) -> None:
+    result = _two_member_clean_result(tmp_path, suffix="v100-null-claim")
+    contract = compile_shared_contract(
+        result, artifact_root=tmp_path, verify_artifacts=False
+    )
+    fixture = _as_v1_0_0(contract.document)
+    if fixture["followups"]:
+        fixture["followups"][0]["claim_id"] = None
+    else:
+        fixture["followups"].append(
+            {
+                "followup_id": "followup:v100-null",
+                "claim_id": None,
+                "gap": "Need the missing primary.",
+                "exact_action": "Obtain the retained primary document.",
+                "decision_change": "Could change the disposition.",
+                "owner_lane_id": fixture["lane_exchanges"][0]["lane_id"],
+                "budget": {
+                    "unit": "provider_attempts",
+                    "proposed": 1,
+                    "authorized": 1,
+                    "used": 0,
+                },
+                "state": "requested",
+                "evidence_ids": [],
+                "source_ids": [],
+            }
+        )
+    with pytest.raises(ContractValidationError) as captured:
+        validate_contract(fixture, artifact_root=tmp_path, verify_artifacts=False)
+    assert captured.value.code == "schema_validation_error"
+    assert "claim_id" in captured.value.path or "null" in str(captured.value).lower()
+
+
+def test_compiler_emits_v1_1_0_and_validates(tmp_path: Any) -> None:
+    result = _two_member_clean_result(tmp_path, suffix="compiler-v110")
+    contract = compile_shared_contract(
+        result, artifact_root=tmp_path, verify_artifacts=False
+    )
+    assert contract.document["schema_version"] == CONTRACT_V1_1_0
+    assert contract.receipt["ok"] is True
+    assert contract.receipt["schema_version"] == CONTRACT_V1_1_0
+    receipt = validate_contract(
+        contract.document, artifact_root=tmp_path, verify_artifacts=False
+    )
+    assert receipt["ok"] is True
+
+
+def test_unknown_schema_version_is_rejected(tmp_path: Any) -> None:
+    result = _two_member_clean_result(tmp_path, suffix="unknown-schema")
+    contract = compile_shared_contract(
+        result, artifact_root=tmp_path, verify_artifacts=False
+    )
+    document = deepcopy(contract.document)
+    document["schema_version"] = "shared-research-contract.v9.9.9"
+    with pytest.raises(ContractValidationError) as captured:
+        validate_contract(document, artifact_root=tmp_path, verify_artifacts=False)
+    assert captured.value.code == "unknown_schema_version"

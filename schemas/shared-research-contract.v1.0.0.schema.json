@@ -425,9 +425,7 @@
       ],
       "properties": {
         "followup_id": {"$ref": "#/$defs/id"},
-        "claim_id": {"$ref": "#/$defs/nullable_id"},
-        "kind": {"enum": ["worker-gap", "claim-gap"]},
-        "attempt_id": {"$ref": "#/$defs/id"},
+        "claim_id": {"$ref": "#/$defs/id"},
         "gap": {"type": "string", "minLength": 1},
         "exact_action": {"type": "string", "minLength": 1},
         "decision_change": {"type": "string", "minLength": 1},
@@ -436,17 +434,6 @@
         "state": {"enum": ["requested", "resolved", "closed_no_useful_action"]},
         "evidence_ids": {"type": "array", "items": {"$ref": "#/$defs/id"}},
         "source_ids": {"type": "array", "items": {"$ref": "#/$defs/id"}}
-      },
-      "if": {
-        "properties": {"kind": {"const": "worker-gap"}},
-        "required": ["kind"]
-      },
-      "then": {
-        "required": ["attempt_id"],
-        "properties": {"claim_id": {"type": "null"}}
-      },
-      "else": {
-        "properties": {"claim_id": {"$ref": "#/$defs/id"}}
       }
     },
     "ledger_event": {

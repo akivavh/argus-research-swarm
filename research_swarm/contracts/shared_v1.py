@@ -1,4 +1,4 @@
-"""Typed facade over the frozen SharedResearchContract v1.0.0 helper."""
+"""Typed facade over the SharedResearchContract validator (v1.0.0 and v1.1.0)."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ canonical_json_bytes = _frozen.canonical_json_bytes
 canonical_sha256 = _frozen.canonical_sha256
 ledger_event_hash = _frozen.ledger_event_hash
 rehash_ledger = _frozen.rehash_ledger
+schema_path_for_version = _frozen.schema_path_for_version
 
 
 @dataclass(frozen=True)

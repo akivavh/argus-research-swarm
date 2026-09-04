@@ -1,4 +1,4 @@
-"""Compile a completed dynamic run into frozen SharedResearchContract v1.0.0."""
+"""Compile a completed dynamic run into frozen SharedResearchContract v1.1.0."""
 
 from __future__ import annotations
 
@@ -837,7 +837,7 @@ def compile_shared_contract(
                 if isinstance(value, str) and value
             ],
             "allowed_source_ids": sorted(source_ids),
-            "source_contract": "dynamic-worker-output.v1 compiled to shared-research-contract.v1.0.0",
+            "source_contract": f"dynamic-worker-output.v1 compiled to {CONTRACT_VERSION}",
             "human_override": deepcopy(human_override),
         },
         "router_decision": {

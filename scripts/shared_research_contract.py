@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""SharedResearchContract v1.0.0 validation and legacy adapters.
+"""SharedResearchContract validation and legacy adapters.
 
-The JSON Schema owns the structural contract. This module owns cross-object
-references, lineage, evidence/disposition rules, append-only ledger semantics,
-anti-bypass synthesis checks, deterministic hashes, and explicit adapters for
-the five pinned legacy boundaries.
+Published schema files are immutable; a change ships as a new versioned file.
+Validation selects `schemas/shared-research-contract.<version>.schema.json`
+from the document's `schema_version`. The compiler emits the current
+CONTRACT_VERSION. This module owns cross-object references, lineage,
+evidence/disposition rules, append-only ledger semantics, anti-bypass
+synthesis checks, deterministic hashes, and explicit adapters for the five
+pinned legacy boundaries.
 """
 
 from __future__ import annotations
@@ -19,8 +22,14 @@ from typing import Any, Callable, Iterable
 from jsonschema import Draft202012Validator, FormatChecker
 
 ROOT = Path(__file__).resolve().parents[1]
-CONTRACT_VERSION = "shared-research-contract.v1.0.0"
-SCHEMA_PATH = ROOT / "schemas" / "shared-research-contract.v1.0.0.schema.json"
+CONTRACT_V1_0_0 = "shared-research-contract.v1.0.0"
+CONTRACT_V1_1_0 = "shared-research-contract.v1.1.0"
+CONTRACT_VERSION = CONTRACT_V1_1_0
+SUPPORTED_CONTRACT_SCHEMAS = {
+    CONTRACT_V1_0_0: ROOT / "schemas" / "shared-research-contract.v1.0.0.schema.json",
+    CONTRACT_V1_1_0: ROOT / "schemas" / "shared-research-contract.v1.1.0.schema.json",
+}
+SCHEMA_PATH = SUPPORTED_CONTRACT_SCHEMAS[CONTRACT_VERSION]
 
 PINNED_SCHEMA_HASHES = {
     "research-task.v0.schema.json": "2f12585c47cf2b8a1db48fe3850345fc8653107c0e5de98bc6dc0a37333bd517",
@@ -31,11 +40,16 @@ PINNED_SCHEMA_HASHES = {
 }
 
 ADAPTER_VERSIONS = {
-    ("research-task.v0", CONTRACT_VERSION): "task-v0-to-shared-v1",
-    ("p8-1-lane-response.v2", CONTRACT_VERSION): "lane-v2-to-shared-v1",
-    ("evidence-packet.v0", CONTRACT_VERSION): "evidence-v0-to-shared-v1",
-    ("p8-1k-semantic-ledger-row.v1", CONTRACT_VERSION): "ledger-v1-to-shared-v1",
-    (CONTRACT_VERSION, "research-result.v0"): "shared-v1-to-result-v0",
+    ("research-task.v0", CONTRACT_V1_0_0): "task-v0-to-shared-v1",
+    ("research-task.v0", CONTRACT_V1_1_0): "task-v0-to-shared-v1",
+    ("p8-1-lane-response.v2", CONTRACT_V1_0_0): "lane-v2-to-shared-v1",
+    ("p8-1-lane-response.v2", CONTRACT_V1_1_0): "lane-v2-to-shared-v1",
+    ("evidence-packet.v0", CONTRACT_V1_0_0): "evidence-v0-to-shared-v1",
+    ("evidence-packet.v0", CONTRACT_V1_1_0): "evidence-v0-to-shared-v1",
+    ("p8-1k-semantic-ledger-row.v1", CONTRACT_V1_0_0): "ledger-v1-to-shared-v1",
+    ("p8-1k-semantic-ledger-row.v1", CONTRACT_V1_1_0): "ledger-v1-to-shared-v1",
+    (CONTRACT_V1_0_0, "research-result.v0"): "shared-v1-to-result-v0",
+    (CONTRACT_V1_1_0, "research-result.v0"): "shared-v1-to-result-v0",
 }
 
 GENERIC_FOLLOWUPS = {
@@ -96,6 +110,19 @@ def _json_path(parts: Iterable[Any]) -> str:
     for part in parts:
         result += f"[{part}]" if isinstance(part, int) else f".{part}"
     return result
+
+
+def schema_path_for_version(schema_version: Any) -> Path:
+    """Resolve the immutable schema file named by a document's schema_version."""
+
+    path = SUPPORTED_CONTRACT_SCHEMAS.get(schema_version)
+    if path is None:
+        raise ContractValidationError(
+            "unknown_schema_version",
+            f"unsupported schema_version {schema_version!r}",
+            path="$.schema_version",
+        )
+    return path
 
 
 def _schema_validator(path: Path) -> Draft202012Validator:
@@ -235,7 +262,7 @@ def validate_contract(
     """Validate one complete shared contract and return a compact receipt."""
 
     schema_errors = sorted(
-        _schema_validator(SCHEMA_PATH).iter_errors(document),
+        _schema_validator(schema_path_for_version(document.get("schema_version"))).iter_errors(document),
         key=lambda item: list(item.path),
     )
     if schema_errors:
@@ -1295,11 +1322,16 @@ def project_research_result_v0(
 
 Adapter = Callable[[dict[str, Any]], dict[str, Any]]
 ADAPTER_REGISTRY: dict[tuple[str, str], Adapter] = {
-    ("research-task.v0", CONTRACT_VERSION): adapt_research_task_v0,
-    ("p8-1-lane-response.v2", CONTRACT_VERSION): adapt_lane_response_v2,
-    ("evidence-packet.v0", CONTRACT_VERSION): adapt_evidence_packet_v0,
-    ("p8-1k-semantic-ledger-row.v1", CONTRACT_VERSION): adapt_semantic_ledger_v1,
-    (CONTRACT_VERSION, "research-result.v0"): project_research_result_v0,
+    ("research-task.v0", CONTRACT_V1_0_0): adapt_research_task_v0,
+    ("research-task.v0", CONTRACT_V1_1_0): adapt_research_task_v0,
+    ("p8-1-lane-response.v2", CONTRACT_V1_0_0): adapt_lane_response_v2,
+    ("p8-1-lane-response.v2", CONTRACT_V1_1_0): adapt_lane_response_v2,
+    ("evidence-packet.v0", CONTRACT_V1_0_0): adapt_evidence_packet_v0,
+    ("evidence-packet.v0", CONTRACT_V1_1_0): adapt_evidence_packet_v0,
+    ("p8-1k-semantic-ledger-row.v1", CONTRACT_V1_0_0): adapt_semantic_ledger_v1,
+    ("p8-1k-semantic-ledger-row.v1", CONTRACT_V1_1_0): adapt_semantic_ledger_v1,
+    (CONTRACT_V1_0_0, "research-result.v0"): project_research_result_v0,
+    (CONTRACT_V1_1_0, "research-result.v0"): project_research_result_v0,
 }
 
 
@@ -1328,7 +1360,7 @@ def materialize_invalid_case(valid: dict[str, Any], mutation: str) -> dict[str, 
 
     document = copy.deepcopy(valid)
     if mutation == "version_drift":
-        document["schema_version"] = "shared-research-contract.v1.1.0"
+        document["schema_version"] = "shared-research-contract.v9.9.9"
     elif mutation == "missing_required_field":
         del document["router_decision"]["why_selected"]
     elif mutation == "duplicate_claim_id":
