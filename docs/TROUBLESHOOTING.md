@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive/leads/verified_via/supporting_claims by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `branch_budget` (`max_per_lens` / `max_total` / `max_waves`, `0/0/0` when the request omitted it), `proposals` (`emitted` / `executed` / `skipped_by_reason` from worker `branch_proposals` and `branch_proposal_*` events), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds; native `calls` reuse `sources_by_origin.tool_calls`), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive/leads/verified_via/supporting_claims by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `branch_budget` (`max_per_lens` / `max_total` / `max_waves`, `0/0/0` when the request omitted it), `proposals` (`emitted` / `executed` / `skipped_by_reason` from worker `branch_proposals` and `branch_proposal_*` events), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds; native `calls` reuse `sources_by_origin.tool_calls`), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation), `prior_record` (continuations only: `parent_run_id`, `parent_claims`, `projected_claims`, `omitted_claims`, `projection_tokens` — see [prior_record](#prior_record-continuation-ingest); a root run has no such key). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -677,6 +677,37 @@ probe. Inspect `preflight-failure.json`, then **relaunch** a new run. If the
 raw stdout contains CSI inside option names, the `NO_COLOR` control is the
 fix and a new engine with it should pass; if the markers are genuinely
 absent after stripping, the pinned Grok binary is the defect.
+
+### `prior_record` (continuation ingest)
+
+`continue_research` does not truncate the parent's `research-record.v1` at
+32 KiB. The host writes a structured projection to
+`runtime/prior-research-record.v1.json` inside `prior_projection_tokens`
+(default 24 000): ranked claims with bounded text, disposition, verification
+class, and source ids; open followups in full; sources as `{id, url, kind}`
+with no payloads. Claims that do not fit the budget are counted in
+`prior_projection_omitted` and copied onto the receipt as
+`prior_record.omitted_claims`. `known_claim_ids` is always the complete
+parent set, so a child can still cite an omitted claim by id.
+
+The receipt block is present only on continuations:
+
+```json
+"prior_record": {
+  "parent_run_id": "rs_…",
+  "parent_claims": 141,
+  "projected_claims": 63,
+  "omitted_claims": 78,
+  "projection_tokens": 23982
+}
+```
+
+A root run has no `prior_record` key. `prior_projection_tokens` on the
+request must be a positive integer; `0` or a negative value fails intake
+before a run exists. Workers are told to refer to prior claims by id.
+Omitted claim *text* is a prompt gap, not a missing id in the ledger. An
+older engine that capped the parent at 32 KiB ingested 0 claims from
+`rs_01M1N5RHBP1TKEG8K9J6KYE1GN` (141 claims); that is the contrast.
 
 ### `CLAIM_PARENT_MISSING`
 
