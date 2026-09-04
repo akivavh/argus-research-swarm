@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `contract_fallback_error` (full compile and subset compile errors when both stamps fail). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -615,7 +615,37 @@ stay `COMPLETED`, keep the ledger, and skip the frozen contract stamp rather
 than failing the whole panel. That is **despite** follow-ups, not because of
 them. Reprocess may emit a representable subset if current rules can bind the
 packets; otherwise the warning remains and `final/report.md` states that no
-contract was emitted.
+contract was emitted. When the subset stamp also fails, the warning names
+both errors and `final/run-receipt.v1.json` carries `contract_fallback_error`.
+
+### `broken_source_reference` under `contract_emitted=false`
+
+The frozen contract refuses an evidence packet, citation, or parent pointer
+whose `source_id` is not in `source_graph`. On CLIENT_SELECTED this used to
+kill the representable-subset stamp after a few unbound packets had already
+blocked the full compile: an aliased / versioned node was dropped while a
+retained packet still named it. The subset now resolves `source_aliases` and
+`version_of_source_id` the same way the full compile does, and keeps every
+source a retained packet still references. Seeing `broken_source_reference`
+inside a subset compile is a compiler bug — reprocess a copy with
+`scripts/reprocess_reference_run.py` and file the unresolved id. A cycle in
+`source_graph` (`source_graph_cycle`, including a node that parents itself)
+is a separate defect (see #85 / #86), not this rewrite.
+
+### worker-gap follow-ups under `contract_emitted=false`
+
+A worker may declare an actionable gap with no `claim_id` (`kind` on the
+ledger / frozen follow-up is `worker-gap`; the id looks like
+`followup:worker-gap:attempt:…`). Those rows are representable: `claim_id`
+is `null` and the originating `attempt_id` plus `owner_lane_id` (the
+branch) are required instead. They must not be dropped on the way to the
+stamp, and they must not fail the schema. If `contract_emitted` is still
+`false` with only worker-gap follow-ups on an otherwise clean ledger, that
+is a compiler bug, not an honest gap. Claim-bound follow-ups are unchanged
+(`claim_id` remains a string). This is an additive extension of
+`shared-research-contract.v1.0.0`: existing sealed documents still
+validate; new worker-gap rows would not validate against a copy of the
+schema from before this change.
 
 ## Failed-branch surface
 

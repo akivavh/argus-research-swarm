@@ -24,6 +24,117 @@ class CompilationError(ValueError):
         super().__init__(f"{code}: {message}")
 
 
+def _is_worker_gap_followup(item: Mapping[str, Any]) -> bool:
+    if item.get("kind") == "worker-gap":
+        return True
+    if item.get("claim_id"):
+        return False
+    followup_id = str(item.get("followup_id") or "")
+    return followup_id.startswith("followup:worker-gap:") or item.get("claim_id") is None
+
+
+def _attempt_id_of(attempt: Any) -> str | None:
+    if isinstance(attempt, Mapping):
+        value = attempt.get("attempt_id")
+        return value if isinstance(value, str) else None
+    value = getattr(attempt, "attempt_id", None)
+    return value if isinstance(value, str) else None
+
+
+def _branch_id_of(attempt: Any) -> str | None:
+    if isinstance(attempt, Mapping):
+        value = attempt.get("branch_id")
+        return value if isinstance(value, str) else None
+    value = getattr(attempt, "branch_id", None)
+    return value if isinstance(value, str) else None
+
+
+def _worker_gap_attempt_id(
+    item: Mapping[str, Any],
+    attempts: Collection[Any],
+) -> str | None:
+    stamped = item.get("attempt_id")
+    if isinstance(stamped, str) and stamped:
+        return stamped
+    followup_id = str(item.get("followup_id") or "")
+    prefix = "followup:worker-gap:"
+    rest = followup_id[len(prefix) :] if followup_id.startswith(prefix) else ""
+    matched = [
+        attempt_id
+        for attempt in attempts
+        if (attempt_id := _attempt_id_of(attempt))
+        and rest
+        and (rest == attempt_id or rest.startswith(f"{attempt_id}:"))
+    ]
+    if matched:
+        return max(matched, key=len)
+    owner = item.get("owner_branch_id")
+    branch_attempts = [
+        attempt_id
+        for attempt in attempts
+        if (attempt_id := _attempt_id_of(attempt))
+        and _branch_id_of(attempt) == owner
+    ]
+    return branch_attempts[-1] if branch_attempts else None
+
+
+def resolve_contract_source_id(
+    source_id: str | None,
+    registered_ids: Collection[str],
+    source_aliases: Mapping[str, str],
+    sources: Collection[Mapping[str, Any]] | None = None,
+) -> str | None:
+    """Resolve an evidence/follow-up source_id onto a registered node.
+
+    Same-run ``source_aliases`` first (identical to parent rewrite). If the
+    named id was replaced by a version node, ``version_of_source_id`` recovers
+    that node. Unresolved ids are returned unchanged so the validator can
+    fail closed on ``broken_source_reference``.
+    """
+
+    if not source_id:
+        return source_id
+    resolved = resolve_registered_source_id(
+        registered_ids, source_aliases, source_id
+    )
+    if resolved is not None:
+        return resolved
+    if sources:
+        for source in sources:
+            if source.get("version_of_source_id") != source_id:
+                continue
+            candidate = source.get("source_id")
+            if isinstance(candidate, str) and candidate in registered_ids:
+                return candidate
+    return source_id
+
+
+def _rewrite_packet_source_ids(
+    packet: dict[str, Any],
+    registered_ids: Collection[str],
+    source_aliases: Mapping[str, str],
+    sources: Collection[Mapping[str, Any]],
+) -> None:
+    source_id = packet.get("source_id")
+    if isinstance(source_id, str):
+        packet["source_id"] = resolve_contract_source_id(
+            source_id, registered_ids, source_aliases, sources
+        )
+    citation = packet.get("citation")
+    if isinstance(citation, dict) and isinstance(packet.get("source_id"), str):
+        citation["source_id"] = packet["source_id"]
+    counter = packet.get("counterevidence_source_ids")
+    if isinstance(counter, list):
+        packet["counterevidence_source_ids"] = [
+            resolve_contract_source_id(
+                value, registered_ids, source_aliases, sources
+            )
+            if isinstance(value, str)
+            else value
+            for value in counter
+        ]
+
+
 def client_selected_representable_result(
     controller_result: ControllerResult,
 ) -> tuple[ControllerResult | None, list[str]]:
@@ -31,13 +142,15 @@ def client_selected_representable_result(
 
     Inventing a source_id is lying. The original ledger stays intact; this copy
     omits unbound packets, their whole claim, that claim's ledger events, and
-    follow-ups whose claim was omitted. COMPLETED attempts with no source
-    packet are excluded from the copy the same way — one empty attempt must
-    not abort the stamp for siblings that did retrieve. FAILED attempts
-    (retryable contract misses included) stay on the original ledger and are
-    omitted here. parent_claim_id that pointed at an omitted claim is
-    cleared, not invented. If nothing remainable is contract-ready, return
-    None and keep the ADR-0036 fallback.
+    follow-ups whose claim was omitted. Worker-gap follow-ups (no claim_id)
+    stay. Retained evidence packets have source_id rewritten through
+    source_aliases / version_of_source_id onto a registered node. COMPLETED
+    attempts with no source packet are excluded from the copy the same way —
+    one empty attempt must not abort the stamp for siblings that did retrieve.
+    FAILED attempts (retryable contract misses included) stay on the original
+    ledger and are omitted here. parent_claim_id that pointed at an omitted
+    claim is cleared, not invented. If nothing remainable is contract-ready,
+    return None and keep the ADR-0036 fallback.
     """
 
     payload = deepcopy(controller_result.to_dict())
@@ -102,8 +215,38 @@ def client_selected_representable_result(
     remaining_followups = [
         dict(item)
         for item in payload.get("followups") or []
-        if isinstance(item, Mapping) and item.get("claim_id") in remaining_ids
+        if isinstance(item, Mapping)
+        and (
+            item.get("claim_id") in remaining_ids
+            or (not item.get("claim_id") and _is_worker_gap_followup(item))
+        )
     ]
+    registered_source_ids = {
+        str(item.get("source_id"))
+        for item in payload.get("sources") or []
+        if isinstance(item, Mapping) and item.get("source_id")
+    }
+    rewrite_aliases = payload.get("source_aliases")
+    if not isinstance(rewrite_aliases, Mapping):
+        rewrite_aliases = {}
+    rewrite_sources = [
+        dict(item)
+        for item in payload.get("sources") or []
+        if isinstance(item, Mapping)
+    ]
+    for packet in remaining_evidence:
+        _rewrite_packet_source_ids(
+            packet, registered_source_ids, rewrite_aliases, rewrite_sources
+        )
+    for item in remaining_followups:
+        item["source_ids"] = [
+            resolve_contract_source_id(
+                value, registered_source_ids, rewrite_aliases, rewrite_sources
+            )
+            if isinstance(value, str)
+            else value
+            for value in item.get("source_ids") or []
+        ]
     for claim in remaining_claims:
         parent = claim.get("parent_claim_id")
         if isinstance(parent, str) and parent not in remaining_ids:
@@ -525,8 +668,9 @@ def compile_shared_contract(
         }
         for source in result.sources
     ]
-    contract_evidence = [
-        {
+    contract_evidence = []
+    for evidence in result.evidence:
+        packet = {
             key: deepcopy(evidence[key])
             for key in (
                 "evidence_id",
@@ -545,10 +689,25 @@ def compile_shared_contract(
                 "source_contract",
             )
         }
-        for evidence in result.evidence
-    ]
-    followups = [
-        {
+        _rewrite_packet_source_ids(
+            packet, source_ids, result.source_aliases, result.sources
+        )
+        contract_evidence.append(packet)
+    followups = []
+    for item in result.followups:
+        worker_gap = _is_worker_gap_followup(item)
+        resolved_sources = [
+            resolved
+            for value in item.get("source_ids") or []
+            if isinstance(value, str)
+            and (
+                resolved := resolve_contract_source_id(
+                    value, source_ids, result.source_aliases, result.sources
+                )
+            )
+            in source_ids
+        ]
+        row = {
             "followup_id": item["followup_id"],
             "claim_id": item["claim_id"],
             "gap": item["gap"],
@@ -563,10 +722,14 @@ def compile_shared_contract(
             },
             "state": item["state"],
             "evidence_ids": [value for value in item["evidence_ids"] if value in evidence_ids],
-            "source_ids": [value for value in item["source_ids"] if value in source_ids],
+            "source_ids": resolved_sources,
         }
-        for item in result.followups
-    ]
+        if worker_gap:
+            row["kind"] = "worker-gap"
+            attempt_id = _worker_gap_attempt_id(item, result.attempts)
+            if attempt_id:
+                row["attempt_id"] = attempt_id
+        followups.append(row)
 
     evidence_by_claim: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in result.evidence:

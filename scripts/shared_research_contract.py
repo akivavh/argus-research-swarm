@@ -473,6 +473,13 @@ def validate_contract(
             code="broken_claim_reference",
             path=f"{prefix}.claim_id",
         )
+        if followup.get("kind") == "worker-gap" or followup.get("claim_id") is None:
+            if not followup.get("attempt_id"):
+                raise ContractValidationError(
+                    "worker_gap_attempt_missing",
+                    "worker-gap follow-up requires attempt_id when claim_id is null",
+                    path=f"{prefix}.attempt_id",
+                )
         _require_reference(
             followup["owner_lane_id"],
             lanes,
