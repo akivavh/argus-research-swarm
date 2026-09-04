@@ -25,6 +25,7 @@ from .local_sources import (
     reject_undeclared_local_source_mentions,
 )
 from .models import IntakeError, ResearchMode, ResearchRequest, Visibility
+from .context_budget import normalize_context_budget
 from .tool_policy import normalize_tool_policy
 
 
@@ -41,6 +42,7 @@ ALLOWED_FIELDS = frozenset(
         "lots",
         "owner_context",
         "tool_policy",
+        "context_budget",
         "branch_budget",
         "prior_projection_tokens",
         "mode",
@@ -342,6 +344,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         lots=lots,
         owner_context=_owner_context(value.get("owner_context")),
         tool_policy=normalize_tool_policy(value.get("tool_policy")),
+        context_budget=normalize_context_budget(value.get("context_budget")),
         branch_budget=normalize_branch_budget(value.get("branch_budget")),
         prior_projection_tokens=normalize_prior_projection_tokens(
             value.get("prior_projection_tokens")

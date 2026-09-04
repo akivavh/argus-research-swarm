@@ -608,6 +608,11 @@ class ResearchRequest:
     # Per-run native tool allow/deny (WebSearch, WebFetch, XSearch). Omitted
     # means the current WEB/ASSIGNED/NONE contract is unchanged.
     tool_policy: Mapping[str, Any] | None = None
+    # Per-run attached-material warning threshold (0-1). Omitted at intake
+    # becomes 0.25 and is always sealed on request.v1.json.
+    context_budget: Mapping[str, Any] = field(
+        default_factory=lambda: {"warn_threshold": 0.25}
+    )
     # Sealed lens-proposal budget. Omitted or 0/0/0 leaves CLIENT_SELECTED
     # topology client-owned: worker branch_proposals are ignored.
     branch_budget: Mapping[str, int] | None = None
@@ -650,6 +655,9 @@ class ResearchRequest:
                     for member_id, layer in members.items()
                     if isinstance(layer, Mapping)
                 }
+        budget = dict(self.context_budget) if self.context_budget else {}
+        threshold = budget.get("warn_threshold", 0.25)
+        value["context_budget"] = {"warn_threshold": threshold}
         if self.branch_budget:
             value["branch_budget"] = dict(self.branch_budget)
         if self.prior_projection_tokens is not None:

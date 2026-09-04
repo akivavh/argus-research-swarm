@@ -15,6 +15,7 @@ heading on this page.
 | Question | Where |
 |---|---|
 | In what order do I call the tools? | [Order of operations](#order-of-operations) |
+| What goes in the request? | [Request template](#request-template) |
 | AUTO, SINGLE, BATCHES, or PANEL — which, and why? | [Two fields, not one](#two-fields-not-one) and [Which topology](#which-topology) |
 | What does AUTO actually do? | [AUTO](#auto) |
 | Does `chosen_max_concurrency: 1` block a wide panel? | [Concurrency](#concurrency) |
@@ -75,6 +76,43 @@ not `report.md`. `report.md` is a projection of the same record.
 Hermes, Codex, Cursor, and unnamed MCP hosts: `selecting_client.client_kind`
 is one of `CODEX`, `CLAUDE`, `CURSOR`, `CLI`, `OTHER`. A host that is not the
 named three uses `OTHER`.
+
+## Request template
+
+A request is four parts, in this order. The fillable JSON is
+[`templates/research-request.template.json`](../templates/research-request.template.json);
+comments live in the sibling
+[`templates/research-request.template.md`](../templates/research-request.template.md)
+because intake JSON cannot carry them. The JSON is valid intake as written.
+
+1. **The result needed.** `question` is a decision or a deliverable with
+   acceptance criteria, not a topic. `deliverable` says what would make that
+   result sufficient.
+2. **Context the lenses cannot find.** Proprietary documents, decisions, current
+   state. Each `local_sources` path needs its size and a one-line justification
+   (the sibling markdown). Public URLs are `seed_urls`, discovered not attached.
+3. **Search shape**, from measured data: width 4–8 for a bounded question, 32
+   for a survey; depth rounds when follow-ups are expected; `tool_policy` /
+   X-first `focus` when the answer lives in recent discourse; `branch_budget`
+   when lenses should open new lines (omit that field until intake accepts it).
+4. **How to read the result.** Retained claims, exclusive sources, omitted
+   items and reasons, `capability_usage`, and `context_budget` on the sealed
+   receipt decide whether the run paid. `report.md` does not.
+
+`research-swarm start` and MCP `start_research` (the create path) print
+`context_budget`: estimated tokens of attached material (`canonical_bytes/3`
+after host projection) as a share of the per-lens input budget (475,424).
+Optional request field `context_budget: {"warn_threshold": 0.25}` (0–1;
+default 0.25 if omitted) is sealed on `request.v1.json`. Start and the receipt
+both read that stored value, so they cannot disagree. The CLI env
+`RESEARCH_SWARM_CONTEXT_BUDGET_WARN_THRESHOLD` is only a default when
+constructing a request from flags; a value outside 0–1 is
+`INVALID_RESEARCH_REQUEST` and no run is created. At or above the sealed
+threshold the JSON includes `warning` suggesting a split by lens (`focus`) or
+a trim. It does not refuse. Seed pages actually fetched are already in tool
+usage; they are not added to that estimate. The same block is sealed on
+`final/run-receipt.v1.json` next to `capability_usage`, with lens input-token
+min / median / max from `provider/attempt-*/stdout*.json` and `retained_claims`.
 
 ## Worktrees and the editable install
 
@@ -578,7 +616,7 @@ Checked against: `research_swarm/mcp_server.py`, `client_catalog.py`,
 `roster.py`, `service.py`, `controller.py`, `routing.py`, `profiles.py`,
 `builtin_profiles.py`, `agency_agents_catalog.py`,
 `catalog.py` (capacity profile and visible runs), `usage_ledger.py`,
-`capability_usage.py`, `cli.py`, `intake.py`, `lots.py`, `live_execution.py`,
-`models.py`.
+`capability_usage.py`, `context_budget.py`, `cli.py`, `intake.py`, `lots.py`,
+`live_execution.py`, `models.py`.
 `branch_budget` is intake + controller + receipt; CLI sub-agents stay off.
 )
