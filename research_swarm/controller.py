@@ -4006,19 +4006,21 @@ class ResearchController:
                 for item in result.evidence
                 if normalised_claim is not None and item["claim_id"] == normalised_claim
             ]
-            result.followups.append(
-                {
-                    "followup_id": followup_id,
-                    "claim_id": normalised_claim,
-                    "gap": proposed["cause"],
-                    "exact_action": proposed["exact_action"],
-                    "decision_change": proposed["decision_change"],
-                    "owner_branch_id": branch.branch_id,
-                    "state": "requested",
-                    "evidence_ids": evidence_ids,
-                    "source_ids": source_ids,
-                }
-            )
+            followup_row = {
+                "followup_id": followup_id,
+                "claim_id": normalised_claim,
+                "gap": proposed["cause"],
+                "exact_action": proposed["exact_action"],
+                "decision_change": proposed["decision_change"],
+                "owner_branch_id": branch.branch_id,
+                "state": "requested",
+                "evidence_ids": evidence_ids,
+                "source_ids": source_ids,
+            }
+            if normalised_claim is None:
+                followup_row["kind"] = "worker-gap"
+                followup_row["attempt_id"] = attempt.attempt_id
+            result.followups.append(followup_row)
             existing.add(followup_id)
             if (
                 followup_id not in existing_requests

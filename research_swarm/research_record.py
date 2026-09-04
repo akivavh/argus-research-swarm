@@ -141,6 +141,14 @@ def build_research_record(
         "followups": followups,
         "synthesis": synthesis,
         "contract_emitted": contract_document is not None,
+        "warnings": [
+            str(row)
+            for row in result.get("warnings") or []
+            if row
+        ],
+        "contract_fallback_error": deepcopy(result["contract_fallback_error"])
+        if isinstance(result.get("contract_fallback_error"), Mapping)
+        else None,
         "failed_branch_notice": failure_notice,
         "inaccessible_audit_notice": inaccessible_audit_notice,
         "error": deepcopy(result.get("error"))
@@ -311,12 +319,18 @@ def render_report(record: Mapping[str, Any]) -> str:
         and record.get("selection_mode") == "CLIENT_SELECTED"
         and not record.get("contract_emitted")
     ):
+        fallback_notes = "".join(
+            f"\n{warning}\n"
+            for warning in record.get("warnings") or []
+            if "Frozen contract not emitted" in str(warning)
+        )
         report = (
             "# Research result\n\n"
             "The panel finished. The sealed contract was not stamped because "
             "some evidence packets cannot bind a source. The ledger below is "
             "still the result.\n\n"
             "No frozen SharedResearchContract was emitted for this terminal run.\n"
+            f"{fallback_notes}"
             f"{ResearchService._owner_context_section(record)}"
             f"{ResearchService._ledger_findings_section(record)}"
             f"{_ledger_sources_section(record)}"

@@ -2180,24 +2180,64 @@ class ResearchService:
                         subset, _omitted = client_selected_representable_result(
                             controller_result
                         )
+                        subset_error: Exception | None = None
+                        subset_failed = subset is None
                         if subset is not None:
                             try:
                                 contract = compile_shared_contract(
                                     subset, artifact_root=archive.path
                                 )
                                 contract_document = contract.to_dict()
-                            except Exception:
-                                pass
+                            except Exception as subset_exc:
+                                subset_error = subset_exc
+                                subset_failed = True
                         if contract_document is None:
                             warnings = result_dict.get("warnings")
                             if not isinstance(warnings, list):
                                 warnings = []
                                 result_dict["warnings"] = warnings
                             code = str(getattr(exc, "code", type(exc).__name__))
-                            warnings.append(
+                            warning = (
                                 "Frozen contract not emitted; bound sibling evidence was "
                                 f"preserved. {code}: {exc}"
                             )
+                            if subset_failed:
+                                fallback: dict[str, Any] = {
+                                    "full_compile": {
+                                        "code": code,
+                                        "message": str(exc),
+                                    }
+                                }
+                                if subset_error is not None:
+                                    subset_code = str(
+                                        getattr(
+                                            subset_error,
+                                            "code",
+                                            type(subset_error).__name__,
+                                        )
+                                    )
+                                    warning += (
+                                        f" Fallback also failed: {subset_code}: "
+                                        f"{subset_error}"
+                                    )
+                                    fallback["subset_compile"] = {
+                                        "code": subset_code,
+                                        "message": str(subset_error),
+                                    }
+                                else:
+                                    warning += (
+                                        " Fallback also failed: representable subset "
+                                        "was empty or not contract-ready."
+                                    )
+                                    fallback["subset_compile"] = {
+                                        "code": "REPRESENTABLE_SUBSET_EMPTY",
+                                        "message": (
+                                            "representable subset was empty or not "
+                                            "contract-ready"
+                                        ),
+                                    }
+                                result_dict["contract_fallback_error"] = fallback
+                            warnings.append(warning)
         failed_rows = _failed_branch_rows(result_dict)
         failure_notice = _failed_branch_notice(failed_rows)
         inaccessible_audit_sources = _inaccessible_audit_source_rows(result_dict)
@@ -2299,6 +2339,13 @@ class ResearchService:
             **({"mode_resolution": mode_resolution} if mode_resolution else {}),
             "model_fallback": False,
             "contract_emitted": contract_document is not None,
+            **(
+                {
+                    "contract_fallback_error": result_dict["contract_fallback_error"],
+                }
+                if isinstance(result_dict.get("contract_fallback_error"), dict)
+                else {}
+            ),
             "local_source_bundle_sha256": result_dict.get(
                 "local_source_bundle_sha256"
             ),
