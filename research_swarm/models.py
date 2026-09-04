@@ -608,6 +608,11 @@ class ResearchRequest:
     # Per-run native tool allow/deny (WebSearch, WebFetch, XSearch). Omitted
     # means the current WEB/ASSIGNED/NONE contract is unchanged.
     tool_policy: Mapping[str, Any] | None = None
+    # Per-run attached-material warning threshold (0-1). Omitted at intake
+    # becomes 0.25 and is always sealed on request.v1.json.
+    context_budget: Mapping[str, Any] = field(
+        default_factory=lambda: {"warn_threshold": 0.25}
+    )
     mode: ResearchMode = ResearchMode.AUTO
     visibility: Visibility = Visibility.SHARED
     schema_version: str = "research-request.v1"
@@ -645,6 +650,9 @@ class ResearchRequest:
                     for member_id, layer in members.items()
                     if isinstance(layer, Mapping)
                 }
+        budget = dict(self.context_budget) if self.context_budget else {}
+        threshold = budget.get("warn_threshold", 0.25)
+        value["context_budget"] = {"warn_threshold": threshold}
         return value
 
 

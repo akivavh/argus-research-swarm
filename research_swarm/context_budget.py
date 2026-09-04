@@ -1,39 +1,96 @@
 """Derived context_budget for run receipts and the intake share warning.
 
 Attached-material tokens are estimated from host-projected canonical bytes
-(``canonical_bytes/4``). Seed pages fetched at runtime are already counted in
+(``canonical_bytes/3``). Seed pages fetched at runtime are already counted in
 tool usage and are not added here. Lens input-token min/median/max come from
 ``provider/attempt-*/stdout*.json`` envelopes, not from capability counters.
+
+``warn_threshold`` is sealed on research-request.v1; start and the receipt both
+read that stored value. The CLI env is only a default when constructing a
+request from flags.
 """
 
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from .local_sources import GROK_46_INPUT_BUDGET_TOKENS, LOCAL_SOURCE_BUNDLE_PATH
+from .models import IntakeError
 
 
 CONTEXT_BUDGET_SCHEMA = "context-budget.v1"
-ESTIMATOR = "canonical_bytes/4"
-ESTIMATOR_BYTES_PER_TOKEN = 4
+ESTIMATOR = "canonical_bytes/3"
+ESTIMATOR_BYTES_PER_TOKEN = 3
 DEFAULT_WARN_THRESHOLD = 0.25
 WARN_THRESHOLD_ENV = "RESEARCH_SWARM_CONTEXT_BUDGET_WARN_THRESHOLD"
+WARN_THRESHOLD_FIELD = "context_budget.warn_threshold"
 WARNING_HINT = "Split the material by lens (focus) or trim it."
+REQUEST_RELATIVE = "request.v1.json"
 
 
-def warn_threshold(value: Any | None = None) -> float:
-    raw = os.environ.get(WARN_THRESHOLD_ENV, "") if value is None else value
-    if raw is None or raw == "":
+def parse_warn_threshold(
+    value: Any, *, field: str = WARN_THRESHOLD_FIELD
+) -> float:
+    raw = value
+    if isinstance(value, str):
+        try:
+            value = float(value.strip())
+        except (TypeError, ValueError):
+            raise IntakeError(
+                f"{field} must be between 0 and 1 inclusive; got {raw!r}"
+            ) from None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise IntakeError(
+            f"{field} must be between 0 and 1 inclusive; got {raw!r}"
+        )
+    parsed = float(value)
+    if parsed != parsed or parsed < 0.0 or parsed > 1.0:
+        raise IntakeError(
+            f"{field} must be between 0 and 1 inclusive; got {raw!r}"
+        )
+    return parsed
+
+
+def normalize_context_budget(value: Any) -> dict[str, float]:
+    if value is None:
+        return {"warn_threshold": DEFAULT_WARN_THRESHOLD}
+    if not isinstance(value, Mapping):
+        raise IntakeError("context_budget must be an object")
+    unknown = set(value) - {"warn_threshold"}
+    if unknown:
+        raise IntakeError(
+            f"context_budget contains unsupported fields: {sorted(unknown)}"
+        )
+    if "warn_threshold" not in value:
+        return {"warn_threshold": DEFAULT_WARN_THRESHOLD}
+    return {"warn_threshold": parse_warn_threshold(value.get("warn_threshold"))}
+
+
+def sealed_warn_threshold(run_root: Path | None) -> float:
+    """Read the threshold frozen on request.v1.json; default 0.25 if absent."""
+
+    if run_root is None:
+        return DEFAULT_WARN_THRESHOLD
+    path = Path(run_root) / REQUEST_RELATIVE
+    if not path.is_file():
         return DEFAULT_WARN_THRESHOLD
     try:
-        parsed = float(str(raw).strip())
-    except (TypeError, ValueError):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return DEFAULT_WARN_THRESHOLD
-    if parsed < 0 or parsed > 1:
+    if not isinstance(payload, Mapping):
+        return DEFAULT_WARN_THRESHOLD
+    block = payload.get("context_budget")
+    if not isinstance(block, Mapping) or "warn_threshold" not in block:
+        return DEFAULT_WARN_THRESHOLD
+    raw = block.get("warn_threshold")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return DEFAULT_WARN_THRESHOLD
+    parsed = float(raw)
+    if parsed != parsed or parsed < 0.0 or parsed > 1.0:
         return DEFAULT_WARN_THRESHOLD
     return parsed
 
@@ -158,7 +215,7 @@ def derive_context_budget(
     attached = attached_material_from_archive(run_root)
     budget = GROK_46_INPUT_BUDGET_TOKENS
     share = _share(attached["estimated_tokens"], budget)
-    threshold = warn_threshold()
+    threshold = sealed_warn_threshold(run_root)
     warned = attached["canonical_bytes"] > 0 and share >= threshold
     block: dict[str, Any] = {
         "schema_version": CONTEXT_BUDGET_SCHEMA,

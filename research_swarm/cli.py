@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -133,6 +134,30 @@ def _profile_source(path: Path) -> tuple[Path, bytes]:
     return resolved, content
 
 
+def _apply_cli_context_budget_default(request: dict[str, Any]) -> None:
+    """Copy RESEARCH_SWARM_CONTEXT_BUDGET_WARN_THRESHOLD into a flags-built request.
+
+    JSON ``--request`` bodies are already complete; the env is not a second
+    source of truth at start or seal.
+    """
+
+    if "context_budget" in request:
+        return
+    from .context_budget import WARN_THRESHOLD_ENV, parse_warn_threshold
+    from .models import IntakeError
+
+    raw = os.environ.get(WARN_THRESHOLD_ENV, "").strip()
+    if not raw:
+        return
+    try:
+        request["context_budget"] = {"warn_threshold": parse_warn_threshold(raw)}
+    except IntakeError as exc:
+        raise ServiceError(
+            str(getattr(exc, "code", "INVALID_RESEARCH_REQUEST")),
+            str(exc),
+        ) from exc
+
+
 def _request_from_args(args: argparse.Namespace) -> dict[str, Any]:
     if args.request is not None:
         return _json_value(args.request, label="request")
@@ -153,6 +178,7 @@ def _request_from_args(args: argparse.Namespace) -> dict[str, Any]:
         request["seed_urls"] = args.seed_url
     if args.local_source:
         request["local_sources"] = args.local_source
+    _apply_cli_context_budget_default(request)
     return request
 
 

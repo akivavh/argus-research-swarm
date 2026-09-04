@@ -16,6 +16,9 @@
   "tool_policy": {
     "deny": ["XSearch"]
   },
+  "context_budget": {
+    "warn_threshold": 0.25
+  },
   "mode": "PANEL",
   "visibility": "shared"
 }

@@ -99,12 +99,17 @@ because intake JSON cannot carry them. The JSON is valid intake as written.
    receipt decide whether the run paid. `report.md` does not.
 
 `research-swarm start` and MCP `start_research` (the create path) print
-`context_budget`: estimated tokens of attached material (`canonical_bytes/4`
+`context_budget`: estimated tokens of attached material (`canonical_bytes/3`
 after host projection) as a share of the per-lens input budget (475,424).
-Above 25% (override with `RESEARCH_SWARM_CONTEXT_BUDGET_WARN_THRESHOLD`, 0–1)
-the JSON includes `warning` suggesting a split by lens (`focus`) or a trim. It
-does not refuse. Seed pages actually fetched are already in tool usage; they
-are not added to that estimate. The same block is sealed on
+Optional request field `context_budget: {"warn_threshold": 0.25}` (0–1;
+default 0.25 if omitted) is sealed on `request.v1.json`. Start and the receipt
+both read that stored value, so they cannot disagree. The CLI env
+`RESEARCH_SWARM_CONTEXT_BUDGET_WARN_THRESHOLD` is only a default when
+constructing a request from flags; a value outside 0–1 is
+`INVALID_RESEARCH_REQUEST` and no run is created. At or above the sealed
+threshold the JSON includes `warning` suggesting a split by lens (`focus`) or
+a trim. It does not refuse. Seed pages actually fetched are already in tool
+usage; they are not added to that estimate. The same block is sealed on
 `final/run-receipt.v1.json` next to `capability_usage`, with lens input-token
 min / median / max from `provider/attempt-*/stdout*.json` and `retained_claims`.
 

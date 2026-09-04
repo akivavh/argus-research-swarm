@@ -17,7 +17,7 @@ Attach only what the lenses cannot discover: proprietary documents, decisions al
 | `owner-decision-log.md` | replace with `canonical_byte_count` after freeze | Internal go/no-go history; not on the public web |
 | `current-ui-state.md` | replace with `canonical_byte_count` after freeze | Live surface the public spec does not describe |
 
-`start` / `create` prints `context_budget.share_of_budget` (estimator `canonical_bytes/4` of that projection). Above 25% of the per-lens input budget it warns and suggests splitting the material by lens (`focus`) or trimming it. It does not refuse.
+`start` / `create` prints `context_budget.share_of_budget` (estimator `canonical_bytes/3` of that projection). Optional request field `context_budget.warn_threshold` (0–1, default 0.25) is sealed on the request; start and the receipt both read that stored value. The CLI env `RESEARCH_SWARM_CONTEXT_BUDGET_WARN_THRESHOLD` is only a default when constructing a request from flags. Above the sealed threshold it warns and suggests splitting the material by lens (`focus`) or trimming it. It does not refuse.
 
 ## 3. Search shape
 
