@@ -14,7 +14,7 @@ import sys
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -220,11 +220,53 @@ def _search_queries_from_receipts(
     return queries
 
 
+def _stop_reason_from_envelope_file(path: Path) -> str | None:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    from .provider import _cli_envelope_from_stdout, _cli_stop_reason
+
+    return _cli_stop_reason(_cli_envelope_from_stdout(raw))
+
+
+def _attempts_by_stop_reason_from_envelopes(run_root: Path | None) -> dict[str, int] | None:
+    """Count stopReason on every provider/attempt-*/stdout*.json, retries included."""
+
+    if run_root is None:
+        return None
+    provider = run_root / "provider"
+    if not provider.is_dir():
+        return None
+    counts: dict[str, int] = {}
+    found = False
+    for path in sorted(provider.glob("*/stdout*.json")):
+        if not path.is_file():
+            continue
+        found = True
+        reason = _stop_reason_from_envelope_file(path)
+        if not reason:
+            continue
+        counts[reason] = counts.get(reason, 0) + 1
+    if not found:
+        return None
+    return counts
+
+
 def _attempts_by_stop_reason(
     receipts: Sequence[Mapping[str, Any]] | Sequence[Any],
+    *,
+    run_root: Path | None = None,
 ) -> dict[str, int]:
-    """Count grok CLI stopReason values across every attempt, retries included."""
+    """Count grok CLI stopReason values across every attempt, retries included.
 
+    Failed attempts never land in provider_receipts. Envelope files on disk
+    (stdout.json, stdout.retry-1.json) are the complete set.
+    """
+
+    envelope_counts = _attempts_by_stop_reason_from_envelopes(run_root)
+    if envelope_counts is not None:
+        return envelope_counts
     counts: dict[str, int] = {}
     for receipt in receipts:
         if not isinstance(receipt, Mapping):
@@ -1732,14 +1774,34 @@ class ResearchService:
         payload = load_engine_identity_mismatch(archive)
         return isinstance(payload, dict) and payload.get("code") == "ENGINE_IDENTITY_MISMATCH"
 
+    # CIM/PowerShell supervisor launch on Windows can take seconds. A newborn
+    # QUEUED run has no lease yet; polling must not treat that as an orphan.
+    _SUPERVISOR_LAUNCH_GRACE = timedelta(seconds=20)
+
     @staticmethod
-    def _run_needs_recovery(record: Any) -> bool:
+    def _run_created_at(record: Mapping[str, Any]) -> datetime | None:
+        raw = record.get("created_at")
+        if not isinstance(raw, str) or not raw.strip():
+            return None
+        try:
+            return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
+    @classmethod
+    def _run_needs_recovery(cls, record: Any) -> bool:
         """Detect an orphan without assuming that polling owns provider work."""
 
         value = _plain(record)
-        if str(value.get("state", "")).upper() not in {"QUEUED", "RUNNING"}:
+        state = str(value.get("state", "")).upper()
+        if state not in {"QUEUED", "RUNNING"}:
             return False
+        now = datetime.now(timezone.utc)
         if not value.get("lease_owner"):
+            if state == "QUEUED":
+                created = cls._run_created_at(value)
+                if created is None or now - created < cls._SUPERVISOR_LAUNCH_GRACE:
+                    return False
             return True
         expires_at = value.get("lease_expires_at")
         if not isinstance(expires_at, str):
@@ -1748,7 +1810,7 @@ class ResearchService:
             expires = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
         except ValueError:
             return True
-        return expires <= datetime.now(timezone.utc)
+        return expires <= now
 
     def verify_run(self, run_id: str) -> dict[str, Any]:
         try:
@@ -2423,7 +2485,9 @@ class ResearchService:
             ],
             "inaccessible_audit_sources": inaccessible_audit_sources,
             "provider_receipts": provider_receipts,
-            "attempts_by_stop_reason": _attempts_by_stop_reason(provider_receipts),
+            "attempts_by_stop_reason": _attempts_by_stop_reason(
+                provider_receipts, run_root=archive.path
+            ),
             "search_queries": _search_queries_from_receipts(provider_receipts),
             "branch_genealogy": list(result_dict.get("branch_genealogy") or []),
             "profile_selections": profile_selections,

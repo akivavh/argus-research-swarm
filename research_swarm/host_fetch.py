@@ -22,7 +22,6 @@ from typing import Any, Callable, Iterable
 
 from .provider import ArtifactFetchError, ProviderArtifact
 
-
 _SUPPORTED_MEDIA = frozenset(
     {
         "application/json",

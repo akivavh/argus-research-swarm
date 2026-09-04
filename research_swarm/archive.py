@@ -89,7 +89,17 @@ def atomic_write(path: Path, value: bytes) -> None:
             handle.write(value)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        # Windows denies os.replace while another handle has the destination
+        # open (MCP get_research polling checkpoint.v1.json). Retry briefly.
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
     finally:
         try:
             temporary.unlink()
