@@ -608,8 +608,6 @@ class ResearchRequest:
     # Per-run native tool allow/deny (WebSearch, WebFetch, XSearch). Omitted
     # means the current WEB/ASSIGNED/NONE contract is unchanged.
     tool_policy: Mapping[str, Any] | None = None
-    # Worker-facing WebFetch body cap in UTF-8 bytes. Sealed even at default.
-    web_fetch_payload_cap_bytes: int = 200 * 1024
     mode: ResearchMode = ResearchMode.AUTO
     visibility: Visibility = Visibility.SHARED
     schema_version: str = "research-request.v1"
@@ -647,7 +645,6 @@ class ResearchRequest:
                     for member_id, layer in members.items()
                     if isinstance(layer, Mapping)
                 }
-        value["web_fetch_payload_cap_bytes"] = int(self.web_fetch_payload_cap_bytes)
         return value
 
 

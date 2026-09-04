@@ -22,54 +22,6 @@ from typing import Any, Callable, Iterable
 
 from .provider import ArtifactFetchError, ProviderArtifact
 
-# Worker-facing cap for a single fetch body. Distinct from the 32 MiB host
-# read ceiling on local sources and from HostSourceFetcher.max_bytes (origin
-# retention). Grok CLI delivers native WebFetch results to the model without
-# a host hop and has no payload-cap flag (grok --help / [toolset.web_fetch],
-# 2026-09-04). This projection is the worker-visible shape of host-mediated
-# fetch text: head + TRUNCATED + section hint. Origin bytes stay whole.
-DEFAULT_WEB_FETCH_PAYLOAD_CAP_BYTES = 200 * 1024
-MIN_WEB_FETCH_PAYLOAD_CAP_BYTES = 64
-MAX_WEB_FETCH_PAYLOAD_CAP_BYTES = 4 * 1024 * 1024
-WEB_FETCH_TRUNCATED_MARKER = "TRUNCATED"
-WEB_FETCH_TRUNCATED_HINT = (
-    "Fetch by section or URL fragment, or WebSearch the specific clause. "
-    "Do not WebFetch this URL in full again."
-)
-
-
-def _utf8_head(text: str, cap_bytes: int) -> str:
-    encoded = text.encode("utf-8")
-    if len(encoded) <= cap_bytes:
-        return text
-    clipped = encoded[:cap_bytes]
-    while clipped:
-        try:
-            return clipped.decode("utf-8")
-        except UnicodeDecodeError:
-            clipped = clipped[:-1]
-    return ""
-
-
-def project_web_fetch_payload_for_worker(text: str, cap_bytes: int) -> str:
-    """Return the worker-facing fetch body, truncated at cap_bytes of UTF-8.
-
-    The host retains the full origin separately. Callers that mediate a fetch
-    (HostSourceFetcher origin text, prompt-injected fetch bodies) must use
-    this projection rather than the raw payload.
-    """
-
-    if cap_bytes <= 0:
-        raise ValueError("cap_bytes must be positive")
-    encoded = text.encode("utf-8")
-    if len(encoded) <= cap_bytes:
-        return text
-    head = _utf8_head(text, cap_bytes)
-    return (
-        f"{head}\n{WEB_FETCH_TRUNCATED_MARKER}\n{WEB_FETCH_TRUNCATED_HINT}\n"
-    )
-
-
 _SUPPORTED_MEDIA = frozenset(
     {
         "application/json",

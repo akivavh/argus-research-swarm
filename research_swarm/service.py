@@ -282,17 +282,6 @@ def _attempts_by_stop_reason(
     return counts
 
 
-def _receipt_web_fetch_payload_cap_bytes(request_payload: Any) -> int:
-    from .host_fetch import DEFAULT_WEB_FETCH_PAYLOAD_CAP_BYTES
-
-    if not isinstance(request_payload, Mapping):
-        return DEFAULT_WEB_FETCH_PAYLOAD_CAP_BYTES
-    value = request_payload.get("web_fetch_payload_cap_bytes")
-    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
-        return value
-    return DEFAULT_WEB_FETCH_PAYLOAD_CAP_BYTES
-
-
 def _initial_phase_empty_by_profile_id(
     result_dict: Mapping[str, Any],
 ) -> dict[str, int]:
@@ -2478,9 +2467,6 @@ class ResearchService:
             "provider_receipts": provider_receipts,
             "attempts_by_stop_reason": _attempts_by_stop_reason(
                 provider_receipts, run_root=archive.path
-            ),
-            "web_fetch_payload_cap_bytes": _receipt_web_fetch_payload_cap_bytes(
-                request_payload
             ),
             "search_queries": _search_queries_from_receipts(provider_receipts),
             "branch_genealogy": list(result_dict.get("branch_genealogy") or []),
