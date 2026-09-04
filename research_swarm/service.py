@@ -2315,20 +2315,32 @@ class ResearchService:
                             omitted = {
                                 "omitted_claims": list(omitted or []),
                                 "omitted_packets": [],
+                                "omitted_sources": [],
                                 "rebound_packets": [],
                             }
                         omitted_claims = list(omitted.get("omitted_claims") or [])
                         omitted_packets = list(omitted.get("omitted_packets") or [])
+                        omitted_sources = list(omitted.get("omitted_sources") or [])
                         rebound_packets = list(omitted.get("rebound_packets") or [])
-                        if omitted_claims or omitted_packets or rebound_packets:
+                        if (
+                            omitted_claims
+                            or omitted_packets
+                            or omitted_sources
+                            or rebound_packets
+                        ):
                             result_dict["omitted_claims"] = omitted_claims
                             result_dict["omitted_packets"] = omitted_packets
+                            result_dict["omitted_sources"] = omitted_sources
                             result_dict["rebound_packets"] = rebound_packets
                         omission_blob = (
                             f" omitted_claims={omitted_claims} "
                             f"omitted_packets={omitted_packets} "
+                            f"omitted_sources={omitted_sources} "
                             f"rebound_packets={rebound_packets}"
-                            if omitted_claims or omitted_packets or rebound_packets
+                            if omitted_claims
+                            or omitted_packets
+                            or omitted_sources
+                            or rebound_packets
                             else ""
                         )
                         subset_error: Exception | None = None
@@ -2566,6 +2578,13 @@ class ResearchService:
                 {
                     "omitted_claims": result_dict["omitted_claims"],
                     "omitted_packets": result_dict["omitted_packets"],
+                    **(
+                        {
+                            "omitted_sources": result_dict["omitted_sources"],
+                        }
+                        if isinstance(result_dict.get("omitted_sources"), list)
+                        else {}
+                    ),
                     **(
                         {
                             "rebound_packets": result_dict["rebound_packets"],

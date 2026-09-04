@@ -893,10 +893,11 @@ The representable-subset builder applies one invariant before compile:
 every remaining packet binds a registered source whose retained artifact
 matches `citation.artifact_sha256` (when a citation is present) and whose
 `scope` / `authority` equal that source; every remaining follow-up
-references a remaining claim or is a worker-gap. Anything that violates
-the invariant is pruned and listed with a reason
-(`unbound`, `unknown_source`, `citation_artifact_mismatch`,
-`orphan_followup`).
+references a remaining claim or is a worker-gap; every remaining
+source-graph node whose `kind` is material has a retained artifact in
+this run. Anything that violates the invariant is pruned and listed with
+a reason (`unbound`, `unknown_source`, `citation_artifact_mismatch`,
+`orphan_followup`, `material_source_unretained`).
 
 A worker-minted short id (for example `source:apcacontrast.com-calc`) that is
 neither a registered node (`source:attempt:…` / `source:seed:N`), an alias,
@@ -932,6 +933,23 @@ later promoted or aliased and the packet is not rewritten. The subset
 copies `scope` and `authority` from the bound source before compile, so
 this code must not appear on a subset stamp. Seeing it there is a
 compiler bug — reprocess a copy and file the packet id.
+
+### `material_source_unretained` under `contract_emitted=false`
+
+The frozen contract requires `kind` `material` / `corroborating` /
+`contradictory` to have `access_state: retrieved` and a retained
+`artifact_ref`. A continuation copies parent sources onto the child
+ledger as `declaration_kind: prior_source` with the parent's `kind` and
+no child artifact, so both the full compile and the subset used to fail
+`material_source_invalid` at `$.source_graph[N]` before packet prune.
+The subset re-types that inherited node to `lead` (a reference, same
+`source_id` and `declaration_kind`, lineage to the parent run stays). A
+this-run material node with no retained artifact is omitted from the
+subset with reason `material_source_unretained`, together with packets
+that cite either kind of unretained node (`omitted_sources` /
+`omitted_packets` on the warning and on `final/run-receipt.v1.json`).
+Seeing `material_source_invalid` inside a subset compile after reprocess
+is a compiler bug.
 
 ### worker-gap follow-ups under `contract_emitted=false`
 
