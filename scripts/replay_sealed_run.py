@@ -109,6 +109,11 @@ def rebuild_premerge_ledger(result: ControllerResult, request: dict[str, Any]) -
         for row in result.sources
         if isinstance(row, dict) and row.get("declaration_kind") == "local_source"
     ]
+    prior_rows = [
+        deepcopy(row)
+        for row in result.sources
+        if isinstance(row, dict) and row.get("declaration_kind") == "prior_source"
+    ]
     root_id = next(
         (
             branch.branch_id
@@ -121,10 +126,11 @@ def rebuild_premerge_ledger(result: ControllerResult, request: dict[str, Any]) -
     seeds = _seed_rows(request, observed_at=observed_at, branch_id=root_id)
     seed_ids = tuple(row["source_id"] for row in seeds)
     local_ids = tuple(str(row["source_id"]) for row in local_rows)
-    declared = seed_ids + local_ids
+    prior_ids = tuple(str(row["source_id"]) for row in prior_rows)
+    declared = seed_ids + local_ids + prior_ids
 
     result.request = deepcopy(request)
-    result.sources = seeds + local_rows
+    result.sources = seeds + local_rows + prior_rows
     result.claims = []
     result.evidence = []
     result.followups = []
@@ -148,6 +154,7 @@ def rebuild_premerge_ledger(result: ControllerResult, request: dict[str, Any]) -
     return {
         "seed_count": len(seeds),
         "local_count": len(local_rows),
+        "prior_count": len(prior_rows),
         "provider_failed_branches": len(result.failed_branches),
     }
 
@@ -344,32 +351,46 @@ def _omission_record(omitted: Any) -> dict[str, list[Any]]:
             dict(row) if isinstance(row, Mapping) else {"evidence_id": row}
             for row in omitted.get("rebound_packets") or []
         ]
+        sources = [
+            dict(row) if isinstance(row, Mapping) else {"source_id": row}
+            for row in omitted.get("omitted_sources") or []
+        ]
         return {
             "omitted_claims": [str(item) for item in omitted.get("omitted_claims") or []],
             "omitted_packets": packets,
+            "omitted_sources": sources,
             "rebound_packets": rebound,
         }
     if isinstance(omitted, list):
         return {
             "omitted_claims": [str(item) for item in omitted],
             "omitted_packets": [],
+            "omitted_sources": [],
             "rebound_packets": [],
         }
-    return {"omitted_claims": [], "omitted_packets": [], "rebound_packets": []}
+    return {
+        "omitted_claims": [],
+        "omitted_packets": [],
+        "omitted_sources": [],
+        "rebound_packets": [],
+    }
 
 
 def _merge_omissions(*records: Any) -> dict[str, list[Any]]:
     claims: list[str] = []
     packets: list[dict[str, Any]] = []
+    sources: list[dict[str, Any]] = []
     rebound: list[dict[str, Any]] = []
     seen_claims: set[str] = set()
     seen_packets: set[str] = set()
+    seen_sources: set[str] = set()
     seen_rebound: set[str] = set()
     for record in records:
         if isinstance(record, list) and record and not isinstance(record[0], Mapping):
             normalized = {
                 "omitted_claims": record,
                 "omitted_packets": [],
+                "omitted_sources": [],
                 "rebound_packets": [],
             }
         else:
@@ -383,6 +404,11 @@ def _merge_omissions(*records: Any) -> dict[str, list[Any]]:
             if key not in seen_packets:
                 seen_packets.add(key)
                 packets.append(packet)
+        for source in normalized.get("omitted_sources") or []:
+            key = str(source.get("source_id") or source)
+            if key not in seen_sources:
+                seen_sources.add(key)
+                sources.append(source)
         for packet in normalized.get("rebound_packets") or []:
             key = str(packet.get("evidence_id") or packet)
             if key not in seen_rebound:
@@ -391,6 +417,7 @@ def _merge_omissions(*records: Any) -> dict[str, list[Any]]:
     return {
         "omitted_claims": claims,
         "omitted_packets": packets,
+        "omitted_sources": sources,
         "rebound_packets": rebound,
     }
 
@@ -410,6 +437,7 @@ def compile_replayed(
         "subset_omitted": {
             "omitted_claims": [],
             "omitted_packets": [],
+            "omitted_sources": [],
             "rebound_packets": [],
         },
         "subset_compile_error": None,
