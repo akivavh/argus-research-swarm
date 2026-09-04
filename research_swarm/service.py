@@ -2515,6 +2515,22 @@ class ResearchService:
             if isinstance(request_payload, Mapping)
             else None
         )
+        continuation_of = None
+        try:
+            continuation_of = self.catalog.get_run(
+                run_id, self.owner_id, self.client_id
+            ).continuation_of
+        except Exception:
+            continuation_of = None
+        from .capability_usage import derive_capability_usage
+
+        capability_usage = derive_capability_usage(
+            result=result_dict,
+            sources_by_origin=origin_summary if isinstance(origin_summary, Mapping) else None,
+            tool_policy=echoed_policy,
+            mode_resolution=mode_resolution,
+            continuation_of=continuation_of,
+        )
         receipt = {
             "schema_version": "run-receipt.v1",
             "run_id": run_id,
@@ -2565,6 +2581,7 @@ class ResearchService:
                 request_payload if isinstance(request_payload, Mapping) else None
             ),
             "proposals": _receipt_proposals(result_dict),
+            "capability_usage": capability_usage,
             "terminal_artifact_ids": [
                 "controller-result-v1",
                 RECORD_ARTIFACT_ID,
