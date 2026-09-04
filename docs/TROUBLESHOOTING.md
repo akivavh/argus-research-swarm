@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `contract_fallback_error` (full compile and subset compile errors when both stamps fail). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `contract_fallback_error` (full compile and subset compile errors when both stamps fail). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -342,6 +342,44 @@ If you see many of these, the worker returned a plan or a progress title
 instead of using tools. `final/run-receipt.v1.json` counts them per
 `profile_id` in `initial_phase_empty_by_profile_id` (only profiles that
 had at least one; input for #56 and #49).
+
+### `TOOL_POLICY_VIOLATION`
+
+The request declared a per-run `tool_policy` (allow/deny on `WebSearch`,
+`WebFetch`, `XSearch`) and a worker still called a denied tool. The host
+does not accept that attempt: the result is not merged. The event journal
+records `tool_policy_violation` and `failed_branches[].code` is
+`TOOL_POLICY_VIOLATION`. Distinct from `TRACE_TOOL_POLICY_VIOLATION`, which
+is the campaign/tool-contract grant (WEB / ASSIGNED / NONE), not the
+request policy.
+
+How to declare the policy, and what the receipt echoes, is in
+[operating-model.md](operating-model.md#tool-policy). A run without
+`tool_policy` cannot emit this code.
+
+Typical web-only control: `"tool_policy": {"deny": ["XSearch"]}`. Inspect
+`request.v1.json` and `final/run-receipt.v1.json` → `tool_policy`.
+
+### `sources_by_origin`
+
+`final/run-receipt.v1.json` (and `coverage_manifest` on the same document)
+carries a run-level summary derived from locators the ledger already stored.
+It does not change how sources are retrieved.
+
+```text
+python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('sources_by_origin')); print(r.get('tool_policy'))"
+```
+
+Each retained source also has `origin` (`x`, `web`, or `local`): `x.com`,
+`twitter.com`, and `t.co` (including a resolved t.co URL) are `x`;
+owner-provided local files are `local`; other HTTP(S) locators are `web`.
+The same field appears on coverage rows and on `research-record.v1`
+sources. `retained` counts retrieved sources of that class; `exclusive`
+counts those whose locators are only that class. `tool_calls` lifts
+`XSearch` / `WebSearch` / `WebFetch` from `tool_called` events.
+
+The frozen SharedResearchContract schema is unchanged; origin is an
+artifact field, not a contract field.
 
 ### `TRACE_TOOL_RECEIPT_ORPHAN`
 
