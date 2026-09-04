@@ -1603,7 +1603,16 @@ def test_client_selected_catalog_survives_claim_parent_missing(tmp_path: Path) -
     ).execute(panel_request, run.run_id, roster=roster)
 
     assert result.state == "COMPLETED"
-    assert result.failed_branches[0]["code"] == "CLAIM_PARENT_MISSING"
+    assert not any(
+        row.get("code") == "CLAIM_PARENT_MISSING" for row in result.failed_branches
+    )
+    child_row = next(
+        item
+        for item in result.claims
+        if "Child finding without its parent claim." in str(item.get("text") or "")
+    )
+    assert child_row["parent_claim_id"] is None
+    assert any("CLAIM_PARENT_MISSING" in warning for warning in result.warnings)
     assert any(source["url"] == "https://example.com/sibling" for source in result.sources)
     persisted = catalog.list_attempts(run.run_id)
     assert {str(item.status) for item in persisted} == {"COMPLETED"}

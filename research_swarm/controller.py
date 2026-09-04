@@ -41,6 +41,7 @@ from .lots import (
     documents_for_lot,
     seed_urls_for_lot,
 )
+from .prefixed_ids import safe_id as _safe_id
 from .provider import (
     Provider,
     ProviderArtifact,
@@ -251,17 +252,6 @@ def _request_mapping(request: Any) -> dict[str, Any]:
     return payload
 
 
-def _safe_id(prefix: str, value: str) -> str:
-    clean = "".join(character if character.isalnum() or character in "._:-" else "-" for character in value)
-    clean = clean.strip("-._:")
-    if not clean:
-        clean = hashlib.sha256(value.encode()).hexdigest()[:16]
-    elif len(clean) > 80:
-        digest = hashlib.sha256(value.encode()).hexdigest()[:16]
-        clean = f"{clean[:63]}-{digest}"
-    return f"{prefix}:{clean}"
-
-
 def resolve_registered_source_id(
     registered_ids: Collection[str] | Mapping[str, Any],
     source_aliases: Mapping[str, str],
@@ -464,6 +454,7 @@ class ControllerResult:
     summaries: list[dict[str, str]] = field(default_factory=list)
     absence_ledger: list[dict[str, Any]] = field(default_factory=list)
     search_breadth_challenges: list[dict[str, Any]] = field(default_factory=list)
+    cleared_parent_links: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     stop_reason: str | None = None
     error: dict[str, str] | None = None
@@ -512,6 +503,7 @@ class ControllerResult:
             "summaries": deepcopy(self.summaries),
             "absence_ledger": deepcopy(self.absence_ledger),
             "search_breadth_challenges": deepcopy(self.search_breadth_challenges),
+            "cleared_parent_links": deepcopy(self.cleared_parent_links),
             "warnings": list(self.warnings),
             "stop_reason": self.stop_reason,
             "error": deepcopy(self.error),
@@ -531,6 +523,7 @@ class ControllerResult:
         payload.setdefault("local_source_bundle_sha256", None)
         payload.setdefault("prior_research_record", None)
         payload.setdefault("roster_bindings", {})
+        payload.setdefault("cleared_parent_links", [])
         branches = []
         for row in payload.get("branches", []):
             item = dict(row)
@@ -571,6 +564,7 @@ class ControllerResult:
         payload.setdefault("roster_sha256", None)
         payload.setdefault("prior_research_record", None)
         payload.setdefault("roster_bindings", {})
+        payload.setdefault("cleared_parent_links", [])
         branches = []
         for row in payload.get("branches") or []:
             item = _dataclass_init_kwargs(DynamicBranch, row)
@@ -2580,8 +2574,11 @@ class ResearchController:
         for row in prior.get("sources") or []:
             if not isinstance(row, Mapping):
                 continue
-            source_id = str(row.get("source_id") or "").strip()
-            if not source_id or source_id in existing:
+            raw_id = str(row.get("source_id") or "").strip()
+            if not raw_id:
+                continue
+            source_id = _safe_id("source", raw_id)
+            if source_id in existing:
                 continue
             kind = str(row.get("kind") or "lead")
             if kind not in legal_kinds:
@@ -2622,9 +2619,10 @@ class ResearchController:
     def _register_prior_claims(self, result: ControllerResult) -> None:
         """Put continuation-of claims on the child ledger as known_claims.
 
-        A child worker may parent a new claim on a prior ``claim_id``. Without
-        this copy, merge raises CLAIM_PARENT_MISSING and the record seals empty.
-        Ids that are in neither the prior record nor this run stay rejected.
+        A child worker may parent a new claim on a prior ``claim_id``. Ids are
+        canonicalized so ``claim:claim:X`` matches ``claim:X``. A parent that
+        is still missing after that lookup no longer empties the record: merge
+        clears the link. Invented ids stay unlinked.
         """
 
         prior = result.prior_research_record
@@ -2634,8 +2632,11 @@ class ResearchController:
         for row in prior.get("claims") or []:
             if not isinstance(row, Mapping):
                 continue
-            claim_id = str(row.get("claim_id") or "").strip()
-            if not claim_id or claim_id in existing:
+            raw_id = str(row.get("claim_id") or "").strip()
+            if not raw_id:
+                continue
+            claim_id = _safe_id("claim", raw_id)
+            if claim_id in existing:
                 continue
             result.claims.append(
                 {
@@ -3825,8 +3826,7 @@ class ResearchController:
 
     @staticmethod
     def _source_ref(result: ControllerResult, raw_source_id: object) -> str:
-        raw = str(raw_source_id)
-        normalised = raw if raw.startswith("source:") else _safe_id("source", raw)
+        normalised = _safe_id("source", str(raw_source_id))
         return result.source_aliases.get(normalised, normalised)
 
     def _merge_claims(
@@ -3839,24 +3839,26 @@ class ResearchController:
         retained_index: dict[str, dict[str, Any]],
     ) -> None:
         for proposed in claims:
-            raw_claim_id = str(proposed["claim_id"])
-            claim_id = (
-                raw_claim_id
-                if raw_claim_id.startswith("claim:")
-                else _safe_id("claim", raw_claim_id)
-            )
+            claim_id = _safe_id("claim", str(proposed["claim_id"]))
             if claim_id in claim_index:
                 if claim_index[claim_id]["text"] != proposed["text"]:
                     raise ControllerError("CLAIM_ID_COLLISION", claim_id)
             else:
                 parent = proposed.get("parent_claim_id")
-                parent_id = (
-                    str(parent)
-                    if parent and str(parent).startswith("claim:")
-                    else _safe_id("claim", str(parent)) if parent else None
-                )
+                parent_id = _safe_id("claim", str(parent)) if parent else None
                 if parent_id is not None and parent_id not in claim_index:
-                    raise ControllerError("CLAIM_PARENT_MISSING", parent_id)
+                    result.warnings.append(
+                        f"CLAIM_PARENT_MISSING: {parent_id} "
+                        f"(cleared parent link on {claim_id})"
+                    )
+                    result.cleared_parent_links.append(
+                        {
+                            "claim_id": claim_id,
+                            "parent_claim_id": parent_id,
+                            "branch_id": branch.branch_id,
+                        }
+                    )
+                    parent_id = None
                 claim = {
                     "claim_id": claim_id,
                     "parent_claim_id": parent_id,
@@ -4073,6 +4075,29 @@ class ResearchController:
                 if row["claim_id"] not in existing:
                     ledger.append(row)
                     existing.add(row["claim_id"])
+        existing = {row.get("claim_id") for row in ledger}
+        for row in result.cleared_parent_links:
+            claim_id = str(row.get("claim_id") or "")
+            parent_id = row.get("parent_claim_id")
+            absence_id = _safe_id("absence", f"cleared-parent:{claim_id}")
+            if absence_id in existing:
+                continue
+            ledger.append(
+                {
+                    "claim_id": absence_id,
+                    "claim_text": (
+                        f"CLAIM_PARENT_MISSING: {parent_id} was not on the "
+                        f"ledger; the parent link on {claim_id} was cleared."
+                    ),
+                    "dispositions": ["not_observed"],
+                    "checked_sources": [],
+                    "bound": (
+                        "This absence is bounded to the uncleared parent "
+                        "citation; it is not a global negative."
+                    ),
+                }
+            )
+            existing.add(absence_id)
         result.absence_ledger = ledger
 
     def _genuine_empty_absence_rows(self, result: ControllerResult) -> list[dict[str, Any]]:
@@ -4139,9 +4164,7 @@ class ResearchController:
                 continue
             claim_id = proposed.get("claim_id")
             normalised_claim = (
-                str(claim_id)
-                if claim_id and str(claim_id).startswith("claim:")
-                else _safe_id("claim", str(claim_id)) if claim_id else None
+                _safe_id("claim", str(claim_id)) if claim_id else None
             )
             if normalised_claim is not None and normalised_claim not in claim_index:
                 continue
