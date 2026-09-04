@@ -109,6 +109,48 @@ def resolve_contract_source_id(
     return source_id
 
 
+def _source_id_resolves(
+    source_id: object,
+    registered_ids: Collection[str],
+    source_aliases: Mapping[str, str],
+    sources: Collection[Mapping[str, Any]] | None = None,
+) -> str | None:
+    """Return the registered node for ``source_id``, or None if it cannot bind."""
+
+    if not isinstance(source_id, str) or not source_id:
+        return None
+    resolved = resolve_contract_source_id(
+        source_id, registered_ids, source_aliases, sources
+    )
+    if isinstance(resolved, str) and resolved in registered_ids:
+        return resolved
+    return None
+
+
+def _omission_record(
+    omitted_claims: Collection[str],
+    omitted_packets: Collection[Mapping[str, Any]],
+) -> dict[str, list[Any]]:
+    packets = [
+        {
+            "evidence_id": row.get("evidence_id"),
+            "claim_id": row.get("claim_id"),
+            "source_id": row.get("source_id"),
+        }
+        for row in omitted_packets
+    ]
+    packets.sort(
+        key=lambda row: (
+            str(row.get("evidence_id") or ""),
+            str(row.get("claim_id") or ""),
+        )
+    )
+    return {
+        "omitted_claims": sorted(omitted_claims),
+        "omitted_packets": packets,
+    }
+
+
 def _rewrite_packet_source_ids(
     packet: dict[str, Any],
     registered_ids: Collection[str],
@@ -137,14 +179,17 @@ def _rewrite_packet_source_ids(
 
 def client_selected_representable_result(
     controller_result: ControllerResult,
-) -> tuple[ControllerResult | None, list[str]]:
+) -> tuple[ControllerResult | None, dict[str, list[Any]]]:
     """Build a compile copy that drops packets the frozen contract cannot stamp.
 
     Inventing a source_id is lying. The original ledger stays intact; this copy
-    omits unbound packets, their whole claim, that claim's ledger events, and
-    follow-ups whose claim was omitted. Worker-gap follow-ups (no claim_id)
-    stay. Retained evidence packets have source_id rewritten through
-    source_aliases / version_of_source_id onto a registered node. COMPLETED
+    omits unbound packets (``source_id`` is null, or a worker-minted id that
+    does not resolve through aliases / ``version_of_source_id`` onto a
+    registered node), the claim if it then has no bound packet, that claim's
+    ledger events, and follow-ups whose claim was omitted. Worker-gap
+    follow-ups (no claim_id) stay. Retained evidence packets have source_id
+    rewritten through source_aliases / version_of_source_id onto a registered
+    node, so the subset cannot raise ``broken_source_reference``. COMPLETED
     attempts with no source packet are excluded from the copy the same way —
     one empty attempt must not abort the stamp for siblings that did retrieve.
     FAILED attempts (retryable contract misses included) stay on the original
@@ -159,6 +204,36 @@ def client_selected_representable_result(
         for item in payload.get("evidence") or []
         if isinstance(item, Mapping)
     ]
+    original_claim_ids = [
+        str(claim.get("claim_id"))
+        for claim in payload.get("claims") or []
+        if isinstance(claim, Mapping) and claim.get("claim_id")
+    ]
+    registered_source_ids = {
+        str(item.get("source_id"))
+        for item in payload.get("sources") or []
+        if isinstance(item, Mapping) and item.get("source_id")
+    }
+    rewrite_aliases = payload.get("source_aliases")
+    if not isinstance(rewrite_aliases, Mapping):
+        rewrite_aliases = {}
+    rewrite_sources = [
+        dict(item)
+        for item in payload.get("sources") or []
+        if isinstance(item, Mapping)
+    ]
+
+    def packet_bound(packet: Mapping[str, Any]) -> bool:
+        return (
+            _source_id_resolves(
+                packet.get("source_id"),
+                registered_source_ids,
+                rewrite_aliases,
+                rewrite_sources,
+            )
+            is not None
+        )
+
     packets_by_claim: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for packet in evidence:
         claim_id = packet.get("claim_id")
@@ -166,7 +241,7 @@ def client_selected_representable_result(
             packets_by_claim[claim_id].append(packet)
     drop_claims: set[str] = set()
     for claim_id, packets in packets_by_claim.items():
-        if any(packet.get("source_id") is None for packet in packets):
+        if not any(packet_bound(packet) for packet in packets):
             drop_claims.add(claim_id)
     latest_by_claim: dict[str, dict[str, Any]] = {}
     for event in payload.get("ledger_revisions") or []:
@@ -192,7 +267,7 @@ def client_selected_representable_result(
     remaining_evidence = [
         packet
         for packet in evidence
-        if packet.get("claim_id") in remaining_ids and packet.get("source_id") is not None
+        if packet.get("claim_id") in remaining_ids and packet_bound(packet)
     ]
     evidence_claim_ids = {str(packet.get("claim_id")) for packet in remaining_evidence}
     remaining_claims = [
@@ -221,31 +296,66 @@ def client_selected_representable_result(
             or (not item.get("claim_id") and _is_worker_gap_followup(item))
         )
     ]
-    registered_source_ids = {
-        str(item.get("source_id"))
-        for item in payload.get("sources") or []
-        if isinstance(item, Mapping) and item.get("source_id")
+    remaining_evidence_ids = {
+        packet.get("evidence_id") for packet in remaining_evidence
     }
-    rewrite_aliases = payload.get("source_aliases")
-    if not isinstance(rewrite_aliases, Mapping):
-        rewrite_aliases = {}
-    rewrite_sources = [
-        dict(item)
-        for item in payload.get("sources") or []
-        if isinstance(item, Mapping)
-    ]
+    omitted = _omission_record(
+        [
+            claim_id
+            for claim_id in original_claim_ids
+            if claim_id not in remaining_ids
+        ],
+        [
+            packet
+            for packet in evidence
+            if packet.get("evidence_id") not in remaining_evidence_ids
+        ],
+    )
+    bound_evidence: list[dict[str, Any]] = []
     for packet in remaining_evidence:
         _rewrite_packet_source_ids(
             packet, registered_source_ids, rewrite_aliases, rewrite_sources
         )
+        if packet.get("source_id") not in registered_source_ids:
+            continue
+        counter = packet.get("counterevidence_source_ids")
+        if isinstance(counter, list):
+            packet["counterevidence_source_ids"] = [
+                value
+                for value in counter
+                if isinstance(value, str) and value in registered_source_ids
+            ]
+        bound_evidence.append(packet)
+    remaining_evidence = bound_evidence
+    evidence_claim_ids = {str(packet.get("claim_id")) for packet in remaining_evidence}
+    remaining_claims = [
+        claim for claim in remaining_claims if claim.get("claim_id") in evidence_claim_ids
+    ]
+    remaining_ids = {str(claim.get("claim_id")) for claim in remaining_claims}
+    remaining_evidence = [
+        packet for packet in remaining_evidence if packet.get("claim_id") in remaining_ids
+    ]
+    remaining_ledger = [
+        event
+        for event in remaining_ledger
+        if event.get("claim_id") in remaining_ids
+    ]
+    remaining_followups = [
+        item
+        for item in remaining_followups
+        if item.get("claim_id") in remaining_ids
+        or (not item.get("claim_id") and _is_worker_gap_followup(item))
+    ]
     for item in remaining_followups:
         item["source_ids"] = [
-            resolve_contract_source_id(
-                value, registered_source_ids, rewrite_aliases, rewrite_sources
-            )
-            if isinstance(value, str)
-            else value
+            resolved
             for value in item.get("source_ids") or []
+            if isinstance(value, str)
+            and (
+                resolved := _source_id_resolves(
+                    value, registered_source_ids, rewrite_aliases, rewrite_sources
+                )
+            )
         ]
     for claim in remaining_claims:
         parent = claim.get("parent_claim_id")
@@ -313,7 +423,6 @@ def client_selected_representable_result(
         for row in payload.get("profile_selections") or []
         if isinstance(row, Mapping) and row.get("attempt_id") not in drop_attempt_ids
     ]
-    omitted = sorted(drop_claims)
     try:
         subset = ControllerResult.from_sealed_payload(payload)
     except (TypeError, ValueError, KeyError):

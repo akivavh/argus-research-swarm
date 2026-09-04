@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts for every worker call in the run, including the in-place cancelled retry), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `contract_fallback_error` (full compile and subset compile errors when both stamps fail). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts for every worker call in the run, including the in-place cancelled retry), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` (representable-subset pruning: claim ids and `{evidence_id, claim_id, source_id}` rows, including worker-minted ids that never bound a source node). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -757,9 +757,21 @@ kill the representable-subset stamp after a few unbound packets had already
 blocked the full compile: an aliased / versioned node was dropped while a
 retained packet still named it. The subset now resolves `source_aliases` and
 `version_of_source_id` the same way the full compile does, and keeps every
-source a retained packet still references. Seeing `broken_source_reference`
-inside a subset compile is a compiler bug — reprocess a copy with
-`scripts/reprocess_reference_run.py` and file the unresolved id. A cycle in
+source a retained packet still references.
+
+A worker-minted short id (for example `source:apcacontrast.com-calc`) that is
+neither a registered node (`source:attempt:…` / `source:seed:N`), an alias,
+nor a `version_of` chain is treated like `source_id: null`: the packet is
+omitted, the claim is omitted if it then has no bound packet, and follow-ups
+of omitted claims are omitted. The offending ids are listed as
+`omitted_claims` and `omitted_packets` (each packet row carries
+`evidence_id`, `claim_id`, and the minted `source_id`) on the warning and on
+`final/run-receipt.v1.json`. After that prune, every remaining `source_id`
+is in the subset's `sources` by construction.
+
+Seeing `broken_source_reference` inside a subset compile is a compiler bug —
+reprocess a copy with `scripts/reprocess_reference_run.py` or
+`scripts/replay_sealed_run.py` and file the unresolved id. A cycle in
 `source_graph` (`source_graph_cycle`, including a node that parents itself)
 is a separate defect (see #85 / #86), not this rewrite.
 

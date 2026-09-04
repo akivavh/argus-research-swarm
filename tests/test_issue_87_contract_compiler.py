@@ -243,7 +243,9 @@ def test_representable_subset_resolves_alias_and_omits_unbound_claims(
 
     subset, omitted = client_selected_representable_result(result)
     assert subset is not None
-    assert omitted == sorted(unbound_ids)
+    assert omitted["omitted_claims"] == sorted(unbound_ids)
+    omitted_packet_ids = {row["evidence_id"] for row in omitted["omitted_packets"]}
+    assert omitted_packet_ids == {f"evidence:unbound-book-{index}" for index in range(4)}
     subset_claim_ids = {row["claim_id"] for row in subset.claims}
     assert subset_claim_ids == retained_ids
     assert ghost not in {row.get("source_id") for row in subset.evidence}
