@@ -4,7 +4,8 @@ A checkout fills git fields only when this tree *is* the git toplevel. An
 installed wheel, ``uv tool install``, or a copy sitting inside someone else's
 repo must not inherit that repo's HEAD. Capture at run creation; the supervisor
 recaptures at start and refuses ``ENGINE_IDENTITY_MISMATCH`` when the two
-differ. A later checkout must not rewrite what the receipt says ran.
+differ. A missing stamp is adopted as the live identity, not a mismatch.
+A later checkout must not rewrite what the receipt says ran.
 """
 
 from __future__ import annotations

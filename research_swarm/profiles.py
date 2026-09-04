@@ -78,6 +78,18 @@ _NORMALIZE_HINT = "run `research-swarm profiles normalize`"
 _ACTIVE_RUN_STATES = frozenset({RunState.RUNNING, RunState.QUEUED})
 
 
+def _lease_is_live(lease_expires_at: str | None, *, now: datetime) -> bool:
+    if not isinstance(lease_expires_at, str) or not lease_expires_at.strip():
+        return False
+    try:
+        expires = datetime.fromisoformat(lease_expires_at.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    return expires > now
+
+
 def _canonical_bytes(value: Mapping[str, Any]) -> bytes:
     return json.dumps(
         value,
@@ -935,11 +947,13 @@ class ProfileRegistry:
         """Rewrite every registry file to the current canonical form.
 
         Strips historical ``qualification_state`` and recomputes
-        ``content_sha256``. Refuses to run while any catalog run is
-        ``RUNNING`` or ``QUEUED``. Owner/admin CLI only.
+        ``content_sha256``. Refuses to run while any catalog run has a
+        live lease. ``QUEUED``/``RUNNING`` runs with a null or expired
+        lease are ignored orphans and listed in the output. Owner/admin
+        CLI only.
         """
 
-        self._refuse_active_runs()
+        orphans = self._refuse_active_runs()
         rows: list[dict[str, Any]] = []
         table: list[str] = []
         rewritten: list[tuple[Path, bytes, bytes]] = []
@@ -989,32 +1003,51 @@ class ProfileRegistry:
                     backup_dir = str(backup_root)
         else:
             backup_dir = None
+        orphan_rows = [
+            {
+                "run_id": record.run_id,
+                "state": record.state.value,
+                "lease_expires_at": record.lease_expires_at,
+            }
+            for record in orphans
+        ]
+        for row in orphan_rows:
+            expiry = row["lease_expires_at"] or "null"
+            table.append(
+                f"ignored orphan: {row['run_id']}={row['state']} lease_expires_at={expiry}"
+            )
         return {
             "operation": "normalize",
             "dry_run": dry_run,
             "backup_dir": backup_dir,
             "rows": rows,
             "table": table,
+            "orphans": orphan_rows,
         }
 
-    def _refuse_active_runs(self) -> None:
+    def _refuse_active_runs(self) -> list[Any]:
         db_path = self.archive_root / "catalog.sqlite"
         if not db_path.is_file():
-            return
+            return []
         from .catalog import Catalog
 
         catalog = Catalog.open_existing(self.archive_root)
-        active = [
-            record
-            for record in catalog.list_visible_runs()
-            if record.state in _ACTIVE_RUN_STATES
-        ]
+        now = datetime.now(timezone.utc)
+        active: list[Any] = []
+        orphans: list[Any] = []
+        for record in catalog.list_visible_runs():
+            if record.state not in _ACTIVE_RUN_STATES:
+                continue
+            if _lease_is_live(record.lease_expires_at, now=now):
+                active.append(record)
+            else:
+                orphans.append(record)
         if not active:
-            return
+            return orphans
         listed = ", ".join(f"{record.run_id}={record.state.value}" for record in active)
         raise ProfileRegistryError(
-            "profiles normalize refuses to run while the catalog has RUNNING or "
-            f"QUEUED runs: {listed}",
+            "profiles normalize refuses to run while the catalog has live-leased "
+            f"RUNNING or QUEUED runs: {listed}",
             code="REGISTRY_ACTIVE_RUNS",
         )
 
