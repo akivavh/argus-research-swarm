@@ -220,6 +220,76 @@ def _search_queries_from_receipts(
     return queries
 
 
+def _receipt_branch_budget(request: Mapping[str, Any] | None) -> dict[str, int]:
+    from .intake import effective_branch_budget
+
+    raw = request.get("branch_budget") if isinstance(request, Mapping) else None
+    return effective_branch_budget(raw)
+
+
+def _receipt_prior_record(result: Mapping[str, Any]) -> dict[str, Any] | None:
+    prior = result.get("prior_research_record")
+    if not isinstance(prior, Mapping):
+        return None
+    parent_run_id = prior.get("prior_run_id")
+    if not isinstance(parent_run_id, str) or not parent_run_id.strip():
+        return None
+    known = prior.get("known_claim_ids")
+    if not isinstance(known, list):
+        known = [
+            row.get("claim_id")
+            for row in (prior.get("claims") or [])
+            if isinstance(row, Mapping) and row.get("claim_id")
+        ]
+    projected = prior.get("claims") if isinstance(prior.get("claims"), list) else []
+    omitted = prior.get("prior_projection_omitted")
+    omitted_claims = 0
+    if isinstance(omitted, Mapping):
+        try:
+            omitted_claims = int(omitted.get("claims") or 0)
+        except (TypeError, ValueError):
+            omitted_claims = 0
+    projection_tokens = prior.get("projection_tokens")
+    if not isinstance(projection_tokens, int):
+        from .research_record import projection_token_count
+
+        projection_tokens = projection_token_count(prior)
+    return {
+        "parent_run_id": parent_run_id,
+        "parent_claims": len(known),
+        "projected_claims": len(projected),
+        "omitted_claims": omitted_claims,
+        "projection_tokens": projection_tokens,
+    }
+
+
+def _receipt_proposals(result: Mapping[str, Any]) -> dict[str, Any]:
+    emitted = 0
+    outputs = result.get("attempt_outputs") or {}
+    if isinstance(outputs, Mapping):
+        for output in outputs.values():
+            if isinstance(output, Mapping):
+                emitted += len(output.get("branch_proposals") or [])
+    executed = 0
+    skipped: dict[str, int] = {}
+    for event in result.get("journal_events") or []:
+        if not isinstance(event, Mapping):
+            continue
+        kind = event.get("event_type")
+        payload = event.get("payload")
+        payload = payload if isinstance(payload, Mapping) else {}
+        if kind == "branch_proposal_planned":
+            executed += 1
+        elif kind == "branch_proposal_skipped":
+            reason = str(payload.get("reason") or "unknown")
+            skipped[reason] = skipped.get(reason, 0) + 1
+    return {
+        "emitted": emitted,
+        "executed": executed,
+        "skipped_by_reason": skipped,
+    }
+
+
 def _stop_reason_from_envelope_file(path: Path) -> str | None:
     try:
         raw = path.read_text(encoding="utf-8")
@@ -1138,7 +1208,10 @@ class ResearchService:
         response = self._run_response(record)
         response["roster_sha256"] = validated_roster["roster_sha256"]
         response["selection_mode"] = validated_roster["selection_mode"]
-        ingest = self._prior_ingest(prior_run)
+        ingest = self._prior_ingest(
+            prior_run,
+            projection_tokens=request_dict.get("prior_projection_tokens"),
+        )
         if ingest is not None:
             from .research_record import (
                 PRIOR_RECORD_RELATIVE_PATH,
@@ -2283,16 +2356,32 @@ class ResearchService:
                             omitted = {
                                 "omitted_claims": list(omitted or []),
                                 "omitted_packets": [],
+                                "omitted_sources": [],
+                                "rebound_packets": [],
                             }
                         omitted_claims = list(omitted.get("omitted_claims") or [])
                         omitted_packets = list(omitted.get("omitted_packets") or [])
-                        if omitted_claims or omitted_packets:
+                        omitted_sources = list(omitted.get("omitted_sources") or [])
+                        rebound_packets = list(omitted.get("rebound_packets") or [])
+                        if (
+                            omitted_claims
+                            or omitted_packets
+                            or omitted_sources
+                            or rebound_packets
+                        ):
                             result_dict["omitted_claims"] = omitted_claims
                             result_dict["omitted_packets"] = omitted_packets
+                            result_dict["omitted_sources"] = omitted_sources
+                            result_dict["rebound_packets"] = rebound_packets
                         omission_blob = (
                             f" omitted_claims={omitted_claims} "
-                            f"omitted_packets={omitted_packets}"
-                            if omitted_claims or omitted_packets
+                            f"omitted_packets={omitted_packets} "
+                            f"omitted_sources={omitted_sources} "
+                            f"rebound_packets={rebound_packets}"
+                            if omitted_claims
+                            or omitted_packets
+                            or omitted_sources
+                            or rebound_packets
                             else ""
                         )
                         subset_error: Exception | None = None
@@ -2475,6 +2564,16 @@ class ResearchService:
                     journal_events=result_dict.get("journal_events") or [],
                     provider_receipts=provider_receipts,
                 ),
+                evidence=[
+                    row
+                    for row in (result_dict.get("evidence") or [])
+                    if isinstance(row, Mapping)
+                ],
+                claims=[
+                    row
+                    for row in (result_dict.get("claims") or [])
+                    if isinstance(row, Mapping)
+                ],
             )
             manifest["sources_by_origin"] = origin_summary
         request_payload = result_dict.get("request")
@@ -2525,6 +2624,20 @@ class ResearchService:
                 {
                     "omitted_claims": result_dict["omitted_claims"],
                     "omitted_packets": result_dict["omitted_packets"],
+                    **(
+                        {
+                            "omitted_sources": result_dict["omitted_sources"],
+                        }
+                        if isinstance(result_dict.get("omitted_sources"), list)
+                        else {}
+                    ),
+                    **(
+                        {
+                            "rebound_packets": result_dict["rebound_packets"],
+                        }
+                        if isinstance(result_dict.get("rebound_packets"), list)
+                        else {}
+                    ),
                 }
                 if isinstance(result_dict.get("omitted_claims"), list)
                 else {}
@@ -2550,8 +2663,17 @@ class ResearchService:
             "coverage_manifest": manifest,
             "sources_by_origin": dict(origin_summary),
             **({"tool_policy": echoed_policy} if echoed_policy else {}),
+            "branch_budget": _receipt_branch_budget(
+                request_payload if isinstance(request_payload, Mapping) else None
+            ),
+            "proposals": _receipt_proposals(result_dict),
             "capability_usage": capability_usage,
             "context_budget": context_budget,
+            **(
+                {"prior_record": prior_record}
+                if (prior_record := _receipt_prior_record(result_dict))
+                else {}
+            ),
             "terminal_artifact_ids": [
                 "controller-result-v1",
                 RECORD_ARTIFACT_ID,
@@ -3129,7 +3251,9 @@ class ResearchService:
         except Exception as exc:
             raise self._translate(exc) from exc
 
-    def _prior_ingest(self, prior: Any) -> dict[str, Any] | None:
+    def _prior_ingest(
+        self, prior: Any, *, projection_tokens: int | None = None
+    ) -> dict[str, Any] | None:
         from .research_record import compact_ingest, load_canonical_record
 
         value = _plain(prior)
@@ -3147,7 +3271,8 @@ class ResearchService:
                 "continue_research on a terminal run requires "
                 "final/research-record.v1.json",
             )
-        return compact_ingest(canonical)
+        tokens = projection_tokens if isinstance(projection_tokens, int) else None
+        return compact_ingest(canonical, projection_tokens=tokens)
 
     def _mode_resolution_note(
         self,

@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds; native `calls` reuse `sources_by_origin.tool_calls`), `context_budget` (attached-material token estimate `canonical_bytes/3`, share of the per-lens budget, sealed `warn_threshold` from the request, lens input-token min/median/max from envelopes, retained claims), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` (representable-subset pruning: claim ids and `{evidence_id, claim_id, source_id}` rows, including worker-minted ids that never bound a source node). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive/leads/verified_via/supporting_claims by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `branch_budget` (`max_per_lens` / `max_total` / `max_waves`, `0/0/0` when the request omitted it), `proposals` (`emitted` / `executed` / `skipped_by_reason` from worker `branch_proposals` and `branch_proposal_*` events), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds; native `calls` reuse `sources_by_origin.tool_calls`), `context_budget` (attached-material token estimate `canonical_bytes/3`, share of the per-lens budget, sealed `warn_threshold` from the request, lens input-token min/median/max from envelopes, retained claims), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation), `prior_record` (continuations only: `parent_run_id`, `parent_claims`, `projected_claims`, `omitted_claims`, `projection_tokens` — see [prior_record](#prior_record-continuation-ingest); a root run has no such key). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -360,11 +360,36 @@ How to declare the policy, and what the receipt echoes, is in
 Typical web-only control: `"tool_policy": {"deny": ["XSearch"]}`. Inspect
 `request.v1.json` and `final/run-receipt.v1.json` → `tool_policy`.
 
+### `proposals`
+
+`final/run-receipt.v1.json` → `proposals` counts lens `branch_proposals`
+the controller saw and what it did with them. `emitted` is the number of
+proposal rows in `attempt_outputs`. `executed` is
+`branch_proposal_planned` events (sibling attempts that ran).
+`skipped_by_reason` groups `branch_proposal_skipped` (`over_per_lens`,
+`over_total`, `over_waves`, `duplicate_target`, `duplicate_branch`,
+`duplicate_source`, `unknown_role`). `branch_budget` on the same receipt
+is the sealed request (zeros when omitted).
+
+```text
+python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('branch_budget')); print(r.get('proposals'))"
+```
+
+A budget of `0/0/0` does not plan siblings: `executed` stays 0 and
+`skipped_by_reason` is empty because those skip events are not emitted.
+`emitted` can still be non-zero. Genealogy rows for executed proposals
+carry `proposed_by`. Leftovers are followups with `kind: branch-proposal`
+on the controller result, not frozen-contract kinds.
+
+See [operating-model.md](operating-model.md#branch-budget).
+
 ### `sources_by_origin`
 
 `final/run-receipt.v1.json` (and `coverage_manifest` on the same document)
 carries a run-level summary derived from locators the ledger already stored.
-It does not change how sources are retrieved.
+It does not change how sources are retrieved. Contribution counters sit next
+to `retained`: `leads`, `verified_via`, and `supporting_claims`. They share
+the receipt with `capability_usage`.
 
 ```text
 python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('sources_by_origin')); print(r.get('tool_policy'))"
@@ -375,11 +400,36 @@ Each retained source also has `origin` (`x`, `web`, or `local`): `x.com`,
 owner-provided local files are `local`; other HTTP(S) locators are `web`.
 The same field appears on coverage rows and on `research-record.v1`
 sources. `retained` counts retrieved sources of that class; `exclusive`
-counts those whose locators are only that class. `tool_calls` lifts
-`XSearch` / `WebSearch` / `WebFetch` from `tool_called` events.
+counts those whose locators are only that class. `leads` counts discovery
+nodes (`lead` / `signal` / `echo`) of that class plus sources of that class
+that appear as `discovered_via` on another node. `verified_via` counts
+retained sources of a *different* class whose `discovered_via` chain
+includes this class. `supporting_claims` counts claims that have at least
+one retrieved evidence packet whose source, or whose `discovered_via`
+chain, has this class. `tool_calls` lifts `XSearch` / `WebSearch` /
+`WebFetch` from `tool_called` events.
 
-The frozen SharedResearchContract schema is unchanged; origin is an
-artifact field, not a contract field.
+`discovered_via` on a source graph node is the discovering lead (the source
+whose URL or discovery parent produced this retrieval). It is not
+`parent_source_id`, which remains the fetch chain.
+
+Each claim on the research record (and the contract synthesis notes) carries
+a verification class:
+
+- `only_x`: an x-origin packet or an x lead in the `discovered_via` chain,
+  and no web-origin packet.
+- `x_verified_web`: an x-origin packet or an x lead in the chain, plus a
+  web-origin packet.
+- `only_web`: a web-origin packet and no x packet or x lead in the chain.
+
+An `only_x` claim without an explicit `followup_required` mark is marked
+`followup_required` by the compiler (and recorded in warnings). Workers
+must cite the web source they verified against in the same claim, or mark
+the claim themselves.
+
+The frozen SharedResearchContract schema is unchanged; origin,
+`discovered_via`, and verification class are artifact / notes fields, not
+contract schema fields.
 
 ### `capability_usage`
 
@@ -650,6 +700,37 @@ raw stdout contains CSI inside option names, the `NO_COLOR` control is the
 fix and a new engine with it should pass; if the markers are genuinely
 absent after stripping, the pinned Grok binary is the defect.
 
+### `prior_record` (continuation ingest)
+
+`continue_research` does not truncate the parent's `research-record.v1` at
+32 KiB. The host writes a structured projection to
+`runtime/prior-research-record.v1.json` inside `prior_projection_tokens`
+(default 24 000): ranked claims with bounded text, disposition, verification
+class, and source ids; open followups in full; sources as `{id, url, kind}`
+with no payloads. Claims that do not fit the budget are counted in
+`prior_projection_omitted` and copied onto the receipt as
+`prior_record.omitted_claims`. `known_claim_ids` is always the complete
+parent set, so a child can still cite an omitted claim by id.
+
+The receipt block is present only on continuations:
+
+```json
+"prior_record": {
+  "parent_run_id": "rs_…",
+  "parent_claims": 141,
+  "projected_claims": 63,
+  "omitted_claims": 78,
+  "projection_tokens": 23982
+}
+```
+
+A root run has no `prior_record` key. `prior_projection_tokens` on the
+request must be a positive integer; `0` or a negative value fails intake
+before a run exists. Workers are told to refer to prior claims by id.
+Omitted claim *text* is a prompt gap, not a missing id in the ledger. An
+older engine that capped the parent at 32 KiB ingested 0 claims from
+`rs_01M1N5RHBP1TKEG8K9J6KYE1GN` (141 claims); that is the contrast.
+
 ### `CLAIM_PARENT_MISSING`
 
 A claim names a `parent_claim_id` that is not in the run ledger after
@@ -861,14 +942,21 @@ retained packet still named it. The subset now resolves `source_aliases` and
 `version_of_source_id` the same way the full compile does, and keeps every
 source a retained packet still references.
 
+The representable-subset builder applies one invariant before compile:
+every remaining packet binds a registered source whose retained artifact
+matches `citation.artifact_sha256` (when a citation is present) and whose
+`scope` / `authority` equal that source; every remaining follow-up
+references a remaining claim or is a worker-gap; every remaining
+source-graph node whose `kind` is material has a retained artifact in
+this run. Anything that violates the invariant is pruned and listed with
+a reason (`unbound`, `unknown_source`, `citation_artifact_mismatch`,
+`orphan_followup`, `material_source_unretained`).
+
 A worker-minted short id (for example `source:apcacontrast.com-calc`) that is
 neither a registered node (`source:attempt:…` / `source:seed:N`), an alias,
-nor a `version_of` chain is treated like `source_id: null`: the packet is
-omitted, the claim is omitted if it then has no bound packet, and follow-ups
-of omitted claims are omitted. The offending ids are listed as
-`omitted_claims` and `omitted_packets` (each packet row carries
-`evidence_id`, `claim_id`, and the minted `source_id`) on the warning and on
-`final/run-receipt.v1.json`. After that prune, every remaining `source_id`
+nor a `version_of` chain is `unknown_source`: the packet is omitted, the
+claim is omitted if it then has no bound packet, and follow-ups of omitted
+claims are `orphan_followup`. After that prune, every remaining `source_id`
 is in the subset's `sources` by construction.
 
 Seeing `broken_source_reference` inside a subset compile is a compiler bug —
@@ -876,6 +964,45 @@ reprocess a copy with `scripts/reprocess_reference_run.py` or
 `scripts/replay_sealed_run.py` and file the unresolved id. A cycle in
 `source_graph` (`source_graph_cycle`, including a node that parents itself)
 is a separate defect (see #85 / #86), not this rewrite.
+
+### `citation_artifact_mismatch` under `contract_emitted=false`
+
+The frozen contract requires `citation.artifact_sha256` to equal the
+referenced source's `artifact_ref.sha256`. Byte drift is the usual cause:
+the controller keeps a second fetch of the same URL as
+`source:…:drift:<hash>` (`Recorded byte drift for …` on the warning list)
+while a packet still names the canonical node and cites the other version's
+sha. The subset re-binds that packet onto the version node that carries the
+cited sha (`rebound_packets` on the warning and on
+`final/run-receipt.v1.json`). If no registered node has that sha, the
+packet is omitted with reason `citation_artifact_mismatch`. Seeing this
+code inside a subset compile after reprocess is a compiler bug.
+
+### `evidence_scope_mismatch` under `contract_emitted=false`
+
+The frozen contract requires `evidence_packets[].scope` (and `authority`)
+to equal the referenced source. A packet can go stale when the source is
+later promoted or aliased and the packet is not rewritten. The subset
+copies `scope` and `authority` from the bound source before compile, so
+this code must not appear on a subset stamp. Seeing it there is a
+compiler bug — reprocess a copy and file the packet id.
+
+### `material_source_unretained` under `contract_emitted=false`
+
+The frozen contract requires `kind` `material` / `corroborating` /
+`contradictory` to have `access_state: retrieved` and a retained
+`artifact_ref`. A continuation copies parent sources onto the child
+ledger as `declaration_kind: prior_source` with the parent's `kind` and
+no child artifact, so both the full compile and the subset used to fail
+`material_source_invalid` at `$.source_graph[N]` before packet prune.
+The subset re-types that inherited node to `lead` (a reference, same
+`source_id` and `declaration_kind`, lineage to the parent run stays). A
+this-run material node with no retained artifact is omitted from the
+subset with reason `material_source_unretained`, together with packets
+that cite either kind of unretained node (`omitted_sources` /
+`omitted_packets` on the warning and on `final/run-receipt.v1.json`).
+Seeing `material_source_invalid` inside a subset compile after reprocess
+is a compiler bug.
 
 ### worker-gap follow-ups under `contract_emitted=false`
 

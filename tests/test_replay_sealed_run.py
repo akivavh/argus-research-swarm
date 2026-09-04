@@ -164,6 +164,44 @@ def test_rebuild_premerge_uses_request_seeds_not_sealed_set() -> None:
     assert result.branches[1].source_ids == ("source:seed:1", "source:seed:2")
 
 
+def test_rebuild_premerge_keeps_prior_source_rows() -> None:
+    seed_url = "https://www.w3.org/TR/WCAG22/"
+    prior_id = "source:attempt:branch:roster:m1:1:source:wcag22:sc-2.3.3"
+    result = ControllerResult(
+        run_id="run-keep-prior-source",
+        request=request(mode="AUTO", seed_urls=[seed_url]),
+        selection_mode="CLIENT_SELECTED",
+        created_at="2026-01-01T00:00:00+00:00",
+        sources=[
+            _seed_row("source:seed:1", seed_url),
+            {
+                "source_id": prior_id,
+                "parent_source_id": None,
+                "kind": "material",
+                "url": "https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions.html",
+                "artifact_ref": None,
+                "declaration_kind": "prior_source",
+                "branch_id": None,
+            },
+        ],
+        branches=[
+            DynamicBranch(
+                branch_id="branch:roster-root",
+                parent_branch_id=None,
+                capability="DISCOVERY",
+                objective="root",
+                source_ids=("source:seed:1", prior_id),
+            )
+        ],
+    )
+    stats = rebuild_premerge_ledger(result, result.request)
+    ids = [row["source_id"] for row in result.sources]
+    assert prior_id in ids
+    assert "source:seed:1" in ids
+    assert stats["prior_count"] == 1
+    assert prior_id in result.branches[0].source_ids
+
+
 def test_replay_restages_issue85_fixture_without_self_parent_or_cycle(
     tmp_path: Path,
 ) -> None:

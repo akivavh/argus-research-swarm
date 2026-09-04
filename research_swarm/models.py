@@ -613,6 +613,11 @@ class ResearchRequest:
     context_budget: Mapping[str, Any] = field(
         default_factory=lambda: {"warn_threshold": 0.25}
     )
+    # Sealed lens-proposal budget. Omitted or 0/0/0 leaves CLIENT_SELECTED
+    # topology client-owned: worker branch_proposals are ignored.
+    branch_budget: Mapping[str, int] | None = None
+    # Continuation projection budget in tokens. Omitted uses the host default.
+    prior_projection_tokens: int | None = None
     mode: ResearchMode = ResearchMode.AUTO
     visibility: Visibility = Visibility.SHARED
     schema_version: str = "research-request.v1"
@@ -653,6 +658,10 @@ class ResearchRequest:
         budget = dict(self.context_budget) if self.context_budget else {}
         threshold = budget.get("warn_threshold", 0.25)
         value["context_budget"] = {"warn_threshold": threshold}
+        if self.branch_budget:
+            value["branch_budget"] = dict(self.branch_budget)
+        if self.prior_projection_tokens is not None:
+            value["prior_projection_tokens"] = self.prior_projection_tokens
         return value
 
 
@@ -674,6 +683,7 @@ class EvidenceBranch:
     idempotency_key: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
+    proposed_by: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -681,6 +691,8 @@ class EvidenceBranch:
         data["capability"] = str(self.capability)
         data["status"] = str(self.status)
         data["source_ids"] = list(self.source_ids)
+        if not data.get("proposed_by"):
+            data.pop("proposed_by", None)
         return data
 
     @classmethod
@@ -1074,6 +1086,7 @@ def validate_evidence_branch(value: EvidenceBranch | Mapping[str, Any]) -> Evide
             "idempotency_key",
             "created_at",
             "updated_at",
+            "proposed_by",
         }
         unknown = set(value) - allowed
         if unknown:
@@ -1096,6 +1109,7 @@ def validate_evidence_branch(value: EvidenceBranch | Mapping[str, Any]) -> Evide
                 idempotency_key=value.get("idempotency_key"),
                 created_at=value.get("created_at"),
                 updated_at=value.get("updated_at"),
+                proposed_by=value.get("proposed_by"),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise RouteValidationError(f"invalid evidence branch: {exc}") from exc

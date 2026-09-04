@@ -9,7 +9,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..controller import ControllerResult, resolve_registered_source_id
+from ..controller import (
+    ControllerResult,
+    apply_only_x_claim_followup,
+    bind_discovered_via,
+    resolve_registered_source_id,
+)
+from ..source_origin import annotate_source_origins
 from .shared_v1 import (
     CONTRACT_VERSION,
     SharedResearchContract,
@@ -25,6 +31,8 @@ class CompilationError(ValueError):
 
 
 def _is_worker_gap_followup(item: Mapping[str, Any]) -> bool:
+    if item.get("kind") == "branch-proposal":
+        return False
     if item.get("kind") == "worker-gap":
         return True
     if item.get("claim_id"):
@@ -127,27 +135,223 @@ def _source_id_resolves(
     return None
 
 
+_MATERIAL_SOURCE_KINDS = frozenset({"material", "corroborating", "contradictory"})
+_REFERENCE_SOURCE_KIND = "lead"
+
+
+def _artifact_sha(source: Mapping[str, Any] | None) -> str | None:
+    if not isinstance(source, Mapping):
+        return None
+    artifact = source.get("artifact_ref")
+    if not isinstance(artifact, Mapping):
+        return None
+    digest = artifact.get("sha256")
+    return digest if isinstance(digest, str) and digest else None
+
+
+def _is_unretained_material(source: Mapping[str, Any]) -> bool:
+    return (
+        source.get("kind") in _MATERIAL_SOURCE_KINDS and _artifact_sha(source) is None
+    )
+
+
+def _retype_or_drop_unretained_material(
+    sources: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], set[str]]:
+    """Re-type inherited material nodes without artifacts; omit the rest.
+
+    A continuation copies parent sources as ``declaration_kind: prior_source``
+    with the parent's ``kind`` and no child artifact. Frozen compile then
+    raises ``material_source_invalid`` before packet prune. Inherited nodes
+    stay on the subset as ``lead`` (reference) with the same id. This-run
+    material without a retained artifact is dropped with
+    ``material_source_unretained``.
+    """
+
+    kept: list[dict[str, Any]] = []
+    omitted: list[dict[str, Any]] = []
+    unretained_ids: set[str] = set()
+    dropped_ids: set[str] = set()
+    for item in sources:
+        source_id = item.get("source_id")
+        if not isinstance(source_id, str) or not source_id:
+            kept.append(item)
+            continue
+        if not _is_unretained_material(item):
+            kept.append(item)
+            continue
+        unretained_ids.add(source_id)
+        if item.get("declaration_kind") == "prior_source":
+            rewritten = dict(item)
+            rewritten["kind"] = _REFERENCE_SOURCE_KIND
+            kept.append(rewritten)
+            continue
+        dropped_ids.add(source_id)
+        omitted.append(
+            {"source_id": source_id, "reason": "material_source_unretained"}
+        )
+    if dropped_ids:
+        for item in kept:
+            parent = item.get("parent_source_id")
+            if parent in dropped_ids:
+                item["parent_source_id"] = None
+            version_of = item.get("version_of_source_id")
+            if version_of in dropped_ids:
+                item["version_of_source_id"] = None
+    omitted.sort(key=lambda row: str(row.get("source_id") or ""))
+    return kept, omitted, unretained_ids
+
+
+def _cited_artifact_sha(packet: Mapping[str, Any]) -> str | None:
+    citation = packet.get("citation")
+    if not isinstance(citation, Mapping):
+        return None
+    digest = citation.get("artifact_sha256")
+    return digest if isinstance(digest, str) and digest else None
+
+
+def _source_family_ids(
+    start: str,
+    sources: Collection[Mapping[str, Any]],
+    aliases: Mapping[str, str],
+    registered_ids: Collection[str],
+) -> list[str]:
+    """Registered nodes reachable via aliases or ``version_of_source_id``."""
+
+    neighbors: dict[str, set[str]] = defaultdict(set)
+
+    def link(left: str, right: str) -> None:
+        if left and right and left != right:
+            neighbors[left].add(right)
+            neighbors[right].add(left)
+
+    for source_id, target in aliases.items():
+        if isinstance(source_id, str) and isinstance(target, str):
+            link(source_id, target)
+    for source in sources:
+        source_id = source.get("source_id")
+        if not isinstance(source_id, str) or not source_id:
+            continue
+        parent = source.get("version_of_source_id")
+        if isinstance(parent, str) and parent:
+            link(source_id, parent)
+    seen: set[str] = set()
+    stack = [start]
+    while stack:
+        current = stack.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        stack.extend(neighbors.get(current, ()))
+    family = sorted(item for item in seen if item in registered_ids)
+    if start in family:
+        family.remove(start)
+        family.insert(0, start)
+    return family
+
+
+def _bind_packet_source(
+    packet: Mapping[str, Any],
+    registered_ids: Collection[str],
+    source_aliases: Mapping[str, str],
+    sources: Collection[Mapping[str, Any]],
+    sources_by_id: Mapping[str, Mapping[str, Any]],
+) -> tuple[str | None, str | None, str | None]:
+    """Bind a packet onto a registered source with a matching artifact.
+
+    Returns ``(bound_source_id, rebound_from, omit_reason)``. Uses the same
+    alias / ``version_of`` resolution as ``_source_id_resolves``; a cited sha
+    that belongs to a drift version re-binds onto that node.
+    """
+
+    raw_id = packet.get("source_id")
+    if not isinstance(raw_id, str) or not raw_id:
+        return None, None, "unbound"
+    start = _source_id_resolves(
+        raw_id, registered_ids, source_aliases, sources
+    )
+    if start is None:
+        return None, None, "unknown_source"
+    citation = packet.get("citation")
+    cited = _cited_artifact_sha(packet)
+    if not isinstance(citation, Mapping):
+        return start, None, None
+    if cited is None:
+        return None, None, "citation_artifact_mismatch"
+    family = _source_family_ids(start, sources, source_aliases, registered_ids)
+    matching = [
+        source_id
+        for source_id in family
+        if _artifact_sha(sources_by_id.get(source_id)) == cited
+    ]
+    if not matching:
+        matching = sorted(
+            source_id
+            for source_id in registered_ids
+            if _artifact_sha(sources_by_id.get(source_id)) == cited
+        )
+    if not matching:
+        return None, None, "citation_artifact_mismatch"
+    chosen = matching[0]
+    rebound_from = start if chosen != start else None
+    return chosen, rebound_from, None
+
+
 def _omission_record(
     omitted_claims: Collection[str],
     omitted_packets: Collection[Mapping[str, Any]],
+    rebound_packets: Collection[Mapping[str, Any]] | None = None,
+    omitted_sources: Collection[Mapping[str, Any]] | None = None,
 ) -> dict[str, list[Any]]:
-    packets = [
-        {
+    packets = []
+    for row in omitted_packets:
+        item: dict[str, Any] = {
             "evidence_id": row.get("evidence_id"),
             "claim_id": row.get("claim_id"),
             "source_id": row.get("source_id"),
         }
-        for row in omitted_packets
-    ]
+        if row.get("reason"):
+            item["reason"] = row.get("reason")
+        if row.get("followup_id"):
+            item["followup_id"] = row.get("followup_id")
+        packets.append(item)
     packets.sort(
+        key=lambda row: (
+            str(row.get("reason") or ""),
+            str(row.get("evidence_id") or ""),
+            str(row.get("followup_id") or ""),
+            str(row.get("claim_id") or ""),
+        )
+    )
+    rebound = [
+        {
+            "evidence_id": row.get("evidence_id"),
+            "claim_id": row.get("claim_id"),
+            "source_id": row.get("source_id"),
+            "rebound_source_id": row.get("rebound_source_id"),
+        }
+        for row in rebound_packets or []
+    ]
+    rebound.sort(
         key=lambda row: (
             str(row.get("evidence_id") or ""),
             str(row.get("claim_id") or ""),
         )
     )
+    sources = [
+        {
+            "source_id": row.get("source_id"),
+            "reason": row.get("reason") or "material_source_unretained",
+        }
+        for row in omitted_sources or []
+        if row.get("source_id")
+    ]
+    sources.sort(key=lambda row: str(row.get("source_id") or ""))
     return {
         "omitted_claims": sorted(omitted_claims),
         "omitted_packets": packets,
+        "omitted_sources": sources,
+        "rebound_packets": rebound,
     }
 
 
@@ -183,19 +387,26 @@ def client_selected_representable_result(
     """Build a compile copy that drops packets the frozen contract cannot stamp.
 
     Inventing a source_id is lying. The original ledger stays intact; this copy
-    omits unbound packets (``source_id`` is null, or a worker-minted id that
-    does not resolve through aliases / ``version_of_source_id`` onto a
-    registered node), the claim if it then has no bound packet, that claim's
-    ledger events, and follow-ups whose claim was omitted. Worker-gap
-    follow-ups (no claim_id) stay. Retained evidence packets have source_id
-    rewritten through source_aliases / version_of_source_id onto a registered
-    node, so the subset cannot raise ``broken_source_reference``. COMPLETED
-    attempts with no source packet are excluded from the copy the same way —
-    one empty attempt must not abort the stamp for siblings that did retrieve.
-    FAILED attempts (retryable contract misses included) stay on the original
-    ledger and are omitted here. parent_claim_id that pointed at an omitted
-    claim is cleared, not invented. If nothing remainable is contract-ready,
-    return None and keep the ADR-0036 fallback.
+    enforces one invariant before compile: every remaining packet binds a
+    registered source whose retained artifact matches ``citation.artifact_sha256``
+    when a citation is present, and whose ``scope`` / ``authority`` equal that
+    source; every remaining follow-up references a remaining claim or is a
+    worker-gap; every remaining source-graph node that is material has a
+    retained artifact in this run. Packets that violate it are omitted with
+    ``reason`` ``unbound``, ``unknown_source``, ``citation_artifact_mismatch``,
+    or ``material_source_unretained``. A packet whose cited sha belongs to an
+    alias or drift version is re-bound onto that node. Stale ``scope`` /
+    ``authority`` are copied from the bound source so the subset cannot raise
+    ``evidence_scope_mismatch``. A material node without a retained artifact
+    is re-typed to ``lead`` when it is an inherited ``prior_source`` (lineage
+    to the parent run stays), or omitted with ``material_source_unretained``
+    together with packets that cite it. Follow-ups of omitted claims are
+    listed as ``orphan_followup``. COMPLETED attempts with no source packet
+    are excluded from the copy the same way — one empty attempt must not abort
+    the stamp for siblings that did retrieve. FAILED attempts stay on the
+    original ledger and are omitted here. parent_claim_id that pointed at an
+    omitted claim is cleared, not invented. If nothing remainable is
+    contract-ready, return None and keep the ADR-0036 fallback.
     """
 
     payload = deepcopy(controller_result.to_dict())
@@ -209,11 +420,6 @@ def client_selected_representable_result(
         for claim in payload.get("claims") or []
         if isinstance(claim, Mapping) and claim.get("claim_id")
     ]
-    registered_source_ids = {
-        str(item.get("source_id"))
-        for item in payload.get("sources") or []
-        if isinstance(item, Mapping) and item.get("source_id")
-    }
     rewrite_aliases = payload.get("source_aliases")
     if not isinstance(rewrite_aliases, Mapping):
         rewrite_aliases = {}
@@ -222,17 +428,58 @@ def client_selected_representable_result(
         for item in payload.get("sources") or []
         if isinstance(item, Mapping)
     ]
+    rewrite_sources, omitted_source_rows, unretained_ids = (
+        _retype_or_drop_unretained_material(rewrite_sources)
+    )
+    registered_source_ids = {
+        str(item.get("source_id"))
+        for item in rewrite_sources
+        if item.get("source_id")
+    }
+    sources_by_id = {
+        str(item["source_id"]): item
+        for item in rewrite_sources
+        if item.get("source_id")
+    }
+    bind_reason: dict[str, str] = {}
+    bind_choice: dict[str, tuple[str, str | None]] = {}
 
     def packet_bound(packet: Mapping[str, Any]) -> bool:
-        return (
+        evidence_id = packet.get("evidence_id")
+        if not isinstance(evidence_id, str):
+            return False
+        if evidence_id in bind_choice:
+            return True
+        if evidence_id in bind_reason:
+            return False
+        raw_id = packet.get("source_id")
+        aliased = rewrite_aliases.get(raw_id) if isinstance(raw_id, str) else None
+        resolved = (
             _source_id_resolves(
-                packet.get("source_id"),
-                registered_source_ids,
-                rewrite_aliases,
-                rewrite_sources,
+                raw_id, registered_source_ids, rewrite_aliases, rewrite_sources
             )
-            is not None
+            if isinstance(raw_id, str)
+            else None
         )
+        if (
+            resolved in unretained_ids
+            or (isinstance(raw_id, str) and raw_id in unretained_ids)
+            or (isinstance(aliased, str) and aliased in unretained_ids)
+        ):
+            bind_reason[evidence_id] = "material_source_unretained"
+            return False
+        bound_id, rebound_from, reason = _bind_packet_source(
+            packet,
+            registered_source_ids,
+            rewrite_aliases,
+            rewrite_sources,
+            sources_by_id,
+        )
+        if bound_id is None:
+            bind_reason[evidence_id] = reason or "unbound"
+            return False
+        bind_choice[evidence_id] = (bound_id, rebound_from)
+        return True
 
     packets_by_claim: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for packet in evidence:
@@ -296,28 +543,40 @@ def client_selected_representable_result(
             or (not item.get("claim_id") and _is_worker_gap_followup(item))
         )
     ]
-    remaining_evidence_ids = {
-        packet.get("evidence_id") for packet in remaining_evidence
-    }
-    omitted = _omission_record(
-        [
-            claim_id
-            for claim_id in original_claim_ids
-            if claim_id not in remaining_ids
-        ],
-        [
-            packet
-            for packet in evidence
-            if packet.get("evidence_id") not in remaining_evidence_ids
-        ],
-    )
     bound_evidence: list[dict[str, Any]] = []
+    rebound_packets: list[dict[str, Any]] = []
     for packet in remaining_evidence:
+        evidence_id = packet.get("evidence_id")
+        choice = bind_choice.get(evidence_id) if isinstance(evidence_id, str) else None
+        if choice is None:
+            continue
+        bound_id, rebound_from = choice
+        if rebound_from is not None:
+            rebound_packets.append(
+                {
+                    "evidence_id": packet.get("evidence_id"),
+                    "claim_id": packet.get("claim_id"),
+                    "source_id": packet.get("source_id"),
+                    "rebound_source_id": bound_id,
+                }
+            )
+        packet["source_id"] = bound_id
         _rewrite_packet_source_ids(
             packet, registered_source_ids, rewrite_aliases, rewrite_sources
         )
         if packet.get("source_id") not in registered_source_ids:
+            if isinstance(evidence_id, str):
+                bind_reason[evidence_id] = "unknown_source"
             continue
+        cited = _cited_artifact_sha(packet)
+        source = sources_by_id.get(str(packet.get("source_id")))
+        if cited is not None and _artifact_sha(source) != cited:
+            if isinstance(evidence_id, str):
+                bind_reason[evidence_id] = "citation_artifact_mismatch"
+            continue
+        if isinstance(source, Mapping):
+            packet["scope"] = source.get("scope")
+            packet["authority"] = source.get("authority")
         counter = packet.get("counterevidence_source_ids")
         if isinstance(counter, list):
             packet["counterevidence_source_ids"] = [
@@ -346,6 +605,59 @@ def client_selected_representable_result(
         if item.get("claim_id") in remaining_ids
         or (not item.get("claim_id") and _is_worker_gap_followup(item))
     ]
+    remaining_evidence_ids = {
+        packet.get("evidence_id") for packet in remaining_evidence
+    }
+    remaining_followup_ids = {
+        item.get("followup_id") for item in remaining_followups
+    }
+    omitted_packet_rows: list[dict[str, Any]] = []
+    for packet in evidence:
+        if packet.get("evidence_id") in remaining_evidence_ids:
+            continue
+        evidence_id = packet.get("evidence_id")
+        omitted_packet_rows.append(
+            {
+                "evidence_id": evidence_id,
+                "claim_id": packet.get("claim_id"),
+                "source_id": packet.get("source_id"),
+                "reason": bind_reason.get(
+                    evidence_id if isinstance(evidence_id, str) else "",
+                    "unbound" if packet.get("source_id") is None else "unknown_source",
+                ),
+            }
+        )
+    for item in payload.get("followups") or []:
+        if not isinstance(item, Mapping):
+            continue
+        followup_id = item.get("followup_id")
+        if followup_id in remaining_followup_ids:
+            continue
+        if not item.get("claim_id") and _is_worker_gap_followup(item):
+            continue
+        omitted_packet_rows.append(
+            {
+                "evidence_id": None,
+                "claim_id": item.get("claim_id"),
+                "source_id": None,
+                "followup_id": followup_id,
+                "reason": "orphan_followup",
+            }
+        )
+    omitted = _omission_record(
+        [
+            claim_id
+            for claim_id in original_claim_ids
+            if claim_id not in remaining_ids
+        ],
+        omitted_packet_rows,
+        [
+            row
+            for row in rebound_packets
+            if row.get("evidence_id") in remaining_evidence_ids
+        ],
+        omitted_source_rows,
+    )
     for item in remaining_followups:
         item["source_ids"] = [
             resolved
@@ -365,6 +677,7 @@ def client_selected_representable_result(
     payload["evidence"] = remaining_evidence
     payload["ledger_revisions"] = remaining_ledger
     payload["followups"] = remaining_followups
+    payload["sources"] = rewrite_sources
     outputs = payload.get("attempt_outputs")
     if not isinstance(outputs, dict):
         outputs = {}
@@ -612,6 +925,9 @@ def compile_shared_contract(
 
     if not isinstance(result, ControllerResult):
         result = ControllerResult.from_sealed_payload(result)
+    annotate_source_origins(result.sources)
+    bind_discovered_via(result.sources, result.source_aliases, result.journal_events)
+    apply_only_x_claim_followup(result)
     if not result.contract_ready:
         raise CompilationError(
             "RUN_NOT_CONTRACT_READY",
@@ -804,6 +1120,8 @@ def compile_shared_contract(
         contract_evidence.append(packet)
     followups = []
     for item in result.followups:
+        if item.get("kind") == "branch-proposal":
+            continue
         worker_gap = _is_worker_gap_followup(item)
         resolved_sources = [
             resolved
@@ -851,6 +1169,8 @@ def compile_shared_contract(
     ledger: list[dict[str, Any]] = deepcopy(result.ledger_revisions)
     synthesis_claims: list[dict[str, Any]] = []
     latest_by_claim: dict[str, dict[str, Any]] = {}
+    class_counts: dict[str, int] = defaultdict(int)
+    class_notes: list[str] = []
     for event in ledger:
         latest_by_claim[event["claim_id"]] = event
     for claim in result.claims:
@@ -868,6 +1188,10 @@ def compile_shared_contract(
                 "statement": claim["text"],
             }
         )
+        klass = claim.get("verification_class")
+        if klass in {"only_x", "x_verified_web", "only_web"}:
+            class_counts[str(klass)] += 1
+            class_notes.append(f"{claim['claim_id']}: {klass}")
 
     input_artifacts = []
     observed_artifacts: set[tuple[str, str]] = set()
@@ -981,11 +1305,24 @@ def compile_shared_contract(
             "claims": synthesis_claims,
             "recommendation": {
                 "decision": "EVIDENCE_LEDGER_RESULT",
-                "summary": _synthesis_summary(synthesis_claims),
+                "summary": _synthesis_summary(synthesis_claims, class_counts),
                 "conditions": [item["exact_action"] for item in followups if item["state"] == "requested"],
             },
             "limitations": [
                 "Social/community nodes are discovery lineage and cannot alone decide world claims.",
+                *(
+                    [
+                        (
+                            "Verification class: "
+                            f"{class_counts['only_x']} only_x, "
+                            f"{class_counts['x_verified_web']} x_verified_web, "
+                            f"{class_counts['only_web']} only_web."
+                        )
+                    ]
+                    if class_counts
+                    else []
+                ),
+                *class_notes,
                 *(result.warnings or []),
             ],
             "open_followup_ids": open_followups,
@@ -1050,14 +1387,25 @@ def _ledger_reason(disposition: str, packets: list[dict[str, Any]]) -> str:
     return "Available material is insufficient for adopt or reject."
 
 
-def _synthesis_summary(claims: list[dict[str, Any]]) -> str:
+def _synthesis_summary(
+    claims: list[dict[str, Any]],
+    class_counts: Mapping[str, int] | None = None,
+) -> str:
     counts: dict[str, int] = defaultdict(int)
     for claim in claims:
         counts[claim["disposition"]] += 1
-    return (
+    summary = (
         f"Evidence ledger: {counts['adopt']} adopted, {counts['reject']} rejected, "
         f"{counts['followup_required']} follow-up required, {counts['unknown']} unknown."
     )
+    if class_counts:
+        summary += (
+            " Verification class: "
+            f"{int(class_counts.get('only_x') or 0)} only_x, "
+            f"{int(class_counts.get('x_verified_web') or 0)} x_verified_web, "
+            f"{int(class_counts.get('only_web') or 0)} only_web."
+        )
+    return summary
 
 
 __all__ = [

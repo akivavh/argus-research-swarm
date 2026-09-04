@@ -43,6 +43,8 @@ ALLOWED_FIELDS = frozenset(
         "owner_context",
         "tool_policy",
         "context_budget",
+        "branch_budget",
+        "prior_projection_tokens",
         "mode",
         "visibility",
     }
@@ -229,6 +231,56 @@ def require_isolation_config() -> None:
     )
 
 
+def normalize_branch_budget(value: Any) -> dict[str, int] | None:
+    """Validate a sealed proposal budget, or None if the request omitted it.
+
+    Missing keys default to 0. All zeros is current CLIENT_SELECTED behaviour:
+    worker branch_proposals are recorded and ignored.
+    """
+
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise IntakeError("branch_budget must be an object")
+    allowed = {"max_per_lens", "max_total", "max_waves"}
+    unknown = set(value) - allowed
+    if unknown:
+        raise IntakeError(
+            f"branch_budget contains unsupported fields: {sorted(unknown)}"
+        )
+    normalized: dict[str, int] = {}
+    for key in ("max_per_lens", "max_total", "max_waves"):
+        raw = value.get(key, 0)
+        if raw is None:
+            raw = 0
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+            raise IntakeError(f"branch_budget.{key} must be a non-negative integer")
+        normalized[key] = raw
+    return normalized
+
+
+def effective_branch_budget(value: Any) -> dict[str, int]:
+    """Budget the controller and receipt use; omitted means 0/0/0."""
+
+    try:
+        parsed = normalize_branch_budget(value)
+    except IntakeError:
+        parsed = None
+    if parsed is None:
+        return {"max_per_lens": 0, "max_total": 0, "max_waves": 0}
+    return parsed
+
+
+def normalize_prior_projection_tokens(value: Any) -> int | None:
+    """Validate the continuation projection budget, or None if omitted."""
+
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise IntakeError("prior_projection_tokens must be a positive integer")
+    return value
+
+
 def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> ResearchRequest:
     """Validate and normalize an owner-authored request.
 
@@ -293,6 +345,10 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         owner_context=_owner_context(value.get("owner_context")),
         tool_policy=normalize_tool_policy(value.get("tool_policy")),
         context_budget=normalize_context_budget(value.get("context_budget")),
+        branch_budget=normalize_branch_budget(value.get("branch_budget")),
+        prior_projection_tokens=normalize_prior_projection_tokens(
+            value.get("prior_projection_tokens")
+        ),
         mode=mode,
         visibility=visibility,
         schema_version=schema_version,

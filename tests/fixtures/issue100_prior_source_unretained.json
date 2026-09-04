@@ -1,0 +1,43 @@
+{
+  "run_id": "rs_01M1PBD1WK6GSDDPYWC67W7TA0",
+  "parent_run_id": "rs_01M1N5RHBP1TKEG8K9J6KYE1GN",
+  "note": "Depth round 2 of campaign F. Inherited prior_source nodes with kind=material and no retained artifact in the child; frozen compile failed material_source_invalid at $.source_graph[22] (and the sibling at [24]). Payloads omitted.",
+  "sources": [
+    {
+      "source_id": "source:attempt:branch:roster:m1:1:source:wcag22:sc-2.3.3",
+      "parent_source_id": null,
+      "kind": "material",
+      "url": "https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions.html",
+      "title": "Understanding SC 2.3.3 Animation from Interactions",
+      "publisher": "",
+      "authority": "none",
+      "scope": "about_source_content",
+      "observed_at": "2026-09-04T13:58:18.998476Z",
+      "access_state": "retrieved",
+      "artifact_ref": null,
+      "exact_gap": null,
+      "branch_id": null,
+      "origin_event_id": null,
+      "declared_audit_source": false,
+      "declaration_kind": "prior_source"
+    },
+    {
+      "source_id": "source:attempt:branch:roster:m1:1:source:wcag22:sc-2.4.7",
+      "parent_source_id": null,
+      "kind": "material",
+      "url": "https://www.w3.org/WAI/WCAG22/Understanding/focus-visible.html",
+      "title": "Understanding SC 2.4.7 Focus Visible",
+      "publisher": "",
+      "authority": "none",
+      "scope": "about_source_content",
+      "observed_at": "2026-09-04T13:58:18.998476Z",
+      "access_state": "retrieved",
+      "artifact_ref": null,
+      "exact_gap": null,
+      "branch_id": null,
+      "origin_event_id": null,
+      "declared_audit_source": false,
+      "declaration_kind": "prior_source"
+    }
+  ]
+}

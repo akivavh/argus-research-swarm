@@ -14,7 +14,7 @@ import hashlib
 import json
 import uuid
 from collections import deque
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
@@ -33,6 +33,7 @@ from .contracts.policy import (
     unresolved_claim_search_breadth,
     validate_request_mapping,
 )
+from .intake import effective_branch_budget
 from .contracts.shared_v1 import ledger_event_hash
 from .lots import (
     BATCHES_SYNTHESIS_BRANCH_ID,
@@ -57,8 +58,11 @@ from .provider import (
     WorkerOutput,
 )
 from .source_origin import (
+    DISCOVERY_KINDS,
     annotate_coverage_origins,
     annotate_source_origins,
+    claim_verification_class,
+    origin_for_source,
     summarize_sources_by_origin,
     tool_call_counts,
 )
@@ -220,6 +224,15 @@ def initial_phase_empty_retry_step(
     return None
 
 
+def _branch_budget_enabled(request: Mapping[str, Any]) -> bool:
+    budget = effective_branch_budget(request.get("branch_budget"))
+    return any(budget[key] > 0 for key in ("max_per_lens", "max_total", "max_waves"))
+
+
+def _proposal_question_key(_capability: str, objective: str) -> str:
+    return " ".join(str(objective).strip().casefold().split())
+
+
 def _serialise(value: Any) -> Any:
     if is_dataclass(value):
         return {key: _serialise(child) for key, child in asdict(value).items()}
@@ -349,6 +362,239 @@ def rewrite_registered_parent_ids(
             source["parent_source_id"] = None
 
 
+def _canonical_locator(url: str | None) -> str | None:
+    if not isinstance(url, str) or not url.strip():
+        return None
+    try:
+        return canonical_url(url)
+    except PolicyViolation:
+        return url.strip()
+
+
+def bind_discovered_via(
+    sources: list[dict[str, Any]],
+    source_aliases: Mapping[str, str] | None = None,
+    journal_events: Sequence[Mapping[str, Any]] = (),
+) -> None:
+    """Host-bind discovered_via from lead URLs and discovery parents.
+
+    Distinct from ``parent_source_id`` (fetch chain). A retrieved URL that
+    first appeared on a lead/signal, or whose parent is a discovery/x node,
+    points at that discovering source. Self-links are stored as null.
+    """
+
+    aliases = dict(source_aliases or {})
+    by_id = {str(item["source_id"]): item for item in sources if item.get("source_id")}
+    lead_by_url: dict[str, str] = {}
+
+    def _resolve(source_id: str | None) -> str | None:
+        if not source_id:
+            return None
+        current = aliases.get(source_id, source_id)
+        return current if current in by_id else None
+
+    def _remember_lead(url: str | None, source_id: str | None) -> None:
+        key = _canonical_locator(url)
+        resolved = _resolve(source_id)
+        if key and resolved:
+            lead_by_url.setdefault(key, resolved)
+
+    for event in journal_events:
+        if not isinstance(event, Mapping):
+            continue
+        if event.get("event_type") not in {"lead_extracted", "signal_observed"}:
+            continue
+        payload = event.get("payload")
+        if not isinstance(payload, Mapping):
+            continue
+        url = payload.get("url") if isinstance(payload.get("url"), str) else None
+        source_id = payload.get("source_id") if isinstance(payload.get("source_id"), str) else None
+        _remember_lead(url, source_id)
+    for source in sources:
+        if source.get("kind") not in DISCOVERY_KINDS:
+            continue
+        url = source.get("url") if isinstance(source.get("url"), str) else None
+        _remember_lead(url, str(source.get("source_id") or ""))
+
+    for source in sources:
+        source_id = str(source.get("source_id") or "")
+        url_key = _canonical_locator(
+            source.get("url") if isinstance(source.get("url"), str) else None
+        )
+        via: str | None = None
+        lead_id = lead_by_url.get(url_key) if url_key else None
+        if lead_id and lead_id != source_id:
+            via = lead_id
+        parent = source.get("parent_source_id")
+        parent_id = _resolve(str(parent) if parent else None)
+        parent_node = by_id.get(parent_id) if parent_id else None
+        if via is None and parent_node is not None and parent_id != source_id:
+            parent_kind = parent_node.get("kind")
+            parent_origin = parent_node.get("origin") or origin_for_source(parent_node)
+            if parent_kind in DISCOVERY_KINDS or parent_origin == "x":
+                via = parent_id
+            elif lead_id == source_id:
+                via = parent_id
+        if via == source_id:
+            via = None
+        source["discovered_via"] = via
+
+
+ONLY_X_FOLLOWUP_GAP = (
+    "only_x claim needs a web verification packet on the same claim, "
+    "or an explicit followup_required mark."
+)
+
+
+def append_ledger_revision(
+    result: ControllerResult,
+    claim_id: str,
+    *,
+    reason: str | None = None,
+) -> dict[str, Any] | None:
+    packets = [row for row in result.evidence if row["claim_id"] == claim_id]
+    decisive = {row["disposition"] for row in packets}
+    if "adopt" in decisive and "reject" in decisive:
+        disposition = (
+            "followup_required"
+            if any(
+                row["claim_id"] == claim_id and row.get("state") == "requested"
+                for row in result.followups
+            )
+            else "unknown"
+        )
+    elif "reject" in decisive:
+        disposition = "reject"
+    elif "adopt" in decisive:
+        disposition = "adopt"
+    elif "followup_required" in decisive:
+        disposition = "followup_required"
+    else:
+        disposition = "unknown"
+    previous = next(
+        (row for row in reversed(result.ledger_revisions) if row["claim_id"] == claim_id),
+        None,
+    )
+    evidence_ids = sorted(row["evidence_id"] for row in packets)
+    if (
+        previous
+        and previous["evidence_ids"] == evidence_ids
+        and previous["disposition"] == disposition
+    ):
+        return None
+    ordinal = 1 + sum(row["claim_id"] == claim_id for row in result.ledger_revisions)
+    event = {
+        "event_id": _safe_id("ledger", f"{result.run_id}:{claim_id}:{ordinal}"),
+        "event_type": "append" if previous is None else "revision",
+        "occurred_at": _utc_now(),
+        "claim_id": claim_id,
+        "disposition": disposition,
+        "evidence_ids": evidence_ids,
+        "actor": "research-swarm-controller-v1",
+        "rule_id": "SOURCE-FIRST-EXACT-CITATION-SEMANTIC-V1",
+        "previous_event_id": previous["event_id"] if previous else None,
+        "previous_event_hash": previous["event_hash"] if previous else None,
+        "event_hash": "0" * 64,
+        "reason": reason
+        or (
+            "Conflicting decisive material remains unresolved."
+            if "adopt" in decisive and "reject" in decisive
+            else "Disposition recomputed from all host-validated evidence packets."
+        ),
+    }
+    event["event_hash"] = ledger_event_hash(event)
+    result.ledger_revisions.append(event)
+    return event
+
+
+def apply_only_x_claim_followup(result: ControllerResult) -> list[str]:
+    """Class claims and mark unmarked only_x as followup_required."""
+
+    annotate_source_origins(result.sources)
+    added: list[str] = []
+    covered = {
+        item.get("claim_id")
+        for item in result.followups
+        if isinstance(item, Mapping) and item.get("claim_id")
+    }
+    default_branch = result.branches[0].branch_id if result.branches else None
+    for claim in result.claims:
+        claim_id = str(claim.get("claim_id") or "")
+        if not claim_id:
+            continue
+        klass = claim_verification_class(
+            claim_id, evidence=result.evidence, sources=result.sources
+        )
+        claim["verification_class"] = klass
+        if klass != "only_x":
+            continue
+        latest = next(
+            (
+                row
+                for row in reversed(result.ledger_revisions)
+                if row.get("claim_id") == claim_id
+            ),
+            None,
+        )
+        already = latest is not None and latest.get("disposition") == "followup_required"
+        if not already:
+            for packet in result.evidence:
+                if packet.get("claim_id") != claim_id:
+                    continue
+                if packet.get("disposition") not in {"adopt", "reject"}:
+                    packet["disposition"] = "followup_required"
+                    if not packet.get("exact_gap"):
+                        packet["exact_gap"] = ONLY_X_FOLLOWUP_GAP
+            reason = "only_x claim auto-marked followup_required."
+            if latest is not None:
+                # In-place: a new revision with the same packets fails
+                # revision_without_new_evidence on the frozen contract.
+                latest["disposition"] = "followup_required"
+                latest["reason"] = reason
+                latest["event_hash"] = ledger_event_hash(latest)
+            else:
+                append_ledger_revision(result, claim_id, reason=reason)
+        if claim_id not in covered:
+            followup_id = _safe_id("followup", f"only-x:{claim_id}")
+            owner = claim.get("owner_branch_id") or default_branch
+            result.followups.append(
+                {
+                    "followup_id": followup_id,
+                    "claim_id": claim_id,
+                    "gap": ONLY_X_FOLLOWUP_GAP,
+                    "exact_action": (
+                        "Cite a web source verified against this X/social lead "
+                        "in the same claim, or keep followup_required."
+                    ),
+                    "decision_change": (
+                        "A web verification packet can change the disposition "
+                        "of this only_x claim."
+                    ),
+                    "owner_branch_id": owner,
+                    "state": "requested",
+                    "evidence_ids": [
+                        row["evidence_id"]
+                        for row in result.evidence
+                        if row.get("claim_id") == claim_id
+                    ],
+                    "source_ids": [
+                        row["source_id"]
+                        for row in result.evidence
+                        if row.get("claim_id") == claim_id and row.get("source_id")
+                    ],
+                }
+            )
+            covered.add(claim_id)
+        warning = (
+            f"only_x claim {claim_id} marked followup_required "
+            "(no web verification packet)."
+        )
+        if warning not in result.warnings:
+            result.warnings.append(warning)
+            added.append(warning)
+    return added
+
+
 class ControllerError(RuntimeError):
     def __init__(self, code: str, message: str) -> None:
         self.code = code
@@ -378,12 +624,15 @@ class DynamicBranch:
     created_at: str = field(default_factory=_utc_now)
     updated_at: str = field(default_factory=_utc_now)
     physical_attempts: int = 0
+    proposed_by: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         value = asdict(self)
         value["source_ids"] = list(self.source_ids)
         value["schema_version"] = "evidence-branch.v1"
         value.pop("physical_attempts", None)
+        if not value.get("proposed_by"):
+            value.pop("proposed_by", None)
         return value
 
 
@@ -771,6 +1020,9 @@ class ResearchController:
                 claim_index,
                 retained_index,
             )
+            self._maybe_plan_branch_proposal_wave(
+                result, branch_index, source_index, retained_index
+            )
             self._update_route(result)
             queue = deque(
                 branch.branch_id
@@ -863,6 +1115,13 @@ class ResearchController:
                     claim_index,
                     retained_index,
                 )
+                self._maybe_plan_branch_proposal_wave(
+                    result,
+                    branch_index,
+                    source_index,
+                    retained_index,
+                    wave_attempts=tuple(attempt for _, attempt, _ in wave),
+                )
                 for branch in result.branches:
                     if (
                         self._branch_is_runnable(result, branch)
@@ -938,6 +1197,7 @@ class ResearchController:
                         )
                     else:
                         result.state = "COMPLETED"
+                        self._prepare_lineage(result)
                         result.stop_reason = self._derive_stop_reason(result)
                         if result.failed_branches and result.selection_mode == "CLIENT_SELECTED":
                             if is_batch_mode(result.route_mode):
@@ -2478,6 +2738,7 @@ class ResearchController:
                 {
                     "source_id": seed_ids[index],
                     "parent_source_id": None,
+                    "discovered_via": None,
                     "kind": "signal" if is_social_url(url) else "lead",
                     "url": canonical_url(url),
                     "title": "Owner-provided seed",
@@ -2535,6 +2796,7 @@ class ResearchController:
             source = {
                 "source_id": source_id,
                 "parent_source_id": None,
+                "discovered_via": None,
                 "kind": "material",
                 "url": None,
                 "title": f"Owner-provided local source {index}",
@@ -2651,15 +2913,26 @@ class ResearchController:
         if not isinstance(prior, Mapping):
             return
         existing = {str(row.get("claim_id")) for row in result.claims}
+        projected: dict[str, Mapping[str, Any]] = {}
         for row in prior.get("claims") or []:
             if not isinstance(row, Mapping):
                 continue
             raw_id = str(row.get("claim_id") or "").strip()
             if not raw_id:
                 continue
+            projected[_safe_id("claim", raw_id)] = row
+        raw_ids = prior.get("known_claim_ids")
+        if isinstance(raw_ids, list) and raw_ids:
+            ordered_ids = [
+                str(item).strip() for item in raw_ids if str(item).strip()
+            ]
+        else:
+            ordered_ids = list(projected)
+        for raw_id in ordered_ids:
             claim_id = _safe_id("claim", raw_id)
             if claim_id in existing:
                 continue
+            row = projected.get(claim_id, {})
             result.claims.append(
                 {
                     "claim_id": claim_id,
@@ -2668,7 +2941,7 @@ class ResearchController:
                     "claim_type": "material",
                     "is_atomic": True,
                     "temporal_scope": "current_snapshot",
-                    "owner_branch_id": row.get("owner_branch_id"),
+                    "owner_branch_id": row.get("owner_branch_id") if row else None,
                     "declaration_kind": "prior_claim",
                 }
             )
@@ -2750,6 +3023,7 @@ class ResearchController:
                 {
                     "source_id": seed_ids[index],
                     "parent_source_id": None,
+                    "discovered_via": None,
                     "kind": "signal" if is_social_url(url) else "lead",
                     "url": canonical_url(url),
                     "title": "Owner-provided seed",
@@ -3799,6 +4073,7 @@ class ResearchController:
                 **deepcopy(proposed),
                 "source_id": source_id,
                 "parent_source_id": parent_id,
+                "discovered_via": None,
                 "url": url,
                 "kind": kind,
                 "access_state": access_state,
@@ -3843,6 +4118,9 @@ class ResearchController:
             )
         rewrite_registered_parent_ids(
             result.sources, source_index, result.source_aliases
+        )
+        bind_discovered_via(
+            result.sources, result.source_aliases, result.journal_events
         )
         return added
 
@@ -4029,54 +4307,9 @@ class ResearchController:
                 )
 
     def _append_ledger_revision(self, result: ControllerResult, claim_id: str) -> None:
-        packets = [row for row in result.evidence if row["claim_id"] == claim_id]
-        decisive = {row["disposition"] for row in packets}
-        if "adopt" in decisive and "reject" in decisive:
-            disposition = "followup_required" if any(
-                row["claim_id"] == claim_id and row.get("state") == "requested"
-                for row in result.followups
-            ) else "unknown"
-        elif "reject" in decisive:
-            disposition = "reject"
-        elif "adopt" in decisive:
-            disposition = "adopt"
-        elif "followup_required" in decisive:
-            disposition = "followup_required"
-        else:
-            disposition = "unknown"
-        previous = next(
-            (
-                row
-                for row in reversed(result.ledger_revisions)
-                if row["claim_id"] == claim_id
-            ),
-            None,
-        )
-        evidence_ids = sorted(row["evidence_id"] for row in packets)
-        if previous and previous["evidence_ids"] == evidence_ids and previous["disposition"] == disposition:
-            return
-        ordinal = 1 + sum(row["claim_id"] == claim_id for row in result.ledger_revisions)
-        event = {
-            "event_id": _safe_id("ledger", f"{result.run_id}:{claim_id}:{ordinal}"),
-            "event_type": "append" if previous is None else "revision",
-            "occurred_at": _utc_now(),
-            "claim_id": claim_id,
-            "disposition": disposition,
-            "evidence_ids": evidence_ids,
-            "actor": "research-swarm-controller-v1",
-            "rule_id": "SOURCE-FIRST-EXACT-CITATION-SEMANTIC-V1",
-            "previous_event_id": previous["event_id"] if previous else None,
-            "previous_event_hash": previous["event_hash"] if previous else None,
-            "event_hash": "0" * 64,
-            "reason": (
-                "Conflicting decisive material remains unresolved."
-                if "adopt" in decisive and "reject" in decisive
-                else "Disposition recomputed from all host-validated evidence packets."
-            ),
-        }
-        event["event_hash"] = ledger_event_hash(event)
-        result.ledger_revisions.append(event)
-        self._emit("ledger_revised", event)
+        event = append_ledger_revision(result, claim_id)
+        if event is not None:
+            self._emit("ledger_revised", event)
 
     def _project_absence_ledger(self, result: ControllerResult) -> None:
         """Republish each absence with the sources it was actually bounded to.
@@ -4323,6 +4556,11 @@ class ResearchController:
                 "branch_id": branch.branch_id,
                 "parent_branch_id": branch.parent_branch_id,
                 "spawned_from_source_id": branch.spawned_from_source_id,
+                **(
+                    {"proposed_by": branch.proposed_by}
+                    if branch.proposed_by
+                    else {}
+                ),
                 "new_source_ids": [
                     str(item["source_id"])
                     for item in sources_by_branch.get(branch.branch_id, [])
@@ -4420,7 +4658,7 @@ class ResearchController:
         counts = {state: 0 for state in sorted(terminal)}
         for row in result.coverage:
             counts[row["state"]] += 1
-        annotate_source_origins(result.sources)
+        ResearchController._prepare_lineage(result)
         annotate_coverage_origins(result.coverage)
         result.coverage_manifest = {
             "bounded_to": "provider_visible_result_set",
@@ -4436,8 +4674,18 @@ class ResearchController:
                     journal_events=result.journal_events,
                     provider_receipts=result.provider_receipts,
                 ),
+                evidence=result.evidence,
+                claims=result.claims,
             ),
         }
+
+    @staticmethod
+    def _prepare_lineage(result: ControllerResult) -> None:
+        annotate_source_origins(result.sources)
+        bind_discovered_via(
+            result.sources, result.source_aliases, result.journal_events
+        )
+        apply_only_x_claim_followup(result)
 
     @staticmethod
     def _aggregate_telemetry(result: ControllerResult) -> None:
@@ -4477,7 +4725,7 @@ class ResearchController:
         source_index: dict[str, dict[str, Any]],
     ) -> list[DynamicBranch]:
         if result.selection_mode == "CLIENT_SELECTED":
-            if proposals:
+            if proposals and not _branch_budget_enabled(result.request):
                 warning = (
                     "CLIENT_SELECTED roster ignored worker branch_proposals; "
                     "topology is client-owned."
@@ -4600,6 +4848,350 @@ class ResearchController:
             )
             self._emit("branch_created", child.to_dict())
         return added
+
+    def _maybe_plan_branch_proposal_wave(
+        self,
+        result: ControllerResult,
+        branch_index: dict[str, DynamicBranch],
+        source_index: dict[str, dict[str, Any]],
+        retained_index: Mapping[str, Any],
+        *,
+        wave_attempts: tuple[DynamicAttempt, ...] | None = None,
+    ) -> None:
+        """Turn ranked lens proposals into sibling attempts under a sealed budget.
+
+        CLIENT_SELECTED only. Budget 0/0/0 is a no-op so roster topology stays
+        client-owned. Planned branches enter the next execute-loop wave the
+        same way intra-wave retries do: PENDING + `_branch_is_runnable`.
+        """
+
+        if result.selection_mode != "CLIENT_SELECTED":
+            return
+        if not _branch_budget_enabled(result.request):
+            return
+        budget = effective_branch_budget(result.request.get("branch_budget"))
+        max_per_lens = budget["max_per_lens"] or 10**9
+        max_total = budget["max_total"] or 10**9
+        max_waves = budget["max_waves"] or 1
+        consumed = self._consumed_proposal_ids(result)
+        candidates = self._unconsumed_wave_proposals(
+            result, wave_attempts, consumed
+        )
+        if not candidates:
+            return
+        waves_used = self._proposal_waves_planned(result)
+        over_waves = waves_used >= max_waves
+        existing_keys = {
+            _proposal_question_key(branch.capability, branch.objective)
+            for branch in result.branches
+        }
+        executed_total = sum(
+            1
+            for event in result.journal_events
+            if event.get("event_type") == "branch_proposal_planned"
+        )
+        executed_per_lens: dict[str, int] = {}
+        for event in result.journal_events:
+            if event.get("event_type") != "branch_proposal_planned":
+                continue
+            payload = event.get("payload") or {}
+            lens_id = str(payload.get("lens_branch_id") or "")
+            executed_per_lens[lens_id] = executed_per_lens.get(lens_id, 0) + 1
+        kept_keys = set(existing_keys)
+        planned_this_wave = 0
+        for item in candidates:
+            proposed = item["proposal"]
+            parent: DynamicBranch = item["branch"]
+            attempt: DynamicAttempt = item["attempt"]
+            proposal_id = str(proposed["branch_id"])
+            reason = self._proposal_skip_reason(
+                result,
+                proposed,
+                parent,
+                source_index,
+                retained_index,
+                kept_keys=kept_keys,
+                over_waves=over_waves,
+                executed_total=executed_total + planned_this_wave,
+                executed_for_lens=executed_per_lens.get(parent.branch_id, 0),
+                max_per_lens=max_per_lens,
+                max_total=max_total,
+            )
+            if reason is not None:
+                self._skip_branch_proposal(
+                    result, proposed, parent, attempt, reason
+                )
+                continue
+            child = self._plan_branch_proposal(
+                result,
+                branch_index,
+                source_index,
+                proposed,
+                parent,
+                attempt,
+                wave_index=waves_used + 1,
+            )
+            if child is None:
+                continue
+            planned_this_wave += 1
+            executed_per_lens[parent.branch_id] = (
+                executed_per_lens.get(parent.branch_id, 0) + 1
+            )
+            kept_keys.add(
+                _proposal_question_key(child.capability, child.objective)
+            )
+
+    @staticmethod
+    def _consumed_proposal_ids(result: ControllerResult) -> set[str]:
+        consumed: set[str] = set()
+        for event in result.journal_events:
+            if event.get("event_type") not in {
+                "branch_proposal_planned",
+                "branch_proposal_skipped",
+            }:
+                continue
+            payload = event.get("payload") or {}
+            proposal_id = payload.get("proposal_branch_id")
+            if isinstance(proposal_id, str) and proposal_id:
+                consumed.add(proposal_id)
+        return consumed
+
+    @staticmethod
+    def _proposal_waves_planned(result: ControllerResult) -> int:
+        waves = [
+            int((event.get("payload") or {}).get("wave_index") or 0)
+            for event in result.journal_events
+            if event.get("event_type") == "branch_proposal_planned"
+        ]
+        return max(waves) if waves else 0
+
+    def _unconsumed_wave_proposals(
+        self,
+        result: ControllerResult,
+        wave_attempts: tuple[DynamicAttempt, ...] | None,
+        consumed: set[str],
+    ) -> list[dict[str, Any]]:
+        attempt_index = {attempt.attempt_id: attempt for attempt in result.attempts}
+        branch_index = {branch.branch_id: branch for branch in result.branches}
+        if wave_attempts is None:
+            selected = [
+                attempt
+                for attempt in result.attempts
+                if attempt.status == "COMPLETED"
+            ]
+        else:
+            selected = [
+                attempt
+                for attempt in wave_attempts
+                if attempt.status == "COMPLETED"
+            ]
+        rows: list[dict[str, Any]] = []
+        for attempt in selected:
+            output = result.attempt_outputs.get(attempt.attempt_id) or {}
+            parent = branch_index.get(attempt.branch_id)
+            if parent is None:
+                continue
+            for proposed in output.get("branch_proposals") or []:
+                proposal_id = str(proposed.get("branch_id") or "")
+                if not proposal_id or proposal_id in consumed:
+                    continue
+                rows.append(
+                    {
+                        "proposal": proposed,
+                        "attempt": attempt_index[attempt.attempt_id],
+                        "branch": parent,
+                    }
+                )
+        return rows
+
+    def _proposal_skip_reason(
+        self,
+        result: ControllerResult,
+        proposed: Mapping[str, Any],
+        parent: DynamicBranch,
+        source_index: Mapping[str, Mapping[str, Any]],
+        retained_index: Mapping[str, Any],
+        *,
+        kept_keys: set[str],
+        over_waves: bool,
+        executed_total: int,
+        executed_for_lens: int,
+        max_per_lens: int,
+        max_total: int,
+    ) -> str | None:
+        if over_waves:
+            return "over_waves"
+        question = _proposal_question_key(
+            str(proposed.get("capability") or parent.capability),
+            str(proposed.get("objective") or ""),
+        )
+        if question in kept_keys:
+            roster_match = next(
+                (
+                    branch
+                    for branch in result.branches
+                    if not branch.proposed_by
+                    and _proposal_question_key(branch.capability, branch.objective)
+                    == question
+                ),
+                None,
+            )
+            return "duplicate_branch" if roster_match is not None else "duplicate_target"
+        source_ids = tuple(
+            source_id
+            for raw in (proposed.get("source_ids") or ())
+            if (source_id := self._source_ref(result, raw)) in source_index
+        )
+        if source_ids and all(source_id in retained_index for source_id in source_ids):
+            same_spawn = next(
+                (
+                    branch
+                    for branch in result.branches
+                    if not branch.proposed_by
+                    and branch.spawned_from_source_id in source_ids
+                    and _proposal_question_key(branch.capability, branch.objective)
+                    == question
+                ),
+                None,
+            )
+            if same_spawn is not None:
+                return "duplicate_source"
+        role = proposed.get("role")
+        if isinstance(role, str) and role.strip():
+            if self._roster_member_for_role(result, role.strip()) is None:
+                return "unknown_role"
+        if executed_for_lens >= max_per_lens:
+            return "over_per_lens"
+        if executed_total >= max_total:
+            return "over_total"
+        return None
+
+    @staticmethod
+    def _roster_member_for_role(
+        result: ControllerResult, role: str
+    ) -> dict[str, Any] | None:
+        for member in result.roster_bindings.values():
+            if str(member.get("member_id") or "") == role:
+                return member
+            if str(member.get("profile_id") or "") == role:
+                return member
+        return None
+
+    def _skip_branch_proposal(
+        self,
+        result: ControllerResult,
+        proposed: Mapping[str, Any],
+        parent: DynamicBranch,
+        attempt: DynamicAttempt,
+        reason: str,
+    ) -> None:
+        proposal_id = str(proposed["branch_id"])
+        self._emit(
+            "branch_proposal_skipped",
+            {
+                "proposal_branch_id": proposal_id,
+                "reason": reason,
+                "proposed_by": attempt.attempt_id,
+                "lens_branch_id": parent.branch_id,
+                "objective": str(proposed.get("objective") or ""),
+            },
+        )
+        followup_id = _safe_id("followup", f"branch-proposal:{proposal_id}")
+        if any(item["followup_id"] == followup_id for item in result.followups):
+            return
+        result.followups.append(
+            {
+                "followup_id": followup_id,
+                "claim_id": None,
+                "kind": "branch-proposal",
+                "gap": "branch-proposal",
+                "exact_action": str(proposed.get("objective") or proposal_id),
+                "decision_change": str(
+                    proposed.get("rationale")
+                    or "Lens proposed a line of search beyond the sealed budget."
+                ),
+                "owner_branch_id": parent.branch_id,
+                "state": "requested",
+                "evidence_ids": [],
+                "source_ids": list(proposed.get("source_ids") or []),
+                "attempt_id": attempt.attempt_id,
+                "skip_reason": reason,
+            }
+        )
+
+    def _plan_branch_proposal(
+        self,
+        result: ControllerResult,
+        branch_index: dict[str, DynamicBranch],
+        source_index: dict[str, dict[str, Any]],
+        proposed: Mapping[str, Any],
+        parent: DynamicBranch,
+        attempt: DynamicAttempt,
+        *,
+        wave_index: int,
+    ) -> DynamicBranch | None:
+        member = result.roster_bindings.get(parent.branch_id)
+        role = proposed.get("role")
+        if isinstance(role, str) and role.strip():
+            named = self._roster_member_for_role(result, role.strip())
+            if named is None:
+                self._skip_branch_proposal(
+                    result, proposed, parent, attempt, "unknown_role"
+                )
+                return None
+            member = named
+        if member is None:
+            self._skip_branch_proposal(
+                result, proposed, parent, attempt, "unknown_role"
+            )
+            return None
+        snapshot = self._resolve_roster_snapshot(member)
+        raw_source_ids = tuple(proposed.get("source_ids") or ())
+        source_ids = tuple(
+            source_id
+            for raw in raw_source_ids
+            if (source_id := self._source_ref(result, raw)) in source_index
+        )
+        branch_id = _safe_id("branch", f"proposal:{proposed['branch_id']}")
+        if branch_id in branch_index:
+            self._skip_branch_proposal(
+                result, proposed, parent, attempt, "duplicate_branch"
+            )
+            return None
+        spawned_from = source_ids[0] if source_ids else None
+        binding = deepcopy(dict(member))
+        binding["focus"] = str(proposed["objective"])
+        binding["sharpened"] = True
+        child = DynamicBranch(
+            branch_id=branch_id,
+            parent_branch_id=parent.branch_id,
+            capability=str(snapshot["capability"]),
+            objective=str(proposed["objective"]),
+            status="PENDING",
+            source_ids=source_ids or parent.source_ids,
+            rationale=str(proposed.get("rationale") or "Lens-proposed sibling attempt."),
+            why_non_substitutable=proposed.get("why_non_substitutable"),
+            root_claim_id=proposed.get("root_claim_id") or parent.root_claim_id,
+            spawned_from_source_id=spawned_from,
+            origin_event_id=None,
+            idempotency_key=_safe_id("branch-key", f"{result.run_id}:{branch_id}"),
+            proposed_by=attempt.attempt_id,
+        )
+        planned_event = {
+            "proposal_branch_id": str(proposed["branch_id"]),
+            "branch_id": child.branch_id,
+            "proposed_by": attempt.attempt_id,
+            "lens_branch_id": parent.branch_id,
+            "wave_index": wave_index,
+            "objective": child.objective,
+            "role": binding.get("member_id"),
+        }
+        child.origin_event_id = self._emit("branch_proposal_planned", planned_event)
+        self._emit("branch_created", child.to_dict())
+        result.branches.append(child)
+        branch_index[branch_id] = child
+        result.roster_bindings[branch_id] = binding
+        return child
 
     @staticmethod
     def _branch_signature(capability: str, objective: str, source_ids: tuple[str, ...]) -> str:

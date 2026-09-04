@@ -112,6 +112,7 @@ _BRANCH_IDENTITY_FIELDS = {
     "spawned_from_source_id",
     "origin_event_id",
     "idempotency_key",
+    "proposed_by",
 }
 _ATTEMPT_IDENTITY_FIELDS = {
     "schema_version",
