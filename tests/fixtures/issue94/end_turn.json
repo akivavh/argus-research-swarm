@@ -1,0 +1,21 @@
+{
+  "stopReason": "end_turn",
+  "num_turns": 4,
+  "structuredOutput": {
+    "summary": "From the attached repo law and the three seeded W3C URLs only: WCAG 2.2 states accessibility as a layered map (principle...",
+    "sources": [],
+    "claims": [],
+    "branch_proposals": [],
+    "gaps": [],
+    "coverage": [],
+    "stop_reason": "Seeded WCAG, HTML hop, and local process rules extracted"
+  },
+  "sessionId": "ac5b9ea1-6bcd-5bc6-86b5-761ab7417110",
+  "text": "{\n  \"summary\": \"Retrieving the three seeded W3C pages and binding claims from those pages plus the attached local file.\",\n  \"sources\": [],\n  \"claims\": [],\n  \"branch_proposals\": [],\n  \"gaps\": [],\n  \"coverage\": [],\n  \"stop_reason\": \"Starting seeded W3C retrieval\"\n}{ \"summary\": \"WCAG 2.2 retrieved; HTML seed redirected. Fetching the HTML living standard and WCAG conformance/structure sections.\", \"sou...",
+  "usage": {
+    "input_tokens": 261488,
+    "output_tokens": 18419,
+    "total_tokens": 332387
+  },
+  "requestId": "39c5ad8d-3d05-4c03-94de-f41a1ac3c137"
+}

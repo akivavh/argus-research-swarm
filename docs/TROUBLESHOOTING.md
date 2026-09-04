@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `contract_fallback_error` (full compile and subset compile errors when both stamps fail). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts for every worker call in the run, including the in-place cancelled retry), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `contract_fallback_error` (full compile and subset compile errors when both stamps fail). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -688,6 +688,37 @@ schema) and not `WORKER_OUTPUT_AMBIGUOUS` (more than one distinct candidate).
 Pretty-printed concatenated objects are accepted; the last valid one wins
 (see #33). Inspect `provider/attempt-*/stdout.json`. `num_turns = 1` with
 ~1–2 KB often means the worker answered without investigating.
+
+### `WORKER_CANCELLED`
+
+The grok CLI envelope (`provider/attempt-*/stdout.json`) ended with
+`stopReason: "cancelled"` (or `structuredOutputError` and no
+`structuredOutput` after fewer turns than a normal `end_turn` /
+`max_turns` finish). Observed shape on grok CLI 1.0.5 with
+`--json-schema` structured output:
+
+- `num_turns` 2–4, `structuredOutput: null`,
+  `structuredOutputError: "model did not produce structured output"`,
+  empty stderr;
+- `text` is concatenated interim status objects (`stop_reason: "starting
+  retrieval"`) — the worker was cut while still retrieving.
+
+The engine retries **once in the same physical attempt**: fresh
+`--session-id`, same sealed `prompt.md`, journal event `attempt_retried`
+with the reason, first envelope kept as `stdout.retry-1.json`. Only a
+second cancellation becomes `WORKER_CANCELLED` on `failed_branches`.
+The message names `num_turns` and `structuredOutputError`. A normal
+`end_turn` envelope without parseable output stays
+`WORKER_OUTPUT_MISSING` and is not retried.
+
+This is a grok CLI / provider-side cancellation, not an operator
+`CANCELLED` run. grok 1.0.5 (`grok --help`, 2026-09-04) has
+`--max-turns` for the turn budget and no flag or documented
+`config.toml` setting that controls `stopReason: cancelled`. Campaign
+rates come from `final/run-receipt.v1.json` → `attempts_by_stop_reason`.
+
+Inspect `provider/attempt-*/stdout.json`, `stdout.retry-1.json`, and
+`attempt-retried.json`.
 
 ## Legitimate non-FAILED terminals
 

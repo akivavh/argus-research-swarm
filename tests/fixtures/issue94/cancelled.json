@@ -1,0 +1,14 @@
+{
+  "stopReason": "cancelled",
+  "num_turns": 2,
+  "structuredOutput": null,
+  "structuredOutputError": "model did not produce structured output",
+  "sessionId": "3addb7c6-e08c-50b3-940b-810bb0bdce75",
+  "text": "{\"summary\":\"Closing round-1 followups against the local file and seeded W3C/WHATWG pages; retrieving WCAG §5.3.1, HTML infrastructure/DOM, and classifying local rules as control vs policy.\",\"sources\":[],\"claims\":[],\"branch_proposals\":[],\"gaps\":[],\"coverage\":[],\"stop_reason\":\"starting retrieval\"}{\"summary\":\"WCAG body truncated before §5.3.1; searching saved fetches for the fifth claim component and...",
+  "usage": {
+    "input_tokens": 123169,
+    "output_tokens": 2363,
+    "total_tokens": 125660
+  },
+  "requestId": "b7e1009c-92aa-44e7-9e91-b8259afae0c8"
+}

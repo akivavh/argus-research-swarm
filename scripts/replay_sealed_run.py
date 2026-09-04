@@ -44,6 +44,7 @@ PROVIDER_FAIL_CODES = frozenset(
         "INITIAL_PHASE_EMPTY",
         "TRACE_TOOL_RECEIPT_ORPHAN",
         "WORKER_OUTPUT_MISSING",
+        "WORKER_CANCELLED",
     }
 )
 MEMBER_BRANCH_RE = re.compile(r"^branch:roster:(m\d+)$")

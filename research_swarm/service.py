@@ -220,6 +220,26 @@ def _search_queries_from_receipts(
     return queries
 
 
+def _attempts_by_stop_reason(
+    receipts: Sequence[Mapping[str, Any]] | Sequence[Any],
+) -> dict[str, int]:
+    """Count grok CLI stopReason values across every attempt, retries included."""
+
+    counts: dict[str, int] = {}
+    for receipt in receipts:
+        if not isinstance(receipt, Mapping):
+            continue
+        reasons = receipt.get("cli_stop_reasons")
+        if not isinstance(reasons, (list, tuple)):
+            continue
+        for reason in reasons:
+            key = str(reason).strip()
+            if not key:
+                continue
+            counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
 def _initial_phase_empty_by_profile_id(
     result_dict: Mapping[str, Any],
 ) -> dict[str, int]:
@@ -2403,6 +2423,7 @@ class ResearchService:
             ],
             "inaccessible_audit_sources": inaccessible_audit_sources,
             "provider_receipts": provider_receipts,
+            "attempts_by_stop_reason": _attempts_by_stop_reason(provider_receipts),
             "search_queries": _search_queries_from_receipts(provider_receipts),
             "branch_genealogy": list(result_dict.get("branch_genealogy") or []),
             "profile_selections": profile_selections,

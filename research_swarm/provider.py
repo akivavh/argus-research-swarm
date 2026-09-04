@@ -104,6 +104,9 @@ PREFLIGHT_CAPTURE_LIMIT_BYTES = 64 * 1024
 PREFLIGHT_TRUNCATION_MARK = "\n[truncated to 65536 bytes]\n"
 PREFLIGHT_FAILURE_FILENAME = "preflight-failure.json"
 PREFLIGHT_FAILURE_SCHEMA = "preflight-failure.v1"
+ATTEMPT_RETRIED_FILENAME = "attempt-retried.json"
+ATTEMPT_RETRIED_SCHEMA = "attempt-retried.v1"
+CANCELLED_RETRY_SALT = "research-swarm:cancelled-retry"
 PROCESS_TREE_TERMINATION_TIMEOUT_SECONDS = 30
 PROCESS_TREE_DRAIN_TIMEOUT_SECONDS = 5
 # Security rules once: host flags enforce sandbox/Sci-Hub; prose stays short.
@@ -298,6 +301,22 @@ def _canonical_bytes(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
         "utf-8"
     )
+
+
+def _session_binding_payload(invocation: "ProviderInvocation") -> dict[str, Any]:
+    return {
+        "run_id": invocation.run_id,
+        "attempt_id": invocation.attempt_id,
+        "session_id": invocation.session_id,
+        "resume": invocation.resume,
+        "tool_contract": invocation.tool_contract,
+        "frozen_corpus_sha256": invocation.frozen_corpus_sha256,
+        "frozen_corpus_payload_sha256": invocation.frozen_corpus_payload_sha256,
+    }
+
+
+def _retry_session_id(session_id: str) -> str:
+    return str(uuid.uuid5(uuid.UUID(session_id), CANCELLED_RETRY_SALT))
 
 
 def _write_once(path: Path, content: bytes) -> None:
@@ -1290,12 +1309,16 @@ class ProviderReceipt:
     provider_artifact_paths: dict[str, str] = field(default_factory=dict)
     num_turns: int | None = None
     capability_probe_retried: bool = False
+    attempt_retried: bool = False
+    attempt_retry_reason: str | None = None
+    cli_stop_reasons: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         value = asdict(self)
         value["tool_names"] = list(self.tool_names)
         value["tool_receipts"] = deepcopy(list(self.tool_receipts))
         value["provider_artifact_paths"] = deepcopy(self.provider_artifact_paths)
+        value["cli_stop_reasons"] = list(self.cli_stop_reasons)
         return value
 
 
@@ -1490,6 +1513,16 @@ class ScriptedProvider:
             num_turns = None
         prompt = _build_prompt(invocation)
         now = _utc_now()
+        extra: dict[str, Any] = {}
+        if envelope.get("attempt_retried") is True:
+            extra["attempt_retried"] = True
+            reason = envelope.get("attempt_retry_reason")
+            extra["attempt_retry_reason"] = (
+                str(reason) if reason is not None else "cancelled"
+            )
+        raw_stops = envelope.get("cli_stop_reasons")
+        if isinstance(raw_stops, (list, tuple)):
+            extra["cli_stop_reasons"] = tuple(str(item) for item in raw_stops)
         receipt = ProviderReceipt(
             provider="scripted",
             requested_model=REQUESTED_MODEL,
@@ -1518,6 +1551,7 @@ class ScriptedProvider:
             stderr_sha256=_sha256_bytes(b""),
             trace_path=None,
             num_turns=num_turns,
+            **extra,
         )
         self.receipts[invocation.session_id] = receipt
         return ProviderResult(output, receipt, artifacts, json.dumps(output.to_dict()))
@@ -2061,6 +2095,66 @@ class GrokCLIProvider:
         ])
         return command
 
+    def _persist_invocation_artifacts(
+        self,
+        provider_dir: Path,
+        *,
+        invocation: ProviderInvocation,
+        authorization: Mapping[str, Any],
+        command: Sequence[str],
+        stdout_bytes: bytes,
+        stderr_bytes: bytes,
+        suffix: str = "",
+    ) -> None:
+        if suffix:
+            stdout_name = f"stdout{suffix}.json"
+            stderr_name = f"stderr{suffix}.txt"
+            command_name = f"command{suffix}.json"
+            authorization_name = f"authorization{suffix}.json"
+            binding_name = f"session-binding{suffix}.json"
+        else:
+            stdout_name = "stdout.json"
+            stderr_name = "stderr.txt"
+            command_name = "command.json"
+            authorization_name = "authorization.json"
+            binding_name = "session-binding.json"
+        _write_once(
+            provider_dir / command_name,
+            _canonical_bytes(_redacted_command(command)),
+        )
+        _write_once(provider_dir / authorization_name, _canonical_bytes(authorization))
+        _write_once(
+            provider_dir / binding_name,
+            _canonical_bytes(_session_binding_payload(invocation)),
+        )
+        _write_once(provider_dir / stdout_name, stdout_bytes)
+        _write_once(provider_dir / stderr_name, stderr_bytes)
+
+    def _record_cancelled_retry(
+        self,
+        provider_dir: Path,
+        *,
+        invocation: ProviderInvocation,
+        envelope: Mapping[str, Any] | None,
+        retry_session_id: str,
+    ) -> dict[str, Any]:
+        stop = _cli_stop_reason(envelope) or "cancelled"
+        payload = {
+            "schema_version": ATTEMPT_RETRIED_SCHEMA,
+            "reason": stop,
+            "stop_reason": stop,
+            "num_turns": _cli_num_turns(envelope),
+            "structured_output_error": _cli_structured_output_error(envelope),
+            "prior_session_id": invocation.session_id,
+            "retry_session_id": retry_session_id,
+            "attempt_id": invocation.attempt_id,
+        }
+        _write_once(
+            provider_dir / ATTEMPT_RETRIED_FILENAME,
+            _canonical_bytes(payload),
+        )
+        return payload
+
     def _recheck_isolation_for_invoke(
         self,
         context: GrokIsolationContext,
@@ -2213,30 +2307,27 @@ class GrokCLIProvider:
         _reject_prompt_over_provider_budget(prompt_bytes)
         command = self.build_command(invocation, prompt_path)
         _write_once(provider_dir / "schema.json", _canonical_bytes(WORKER_OUTPUT_SCHEMA))
-        _write_once(provider_dir / "command.json", _canonical_bytes(_redacted_command(command)))
         _write_once(provider_dir / "preflight.json", _canonical_bytes(preflight))
-        _write_once(provider_dir / "authorization.json", _canonical_bytes(authorization))
-        _write_once(
-            provider_dir / "session-binding.json",
-            _canonical_bytes(
-                {
-                    "run_id": invocation.run_id,
-                    "attempt_id": invocation.attempt_id,
-                    "session_id": invocation.session_id,
-                    "resume": invocation.resume,
-                    "tool_contract": invocation.tool_contract,
-                    "frozen_corpus_sha256": invocation.frozen_corpus_sha256,
-                    "frozen_corpus_payload_sha256": invocation.frozen_corpus_payload_sha256,
-                }
-            ),
-        )
-        try:
-            completed = self._run_command(command, env=env)
-        except subprocess.TimeoutExpired as exc:
-            stdout_bytes = _subprocess_timeout_bytes(exc.output)
-            stderr_bytes = _subprocess_timeout_bytes(exc.stderr)
-            _write_once(provider_dir / "stdout.json", stdout_bytes)
-            _write_once(provider_dir / "stderr.txt", stderr_bytes)
+        cli_stop_reasons: list[str] = []
+        attempt_retried = False
+        attempt_retry_reason: str | None = None
+        completed: subprocess.CompletedProcess[str] | None = None
+        stdout_bytes = b""
+        stderr_bytes = b""
+        envelope: Mapping[str, Any] | None = None
+
+        def persist_identity() -> None:
+            self._persist_invocation_artifacts(
+                provider_dir,
+                invocation=invocation,
+                authorization=authorization,
+                command=command,
+                stdout_bytes=stdout_bytes,
+                stderr_bytes=stderr_bytes,
+            )
+
+        def fail_watchdog(exc: subprocess.TimeoutExpired) -> None:
+            persist_identity()
             terminal = {
                 "state": "watchdog_timeout",
                 "watchdog_timeout_seconds": self.timeout_seconds,
@@ -2263,11 +2354,10 @@ class GrokCLIProvider:
                 "the preassigned session before retrying",
                 ambiguous=True,
             ) from exc
-        stdout_bytes = (completed.stdout or "").encode("utf-8")
-        stderr_bytes = (completed.stderr or "").encode("utf-8")
-        _write_once(provider_dir / "stdout.json", stdout_bytes)
-        _write_once(provider_dir / "stderr.txt", stderr_bytes)
-        if completed.returncode != 0:
+
+        def fail_nonzero() -> None:
+            persist_identity()
+            assert completed is not None
             terminal = {
                 "state": "nonzero_exit",
                 "exit_code": completed.returncode,
@@ -2292,6 +2382,51 @@ class GrokCLIProvider:
                 _safe_error(completed.stderr or completed.stdout),
                 ambiguous=True,
             )
+
+        for call_index in (1, 2):
+            try:
+                completed = self._run_command(command, env=env)
+            except subprocess.TimeoutExpired as exc:
+                stdout_bytes = _subprocess_timeout_bytes(exc.output)
+                stderr_bytes = _subprocess_timeout_bytes(exc.stderr)
+                fail_watchdog(exc)
+            stdout_bytes = (completed.stdout or "").encode("utf-8")
+            stderr_bytes = (completed.stderr or "").encode("utf-8")
+            if completed.returncode != 0:
+                fail_nonzero()
+            envelope = _cli_envelope_from_stdout(completed.stdout or "")
+            stop = _cli_stop_reason(envelope)
+            if stop:
+                cli_stop_reasons.append(stop)
+            if _envelope_is_retryable_cancellation(envelope) and call_index == 1:
+                self._persist_invocation_artifacts(
+                    provider_dir,
+                    invocation=invocation,
+                    authorization=authorization,
+                    command=command,
+                    stdout_bytes=stdout_bytes,
+                    stderr_bytes=stderr_bytes,
+                    suffix=".retry-1",
+                )
+                retry_session = _retry_session_id(invocation.session_id)
+                retry_event = self._record_cancelled_retry(
+                    provider_dir,
+                    invocation=invocation,
+                    envelope=envelope,
+                    retry_session_id=retry_session,
+                )
+                attempt_retried = True
+                attempt_retry_reason = str(retry_event["reason"])
+                invocation = replace(
+                    invocation, session_id=retry_session, resume=False
+                )
+                authorization = self._authorize_invocation(invocation)
+                env = self._invocation_env(invocation)
+                command = self.build_command(invocation, prompt_path)
+                continue
+            break
+
+        persist_identity()
 
         trace_path = provider_dir / "trace.tar.gz"
         try:
@@ -2422,6 +2557,8 @@ class GrokCLIProvider:
                 "TRACE_TOOL_POLICY_VIOLATION",
                 "NONE trace must contain no tool receipts",
             )
+        if _envelope_is_retryable_cancellation(envelope):
+            raise _worker_cancelled_error(envelope, retried=attempt_retried)
         output = WorkerOutput.from_mapping(_parse_worker_output(completed.stdout))
         trace_artifacts = tuple(
             _artifacts_from_trace(
@@ -2595,6 +2732,9 @@ class GrokCLIProvider:
             },
             num_turns=num_turns,
             capability_probe_retried=self._capability_probe_retried,
+            attempt_retried=attempt_retried,
+            attempt_retry_reason=attempt_retry_reason,
+            cli_stop_reasons=tuple(cli_stop_reasons),
         )
         _write_once(provider_dir / "receipt.json", _canonical_bytes(receipt.to_dict()))
         # A caller-supplied trace directory preserves the export.  Temporary
@@ -4271,6 +4411,107 @@ def _iter_json_values(stdout: str) -> list[Any]:
         documents.append(value)
         index = end
     return documents
+
+
+def _cli_envelope_from_stdout(stdout: str) -> Mapping[str, Any] | None:
+    documents = _iter_json_values(stdout)
+    for document in reversed(documents):
+        if not isinstance(document, Mapping):
+            continue
+        if any(
+            key in document
+            for key in (
+                "stopReason",
+                "stop_reason",
+                "structuredOutput",
+                "structured_output",
+                "structuredOutputError",
+                "num_turns",
+                "numTurns",
+            )
+        ):
+            return document
+    return None
+
+
+def _cli_stop_reason(envelope: Mapping[str, Any] | None) -> str | None:
+    if envelope is None:
+        return None
+    value = envelope.get("stopReason")
+    if value is None:
+        value = envelope.get("stop_reason")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _cli_structured_output(envelope: Mapping[str, Any] | None) -> Any:
+    if envelope is None:
+        return None
+    if "structuredOutput" in envelope:
+        return envelope.get("structuredOutput")
+    return envelope.get("structured_output")
+
+
+def _cli_structured_output_error(envelope: Mapping[str, Any] | None) -> str | None:
+    if envelope is None:
+        return None
+    value = envelope.get("structuredOutputError")
+    if value is None:
+        value = envelope.get("structured_output_error")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _cli_num_turns(envelope: Mapping[str, Any] | None) -> int | None:
+    if envelope is None:
+        return None
+    value = envelope.get("num_turns")
+    if value is None:
+        value = envelope.get("numTurns")
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def _envelope_is_retryable_cancellation(envelope: Mapping[str, Any] | None) -> bool:
+    """True when the grok CLI envelope was cut short of a finished worker JSON."""
+
+    if envelope is None:
+        return False
+    stop = _cli_stop_reason(envelope)
+    if stop == "cancelled":
+        return True
+    if stop in {"end_turn", "max_turns"}:
+        return False
+    error = _cli_structured_output_error(envelope)
+    structured = _cli_structured_output(envelope)
+    turns = _cli_num_turns(envelope)
+    return bool(error) and structured is None and turns is not None
+
+
+def _worker_cancelled_error(
+    envelope: Mapping[str, Any] | None,
+    *,
+    retried: bool,
+) -> ProviderError:
+    stop = _cli_stop_reason(envelope) or "cancelled"
+    turns = _cli_num_turns(envelope)
+    error = _cli_structured_output_error(envelope)
+    turns_text = "unknown turns" if turns is None else f"{turns} turns"
+    error_text = error or "none"
+    return ProviderError(
+        "WORKER_CANCELLED",
+        f"grok CLI envelope stopReason={stop} after {turns_text} "
+        f"(structuredOutputError: {error_text})",
+        details={
+            "stop_reason": stop,
+            "num_turns": turns,
+            "structured_output_error": error,
+            "retried": retried,
+        },
+    )
 
 
 def _parse_worker_output(stdout: str) -> Mapping[str, Any]:

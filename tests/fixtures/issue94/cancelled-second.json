@@ -1,0 +1,14 @@
+{
+  "stopReason": "cancelled",
+  "num_turns": 2,
+  "structuredOutput": null,
+  "structuredOutputError": "model did not produce structured output",
+  "sessionId": "25688d5b-18dc-5b3d-9c88-778ce73a656c",
+  "text": "{\n  \"summary\": \"Fetching the three seeded W3C pages so process rules can be bound to retained primary text, not seed URLs.\",\n  \"sources\": [],\n  \"claims\": [],\n  \"branch_proposals\": [],\n  \"gaps\": [],\n  \"coverage\": [],\n  \"stop_reason\": \"tooling\"\n}{\n  \"summary\": \"WCAG 2.2 retrieved but truncated before conformance; HTML seed redirected. Fetching the redirect target and extracting WCAG process/conforma...",
+  "usage": {
+    "input_tokens": 35362,
+    "output_tokens": 1531,
+    "total_tokens": 53917
+  },
+  "requestId": "975cbd8e-2774-46a3-be45-2d5ec813dddf"
+}
