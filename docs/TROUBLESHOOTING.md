@@ -437,14 +437,16 @@ open the whole file):
 python -c "import json; d=json.load(open('final/controller-result.v1.json', encoding='utf-8')); print(d.get('error')); [print(s['source_id'], s.get('parent_source_id')) for s in d.get('sources') or [] if s.get('parent_source_id')==s.get('source_id')]"
 ```
 
-Current versions never persist a self-parent: when the resolved parent is
-the node itself (directly or through `source_aliases`), the canonical node
-is stored with `parent_source_id: null`. A cycle still present in the
-subgraph a branch is merging fails **that branch only**; the merge is
-rolled back so aliases and parents from that proposal do not land on the
-shared graph. Later branches that do not introduce the cycle continue and
-the run can still emit a contract with their claims. The code is not
-retried at the worker boundary.
+Current versions never persist a self-parent: parent resolution follows
+`source_aliases` to the surviving registered node even when an intermediate
+id is still in the shared `source_index`, and `_merge_staged_results`
+rebuilds that index from `result.sources` before each staged member. When
+the resolved parent is the node itself, the canonical node is stored with
+`parent_source_id: null`. A cycle still present in the subgraph a branch is
+merging fails **that branch only**; the merge is rolled back so aliases and
+parents from that proposal do not land on the shared graph. Later branches
+that do not introduce the cycle continue and the run can still emit a
+contract with their claims. The code is not retried at the worker boundary.
 
 On old runs that sealed without a contract: reprocess.
 

@@ -278,6 +278,34 @@ def resolve_registered_source_id(
     return current
 
 
+def canonical_registered_source_id(
+    registered_ids: Collection[str] | Mapping[str, Any],
+    source_aliases: Mapping[str, str],
+    source_id: str | None,
+) -> str | None:
+    """Follow aliases to the surviving registered node.
+
+    Unlike ``resolve_registered_source_id``, a registered id that is itself
+    aliased onto another registered id yields the alias target. Parent
+    pointers must name that survivor: a seed still sitting in a stale
+    ``source_index`` is not the canonical node after content-dedupe.
+    """
+
+    if not source_id:
+        return None
+    current = source_id
+    seen: set[str] = set()
+    while current not in seen:
+        seen.add(current)
+        aliased = source_aliases.get(current)
+        if not aliased or aliased == current:
+            break
+        current = aliased
+    if current in registered_ids:
+        return current
+    return resolve_registered_source_id(registered_ids, source_aliases, source_id)
+
+
 def is_numbered_seed_id(source_id: str) -> bool:
     prefix = "source:seed:"
     return source_id.startswith(prefix) and source_id[len(prefix) :].isdigit()
@@ -295,9 +323,10 @@ def rewrite_registered_parent_ids(
     """Rewrite dangling parent pointers onto a registered same-run alias target.
 
     A canonical node has no parent. Resolving an alias onto the node's own id
-    stores ``parent_source_id: None`` instead of a self-parent. A stored
-    self-parent (parent already in the index and equal to the node) is left
-    for subgraph validation of the proposal that introduced it.
+    stores ``parent_source_id: None`` instead of a self-parent, even when the
+    aliased parent id is still in ``source_index``. A stored self-parent
+    (parent already equal to the node) is left for subgraph validation of the
+    proposal that introduced it.
     """
 
     for source in sources:
@@ -305,14 +334,16 @@ def rewrite_registered_parent_ids(
         if not parent:
             continue
         source_id = str(source["source_id"])
-        if parent in source_index:
+        if parent == source_id:
             continue
-        resolved = resolve_registered_source_id(source_index, source_aliases, parent)
+        resolved = canonical_registered_source_id(
+            source_index, source_aliases, parent
+        )
         if resolved == source_id:
             source["parent_source_id"] = None
         elif resolved is not None:
             source["parent_source_id"] = resolved
-        elif is_invented_seed_label(parent):
+        elif parent not in source_index and is_invented_seed_label(parent):
             source["parent_source_id"] = None
 
 
@@ -2233,6 +2264,10 @@ class ResearchController:
             staged = result.staged_results.get(attempt.attempt_id)
             if attempt.status != "COMPLETED" or staged is None:
                 continue
+            source_index.clear()
+            source_index.update(
+                {item["source_id"]: item for item in result.sources}
+            )
             branch = branch_index[attempt.branch_id]
             output = staged["output"]
             try:
@@ -3510,17 +3545,20 @@ class ResearchController:
             parent_id = self._source_ref(result, parent) if parent else None
             # Worker outputs may list a child before its parent in the same
             # attempt; graph validation still runs after the full batch merge.
-            # A parent already aliased onto a registered same-run source is
-            # legitimate cross-branch lineage, not a missing node.
-            if (
-                parent_id is not None
-                and parent_id not in source_index
-                and parent_id not in batch_ids
-            ):
-                resolved = resolve_registered_source_id(
+            # Follow aliases to the surviving registered node even when an
+            # intermediate id is still in source_index (stale seed, prior
+            # snapshot). A parent already aliased onto a registered same-run
+            # source is legitimate cross-branch lineage, not a missing node.
+            if parent_id is not None:
+                resolved = canonical_registered_source_id(
                     source_index, result.source_aliases, parent_id
                 )
-                if resolved is None:
+                if resolved is not None:
+                    parent_id = resolved
+                elif (
+                    parent_id not in source_index
+                    and parent_id not in batch_ids
+                ):
                     if is_invented_seed_label(parent_id):
                         parent_id = None
                     else:
@@ -3528,8 +3566,6 @@ class ResearchController:
                             "SOURCE_PARENT_MISSING",
                             f"{source_id} references {parent_id}",
                         )
-                else:
-                    parent_id = resolved
             if parent_id == source_id and raw_parent != source_id:
                 parent_id = None
             url = canonical_url(proposed["url"]) if proposed.get("url") else None

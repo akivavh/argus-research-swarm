@@ -1,0 +1,397 @@
+{
+  "run_id": "rs_01M1N0PT1R55CKDKAZGHW5R8W3",
+  "note": "Reduced attempt_outputs for the Zhou/MDPI cluster plus one WCAG sibling. No payloads.",
+  "seed": {
+    "source_id": "source:seed:13",
+    "url": "https://www.mdpi.com/1660-4601/19/15/9251"
+  },
+  "members": [
+    {
+      "attempt_id": "attempt:branch:roster:m1:1",
+      "branch_id": "branch:roster:m1",
+      "sources": [
+        {
+          "source_id": "source:attempt:branch:roster:m1:1:source:epmc:zhou-2022",
+          "parent_source_id": "source:seed:13",
+          "url": "https://europepmc.org/articles/PMC9367723",
+          "kind": "material",
+          "access_state": "retrieved",
+          "title": "The Impact of Interface Design Element Features on Task Performance in Older Adu",
+          "publisher": "IJERPH / MDPI via Europe PMC",
+          "authority": "primary_repository",
+          "scope": "about_source_content",
+          "observed_at": "2026-09-04T12:00:00Z",
+          "exact_gap": "mdpi.com 403; PMC HTML reCAPTCHA. Abstract retained; OA PDF URL noted but not persisted."
+        },
+        {
+          "source_id": "source:attempt:branch:roster:m1:1:source:fail:mdpi-9251",
+          "parent_source_id": "source:seed:13",
+          "url": "https://www.mdpi.com/1660-4601/19/15/9251",
+          "kind": "lead",
+          "access_state": "retrieved",
+          "title": "IJERPH 19(15):9251 MDPI HTML",
+          "publisher": "MDPI",
+          "authority": "primary_publisher",
+          "scope": "about_source_content",
+          "observed_at": "2026-09-04T12:00:00Z",
+          "exact_gap": null
+        }
+      ],
+      "claims": [
+        {
+          "claim_id": "claim:attempt:branch:roster:m1:1:c-d5",
+          "parent_claim_id": null,
+          "text": "D5: density must be configurable, citing Zhou et al. 2022 older adults. Verdict: MIXED (matiz holds). Proposed tag: keep [CIENCIA (matizada)]. Proposed change: ",
+          "claim_type": "material",
+          "source_id": "source:attempt:branch:roster:m1:1:source:epmc:zhou-2022",
+          "relation": "partial",
+          "quote": "The participants were 16 older adults (7 men and 9 women) aged 55 to 76. ... The palace layout had a more positive effect on job completion among older individu",
+          "locator": null,
+          "temporal_state": "historical_snapshot",
+          "exact_gap": null,
+          "actionable_gap": false,
+          "source_says": true,
+          "evidence_supports": true,
+          "semantic_rationale": "Reduced fixture from rs_01M1N0PT1R55CKDKAZGHW5R8W3."
+        },
+        {
+          "claim_id": "claim:attempt:branch:roster:m1:1:c-a9",
+          "parent_claim_id": null,
+          "text": "A9: configurable density/a11y modes for vulnerable or fatigued users; Zhou 2022. Verdict: MIXED (same as D5). Zhou is older adults, not fatigue. Proposed tag: k",
+          "claim_type": "material",
+          "source_id": "source:attempt:branch:roster:m1:1:source:epmc:zhou-2022",
+          "relation": "partial",
+          "quote": "a low-density level interface design can simplify and lower the cognitive load of task completion for older people.",
+          "locator": null,
+          "temporal_state": "historical_snapshot",
+          "exact_gap": null,
+          "actionable_gap": false,
+          "source_says": true,
+          "evidence_supports": true,
+          "semantic_rationale": "Reduced fixture from rs_01M1N0PT1R55CKDKAZGHW5R8W3."
+        }
+      ],
+      "retained": [
+        {
+          "source_id": "source:attempt:branch:roster:m1:1:source:fail:mdpi-9251",
+          "canonical_sha256": "6899e006e8785bdb8c2896da624734d6d5c578080318b437fdbd5e5f226e292a",
+          "canonical_path": "sources/canonical/source-attempt-branch-roster-m1-1-source-fail-md-5ffc76a9ef4f.txt",
+          "raw_sha256": "ba1a28d339a3ce97ac8fb3390232ca0e491a08128078722c8903392d5dd30e83",
+          "payload_kind": "host_http_response",
+          "raw_http_response_verified": true
+        }
+      ]
+    },
+    {
+      "attempt_id": "attempt:branch:roster:m4:1",
+      "branch_id": "branch:roster:m4",
+      "sources": [
+        {
+          "source_id": "source:attempt:branch:roster:m4:1:source:web:zhou-pmc",
+          "parent_source_id": "source:seed:13",
+          "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9367723/",
+          "kind": "material",
+          "access_state": "retrieved",
+          "title": "The Impact of Interface Design Element Features on Task Performance in Older Adu",
+          "publisher": "PMC / IJERPH",
+          "authority": "primary_repository",
+          "scope": "about_the_world",
+          "observed_at": "2026-09-04T02:22:00Z",
+          "exact_gap": null
+        }
+      ],
+      "claims": [
+        {
+          "claim_id": "claim:attempt:branch:roster:m4:1:c:d5-a9-zhou-not-modes",
+          "parent_claim_id": null,
+          "text": "D5/A9 'configurable density modes' are not what Zhou et al. 2022 found. PMC full text: n=16 older adults (55–76) on four senior-care login apps; low information",
+          "claim_type": "material",
+          "source_id": "source:attempt:branch:roster:m4:1:source:web:zhou-pmc",
+          "relation": "partial",
+          "quote": "The participants were 16 older adults (7 men and 9 women) aged 55 to 76.",
+          "locator": null,
+          "temporal_state": "historical_snapshot",
+          "exact_gap": null,
+          "actionable_gap": false,
+          "source_says": true,
+          "evidence_supports": true,
+          "semantic_rationale": "Reduced fixture from rs_01M1N0PT1R55CKDKAZGHW5R8W3."
+        }
+      ],
+      "retained": [
+        {
+          "source_id": "source:attempt:branch:roster:m4:1:source:web:zhou-pmc",
+          "canonical_sha256": "6899e006e8785bdb8c2896da624734d6d5c578080318b437fdbd5e5f226e292a",
+          "canonical_path": "sources/canonical/source-attempt-branch-roster-m4-1-source-web-zho-6eebbc286d07.txt",
+          "raw_sha256": "ba1a28d339a3ce97ac8fb3390232ca0e491a08128078722c8903392d5dd30e83",
+          "payload_kind": "host_http_response",
+          "raw_http_response_verified": true
+        }
+      ]
+    },
+    {
+      "attempt_id": "attempt:branch:roster:m5:1",
+      "branch_id": "branch:roster:m5",
+      "sources": [
+        {
+          "source_id": "source:attempt:branch:roster:m5:1:source:zhou-2022-mdpi",
+          "parent_source_id": "source:seed:13",
+          "url": "https://www.mdpi.com/1660-4601/19/15/9251",
+          "kind": "material",
+          "access_state": "retrieved",
+          "title": "The Impact of Interface Design Element Features on Task Performance in Older Adu",
+          "publisher": "MDPI IJERPH",
+          "authority": "primary_publisher",
+          "scope": "about_the_world",
+          "observed_at": "2026-09-04T12:00:00Z",
+          "exact_gap": "MDPI HTML Cloudflare 403; tables retained from publisher page snippets and Unpaywall PDF URL."
+        },
+        {
+          "source_id": "source:attempt:branch:roster:m5:1:source:zhou-2022-unpaywall",
+          "parent_source_id": "source:attempt:branch:roster:m5:1:source:zhou-2022-mdpi",
+          "url": "https://www.mdpi.com/1660-4601/19/15/9251/pdf?version=1659692868",
+          "kind": "corroborating",
+          "access_state": "retrieved",
+          "title": "Unpaywall OA PDF for Zhou et al. 2022",
+          "publisher": "MDPI via Unpaywall",
+          "authority": "primary_repository",
+          "scope": "about_source_content",
+          "observed_at": "2026-09-04T12:00:00Z",
+          "exact_gap": null
+        }
+      ],
+      "claims": [
+        {
+          "claim_id": "claim:attempt:branch:roster:m5:1:c-d5-zhou",
+          "parent_claim_id": null,
+          "text": "D5/A9 cannot inherit ‘configurable density modes’ from Zhou 2022: n=16 older adults, login-task times 25.50 vs 20.55 s, ANOVA p=0.093 (could not tell).",
+          "claim_type": "material",
+          "source_id": "source:attempt:branch:roster:m5:1:source:zhou-2022-mdpi",
+          "relation": "insufficient",
+          "quote": "four different apps had no significant effect on the length of completion time for older adults (F = 3.240, p = 0.093 > 0.05). The shortest time was the Senior ",
+          "locator": null,
+          "temporal_state": "not_time_sensitive",
+          "exact_gap": null,
+          "actionable_gap": false,
+          "source_says": true,
+          "evidence_supports": true,
+          "semantic_rationale": "Reduced fixture from rs_01M1N0PT1R55CKDKAZGHW5R8W3."
+        },
+        {
+          "claim_id": "claim:attempt:branch:roster:m5:1:c-pubbias-hetero",
+          "parent_claim_id": null,
+          "text": "This citation set cannot support a meta-analytic law: outcomes, clutter metrics and populations are non-commensurable, n is routinely <40, and at least one non-",
+          "claim_type": "context",
+          "source_id": "source:attempt:branch:roster:m5:1:source:zhou-2022-mdpi",
+          "relation": "supports",
+          "quote": "p = 0.093 > 0.05",
+          "locator": null,
+          "temporal_state": "not_time_sensitive",
+          "exact_gap": null,
+          "actionable_gap": false,
+          "source_says": true,
+          "evidence_supports": true,
+          "semantic_rationale": "Reduced fixture from rs_01M1N0PT1R55CKDKAZGHW5R8W3."
+        }
+      ],
+      "retained": [
+        {
+          "source_id": "source:attempt:branch:roster:m5:1:source:zhou-2022-mdpi",
+          "canonical_sha256": "6899e006e8785bdb8c2896da624734d6d5c578080318b437fdbd5e5f226e292a",
+          "canonical_path": "sources/canonical/source-attempt-branch-roster-m5-1-source-zhou-20-2358bb541d16.txt",
+          "raw_sha256": "ba1a28d339a3ce97ac8fb3390232ca0e491a08128078722c8903392d5dd30e83",
+          "payload_kind": "host_http_response",
+          "raw_http_response_verified": true
+        }
+      ]
+    },
+    {
+      "attempt_id": "attempt:branch:roster:m6:1",
+      "branch_id": "branch:roster:m6",
+      "sources": [
+        {
+          "source_id": "source:attempt:branch:roster:m6:1:source:zhou-2022-epmc",
+          "parent_source_id": "source:seed:13",
+          "url": "https://europepmc.org/articles/PMC9367723",
+          "kind": "material",
+          "access_state": "retrieved",
+          "title": "The Impact of Interface Design Element Features on Task Performance in Older Adu",
+          "publisher": "Europe PMC / IJERPH (MDPI)",
+          "authority": "primary_repository",
+          "scope": "about_the_world",
+          "observed_at": "2026-09-04T02:08:00Z",
+          "exact_gap": "MDPI HTML 403; EuropePMC landing thin; Unpaywall gold PDF URL recorded but PDF persist failed."
+        }
+      ],
+      "claims": [
+        {
+          "claim_id": "claim:attempt:branch:roster:m6:1:claim:d5-zhou-older-adults",
+          "parent_claim_id": null,
+          "text": "D5/A9 citing Zhou et al. 2022 for configurable density is correctly matizada: n=16 older adults (55–76) on four senior social/news mobile apps; low information ",
+          "claim_type": "material",
+          "source_id": "source:attempt:branch:roster:m6:1:source:zhou-2022-epmc",
+          "relation": "partial",
+          "quote": "The participants were 16 older adults (7 men and 9 women) aged 55 to 76. ... The study's findings revealed that ... The palace layout had a more positive effect",
+          "locator": null,
+          "temporal_state": "not_time_sensitive",
+          "exact_gap": null,
+          "actionable_gap": false,
+          "source_says": true,
+          "evidence_supports": true,
+          "semantic_rationale": "Reduced fixture from rs_01M1N0PT1R55CKDKAZGHW5R8W3."
+        }
+      ],
+      "retained": [
+        {
+          "source_id": "source:attempt:branch:roster:m6:1:source:zhou-2022-epmc",
+          "canonical_sha256": "6899e006e8785bdb8c2896da624734d6d5c578080318b437fdbd5e5f226e292a",
+          "canonical_path": "sources/canonical/source-attempt-branch-roster-m6-1-source-zhou-20-3520e23d905d.txt",
+          "raw_sha256": "ba1a28d339a3ce97ac8fb3390232ca0e491a08128078722c8903392d5dd30e83",
+          "payload_kind": "host_http_response",
+          "raw_http_response_verified": true
+        }
+      ]
+    },
+    {
+      "attempt_id": "attempt:branch:roster:m9:1",
+      "branch_id": "branch:roster:m9",
+      "sources": [
+        {
+          "source_id": "source:attempt:branch:roster:m9:1:source:fetch:zhou-pmc",
+          "parent_source_id": "source:seed:13",
+          "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9367723/",
+          "kind": "material",
+          "access_state": "retrieved",
+          "title": "The Impact of Interface Design Element Features on Task Performance in Older Adu",
+          "publisher": "IJERPH / PMC",
+          "authority": "primary_repository",
+          "scope": "about_the_world",
+          "observed_at": "2026-09-04T12:00:00Z",
+          "exact_gap": null
+        }
+      ],
+      "claims": [
+        {
+          "claim_id": "claim:attempt:branch:roster:m9:1:claim:D5",
+          "parent_claim_id": null,
+          "text": "D5 — Density must be configurable. Current Zhou 2022 citation MIXED as annotated. Zhou: 16 older adults (55–76), four senior-care mobile apps, login search—not ",
+          "claim_type": "material",
+          "source_id": "source:attempt:branch:roster:m9:1:source:fetch:zhou-pmc",
+          "relation": "partial",
+          "quote": "In terms of interface information density, a low-density level interface design can simplify and lower the cognitive load of task execution for older people.",
+          "locator": null,
+          "temporal_state": "not_time_sensitive",
+          "exact_gap": null,
+          "actionable_gap": false,
+          "source_says": true,
+          "evidence_supports": true,
+          "semantic_rationale": "Reduced fixture from rs_01M1N0PT1R55CKDKAZGHW5R8W3."
+        }
+      ],
+      "retained": [
+        {
+          "source_id": "source:attempt:branch:roster:m9:1:source:fetch:zhou-pmc",
+          "canonical_sha256": "6899e006e8785bdb8c2896da624734d6d5c578080318b437fdbd5e5f226e292a",
+          "canonical_path": "sources/canonical/source-attempt-branch-roster-m9-1-source-fetch-z-ba5c60cc8f6d.txt",
+          "raw_sha256": "ba1a28d339a3ce97ac8fb3390232ca0e491a08128078722c8903392d5dd30e83",
+          "payload_kind": "host_http_response",
+          "raw_http_response_verified": true
+        }
+      ]
+    },
+    {
+      "attempt_id": "attempt:branch:roster:m16:2",
+      "branch_id": "branch:roster:m16",
+      "sources": [
+        {
+          "source_id": "source:attempt:branch:roster:m16:2:source:web:zhou-2022-pmc",
+          "parent_source_id": "source:seed:13",
+          "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9367723/",
+          "kind": "material",
+          "access_state": "retrieved",
+          "title": "The Impact of Interface Design Element Features on Task Performance in Older Adu",
+          "publisher": "MDPI IJERPH via PMC",
+          "authority": "primary_repository",
+          "scope": "about_the_world",
+          "observed_at": "2026-09-04T02:00:00Z",
+          "exact_gap": null
+        }
+      ],
+      "claims": [
+        {
+          "claim_id": "claim:attempt:branch:roster:m16:2:c-d5-zhou",
+          "parent_claim_id": null,
+          "text": "D5/A9 density modes from Zhou 2022 are MIXED: n=16 older adults (55–76) in Nanjing nursing homes, login task on four Chinese senior-care apps; low information d",
+          "claim_type": "material",
+          "source_id": "source:attempt:branch:roster:m16:2:source:web:zhou-2022-pmc",
+          "relation": "partial",
+          "quote": "In terms of interface information density, a low-density level interface design can simplify and lower the cognitive load of task execution for older people.",
+          "locator": null,
+          "temporal_state": "historical_snapshot",
+          "exact_gap": null,
+          "actionable_gap": false,
+          "source_says": true,
+          "evidence_supports": true,
+          "semantic_rationale": "Reduced fixture from rs_01M1N0PT1R55CKDKAZGHW5R8W3."
+        }
+      ],
+      "retained": [
+        {
+          "source_id": "source:attempt:branch:roster:m16:2:source:web:zhou-2022-pmc",
+          "canonical_sha256": "6899e006e8785bdb8c2896da624734d6d5c578080318b437fdbd5e5f226e292a",
+          "canonical_path": "sources/canonical/source-attempt-branch-roster-m16-2-source-web-zh-28ae3db465be.txt",
+          "raw_sha256": "ba1a28d339a3ce97ac8fb3390232ca0e491a08128078722c8903392d5dd30e83",
+          "payload_kind": "host_http_response",
+          "raw_http_response_verified": true
+        }
+      ]
+    },
+    {
+      "attempt_id": "attempt:branch:roster:m2:1",
+      "branch_id": "branch:roster:m2",
+      "sources": [
+        {
+          "source_id": "source:attempt:branch:roster:m2:1:source:web:wcag22",
+          "parent_source_id": null,
+          "url": "https://www.w3.org/TR/WCAG22",
+          "kind": "material",
+          "access_state": "retrieved",
+          "title": "Web Content Accessibility Guidelines (WCAG) 2.2",
+          "publisher": "W3C",
+          "authority": "primary_publisher",
+          "scope": "about_the_world",
+          "observed_at": "2026-09-04T02:05:00Z",
+          "exact_gap": null
+        }
+      ],
+      "claims": [
+        {
+          "claim_id": "claim:attempt:branch:roster:m2:1:c:e-rubric-not-sc",
+          "parent_claim_id": null,
+          "text": "E1–E12 are scored 0–2 as if they were WCAG success criteria, but as written they are mostly non-testable guidelines: WCAG itself separates non-testable guidelin",
+          "claim_type": "material",
+          "source_id": "source:attempt:branch:roster:m2:1:source:web:wcag22",
+          "relation": "supports",
+          "quote": "The guidelines are not testable, but provide the framework and overall objectives to help authors understand the success criteria… Success Criteria — For each g",
+          "locator": null,
+          "temporal_state": "not_time_sensitive",
+          "exact_gap": null,
+          "actionable_gap": false,
+          "source_says": true,
+          "evidence_supports": true,
+          "semantic_rationale": "Reduced fixture from rs_01M1N0PT1R55CKDKAZGHW5R8W3."
+        }
+      ],
+      "retained": [
+        {
+          "source_id": "source:attempt:branch:roster:m2:1:source:web:wcag22",
+          "canonical_sha256": "44af77e5585a84d6d0181922e6836adab116296c3a6fa456c798e105d580fc60",
+          "canonical_path": "sources/canonical/source-attempt-branch-roster-m2-1-source-web-wca-0ada147169d6.txt",
+          "raw_sha256": "6e3c5fe397257cae509a2fb4752b73062cf8cbeb92c2cec618989b17e4cf7057",
+          "payload_kind": "host_http_response",
+          "raw_http_response_verified": true
+        }
+      ]
+    }
+  ]
+}
