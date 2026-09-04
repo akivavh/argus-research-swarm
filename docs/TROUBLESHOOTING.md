@@ -417,6 +417,37 @@ the child ledger as `known_sources` before merge, so lineage
 `continuation_of` → child is accepted. A `parent_source_id` that is in
 neither the prior record nor this run still fails closed.
 
+### `SOURCE_GRAPH_CYCLE`
+
+A source node's parent chain revisits a node already on that walk — a cycle
+of length 1 is a self-parent (`parent_source_id` equal to its own
+`source_id`). Observed on PANEL run `rs_01M1N0PT1R55CKDKAZGHW5R8W3`: the
+canonical node for a popular paper (`zhou-pmc`) had been aliased from a
+numbered seed and from other members' ids; rewrite of the dangling seed
+parent onto that canonical id stored a self-parent. `_validate_source_graph`
+then failed **every later branch** at merge, even branches that never
+touched the cyclic node. The run sealed `COMPLETED` with
+`contract_emitted: false`.
+
+This is an engine defect, not a worker contract miss. Identify the node from
+`final/controller-result.v1.json` (extract fields with `python -c`, never
+open the whole file):
+
+```text
+python -c "import json; d=json.load(open('final/controller-result.v1.json', encoding='utf-8')); print(d.get('error')); [print(s['source_id'], s.get('parent_source_id')) for s in d.get('sources') or [] if s.get('parent_source_id')==s.get('source_id')]"
+```
+
+Current versions never persist a self-parent: when the resolved parent is
+the node itself (directly or through `source_aliases`), the canonical node
+is stored with `parent_source_id: null`. A cycle still present in the
+subgraph a branch is merging fails **that branch only**; the merge is
+rolled back so aliases and parents from that proposal do not land on the
+shared graph. Later branches that do not introduce the cycle continue and
+the run can still emit a contract with their claims. The code is not
+retried at the worker boundary.
+
+On old runs that sealed without a contract: reprocess.
+
 ### `COVERAGE_ITEM_DUPLICATE`
 
 At seal, `_finalize_coverage` requires one terminal row per coverage

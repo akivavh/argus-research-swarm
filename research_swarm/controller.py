@@ -292,14 +292,25 @@ def rewrite_registered_parent_ids(
     source_index: Mapping[str, Any],
     source_aliases: Mapping[str, str],
 ) -> None:
-    """Rewrite dangling parent pointers onto a registered same-run alias target."""
+    """Rewrite dangling parent pointers onto a registered same-run alias target.
+
+    A canonical node has no parent. Resolving an alias onto the node's own id
+    stores ``parent_source_id: None`` instead of a self-parent. A stored
+    self-parent (parent already in the index and equal to the node) is left
+    for subgraph validation of the proposal that introduced it.
+    """
 
     for source in sources:
         parent = source.get("parent_source_id")
-        if not parent or parent in source_index:
+        if not parent:
+            continue
+        source_id = str(source["source_id"])
+        if parent in source_index:
             continue
         resolved = resolve_registered_source_id(source_index, source_aliases, parent)
-        if resolved is not None:
+        if resolved == source_id:
+            source["parent_source_id"] = None
+        elif resolved is not None:
             source["parent_source_id"] = resolved
         elif is_invented_seed_label(parent):
             source["parent_source_id"] = None
@@ -3433,11 +3444,69 @@ class ResearchController:
         result: ControllerResult,
         source_index: dict[str, dict[str, Any]],
     ) -> list[dict[str, Any]]:
+        snapshot_sources = deepcopy(result.sources)
+        snapshot_aliases = deepcopy(result.source_aliases)
+        snapshot_coverage = deepcopy(result.coverage)
+        snapshot_warnings = list(result.warnings)
+        snapshot_evidence = deepcopy(result.evidence)
+        snapshot_journal_len = len(result.journal_events)
+
+        def _restore_source_merge() -> None:
+            result.sources[:] = snapshot_sources
+            result.source_aliases.clear()
+            result.source_aliases.update(snapshot_aliases)
+            result.coverage[:] = snapshot_coverage
+            result.warnings[:] = snapshot_warnings
+            result.evidence[:] = snapshot_evidence
+            del result.journal_events[snapshot_journal_len:]
+            source_index.clear()
+            source_index.update(
+                {item["source_id"]: item for item in result.sources}
+            )
+
         added: list[dict[str, Any]] = []
         batch_ids = {str(item["source_id"]) for item in sources}
+        try:
+            added = self._merge_sources_apply(
+                sources,
+                branch,
+                result,
+                source_index,
+                batch_ids,
+            )
+            rewritten = [
+                item["source_id"]
+                for item in result.sources
+                if any(
+                    prior["source_id"] == item["source_id"]
+                    and prior.get("parent_source_id") != item.get("parent_source_id")
+                    for prior in snapshot_sources
+                )
+            ]
+            roots = [item["source_id"] for item in added] + rewritten
+            if roots:
+                self._validate_source_graph(
+                    source_index, result.source_aliases, roots=roots
+                )
+        except ControllerError as exc:
+            if exc.code == "SOURCE_GRAPH_CYCLE":
+                _restore_source_merge()
+            raise
+        return added
+
+    def _merge_sources_apply(
+        self,
+        sources: tuple[dict[str, Any], ...],
+        branch: DynamicBranch,
+        result: ControllerResult,
+        source_index: dict[str, dict[str, Any]],
+        batch_ids: set[str],
+    ) -> list[dict[str, Any]]:
+        added: list[dict[str, Any]] = []
         for proposed in sources:
             source_id = str(proposed["source_id"])
             parent = proposed.get("parent_source_id")
+            raw_parent = str(parent) if parent else None
             parent_id = self._source_ref(result, parent) if parent else None
             # Worker outputs may list a child before its parent in the same
             # attempt; graph validation still runs after the full batch merge.
@@ -3461,6 +3530,8 @@ class ResearchController:
                         )
                 else:
                     parent_id = resolved
+            if parent_id == source_id and raw_parent != source_id:
+                parent_id = None
             url = canonical_url(proposed["url"]) if proposed.get("url") else None
             retained = next(
                 (
@@ -3671,7 +3742,6 @@ class ResearchController:
         rewrite_registered_parent_ids(
             result.sources, source_index, result.source_aliases
         )
-        self._validate_source_graph(source_index, result.source_aliases)
         return added
 
     @staticmethod
@@ -4520,9 +4590,11 @@ class ResearchController:
     def _validate_source_graph(
         source_index: Mapping[str, Mapping[str, Any]],
         source_aliases: Mapping[str, str] | None = None,
+        roots: Collection[str] | None = None,
     ) -> None:
         aliases = source_aliases or {}
-        for source_id in source_index:
+        start_ids = list(source_index) if roots is None else list(roots)
+        for source_id in start_ids:
             seen: set[str] = set()
             current: str | None = source_id
             while current is not None:

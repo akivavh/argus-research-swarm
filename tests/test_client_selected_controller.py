@@ -18,7 +18,11 @@ from research_swarm.contracts.compiler import (
     compile_shared_contract,
 )
 from research_swarm.contracts.shared_v1 import ContractValidationError
-from research_swarm.controller import ROSTER_ROOT_BRANCH_ID, ResearchController
+from research_swarm.controller import (
+    ROSTER_ROOT_BRANCH_ID,
+    ResearchController,
+    rewrite_registered_parent_ids,
+)
 from research_swarm.lots import BATCHES_SYNTHESIS_BRANCH_ID
 from research_swarm.models import CatalogError
 from research_swarm.provider import ProviderInvocation, ScriptedProvider
@@ -1283,6 +1287,237 @@ def test_compiler_still_rejects_unobserved_parent_alias(tmp_path: Path) -> None:
     result.source_aliases[ghost] = "source:never:registered"
     with pytest.raises(ContractValidationError):
         compile_shared_contract(result, artifact_root=tmp_path, verify_artifacts=False)
+
+
+def test_rewrite_registered_parent_ids_nulls_alias_self_parent() -> None:
+    canonical = "source:attempt:branch:roster:m4:1:source:web:zhou-pmc"
+    node = {"source_id": canonical, "parent_source_id": "source:seed:13"}
+    source_index = {canonical: node}
+    aliases = {
+        "source:seed:13": canonical,
+        "source:attempt:branch:roster:m1:1:source:epmc:zhou-2022": canonical,
+    }
+    rewrite_registered_parent_ids([node], source_index, aliases)
+    assert node["parent_source_id"] is None
+
+
+def test_member_fetching_url_aliased_to_seed_does_not_create_self_parent(
+    tmp_path: Path,
+) -> None:
+    seed_url = "https://www.mdpi.com/1660-4601/19/15/9251"
+    pmc_url = "https://pmc.ncbi.nlm.nih.gov/articles/PMC9367723"
+    sibling_url = "https://example.test/unrelated-sibling"
+    paper = "Zhou 2022 clutter paper body used as content identity."
+    sibling = "Independent sibling stays representable after the popular paper aliases."
+    result, _ = _execute_three_member_panel(
+        tmp_path,
+        suffix="alias-seed-self-parent",
+        payload=request(mode="AUTO", seed_urls=[seed_url]),
+        script={
+            "branch:roster:librarian": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "zhou-pmc",
+                                pmc_url,
+                                parent="source:seed:1",
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[claim("pmc-claim", "zhou-pmc", paper, paper)],
+                    ),
+                    "artifacts": [artifact("zhou-pmc", pmc_url, paper)],
+                    "num_turns": 2,
+                }
+            ],
+            "branch:roster:tracer": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "zhou-mdpi",
+                                seed_url,
+                                parent="source:seed:1",
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[claim("mdpi-claim", "zhou-mdpi", paper, paper)],
+                    ),
+                    "artifacts": [artifact("zhou-mdpi", seed_url, paper)],
+                    "num_turns": 2,
+                }
+            ],
+            "branch:roster:red-team": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "sibling",
+                                sibling_url,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[claim("sibling-claim", "sibling", sibling, sibling)],
+                    ),
+                    "artifacts": [artifact("sibling", sibling_url, sibling)],
+                    "num_turns": 2,
+                }
+            ],
+        },
+    )
+
+    assert result.state == "COMPLETED"
+    assert not any(
+        row.get("code") == "SOURCE_GRAPH_CYCLE" for row in result.failed_branches
+    )
+    for item in result.sources:
+        assert item.get("parent_source_id") != item["source_id"]
+    canonical = next(item for item in result.sources if item.get("url") == pmc_url)
+    assert canonical["parent_source_id"] is None
+    assert result.source_aliases.get("source:seed:1") == canonical["source_id"]
+    assert any(item.get("url") == sibling_url for item in result.sources)
+    contract = compile_shared_contract(
+        result, artifact_root=tmp_path, verify_artifacts=False
+    )
+    graph_row = next(
+        item
+        for item in contract.document["source_graph"]
+        if item["source_id"] == canonical["source_id"]
+    )
+    assert graph_row["parent_source_id"] is None
+    assert any(item["text"] == sibling for item in contract.document["claims"])
+
+
+def test_injected_self_parent_fails_only_its_branch_and_emits_sibling_contract(
+    tmp_path: Path,
+) -> None:
+    librarian_url = "https://example.test/librarian-paper"
+    sibling_url = "https://example.test/red-team-paper"
+    librarian_quote = "Librarian retrieved the official policy."
+    sibling_quote = "Adversarial check retrieved an independent counter-source."
+    result, _ = _execute_three_member_panel(
+        tmp_path,
+        suffix="injected-self-parent-cycle",
+        script={
+            "branch:roster:librarian": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "lead",
+                                librarian_url,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[
+                            claim(
+                                "librarian-claim",
+                                "lead",
+                                librarian_quote,
+                                librarian_quote,
+                            )
+                        ],
+                    ),
+                    "artifacts": [artifact("lead", librarian_url, librarian_quote)],
+                    "num_turns": 2,
+                }
+            ],
+            "branch:roster:tracer": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "loop",
+                                "https://example.test/self-parent",
+                                parent="loop",
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[
+                            claim(
+                                "loop-claim",
+                                "loop",
+                                "Cyclic node cites itself as parent.",
+                                "Cyclic node cites itself as parent.",
+                            )
+                        ],
+                    ),
+                    "artifacts": [
+                        artifact(
+                            "loop",
+                            "https://example.test/self-parent",
+                            "Cyclic node cites itself as parent.",
+                        )
+                    ],
+                    "num_turns": 2,
+                }
+            ],
+            "branch:roster:red-team": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "sibling",
+                                sibling_url,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[
+                            claim(
+                                "sibling-claim",
+                                "sibling",
+                                sibling_quote,
+                                sibling_quote,
+                            )
+                        ],
+                    ),
+                    "artifacts": [artifact("sibling", sibling_url, sibling_quote)],
+                    "num_turns": 2,
+                }
+            ],
+        },
+    )
+
+    assert result.state == "COMPLETED"
+    cycle_failures = [
+        row
+        for row in result.failed_branches
+        if row.get("code") == "SOURCE_GRAPH_CYCLE"
+    ]
+    assert [row["branch_id"] for row in cycle_failures] == ["branch:roster:tracer"]
+    assert not any(
+        item.get("url") == "https://example.test/self-parent" for item in result.sources
+    )
+    assert any(item.get("url") == librarian_url for item in result.sources)
+    assert any(item.get("url") == sibling_url for item in result.sources)
+    subset, _omitted = client_selected_representable_result(result)
+    assert subset is not None
+    contract = compile_shared_contract(
+        subset, artifact_root=tmp_path, verify_artifacts=False
+    )
+    texts = {item["text"] for item in contract.document["claims"]}
+    assert librarian_quote in texts
+    assert sibling_quote in texts
+    assert "Cyclic node cites itself as parent." not in texts
 
 
 def test_client_selected_catalog_survives_claim_parent_missing(tmp_path: Path) -> None:
