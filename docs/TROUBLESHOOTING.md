@@ -711,6 +711,21 @@ need new `final/` bytes.
 A sealed FAILED run in the live archive is left untouched on purpose: the
 campaign that produced it may still be reading it. Reprocess a copy.
 
+When the sealed checkpoint already has empty `staged_results` (merge ran;
+seal failed later — `SOURCE_GRAPH_CYCLE`, contract compile),
+`reprocess_reference_run.py --run` does not re-merge: there is nothing
+leftover to merge. Use:
+
+```
+python scripts/replay_sealed_run.py --run <path-to-copied-run-dir>
+```
+
+That restages `attempt_outputs` onto the pre-merge ledger (seeds from
+`request.v1.json`, not the sealed source set), runs `_merge_staged_results`
+with a shared `source_index`, and compiles the frozen contract (full, or
+the representable subset). Always work on a copy outside the catalog;
+never on `%LOCALAPPDATA%/ResearchSwarm/runs`.
+
 If a branch still fails its validation, it is excluded from the
 representable subset — honest absence over invented certainty.
 
