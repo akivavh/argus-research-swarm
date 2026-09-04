@@ -2274,8 +2274,24 @@ class ResearchService:
                             "message": str(exc),
                         }
                     else:
-                        subset, _omitted = client_selected_representable_result(
+                        subset, omitted = client_selected_representable_result(
                             controller_result
+                        )
+                        if not isinstance(omitted, dict):
+                            omitted = {
+                                "omitted_claims": list(omitted or []),
+                                "omitted_packets": [],
+                            }
+                        omitted_claims = list(omitted.get("omitted_claims") or [])
+                        omitted_packets = list(omitted.get("omitted_packets") or [])
+                        if omitted_claims or omitted_packets:
+                            result_dict["omitted_claims"] = omitted_claims
+                            result_dict["omitted_packets"] = omitted_packets
+                        omission_blob = (
+                            f" omitted_claims={omitted_claims} "
+                            f"omitted_packets={omitted_packets}"
+                            if omitted_claims or omitted_packets
+                            else ""
                         )
                         subset_error: Exception | None = None
                         subset_failed = subset is None
@@ -2288,11 +2304,11 @@ class ResearchService:
                             except Exception as subset_exc:
                                 subset_error = subset_exc
                                 subset_failed = True
+                        warnings = result_dict.get("warnings")
+                        if not isinstance(warnings, list):
+                            warnings = []
+                            result_dict["warnings"] = warnings
                         if contract_document is None:
-                            warnings = result_dict.get("warnings")
-                            if not isinstance(warnings, list):
-                                warnings = []
-                                result_dict["warnings"] = warnings
                             code = str(getattr(exc, "code", type(exc).__name__))
                             warning = (
                                 "Frozen contract not emitted; bound sibling evidence was "
@@ -2334,7 +2350,13 @@ class ResearchService:
                                         ),
                                     }
                                 result_dict["contract_fallback_error"] = fallback
+                            warning += omission_blob
                             warnings.append(warning)
+                        elif omission_blob:
+                            warnings.append(
+                                "Frozen contract emitted as representable subset."
+                                + omission_blob
+                            )
         failed_rows = _failed_branch_rows(result_dict)
         failure_notice = _failed_branch_notice(failed_rows)
         inaccessible_audit_sources = _inaccessible_audit_source_rows(result_dict)
@@ -2474,6 +2496,14 @@ class ResearchService:
                     "contract_fallback_error": result_dict["contract_fallback_error"],
                 }
                 if isinstance(result_dict.get("contract_fallback_error"), dict)
+                else {}
+            ),
+            **(
+                {
+                    "omitted_claims": result_dict["omitted_claims"],
+                    "omitted_packets": result_dict["omitted_packets"],
+                }
+                if isinstance(result_dict.get("omitted_claims"), list)
                 else {}
             ),
             "local_source_bundle_sha256": result_dict.get(

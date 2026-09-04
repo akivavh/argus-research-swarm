@@ -16,6 +16,7 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -333,6 +334,43 @@ def mark_unfrozen_packets(result: ControllerResult) -> list[str]:
     return dropped
 
 
+def _omission_record(omitted: Any) -> dict[str, list[Any]]:
+    if isinstance(omitted, Mapping) and "omitted_claims" in omitted:
+        packets = [
+            dict(row) if isinstance(row, Mapping) else {"evidence_id": row}
+            for row in omitted.get("omitted_packets") or []
+        ]
+        return {
+            "omitted_claims": [str(item) for item in omitted.get("omitted_claims") or []],
+            "omitted_packets": packets,
+        }
+    if isinstance(omitted, list):
+        return {"omitted_claims": [str(item) for item in omitted], "omitted_packets": []}
+    return {"omitted_claims": [], "omitted_packets": []}
+
+
+def _merge_omissions(*records: Any) -> dict[str, list[Any]]:
+    claims: list[str] = []
+    packets: list[dict[str, Any]] = []
+    seen_claims: set[str] = set()
+    seen_packets: set[str] = set()
+    for record in records:
+        if isinstance(record, list) and record and not isinstance(record[0], Mapping):
+            normalized = {"omitted_claims": record, "omitted_packets": []}
+        else:
+            normalized = _omission_record(record)
+        for claim_id in normalized["omitted_claims"]:
+            if claim_id not in seen_claims:
+                seen_claims.add(claim_id)
+                claims.append(claim_id)
+        for packet in normalized["omitted_packets"]:
+            key = str(packet.get("evidence_id") or packet)
+            if key not in seen_packets:
+                seen_packets.add(key)
+                packets.append(packet)
+    return {"omitted_claims": claims, "omitted_packets": packets}
+
+
 def compile_replayed(
     result: ControllerResult,
     run_dir: Path,
@@ -345,7 +383,7 @@ def compile_replayed(
         "schema_version": None,
         "synthesis_claims": 0,
         "full_compile_error": None,
-        "subset_omitted": [],
+        "subset_omitted": {"omitted_claims": [], "omitted_packets": []},
         "subset_compile_error": None,
         "document": None,
     }
@@ -373,7 +411,7 @@ def compile_replayed(
         if result.selection_mode != "CLIENT_SELECTED":
             return report
         subset, omitted = client_selected_representable_result(result)
-        report["subset_omitted"] = list(omitted)
+        report["subset_omitted"] = _omission_record(omitted)
         if subset is None:
             return report
         try:
@@ -396,11 +434,9 @@ def compile_replayed(
             extra = mark_unfrozen_packets(subset)
             if extra:
                 tighter, extra_omitted = client_selected_representable_result(subset)
-                seen: list[str] = []
-                for item in list(omitted) + list(extra_omitted) + extra:
-                    if item not in seen:
-                        seen.append(item)
-                report["subset_omitted"] = seen
+                report["subset_omitted"] = _merge_omissions(
+                    omitted, extra_omitted, extra
+                )
                 if tighter is not None:
                     try:
                         contract = compile_shared_contract(
