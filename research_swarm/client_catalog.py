@@ -467,6 +467,8 @@ class ClientCatalog:
             try:
                 actual = str(self.get_profile(profile_id, version)["profile"]["content_sha256"])
             except ClientCatalogError as exc:
+                if exc.code == "PROFILE_INVALID":
+                    raise
                 raise ClientCatalogError(
                     "ROSTER_PROFILE_LOOKUP_FAILED",
                     f"{label} ({profile_id}@{version}): catalog lookup failed "

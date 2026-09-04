@@ -331,11 +331,14 @@ personal or privileged data to a provider.
 `qualification_state`, `qualification`, or `schema_version`.
 
 CLI equivalents live under `research-swarm profiles` (owner/admin; **not** MCP
-tools): `register`, `import-candidate`, `import-candidate-bundle`, `adapt`.
-`import-candidate` stores the source bytes and checks
+tools): `register`, `import-candidate`, `import-candidate-bundle`, `adapt`,
+`normalize`. `import-candidate` stores the source bytes and checks
 `provenance.upstream_sha256`. `import-candidate-bundle` seals a rebase
-directory inventoried by `manifest.v1.json`. There are no `qualify`,
-`prefer`, or `retire` verbs.
+directory inventoried by `manifest.v1.json`. `normalize` rewrites live
+registry files to the current canonical form (historical
+`qualification_state` stripped, `content_sha256` recomputed) and refuses
+while any run is `RUNNING` or `QUEUED`. There are no `qualify`, `prefer`,
+or `retire` verbs.
 
 MCP `create_profile` / `adapt_profile` call the same registry `register` path
 through `ClientCatalog`. Roster.v2 records origin and sharpening, not a
