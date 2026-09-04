@@ -33,6 +33,7 @@ from .contracts.policy import (
     unresolved_claim_search_breadth,
     validate_request_mapping,
 )
+from .intake import effective_branch_budget
 from .contracts.shared_v1 import ledger_event_hash
 from .lots import (
     BATCHES_SYNTHESIS_BRANCH_ID,
@@ -220,6 +221,15 @@ def initial_phase_empty_retry_step(
     return None
 
 
+def _branch_budget_enabled(request: Mapping[str, Any]) -> bool:
+    budget = effective_branch_budget(request.get("branch_budget"))
+    return any(budget[key] > 0 for key in ("max_per_lens", "max_total", "max_waves"))
+
+
+def _proposal_question_key(_capability: str, objective: str) -> str:
+    return " ".join(str(objective).strip().casefold().split())
+
+
 def _serialise(value: Any) -> Any:
     if is_dataclass(value):
         return {key: _serialise(child) for key, child in asdict(value).items()}
@@ -378,12 +388,15 @@ class DynamicBranch:
     created_at: str = field(default_factory=_utc_now)
     updated_at: str = field(default_factory=_utc_now)
     physical_attempts: int = 0
+    proposed_by: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         value = asdict(self)
         value["source_ids"] = list(self.source_ids)
         value["schema_version"] = "evidence-branch.v1"
         value.pop("physical_attempts", None)
+        if not value.get("proposed_by"):
+            value.pop("proposed_by", None)
         return value
 
 
@@ -771,6 +784,9 @@ class ResearchController:
                 claim_index,
                 retained_index,
             )
+            self._maybe_plan_branch_proposal_wave(
+                result, branch_index, source_index, retained_index
+            )
             self._update_route(result)
             queue = deque(
                 branch.branch_id
@@ -862,6 +878,13 @@ class ResearchController:
                     source_index,
                     claim_index,
                     retained_index,
+                )
+                self._maybe_plan_branch_proposal_wave(
+                    result,
+                    branch_index,
+                    source_index,
+                    retained_index,
+                    wave_attempts=tuple(attempt for _, attempt, _ in wave),
                 )
                 for branch in result.branches:
                     if (
@@ -4323,6 +4346,11 @@ class ResearchController:
                 "branch_id": branch.branch_id,
                 "parent_branch_id": branch.parent_branch_id,
                 "spawned_from_source_id": branch.spawned_from_source_id,
+                **(
+                    {"proposed_by": branch.proposed_by}
+                    if branch.proposed_by
+                    else {}
+                ),
                 "new_source_ids": [
                     str(item["source_id"])
                     for item in sources_by_branch.get(branch.branch_id, [])
@@ -4477,7 +4505,7 @@ class ResearchController:
         source_index: dict[str, dict[str, Any]],
     ) -> list[DynamicBranch]:
         if result.selection_mode == "CLIENT_SELECTED":
-            if proposals:
+            if proposals and not _branch_budget_enabled(result.request):
                 warning = (
                     "CLIENT_SELECTED roster ignored worker branch_proposals; "
                     "topology is client-owned."
@@ -4600,6 +4628,350 @@ class ResearchController:
             )
             self._emit("branch_created", child.to_dict())
         return added
+
+    def _maybe_plan_branch_proposal_wave(
+        self,
+        result: ControllerResult,
+        branch_index: dict[str, DynamicBranch],
+        source_index: dict[str, dict[str, Any]],
+        retained_index: Mapping[str, Any],
+        *,
+        wave_attempts: tuple[DynamicAttempt, ...] | None = None,
+    ) -> None:
+        """Turn ranked lens proposals into sibling attempts under a sealed budget.
+
+        CLIENT_SELECTED only. Budget 0/0/0 is a no-op so roster topology stays
+        client-owned. Planned branches enter the next execute-loop wave the
+        same way intra-wave retries do: PENDING + `_branch_is_runnable`.
+        """
+
+        if result.selection_mode != "CLIENT_SELECTED":
+            return
+        if not _branch_budget_enabled(result.request):
+            return
+        budget = effective_branch_budget(result.request.get("branch_budget"))
+        max_per_lens = budget["max_per_lens"] or 10**9
+        max_total = budget["max_total"] or 10**9
+        max_waves = budget["max_waves"] or 1
+        consumed = self._consumed_proposal_ids(result)
+        candidates = self._unconsumed_wave_proposals(
+            result, wave_attempts, consumed
+        )
+        if not candidates:
+            return
+        waves_used = self._proposal_waves_planned(result)
+        over_waves = waves_used >= max_waves
+        existing_keys = {
+            _proposal_question_key(branch.capability, branch.objective)
+            for branch in result.branches
+        }
+        executed_total = sum(
+            1
+            for event in result.journal_events
+            if event.get("event_type") == "branch_proposal_planned"
+        )
+        executed_per_lens: dict[str, int] = {}
+        for event in result.journal_events:
+            if event.get("event_type") != "branch_proposal_planned":
+                continue
+            payload = event.get("payload") or {}
+            lens_id = str(payload.get("lens_branch_id") or "")
+            executed_per_lens[lens_id] = executed_per_lens.get(lens_id, 0) + 1
+        kept_keys = set(existing_keys)
+        planned_this_wave = 0
+        for item in candidates:
+            proposed = item["proposal"]
+            parent: DynamicBranch = item["branch"]
+            attempt: DynamicAttempt = item["attempt"]
+            proposal_id = str(proposed["branch_id"])
+            reason = self._proposal_skip_reason(
+                result,
+                proposed,
+                parent,
+                source_index,
+                retained_index,
+                kept_keys=kept_keys,
+                over_waves=over_waves,
+                executed_total=executed_total + planned_this_wave,
+                executed_for_lens=executed_per_lens.get(parent.branch_id, 0),
+                max_per_lens=max_per_lens,
+                max_total=max_total,
+            )
+            if reason is not None:
+                self._skip_branch_proposal(
+                    result, proposed, parent, attempt, reason
+                )
+                continue
+            child = self._plan_branch_proposal(
+                result,
+                branch_index,
+                source_index,
+                proposed,
+                parent,
+                attempt,
+                wave_index=waves_used + 1,
+            )
+            if child is None:
+                continue
+            planned_this_wave += 1
+            executed_per_lens[parent.branch_id] = (
+                executed_per_lens.get(parent.branch_id, 0) + 1
+            )
+            kept_keys.add(
+                _proposal_question_key(child.capability, child.objective)
+            )
+
+    @staticmethod
+    def _consumed_proposal_ids(result: ControllerResult) -> set[str]:
+        consumed: set[str] = set()
+        for event in result.journal_events:
+            if event.get("event_type") not in {
+                "branch_proposal_planned",
+                "branch_proposal_skipped",
+            }:
+                continue
+            payload = event.get("payload") or {}
+            proposal_id = payload.get("proposal_branch_id")
+            if isinstance(proposal_id, str) and proposal_id:
+                consumed.add(proposal_id)
+        return consumed
+
+    @staticmethod
+    def _proposal_waves_planned(result: ControllerResult) -> int:
+        waves = [
+            int((event.get("payload") or {}).get("wave_index") or 0)
+            for event in result.journal_events
+            if event.get("event_type") == "branch_proposal_planned"
+        ]
+        return max(waves) if waves else 0
+
+    def _unconsumed_wave_proposals(
+        self,
+        result: ControllerResult,
+        wave_attempts: tuple[DynamicAttempt, ...] | None,
+        consumed: set[str],
+    ) -> list[dict[str, Any]]:
+        attempt_index = {attempt.attempt_id: attempt for attempt in result.attempts}
+        branch_index = {branch.branch_id: branch for branch in result.branches}
+        if wave_attempts is None:
+            selected = [
+                attempt
+                for attempt in result.attempts
+                if attempt.status == "COMPLETED"
+            ]
+        else:
+            selected = [
+                attempt
+                for attempt in wave_attempts
+                if attempt.status == "COMPLETED"
+            ]
+        rows: list[dict[str, Any]] = []
+        for attempt in selected:
+            output = result.attempt_outputs.get(attempt.attempt_id) or {}
+            parent = branch_index.get(attempt.branch_id)
+            if parent is None:
+                continue
+            for proposed in output.get("branch_proposals") or []:
+                proposal_id = str(proposed.get("branch_id") or "")
+                if not proposal_id or proposal_id in consumed:
+                    continue
+                rows.append(
+                    {
+                        "proposal": proposed,
+                        "attempt": attempt_index[attempt.attempt_id],
+                        "branch": parent,
+                    }
+                )
+        return rows
+
+    def _proposal_skip_reason(
+        self,
+        result: ControllerResult,
+        proposed: Mapping[str, Any],
+        parent: DynamicBranch,
+        source_index: Mapping[str, Mapping[str, Any]],
+        retained_index: Mapping[str, Any],
+        *,
+        kept_keys: set[str],
+        over_waves: bool,
+        executed_total: int,
+        executed_for_lens: int,
+        max_per_lens: int,
+        max_total: int,
+    ) -> str | None:
+        if over_waves:
+            return "over_waves"
+        question = _proposal_question_key(
+            str(proposed.get("capability") or parent.capability),
+            str(proposed.get("objective") or ""),
+        )
+        if question in kept_keys:
+            roster_match = next(
+                (
+                    branch
+                    for branch in result.branches
+                    if not branch.proposed_by
+                    and _proposal_question_key(branch.capability, branch.objective)
+                    == question
+                ),
+                None,
+            )
+            return "duplicate_branch" if roster_match is not None else "duplicate_target"
+        source_ids = tuple(
+            source_id
+            for raw in (proposed.get("source_ids") or ())
+            if (source_id := self._source_ref(result, raw)) in source_index
+        )
+        if source_ids and all(source_id in retained_index for source_id in source_ids):
+            same_spawn = next(
+                (
+                    branch
+                    for branch in result.branches
+                    if not branch.proposed_by
+                    and branch.spawned_from_source_id in source_ids
+                    and _proposal_question_key(branch.capability, branch.objective)
+                    == question
+                ),
+                None,
+            )
+            if same_spawn is not None:
+                return "duplicate_source"
+        role = proposed.get("role")
+        if isinstance(role, str) and role.strip():
+            if self._roster_member_for_role(result, role.strip()) is None:
+                return "unknown_role"
+        if executed_for_lens >= max_per_lens:
+            return "over_per_lens"
+        if executed_total >= max_total:
+            return "over_total"
+        return None
+
+    @staticmethod
+    def _roster_member_for_role(
+        result: ControllerResult, role: str
+    ) -> dict[str, Any] | None:
+        for member in result.roster_bindings.values():
+            if str(member.get("member_id") or "") == role:
+                return member
+            if str(member.get("profile_id") or "") == role:
+                return member
+        return None
+
+    def _skip_branch_proposal(
+        self,
+        result: ControllerResult,
+        proposed: Mapping[str, Any],
+        parent: DynamicBranch,
+        attempt: DynamicAttempt,
+        reason: str,
+    ) -> None:
+        proposal_id = str(proposed["branch_id"])
+        self._emit(
+            "branch_proposal_skipped",
+            {
+                "proposal_branch_id": proposal_id,
+                "reason": reason,
+                "proposed_by": attempt.attempt_id,
+                "lens_branch_id": parent.branch_id,
+                "objective": str(proposed.get("objective") or ""),
+            },
+        )
+        followup_id = _safe_id("followup", f"branch-proposal:{proposal_id}")
+        if any(item["followup_id"] == followup_id for item in result.followups):
+            return
+        result.followups.append(
+            {
+                "followup_id": followup_id,
+                "claim_id": None,
+                "kind": "branch-proposal",
+                "gap": "branch-proposal",
+                "exact_action": str(proposed.get("objective") or proposal_id),
+                "decision_change": str(
+                    proposed.get("rationale")
+                    or "Lens proposed a line of search beyond the sealed budget."
+                ),
+                "owner_branch_id": parent.branch_id,
+                "state": "requested",
+                "evidence_ids": [],
+                "source_ids": list(proposed.get("source_ids") or []),
+                "attempt_id": attempt.attempt_id,
+                "skip_reason": reason,
+            }
+        )
+
+    def _plan_branch_proposal(
+        self,
+        result: ControllerResult,
+        branch_index: dict[str, DynamicBranch],
+        source_index: dict[str, dict[str, Any]],
+        proposed: Mapping[str, Any],
+        parent: DynamicBranch,
+        attempt: DynamicAttempt,
+        *,
+        wave_index: int,
+    ) -> DynamicBranch | None:
+        member = result.roster_bindings.get(parent.branch_id)
+        role = proposed.get("role")
+        if isinstance(role, str) and role.strip():
+            named = self._roster_member_for_role(result, role.strip())
+            if named is None:
+                self._skip_branch_proposal(
+                    result, proposed, parent, attempt, "unknown_role"
+                )
+                return None
+            member = named
+        if member is None:
+            self._skip_branch_proposal(
+                result, proposed, parent, attempt, "unknown_role"
+            )
+            return None
+        snapshot = self._resolve_roster_snapshot(member)
+        raw_source_ids = tuple(proposed.get("source_ids") or ())
+        source_ids = tuple(
+            source_id
+            for raw in raw_source_ids
+            if (source_id := self._source_ref(result, raw)) in source_index
+        )
+        branch_id = _safe_id("branch", f"proposal:{proposed['branch_id']}")
+        if branch_id in branch_index:
+            self._skip_branch_proposal(
+                result, proposed, parent, attempt, "duplicate_branch"
+            )
+            return None
+        spawned_from = source_ids[0] if source_ids else None
+        binding = deepcopy(dict(member))
+        binding["focus"] = str(proposed["objective"])
+        binding["sharpened"] = True
+        child = DynamicBranch(
+            branch_id=branch_id,
+            parent_branch_id=parent.branch_id,
+            capability=str(snapshot["capability"]),
+            objective=str(proposed["objective"]),
+            status="PENDING",
+            source_ids=source_ids or parent.source_ids,
+            rationale=str(proposed.get("rationale") or "Lens-proposed sibling attempt."),
+            why_non_substitutable=proposed.get("why_non_substitutable"),
+            root_claim_id=proposed.get("root_claim_id") or parent.root_claim_id,
+            spawned_from_source_id=spawned_from,
+            origin_event_id=None,
+            idempotency_key=_safe_id("branch-key", f"{result.run_id}:{branch_id}"),
+            proposed_by=attempt.attempt_id,
+        )
+        planned_event = {
+            "proposal_branch_id": str(proposed["branch_id"]),
+            "branch_id": child.branch_id,
+            "proposed_by": attempt.attempt_id,
+            "lens_branch_id": parent.branch_id,
+            "wave_index": wave_index,
+            "objective": child.objective,
+            "role": binding.get("member_id"),
+        }
+        child.origin_event_id = self._emit("branch_proposal_planned", planned_event)
+        self._emit("branch_created", child.to_dict())
+        result.branches.append(child)
+        branch_index[branch_id] = child
+        result.roster_bindings[branch_id] = binding
+        return child
 
     @staticmethod
     def _branch_signature(capability: str, objective: str, source_ids: tuple[str, ...]) -> str:

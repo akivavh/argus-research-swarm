@@ -608,6 +608,9 @@ class ResearchRequest:
     # Per-run native tool allow/deny (WebSearch, WebFetch, XSearch). Omitted
     # means the current WEB/ASSIGNED/NONE contract is unchanged.
     tool_policy: Mapping[str, Any] | None = None
+    # Sealed lens-proposal budget. Omitted or 0/0/0 leaves CLIENT_SELECTED
+    # topology client-owned: worker branch_proposals are ignored.
+    branch_budget: Mapping[str, int] | None = None
     mode: ResearchMode = ResearchMode.AUTO
     visibility: Visibility = Visibility.SHARED
     schema_version: str = "research-request.v1"
@@ -645,6 +648,8 @@ class ResearchRequest:
                     for member_id, layer in members.items()
                     if isinstance(layer, Mapping)
                 }
+        if self.branch_budget:
+            value["branch_budget"] = dict(self.branch_budget)
         return value
 
 
@@ -666,6 +671,7 @@ class EvidenceBranch:
     idempotency_key: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
+    proposed_by: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -673,6 +679,8 @@ class EvidenceBranch:
         data["capability"] = str(self.capability)
         data["status"] = str(self.status)
         data["source_ids"] = list(self.source_ids)
+        if not data.get("proposed_by"):
+            data.pop("proposed_by", None)
         return data
 
     @classmethod
@@ -1066,6 +1074,7 @@ def validate_evidence_branch(value: EvidenceBranch | Mapping[str, Any]) -> Evide
             "idempotency_key",
             "created_at",
             "updated_at",
+            "proposed_by",
         }
         unknown = set(value) - allowed
         if unknown:
@@ -1088,6 +1097,7 @@ def validate_evidence_branch(value: EvidenceBranch | Mapping[str, Any]) -> Evide
                 idempotency_key=value.get("idempotency_key"),
                 created_at=value.get("created_at"),
                 updated_at=value.get("updated_at"),
+                proposed_by=value.get("proposed_by"),
             )
         except (KeyError, TypeError, ValueError) as exc:
             raise RouteValidationError(f"invalid evidence branch: {exc}") from exc

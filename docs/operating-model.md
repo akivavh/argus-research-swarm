@@ -24,6 +24,7 @@ heading on this page.
 | How does the catalog work without certification states? | [Catalog without states](#catalog-without-states) |
 | What does the usage ledger measure? | [Usage ledger](#usage-ledger) |
 | How do I restrict WebSearch / WebFetch / XSearch for a run? | [Tool policy](#tool-policy) |
+| How do lens-proposed branches run without CLI sub-agents? | [Branch budget](#branch-budget) |
 | What did this campaign actually use? | [Capability usage](#capability-usage) |
 | How does a campaign close? | [Campaign closing](#campaign-closing) |
 | Where does the swarm ask about itself? | [Self-question arm](#self-question-arm) |
@@ -103,8 +104,10 @@ On a `CLIENT_SELECTED` run — every MCP/CLI start today — the controller
 materializes the roster before any provider call and sets `route_mode` and
 `executed_topology` from **roster topology**, not from request mode
 (`ResearchController._new_client_selected_result`). Workers cannot add, remove,
-or replace members. `branch_proposals` from a worker are discarded with a
-warning.
+or replace roster members. With `branch_budget` omitted or `0/0/0`,
+`branch_proposals` from a worker are discarded with a warning. A non-zero
+budget plans ranked proposals as sibling attempts in a later wave; see
+[Branch budget](#branch-budget). The roster itself stays client-owned.
 
 Set request `mode` to the same value as roster `topology` unless you have a
 reason not to. How mismatch is handled:
@@ -435,6 +438,40 @@ after allow/deny). Per-source host class (`x`, `web`, `local`) and the run
 summary `sources_by_origin` live on the same receipt; see
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md#sources_by_origin).
 
+## Branch budget
+
+Lens output already contains `branch_proposals`. On `CLIENT_SELECTED` they do
+not change the roster. CLI sub-agents stay off (`--no-subagents`): a nested
+Grok session would be invisible to receipts, tool policy, and sealing. The
+safe form of lens-driven parallelism is extra attempts the controller plans
+itself, each with a profile binding and a receipt.
+
+Put the lever on `research-request.v1` as `branch_budget`. Omit it, or send
+`{max_per_lens: 0, max_total: 0, max_waves: 0}`, and nothing changes.
+
+```json
+{
+  "branch_budget": {
+    "max_per_lens": 2,
+    "max_total": 8,
+    "max_waves": 1
+  }
+}
+```
+
+When any field is non-zero, after a wave merges the controller ranks the
+merged proposals (dedup by question; drop duplicates of an existing branch),
+and plans up to the budget as sibling attempts in a **new** wave. Each
+inherits the proposing lens's profile unless the proposal names a roster
+`role` (`member_id` or `profile_id`). `focus` is the proposal objective.
+The branch genealogy carries `proposed_by: <attempt_id>`. Proposals beyond
+the budget are followups with `kind: branch-proposal`. Events:
+`branch_proposal_planned` / `branch_proposal_skipped`. The receipt echoes
+`branch_budget` and `proposals: {emitted, executed, skipped_by_reason}`.
+
+A zero on an individual cap, once the budget is on, means that cap is not
+applied (`max_waves` 0 means one extra wave). All zeros remains off.
+
 ## Capability usage
 
 Every sealed `final/run-receipt.v1.json` carries a derived `capability_usage`
@@ -543,4 +580,5 @@ Checked against: `research_swarm/mcp_server.py`, `client_catalog.py`,
 `catalog.py` (capacity profile and visible runs), `usage_ledger.py`,
 `capability_usage.py`, `cli.py`, `intake.py`, `lots.py`, `live_execution.py`,
 `models.py`.
+`branch_budget` is intake + controller + receipt; CLI sub-agents stay off.
 )
