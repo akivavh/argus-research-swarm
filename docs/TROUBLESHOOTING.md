@@ -336,7 +336,10 @@ attempt `COMPLETED`; the retry is a new attempt id. The catalog will not
 accept `COMPLETED` → `FAILED` (that rewrite was `SUPERVISOR_FAILED` on
 continue of a sealed PANEL — see above). A continuation worker that cites
 `source_id`s from `prior_research_record` (the parent's namespaced ids) is
-the fourth observed cause: those ids are not in the new run's ledger.
+the fourth observed cause. Current versions copy those prior sources onto
+the child ledger as `known_sources` before merge, so lineage
+`continuation_of` → child is accepted. A `parent_source_id` that is in
+neither the prior record nor this run still fails closed.
 
 ### `COVERAGE_ITEM_DUPLICATE`
 

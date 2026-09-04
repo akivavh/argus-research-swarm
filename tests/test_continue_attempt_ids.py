@@ -75,12 +75,20 @@ def _panel_roster(
     )
 
 
-def _envelope(source_id: str, url: str, claim_id: str, text: str) -> dict[str, Any]:
+def _envelope(
+    source_id: str,
+    url: str,
+    claim_id: str,
+    text: str,
+    *,
+    parent: str | None = None,
+) -> dict[str, Any]:
     return output(
         sources=[
             source(
                 source_id,
                 url,
+                parent=parent,
                 kind="material",
                 authority="primary_repository",
                 access_state="retrieved",
@@ -193,6 +201,211 @@ def test_continue_sealed_panel_keeps_round_two_claims_and_distinct_attempt_ids(
     }
     assert child_ids
     assert parent_ids.isdisjoint(child_ids)
+
+
+def test_continue_merges_child_source_linked_to_parent_source(tmp_path: Path) -> None:
+    round1 = {
+        "branch:roster:m1": _envelope(
+            "parent-page",
+            "https://example.com/parent-page",
+            "c-parent",
+            "Round 1 parent page finding.",
+        ),
+        "branch:roster:m2": _envelope(
+            "r1-m2",
+            "https://example.com/r1-m2",
+            "c-m2-r1",
+            "Round 1 member two finding.",
+        ),
+    }
+    round2_m2 = _envelope(
+        "r2-m2",
+        "https://example.com/r2-m2",
+        "c-m2-r2",
+        "Round 2 member two finding.",
+    )
+
+    def script(invocation: Any) -> dict[str, Any]:
+        branch_id = invocation.branch["branch_id"]
+        if invocation.prior_research_record is None:
+            return round1[branch_id]
+        if branch_id == "branch:roster:m2":
+            return round2_m2
+        prior_ids = [
+            str(row.get("source_id"))
+            for row in (invocation.prior_research_record.get("sources") or [])
+            if row.get("source_id")
+        ]
+        parent_id = next(item for item in prior_ids if "parent-page" in item)
+        return _envelope(
+            "child-follow",
+            "https://example.com/child-follow",
+            "c-child",
+            "Round 2 child cites the parent page.",
+            parent=parent_id,
+        )
+
+    provider = ScriptedProvider(script, resolved_model="grok-4.6")
+    service = _service(tmp_path, provider)
+    roster1 = _panel_roster(
+        service.root,
+        roster_id="issue78-lineage-r1",
+        first_focus="Round 1 lens one.",
+        second_focus="Round 1 lens two.",
+    )
+    started = service.start_research(
+        {
+            "question": "What does the source say?",
+            "deliverable": "A source-bound brief",
+            "mode": "PANEL",
+        },
+        idempotency_key="issue78-lineage-r1",
+        roster=roster1,
+    )
+    service.supervise(started["run_id"])
+    round1 = service.get_research(started["run_id"])
+    assert round1["state"] == "COMPLETED"
+    round1_source_ids = [
+        row.get("source_id") for row in (round1["research_record"].get("sources") or [])
+    ]
+
+    roster2 = _panel_roster(
+        service.root,
+        roster_id="issue78-lineage-r2",
+        first_focus="Prior-round followups for this lens only.",
+        second_focus="Prior-round followups for this lens only.",
+    )
+    continued = service.continue_research(
+        started["run_id"],
+        {
+            "question": "What remains after the prior run?",
+            "deliverable": "A source-bound continuation",
+            "mode": "PANEL",
+        },
+        idempotency_key="issue78-lineage-r2",
+        roster=roster2,
+    )
+    service.supervise(continued["run_id"])
+    round2 = service.get_research(continued["run_id"])
+    assert round2["state"] == "COMPLETED", round2.get("result")
+    record = round2["research_record"]
+    texts = {str(row.get("text") or "") for row in record["claims"]}
+    assert "Round 2 child cites the parent page." in texts
+    parent_source_id = next(
+        item for item in round1_source_ids if item and "parent-page" in item
+    )
+    child_row = next(
+        row
+        for row in record["sources"]
+        if row.get("parent_source_id") == parent_source_id
+    )
+    assert child_row.get("source_id")
+    parent_ids = {row.get("source_id") for row in record["sources"]}
+    assert parent_source_id in parent_ids
+    round2_invocations = [
+        item
+        for item in provider.invocations
+        if item.run_id == continued["run_id"]
+    ]
+    assert round2_invocations
+    known_ids = {
+        str(row.get("source_id"))
+        for invocation in round2_invocations
+        for row in invocation.known_sources
+    }
+    assert parent_source_id in known_ids
+
+
+def test_continue_still_rejects_parent_source_absent_from_prior_and_run(
+    tmp_path: Path,
+) -> None:
+    ghost = "source:invented-nowhere"
+    script = _script_by_branch(
+        {
+            "branch:roster:m1": [
+                _envelope(
+                    "source:r1-m1",
+                    "https://example.com/r1-m1",
+                    "c-r1-m1",
+                    "Round 1 member one finding.",
+                ),
+                _envelope(
+                    "source:r2-m1",
+                    "https://example.com/r2-m1",
+                    "c-r2-m1",
+                    "Round 2 cites a ghost parent.",
+                    parent=ghost,
+                ),
+                _envelope(
+                    "source:r2-m1-retry",
+                    "https://example.com/r2-m1-retry",
+                    "c-r2-m1-retry",
+                    "Retry still cites a ghost parent.",
+                    parent=ghost,
+                ),
+            ],
+            "branch:roster:m2": [
+                _envelope(
+                    "source:r1-m2",
+                    "https://example.com/r1-m2",
+                    "c-r1-m2",
+                    "Round 1 member two finding.",
+                ),
+                _envelope(
+                    "source:r2-m2",
+                    "https://example.com/r2-m2",
+                    "c-r2-m2",
+                    "Round 2 member two finding.",
+                ),
+            ],
+        }
+    )
+    provider = ScriptedProvider(script, resolved_model="grok-4.6")
+    service = _service(tmp_path, provider)
+    roster1 = _panel_roster(
+        service.root,
+        roster_id="issue78-ghost-r1",
+        first_focus="Round 1 lens one.",
+        second_focus="Round 1 lens two.",
+    )
+    started = service.start_research(
+        {
+            "question": "What does the source say?",
+            "deliverable": "A source-bound brief",
+            "mode": "PANEL",
+        },
+        idempotency_key="issue78-ghost-r1",
+        roster=roster1,
+    )
+    service.supervise(started["run_id"])
+    assert service.get_research(started["run_id"])["state"] == "COMPLETED"
+
+    roster2 = _panel_roster(
+        service.root,
+        roster_id="issue78-ghost-r2",
+        first_focus="Prior-round followups for this lens only.",
+        second_focus="Prior-round followups for this lens only.",
+    )
+    continued = service.continue_research(
+        started["run_id"],
+        {
+            "question": "What remains after the prior run?",
+            "deliverable": "A source-bound continuation",
+            "mode": "PANEL",
+        },
+        idempotency_key="issue78-ghost-r2",
+        roster=roster2,
+    )
+    service.supervise(continued["run_id"])
+    round2 = service.get_research(continued["run_id"])
+    failed = round2.get("result") or {}
+    codes = {
+        str(row.get("code"))
+        for row in (failed.get("failed_branches") or [])
+    }
+    if not codes and isinstance(failed.get("error"), dict):
+        codes.add(str(failed["error"].get("code")))
+    assert "SOURCE_PARENT_MISSING" in codes, round2.get("result")
 
 
 def test_forced_terminal_attempt_id_fails_closed_before_provider() -> None:

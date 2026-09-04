@@ -676,6 +676,7 @@ class ResearchController:
             self._active_result = None
             return result
         result.state = "RUNNING"
+        self._register_prior_sources(result)
         self._apply_research_inputs(result, input_bindings)
         branch_index = {branch.branch_id: branch for branch in result.branches}
         source_index = {source["source_id"]: source for source in result.sources}
@@ -2464,6 +2465,69 @@ class ResearchController:
                     "captured_at": row["captured_at"],
                 },
             )
+
+    def _register_prior_sources(self, result: ControllerResult) -> None:
+        """Put continuation-of sources on the child ledger as known_sources.
+
+        A child worker may cite a parent ``source_id`` as ``parent_source_id``.
+        Those ids live in ``prior_research_record``; without this copy they are
+        not in ``result.sources`` and merge raises SOURCE_PARENT_MISSING.
+        Ids that are in neither the prior record nor this run stay rejected.
+        """
+
+        prior = result.prior_research_record
+        if not isinstance(prior, Mapping):
+            return
+        existing = {str(row.get("source_id")) for row in result.sources}
+        legal_kinds = {
+            "signal",
+            "lead",
+            "material",
+            "corroborating",
+            "contradictory",
+            "echo",
+        }
+        for row in prior.get("sources") or []:
+            if not isinstance(row, Mapping):
+                continue
+            source_id = str(row.get("source_id") or "").strip()
+            if not source_id or source_id in existing:
+                continue
+            kind = str(row.get("kind") or "lead")
+            if kind not in legal_kinds:
+                kind = "lead"
+            url = row.get("url")
+            result.sources.append(
+                {
+                    "source_id": source_id,
+                    "parent_source_id": None,
+                    "kind": kind,
+                    "url": canonical_url(url) if url else None,
+                    "title": str(row.get("title") or ""),
+                    "publisher": "",
+                    "authority": "none",
+                    "scope": "about_source_content",
+                    "observed_at": _utc_now(),
+                    "access_state": str(row.get("access_state") or "retrieved"),
+                    "artifact_ref": None,
+                    "exact_gap": None,
+                    "branch_id": None,
+                    "origin_event_id": None,
+                    "declared_audit_source": False,
+                    "declaration_kind": "prior_source",
+                }
+            )
+            existing.add(source_id)
+        prior_ids = tuple(
+            str(row.get("source_id"))
+            for row in result.sources
+            if row.get("declaration_kind") == "prior_source"
+        )
+        if prior_ids:
+            for branch in result.branches:
+                extra = tuple(item for item in prior_ids if item not in branch.source_ids)
+                if extra:
+                    branch.source_ids = branch.source_ids + extra
 
     def _new_client_selected_result(
         self,
