@@ -220,6 +220,40 @@ def _search_queries_from_receipts(
     return queries
 
 
+def _receipt_branch_budget(request: Mapping[str, Any] | None) -> dict[str, int]:
+    from .intake import effective_branch_budget
+
+    raw = request.get("branch_budget") if isinstance(request, Mapping) else None
+    return effective_branch_budget(raw)
+
+
+def _receipt_proposals(result: Mapping[str, Any]) -> dict[str, Any]:
+    emitted = 0
+    outputs = result.get("attempt_outputs") or {}
+    if isinstance(outputs, Mapping):
+        for output in outputs.values():
+            if isinstance(output, Mapping):
+                emitted += len(output.get("branch_proposals") or [])
+    executed = 0
+    skipped: dict[str, int] = {}
+    for event in result.get("journal_events") or []:
+        if not isinstance(event, Mapping):
+            continue
+        kind = event.get("event_type")
+        payload = event.get("payload")
+        payload = payload if isinstance(payload, Mapping) else {}
+        if kind == "branch_proposal_planned":
+            executed += 1
+        elif kind == "branch_proposal_skipped":
+            reason = str(payload.get("reason") or "unknown")
+            skipped[reason] = skipped.get(reason, 0) + 1
+    return {
+        "emitted": emitted,
+        "executed": executed,
+        "skipped_by_reason": skipped,
+    }
+
+
 def _stop_reason_from_envelope_file(path: Path) -> str | None:
     try:
         raw = path.read_text(encoding="utf-8")
@@ -2485,6 +2519,22 @@ class ResearchService:
             if isinstance(request_payload, Mapping)
             else None
         )
+        continuation_of = None
+        try:
+            continuation_of = self.catalog.get_run(
+                run_id, self.owner_id, self.client_id
+            ).continuation_of
+        except Exception:
+            continuation_of = None
+        from .capability_usage import derive_capability_usage
+
+        capability_usage = derive_capability_usage(
+            result=result_dict,
+            sources_by_origin=origin_summary if isinstance(origin_summary, Mapping) else None,
+            tool_policy=echoed_policy,
+            mode_resolution=mode_resolution,
+            continuation_of=continuation_of,
+        )
         receipt = {
             "schema_version": "run-receipt.v1",
             "run_id": run_id,
@@ -2538,6 +2588,11 @@ class ResearchService:
             "coverage_manifest": manifest,
             "sources_by_origin": dict(origin_summary),
             **({"tool_policy": echoed_policy} if echoed_policy else {}),
+            "branch_budget": _receipt_branch_budget(
+                request_payload if isinstance(request_payload, Mapping) else None
+            ),
+            "proposals": _receipt_proposals(result_dict),
+            "capability_usage": capability_usage,
             "terminal_artifact_ids": [
                 "controller-result-v1",
                 RECORD_ARTIFACT_ID,

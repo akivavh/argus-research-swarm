@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `branch_budget` (`max_per_lens` / `max_total` / `max_waves`, `0/0/0` when the request omitted it), `proposals` (`emitted` / `executed` / `skipped_by_reason` from worker `branch_proposals` and `branch_proposal_*` events), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds; native `calls` reuse `sources_by_origin.tool_calls`), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -360,6 +360,29 @@ How to declare the policy, and what the receipt echoes, is in
 Typical web-only control: `"tool_policy": {"deny": ["XSearch"]}`. Inspect
 `request.v1.json` and `final/run-receipt.v1.json` → `tool_policy`.
 
+### `proposals`
+
+`final/run-receipt.v1.json` → `proposals` counts lens `branch_proposals`
+the controller saw and what it did with them. `emitted` is the number of
+proposal rows in `attempt_outputs`. `executed` is
+`branch_proposal_planned` events (sibling attempts that ran).
+`skipped_by_reason` groups `branch_proposal_skipped` (`over_per_lens`,
+`over_total`, `over_waves`, `duplicate_target`, `duplicate_branch`,
+`duplicate_source`, `unknown_role`). `branch_budget` on the same receipt
+is the sealed request (zeros when omitted).
+
+```text
+python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('branch_budget')); print(r.get('proposals'))"
+```
+
+A budget of `0/0/0` does not plan siblings: `executed` stays 0 and
+`skipped_by_reason` is empty because those skip events are not emitted.
+`emitted` can still be non-zero. Genealogy rows for executed proposals
+carry `proposed_by`. Leftovers are followups with `kind: branch-proposal`
+on the controller result, not frozen-contract kinds.
+
+See [operating-model.md](operating-model.md#branch-budget).
+
 ### `sources_by_origin`
 
 `final/run-receipt.v1.json` (and `coverage_manifest` on the same document)
@@ -380,6 +403,19 @@ counts those whose locators are only that class. `tool_calls` lifts
 
 The frozen SharedResearchContract schema is unchanged; origin is an
 artifact field, not a contract field.
+
+### `capability_usage`
+
+`final/run-receipt.v1.json` → `capability_usage` is derived at seal (no provider
+call). Native `calls` are `sources_by_origin.tool_calls`; `tool_policy_applied`
+is a boolean — the declared allow/deny stays on `tool_policy`. Aggregate with
+`research-swarm campaign audit`. Receipts sealed before this field are derived
+from `runtime/events.v1.jsonl` and marked `derived_from_events`. See
+[operating-model.md](operating-model.md#capability-usage).
+
+```text
+python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('capability_usage'))"
+```
 
 ### `TRACE_TOOL_RECEIPT_ORPHAN`
 

@@ -25,6 +25,8 @@ class CompilationError(ValueError):
 
 
 def _is_worker_gap_followup(item: Mapping[str, Any]) -> bool:
+    if item.get("kind") == "branch-proposal":
+        return False
     if item.get("kind") == "worker-gap":
         return True
     if item.get("claim_id"):
@@ -1016,6 +1018,8 @@ def compile_shared_contract(
         contract_evidence.append(packet)
     followups = []
     for item in result.followups:
+        if item.get("kind") == "branch-proposal":
+            continue
         worker_gap = _is_worker_gap_followup(item)
         resolved_sources = [
             resolved
