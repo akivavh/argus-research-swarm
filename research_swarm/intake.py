@@ -42,6 +42,7 @@ ALLOWED_FIELDS = frozenset(
         "owner_context",
         "tool_policy",
         "branch_budget",
+        "prior_projection_tokens",
         "mode",
         "visibility",
     }
@@ -268,6 +269,16 @@ def effective_branch_budget(value: Any) -> dict[str, int]:
     return parsed
 
 
+def normalize_prior_projection_tokens(value: Any) -> int | None:
+    """Validate the continuation projection budget, or None if omitted."""
+
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise IntakeError("prior_projection_tokens must be a positive integer")
+    return value
+
+
 def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> ResearchRequest:
     """Validate and normalize an owner-authored request.
 
@@ -332,6 +343,9 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         owner_context=_owner_context(value.get("owner_context")),
         tool_policy=normalize_tool_policy(value.get("tool_policy")),
         branch_budget=normalize_branch_budget(value.get("branch_budget")),
+        prior_projection_tokens=normalize_prior_projection_tokens(
+            value.get("prior_projection_tokens")
+        ),
         mode=mode,
         visibility=visibility,
         schema_version=schema_version,

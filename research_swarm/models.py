@@ -611,6 +611,8 @@ class ResearchRequest:
     # Sealed lens-proposal budget. Omitted or 0/0/0 leaves CLIENT_SELECTED
     # topology client-owned: worker branch_proposals are ignored.
     branch_budget: Mapping[str, int] | None = None
+    # Continuation projection budget in tokens. Omitted uses the host default.
+    prior_projection_tokens: int | None = None
     mode: ResearchMode = ResearchMode.AUTO
     visibility: Visibility = Visibility.SHARED
     schema_version: str = "research-request.v1"
@@ -650,6 +652,8 @@ class ResearchRequest:
                 }
         if self.branch_budget:
             value["branch_budget"] = dict(self.branch_budget)
+        if self.prior_projection_tokens is not None:
+            value["prior_projection_tokens"] = self.prior_projection_tokens
         return value
 
 

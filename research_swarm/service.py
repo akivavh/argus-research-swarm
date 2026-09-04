@@ -227,6 +227,42 @@ def _receipt_branch_budget(request: Mapping[str, Any] | None) -> dict[str, int]:
     return effective_branch_budget(raw)
 
 
+def _receipt_prior_record(result: Mapping[str, Any]) -> dict[str, Any] | None:
+    prior = result.get("prior_research_record")
+    if not isinstance(prior, Mapping):
+        return None
+    parent_run_id = prior.get("prior_run_id")
+    if not isinstance(parent_run_id, str) or not parent_run_id.strip():
+        return None
+    known = prior.get("known_claim_ids")
+    if not isinstance(known, list):
+        known = [
+            row.get("claim_id")
+            for row in (prior.get("claims") or [])
+            if isinstance(row, Mapping) and row.get("claim_id")
+        ]
+    projected = prior.get("claims") if isinstance(prior.get("claims"), list) else []
+    omitted = prior.get("prior_projection_omitted")
+    omitted_claims = 0
+    if isinstance(omitted, Mapping):
+        try:
+            omitted_claims = int(omitted.get("claims") or 0)
+        except (TypeError, ValueError):
+            omitted_claims = 0
+    projection_tokens = prior.get("projection_tokens")
+    if not isinstance(projection_tokens, int):
+        from .research_record import projection_token_count
+
+        projection_tokens = projection_token_count(prior)
+    return {
+        "parent_run_id": parent_run_id,
+        "parent_claims": len(known),
+        "projected_claims": len(projected),
+        "omitted_claims": omitted_claims,
+        "projection_tokens": projection_tokens,
+    }
+
+
 def _receipt_proposals(result: Mapping[str, Any]) -> dict[str, Any]:
     emitted = 0
     outputs = result.get("attempt_outputs") or {}
@@ -1171,7 +1207,10 @@ class ResearchService:
         response = self._run_response(record)
         response["roster_sha256"] = validated_roster["roster_sha256"]
         response["selection_mode"] = validated_roster["selection_mode"]
-        ingest = self._prior_ingest(prior_run)
+        ingest = self._prior_ingest(
+            prior_run,
+            projection_tokens=request_dict.get("prior_projection_tokens"),
+        )
         if ingest is not None:
             from .research_record import (
                 PRIOR_RECORD_RELATIVE_PATH,
@@ -2622,6 +2661,11 @@ class ResearchService:
             ),
             "proposals": _receipt_proposals(result_dict),
             "capability_usage": capability_usage,
+            **(
+                {"prior_record": prior_record}
+                if (prior_record := _receipt_prior_record(result_dict))
+                else {}
+            ),
             "terminal_artifact_ids": [
                 "controller-result-v1",
                 RECORD_ARTIFACT_ID,
@@ -3199,7 +3243,9 @@ class ResearchService:
         except Exception as exc:
             raise self._translate(exc) from exc
 
-    def _prior_ingest(self, prior: Any) -> dict[str, Any] | None:
+    def _prior_ingest(
+        self, prior: Any, *, projection_tokens: int | None = None
+    ) -> dict[str, Any] | None:
         from .research_record import compact_ingest, load_canonical_record
 
         value = _plain(prior)
@@ -3217,7 +3263,8 @@ class ResearchService:
                 "continue_research on a terminal run requires "
                 "final/research-record.v1.json",
             )
-        return compact_ingest(canonical)
+        tokens = projection_tokens if isinstance(projection_tokens, int) else None
+        return compact_ingest(canonical, projection_tokens=tokens)
 
     def _mode_resolution_note(
         self,

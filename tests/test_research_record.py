@@ -15,10 +15,10 @@ from research_swarm.provider import (
     _build_prompt,
 )
 from research_swarm.research_record import (
-    MAX_INGEST_BYTES,
     PRIOR_RECORD_RELATIVE_PATH,
     build_research_record,
     compact_ingest,
+    projection_token_count,
     render_report,
 )
 from research_swarm.service import ResearchService, ServiceError
@@ -214,44 +214,24 @@ def test_compact_ingest_is_the_chainable_product_not_the_report() -> None:
 
     assert ingest["schema_version"] == "prior-research-record.v1"
     assert ingest["prior_run_id"] == "rs_record_1"
+    assert ingest["known_claim_ids"] == ["claim-a"]
     assert ingest["claims"][0]["claim_id"] == "claim-a"
     assert ingest["claims"][0]["text"] == "The retained document states the finding."
+    assert ingest["claims"][0]["disposition"] == "adopt"
+    assert ingest["sources"][0]["source_id"] == "source-a"
     assert ingest["sources"][0]["url"] == "https://example.com/primary"
-    assert ingest["epistemic"]["claim-a"] == "adopt"
+    assert "payload_kind" not in ingest["sources"][0]
     assert ingest["followups"][0]["exact_action"] == "Retrieve the cited appendix."
-    assert ingest["failed_branch_notice"] == "1 branch failed (`INITIAL_PHASE_EMPTY`)."
-    assert ingest["truncated"] is False
+    assert ingest["prior_projection_omitted"] == {"claims": 0, "sources": 0}
     assert "report" not in ingest
     assert "request" not in ingest
-    encoded = json.dumps(ingest, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    assert len(encoded) <= MAX_INGEST_BYTES
+    assert projection_token_count(ingest) <= ingest["prior_projection_tokens"]
 
 
-def test_compact_ingest_truncates_to_the_prompt_budget() -> None:
-    long_text = "finding " * 400
-    claims = [
-        {
-            "claim_id": f"claim-{index}",
-            "text": long_text,
-            "source_id": "source-a",
-            "relation": "supports",
-        }
-        for index in range(80)
-    ]
-    record = build_research_record(
-        _result(claims=claims),
-        state="COMPLETED",
-        contract_document=None,
-        failure_notice="",
-        inaccessible_audit_notice="",
-    )
-    ingest = compact_ingest(record)
-    encoded = json.dumps(ingest, ensure_ascii=False, sort_keys=True).encode("utf-8")
+def test_compact_ingest_does_not_byte_cap_the_engine_record() -> None:
+    from research_swarm import research_record as record_module
 
-    assert ingest["truncated"] is True
-    assert ingest["omitted_claim_count"] > 0
-    assert len(ingest["claims"]) < 80
-    assert len(encoded) <= MAX_INGEST_BYTES
+    assert not hasattr(record_module, "MAX_INGEST_BYTES")
 
 
 def test_worker_prompt_carries_prior_research_record(tmp_path: Path) -> None:
@@ -287,7 +267,8 @@ def test_worker_prompt_carries_prior_research_record(tmp_path: Path) -> None:
     prefix, encoded = prompt.split("\n\n", 1)
     payload = json.loads(encoded)
 
-    assert "canonical structured result of the previous run" in prefix
+    assert "host projection of the previous sealed run" in prefix
+    assert "refer to prior claims by claim_id" in prefix
     assert payload["prior_research_record"]["prior_run_id"] == "rs_record_1"
     assert payload["prior_research_record"]["claims"][0]["claim_id"] == "claim-a"
 

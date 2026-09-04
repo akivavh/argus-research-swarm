@@ -7,6 +7,7 @@ this JSON; they do not parse ``final/report.md``.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -18,28 +19,13 @@ RECORD_ARTIFACT_ID = "research-record-v1"
 RECORD_RELATIVE_PATH = "final/research-record.v1.json"
 INGEST_SCHEMA_VERSION = "prior-research-record.v1"
 PRIOR_RECORD_RELATIVE_PATH = "runtime/prior-research-record.v1.json"
-# Stays inside PROMPT_SCAFFOLD_RESERVE_BYTES so a continuation does not
-# recreate the 150-207 KB offload canary.
-MAX_INGEST_BYTES = 32 * 1024
-_CLAIM_FIELDS = (
-    "claim_id",
-    "text",
-    "source_id",
-    "relation",
-    "exact_gap",
-    "owner_branch_id",
-)
-_SOURCE_FIELDS = (
-    "source_id",
-    "url",
-    "access_state",
-    "title",
-    "kind",
-    "origin",
-    "discovered_via",
-)
-_FOLLOWUP_FIELDS = ("claim_id", "state", "exact_action")
-_GAP_FIELDS = ("claim_id", "text")
+# Same estimator as local_sources.BYTES_PER_TOKEN. 24k tokens is 60 KiB,
+# inside PROMPT_SCAFFOLD_RESERVE_BYTES (64 KiB). 12k fills a 141-claim
+# parent's known ids + open followups and projects no claim text.
+_PROJECTION_BYTES_PER_TOKEN = 2.5
+DEFAULT_PRIOR_PROJECTION_TOKENS = 24_000
+PRIOR_CLAIM_TEXT_MAX_CHARS = 240
+_FOLLOWUP_FIELDS = ("followup_id", "claim_id", "state", "exact_action")
 
 
 class ResearchRecordError(ValueError):
@@ -170,86 +156,213 @@ def build_research_record(
     }
 
 
-def _compact_rows(
-    rows: object, fields: tuple[str, ...]
-) -> list[dict[str, Any]]:
-    compacted: list[dict[str, Any]] = []
-    if not isinstance(rows, list):
-        return compacted
-    for row in rows:
+def projection_token_count(payload: Mapping[str, Any]) -> int:
+    """Host estimate of tokens a prior-record projection occupies in the prompt."""
+
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    return math.ceil(len(encoded) / _PROJECTION_BYTES_PER_TOKEN)
+
+
+def effective_prior_projection_tokens(value: int | None) -> int:
+    if value is None:
+        return DEFAULT_PRIOR_PROJECTION_TOKENS
+    return value
+
+
+def _bound_claim_text(value: object) -> str:
+    text = str(value or "")
+    if len(text) <= PRIOR_CLAIM_TEXT_MAX_CHARS:
+        return text
+    return text[:PRIOR_CLAIM_TEXT_MAX_CHARS]
+
+
+def _evidence_by_claim(record: Mapping[str, Any]) -> dict[str, list[Mapping[str, Any]]]:
+    grouped: dict[str, list[Mapping[str, Any]]] = {}
+    for row in record.get("evidence") or []:
         if not isinstance(row, Mapping):
+            continue
+        claim_id = str(row.get("claim_id") or "").strip()
+        if not claim_id:
+            continue
+        grouped.setdefault(claim_id, []).append(row)
+    return grouped
+
+
+def _verification_class(evidence_rows: list[Mapping[str, Any]]) -> str:
+    if any(row.get("citation") for row in evidence_rows):
+        return "quote_verified"
+    if any(row.get("retrieved") is True for row in evidence_rows):
+        return "retrieved"
+    return "unverified"
+
+
+def _claim_disposition(
+    claim_id: str,
+    evidence_rows: list[Mapping[str, Any]],
+    epistemic: Mapping[str, Any],
+) -> str:
+    raw = epistemic.get(claim_id)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    for row in reversed(evidence_rows):
+        value = row.get("disposition")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return "unknown"
+
+
+def _claim_source_ids(
+    claim: Mapping[str, Any], evidence_rows: list[Mapping[str, Any]]
+) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    for raw in (claim.get("source_id"), *(row.get("source_id") for row in evidence_rows)):
+        source_id = str(raw or "").strip()
+        if not source_id or source_id in seen:
+            continue
+        seen.add(source_id)
+        found.append(source_id)
+    return found
+
+
+def _claim_rank_key(row: Mapping[str, Any], index: int) -> tuple[int, int, str, int]:
+    retained = 0 if (
+        row.get("verification_class") == "quote_verified"
+        or row.get("disposition") == "adopt"
+    ) else 1
+    followup = 0 if row.get("disposition") == "followup_required" else 1
+    lens = str(row.get("owner_branch_id") or "")
+    return (retained, followup, lens, index)
+
+
+def _project_claim_rows(record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    epistemic = (
+        record.get("epistemic") if isinstance(record.get("epistemic"), Mapping) else {}
+    )
+    grouped = _evidence_by_claim(record)
+    projected: list[dict[str, Any]] = []
+    for index, row in enumerate(record.get("claims") or []):
+        if not isinstance(row, Mapping):
+            continue
+        claim_id = str(row.get("claim_id") or "").strip()
+        if not claim_id:
+            continue
+        evidence_rows = grouped.get(claim_id, [])
+        projected.append(
+            {
+                "claim_id": claim_id,
+                "text": _bound_claim_text(row.get("text")),
+                "disposition": _claim_disposition(claim_id, evidence_rows, epistemic),
+                "verification_class": _verification_class(evidence_rows),
+                "source_ids": _claim_source_ids(row, evidence_rows),
+                "owner_branch_id": row.get("owner_branch_id"),
+                "_index": index,
+            }
+        )
+    projected.sort(key=lambda row: _claim_rank_key(row, int(row["_index"])))
+    for row in projected:
+        row.pop("_index", None)
+        if row.get("owner_branch_id") is None:
+            row.pop("owner_branch_id", None)
+    return projected
+
+
+def _project_source_rows(record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    sources: list[dict[str, Any]] = []
+    for row in record.get("sources") or []:
+        if not isinstance(row, Mapping):
+            continue
+        source_id = str(row.get("source_id") or "").strip()
+        if not source_id:
+            continue
+        item: dict[str, Any] = {"source_id": source_id}
+        url = row.get("url")
+        if isinstance(url, str) and url.strip():
+            item["url"] = url
+        kind = row.get("kind")
+        if isinstance(kind, str) and kind.strip():
+            item["kind"] = kind
+        sources.append(item)
+    return sources
+
+
+def _open_followups(record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    followups: list[dict[str, Any]] = []
+    for row in record.get("followups") or []:
+        if not isinstance(row, Mapping):
+            continue
+        if str(row.get("state") or "requested") != "requested":
             continue
         item = {
             field: row.get(field)
-            for field in fields
+            for field in _FOLLOWUP_FIELDS
             if row.get(field) is not None
         }
         if item:
-            compacted.append(item)
-    return compacted
+            followups.append(item)
+    return followups
 
 
-def compact_ingest(record: Mapping[str, Any]) -> dict[str, Any]:
-    """Project the canonical record into a bounded payload a later run can ingest."""
+def compact_ingest(
+    record: Mapping[str, Any],
+    *,
+    projection_tokens: int | None = None,
+) -> dict[str, Any]:
+    """Project the sealed parent record into a budgeted continuation payload."""
 
-    synthesis = None
-    raw_synthesis = record.get("synthesis")
-    if isinstance(raw_synthesis, Mapping):
-        recommendation = raw_synthesis.get("recommendation")
-        if isinstance(recommendation, Mapping):
-            synthesis = {
-                key: recommendation[key]
-                for key in ("decision", "summary")
-                if key in recommendation
-            }
-            if "confidence" in raw_synthesis:
-                synthesis["confidence"] = raw_synthesis["confidence"]
-            if "stop_reason" in raw_synthesis:
-                synthesis["stop_reason"] = raw_synthesis["stop_reason"]
-            if not synthesis:
-                synthesis = None
-    claims = _compact_rows(record.get("claims"), _CLAIM_FIELDS)
-    sources = _compact_rows(record.get("sources"), _SOURCE_FIELDS)
-    epistemic = record.get("epistemic") if isinstance(record.get("epistemic"), Mapping) else {}
+    budget = effective_prior_projection_tokens(projection_tokens)
+    ranked_claims = _project_claim_rows(record)
+    compact_sources = _project_source_rows(record)
+    known_claim_ids = [
+        str(row.get("claim_id") or "").strip()
+        for row in (record.get("claims") or [])
+        if isinstance(row, Mapping) and str(row.get("claim_id") or "").strip()
+    ]
     payload: dict[str, Any] = {
         "schema_version": INGEST_SCHEMA_VERSION,
         "prior_run_id": record.get("run_id"),
         "state": record.get("state"),
         "selection_mode": record.get("selection_mode"),
         "contract_emitted": bool(record.get("contract_emitted")),
-        "claims": claims,
-        "sources": sources,
-        "epistemic": dict(epistemic),
-        "limitations": [
-            deepcopy(dict(row))
-            for row in record.get("limitations") or []
-            if isinstance(row, Mapping)
-        ],
-        "gaps": _compact_rows(record.get("gaps"), _GAP_FIELDS),
-        "followups": _compact_rows(record.get("followups"), _FOLLOWUP_FIELDS),
-        "synthesis": synthesis,
-        "failed_branch_notice": str(record.get("failed_branch_notice") or ""),
-        "truncated": False,
-        "omitted_claim_count": 0,
+        "known_claim_ids": known_claim_ids,
+        "claims": [],
+        "sources": [],
+        "followups": _open_followups(record),
+        "prior_projection_tokens": budget,
+        "prior_projection_omitted": {"claims": 0, "sources": 0},
+        "projection_tokens": 0,
     }
 
-    def encoded_size(value: Mapping[str, Any]) -> int:
-        return len(
-            json.dumps(value, ensure_ascii=False, sort_keys=True).encode("utf-8")
-        )
-
-    omitted = 0
-    while encoded_size(payload) > MAX_INGEST_BYTES and payload["claims"]:
-        payload["claims"].pop()
-        omitted += 1
-        payload["truncated"] = True
-        payload["omitted_claim_count"] = omitted
-    while encoded_size(payload) > MAX_INGEST_BYTES and payload["sources"]:
+    payload["sources"] = list(compact_sources)
+    omitted_sources = 0
+    while payload["sources"] and projection_token_count(payload) > budget:
         payload["sources"].pop()
-        payload["truncated"] = True
-    while encoded_size(payload) > MAX_INGEST_BYTES and payload["limitations"]:
-        payload["limitations"].pop()
-        payload["truncated"] = True
+        omitted_sources += 1
+
+    payload["claims"] = []
+    omitted_claims = 0
+    for row in ranked_claims:
+        emitted = {
+            key: row[key]
+            for key in (
+                "claim_id",
+                "text",
+                "disposition",
+                "verification_class",
+                "source_ids",
+            )
+        }
+        payload["claims"].append(emitted)
+        if projection_token_count(payload) > budget:
+            payload["claims"].pop()
+            omitted_claims = len(ranked_claims) - len(payload["claims"])
+            break
+
+    payload["prior_projection_omitted"] = {
+        "claims": omitted_claims,
+        "sources": omitted_sources,
+    }
+    payload["projection_tokens"] = projection_token_count(payload)
     return payload
 
 
