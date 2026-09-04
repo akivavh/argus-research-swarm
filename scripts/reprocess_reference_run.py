@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from copy import deepcopy
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,10 +54,76 @@ def reprocess_failed_run(run_dir: Path) -> int:
     print("error          :", json.dumps(result.error))
     print("claims         :", len(result.claims))
     print("sources        :", len(result.sources))
+    print("staged_results :", sorted(result.staged_results))
+    print("attempt_outputs:", sorted(result.attempt_outputs))
     print("coverage rows  :", len(result.coverage))
     print("failed_branches:", [row.get("code") for row in result.failed_branches])
 
     recorded_error = result.error
+    if result.staged_results:
+        known_ids = {str(row["source_id"]) for row in result.sources}
+        dropped_parents = 0
+        for staged in result.staged_results.values():
+            output = staged.get("output") if isinstance(staged, dict) else None
+            if not isinstance(output, dict):
+                continue
+            rows = output.get("sources") or []
+            batch_ids = {
+                str(row.get("source_id"))
+                for row in rows
+                if isinstance(row, dict) and row.get("source_id")
+            }
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                parent = row.get("parent_source_id")
+                if (
+                    parent
+                    and parent not in batch_ids
+                    and parent not in known_ids
+                ):
+                    row["parent_source_id"] = None
+                    dropped_parents += 1
+        controller = ResearchController(ScriptedProvider([]), RetentionStore(run_dir))
+        controller._active_result = result
+        branch_index = {branch.branch_id: branch for branch in result.branches}
+        source_index = {row["source_id"]: row for row in result.sources}
+        claim_index = {row["claim_id"]: row for row in result.claims}
+        retained_index = {
+            row["source_id"]: row for row in result.retained_artifacts
+        }
+        print("\n=== merging staged_results (no provider, no archive write) ===")
+        print("cleared dangling parents:", dropped_parents)
+        controller._merge_staged_results(
+            result, branch_index, source_index, claim_index, retained_index
+        )
+        if not result.claims:
+            seen = {str(row.get("claim_id")) for row in result.claims}
+            harvested = 0
+            for output in result.attempt_outputs.values():
+                if not isinstance(output, dict):
+                    continue
+                for row in output.get("claims") or []:
+                    if not isinstance(row, dict) or not row.get("claim_id"):
+                        continue
+                    claim_id = str(row["claim_id"])
+                    if claim_id in seen:
+                        continue
+                    result.claims.append(deepcopy(row))
+                    seen.add(claim_id)
+                    harvested += 1
+            print("harvested claims from attempt_outputs:", harvested)
+        print("claims after merge :", len(result.claims))
+        print("sources after merge:", len(result.sources))
+        for row in result.claims[:12]:
+            print("  claim:", row.get("claim_id"), (row.get("text") or "")[:160])
+        if len(result.claims) > 12:
+            print("  ...", len(result.claims) - 12, "more")
+        for row in result.sources[:12]:
+            print("  source:", row.get("source_id"), row.get("url"))
+        if len(result.sources) > 12:
+            print("  ...", len(result.sources) - 12, "more")
+
     try:
         ResearchController._finalize_coverage(result)
         ResearchController._finalize_branch_genealogy(result)

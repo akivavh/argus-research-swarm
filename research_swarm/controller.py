@@ -76,6 +76,9 @@ from .routing import choose_route
 
 
 TERMINAL_STATES = frozenset({"COMPLETED", "BLOCKED", "FAILED", "CANCELLED"})
+_ATTEMPT_TERMINAL_STATUSES = frozenset(
+    {"COMPLETED", "FAILED", "AMBIGUOUS", "BLOCKED_MODEL_OR_TRACE", "CANCELLED"}
+)
 ROSTER_ROOT_BRANCH_ID = "branch:roster-root"
 INITIAL_PHASE_EMPTY_STOP_REASONS = frozenset({"in_progress", "tooling"})
 CONTRACT_RETRY_CODES = frozenset({"INITIAL_PHASE_EMPTY", "SOURCE_PARENT_MISSING"})
@@ -673,6 +676,8 @@ class ResearchController:
             self._active_result = None
             return result
         result.state = "RUNNING"
+        self._register_prior_sources(result)
+        self._register_prior_claims(result)
         self._apply_research_inputs(result, input_bindings)
         branch_index = {branch.branch_id: branch for branch in result.branches}
         source_index = {source["source_id"]: source for source in result.sources}
@@ -1346,8 +1351,7 @@ class ResearchController:
             1
             for existing in result.attempts
             if existing.branch_id == branch.branch_id
-            and existing.status == "FAILED"
-            and (existing.outcome or {}).get("code") in CONTRACT_RETRY_CODES
+            and self._is_contract_retry_miss(existing)
         )
         if contract_failures >= 1:
             return None
@@ -1590,17 +1594,30 @@ class ResearchController:
         if not attempts:
             return False
         last = attempts[-1]
-        if last.status != "FAILED":
-            return False
-        if (last.outcome or {}).get("code") not in CONTRACT_RETRY_CODES:
+        if not self._is_contract_retry_miss(last):
             return False
         contract_failures = sum(
-            1
-            for attempt in attempts
-            if attempt.status == "FAILED"
-            and (attempt.outcome or {}).get("code") in CONTRACT_RETRY_CODES
+            1 for attempt in attempts if self._is_contract_retry_miss(attempt)
         )
         return contract_failures < 2
+
+    @staticmethod
+    def _is_contract_retry_miss(attempt: DynamicAttempt) -> bool:
+        """True when this attempt is a retryable output-contract miss.
+
+        INITIAL_PHASE_EMPTY is written FAILED before it becomes COMPLETED.
+        SOURCE_PARENT_MISSING is detected after retrieval already sealed
+        COMPLETED; catalog immutability forbids rewriting that row FAILED.
+        """
+
+        if (attempt.outcome or {}).get("code") not in CONTRACT_RETRY_CODES:
+            return False
+        if attempt.status == "FAILED":
+            return True
+        return (
+            attempt.status == "COMPLETED"
+            and (attempt.outcome or {}).get("staged") is False
+        )
 
     def _fail_initial_phase_empty(
         self,
@@ -1713,15 +1730,14 @@ class ResearchController:
             for existing in result.attempts
             if existing.branch_id == branch.branch_id
             and existing.attempt_id != attempt.attempt_id
-            and existing.status == "FAILED"
-            and (existing.outcome or {}).get("code") in CONTRACT_RETRY_CODES
+            and self._is_contract_retry_miss(existing)
         )
         if (
             exc.code == "SOURCE_PARENT_MISSING"
             and self._empty_retry_applies(result, branch)
             and contract_failures < 1
         ):
-            attempt.status = "FAILED"
+            # Retrieval already sealed COMPLETED. Catalog forbids COMPLETED→FAILED.
             attempt.outcome = {
                 "staged": False,
                 "summary": prior.get("summary"),
@@ -1738,8 +1754,6 @@ class ResearchController:
             self._checkpoint(result)
             return
 
-        if exc.code == "SOURCE_PARENT_MISSING":
-            attempt.status = "FAILED"
         branch.status = "BLOCKED"
         branch.stop_reason = (
             "Member output could not be merged into the shared ledger; "
@@ -2453,6 +2467,101 @@ class ResearchController:
                 },
             )
 
+    def _register_prior_sources(self, result: ControllerResult) -> None:
+        """Put continuation-of sources on the child ledger as known_sources.
+
+        A child worker may cite a parent ``source_id`` as ``parent_source_id``.
+        Those ids live in ``prior_research_record``; without this copy they are
+        not in ``result.sources`` and merge raises SOURCE_PARENT_MISSING.
+        Ids that are in neither the prior record nor this run stay rejected.
+        """
+
+        prior = result.prior_research_record
+        if not isinstance(prior, Mapping):
+            return
+        existing = {str(row.get("source_id")) for row in result.sources}
+        legal_kinds = {
+            "signal",
+            "lead",
+            "material",
+            "corroborating",
+            "contradictory",
+            "echo",
+        }
+        for row in prior.get("sources") or []:
+            if not isinstance(row, Mapping):
+                continue
+            source_id = str(row.get("source_id") or "").strip()
+            if not source_id or source_id in existing:
+                continue
+            kind = str(row.get("kind") or "lead")
+            if kind not in legal_kinds:
+                kind = "lead"
+            url = row.get("url")
+            result.sources.append(
+                {
+                    "source_id": source_id,
+                    "parent_source_id": None,
+                    "kind": kind,
+                    "url": canonical_url(url) if url else None,
+                    "title": str(row.get("title") or ""),
+                    "publisher": "",
+                    "authority": "none",
+                    "scope": "about_source_content",
+                    "observed_at": _utc_now(),
+                    "access_state": str(row.get("access_state") or "retrieved"),
+                    "artifact_ref": None,
+                    "exact_gap": None,
+                    "branch_id": None,
+                    "origin_event_id": None,
+                    "declared_audit_source": False,
+                    "declaration_kind": "prior_source",
+                }
+            )
+            existing.add(source_id)
+        prior_ids = tuple(
+            str(row.get("source_id"))
+            for row in result.sources
+            if row.get("declaration_kind") == "prior_source"
+        )
+        if prior_ids:
+            for branch in result.branches:
+                extra = tuple(item for item in prior_ids if item not in branch.source_ids)
+                if extra:
+                    branch.source_ids = branch.source_ids + extra
+
+    def _register_prior_claims(self, result: ControllerResult) -> None:
+        """Put continuation-of claims on the child ledger as known_claims.
+
+        A child worker may parent a new claim on a prior ``claim_id``. Without
+        this copy, merge raises CLAIM_PARENT_MISSING and the record seals empty.
+        Ids that are in neither the prior record nor this run stay rejected.
+        """
+
+        prior = result.prior_research_record
+        if not isinstance(prior, Mapping):
+            return
+        existing = {str(row.get("claim_id")) for row in result.claims}
+        for row in prior.get("claims") or []:
+            if not isinstance(row, Mapping):
+                continue
+            claim_id = str(row.get("claim_id") or "").strip()
+            if not claim_id or claim_id in existing:
+                continue
+            result.claims.append(
+                {
+                    "claim_id": claim_id,
+                    "parent_claim_id": None,
+                    "text": str(row.get("text") or ""),
+                    "claim_type": "material",
+                    "is_atomic": True,
+                    "temporal_scope": "current_snapshot",
+                    "owner_branch_id": row.get("owner_branch_id"),
+                    "declaration_kind": "prior_claim",
+                }
+            )
+            existing.add(claim_id)
+
     def _new_client_selected_result(
         self,
         payload: dict[str, Any],
@@ -2692,6 +2801,24 @@ class ResearchController:
             f"no profile lookup configured for {profile_id}@{version}",
         )
 
+    @staticmethod
+    def _attempt_identity_key(
+        result: ControllerResult, branch: DynamicBranch, ordinal: int
+    ) -> str:
+        """Run-scoped on a continuation so ids cannot collide with the parent."""
+
+        if result.prior_research_record is not None:
+            return f"{result.run_id}:{branch.branch_id}:{ordinal}"
+        return f"{branch.branch_id}:{ordinal}"
+
+    @staticmethod
+    def _attempt_id(
+        result: ControllerResult, branch: DynamicBranch, ordinal: int
+    ) -> str:
+        return _safe_id(
+            "attempt", ResearchController._attempt_identity_key(result, branch, ordinal)
+        )
+
     def _new_attempt(
         self,
         result: ControllerResult,
@@ -2705,6 +2832,21 @@ class ResearchController:
                 "CLIENT_SELECTED synthetic root must never receive a provider session",
             )
         ordinal = 1 + sum(attempt.branch_id == branch.branch_id for attempt in result.attempts)
+        attempt_id = self._attempt_id(result, branch, ordinal)
+        existing = next(
+            (item for item in result.attempts if item.attempt_id == attempt_id),
+            None,
+        )
+        if existing is not None:
+            already = (
+                f"terminal {existing.status}"
+                if existing.status in _ATTEMPT_TERMINAL_STATUSES
+                else existing.status
+            )
+            raise ControllerError(
+                "ATTEMPT_ID_COLLISION",
+                f"planned {attempt_id} is already {already}; refusing to invoke",
+            )
         last_on_branch = next(
             (
                 existing
@@ -2740,8 +2882,9 @@ class ResearchController:
             and branch_session is None
             and last_on_branch is None
         )
+        identity_key = self._attempt_identity_key(result, branch, ordinal)
         attempt = DynamicAttempt(
-            attempt_id=_safe_id("attempt", f"{branch.branch_id}:{ordinal}"),
+            attempt_id=attempt_id,
             branch_id=branch.branch_id,
             session_id=(
                 branch_session
@@ -2755,7 +2898,7 @@ class ResearchController:
                     )
                 )
             ),
-            worker_id=_safe_id("worker", f"{branch.branch_id}:{ordinal}"),
+            worker_id=_safe_id("worker", identity_key),
             role=(
                 "principal"
                 if branch.parent_branch_id is None
@@ -2774,9 +2917,7 @@ class ResearchController:
                     last_on_branch.attempt_id
                     if (
                         last_on_branch is not None
-                        and last_on_branch.status == "FAILED"
-                        and (last_on_branch.outcome or {}).get("code")
-                        in CONTRACT_RETRY_CODES
+                        and self._is_contract_retry_miss(last_on_branch)
                     )
                     else None
                 )

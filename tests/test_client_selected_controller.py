@@ -717,14 +717,25 @@ def test_client_selected_panel_preserves_siblings_when_one_source_parent_is_miss
         for attempt in result.attempts
         if attempt.branch_id == "branch:roster:librarian"
     ]
-    assert [attempt.status for attempt in librarian_attempts] == ["FAILED", "FAILED"]
+    assert [attempt.status for attempt in librarian_attempts] == [
+        "COMPLETED",
+        "COMPLETED",
+    ]
     assert librarian_attempts[1].retry_of_attempt_id == librarian_attempts[0].attempt_id
     blocked = librarian_attempts[1]
     assert blocked.outcome["staged"] is False
     assert blocked.outcome["branch_status"] == "BLOCKED"
     assert blocked.outcome["code"] == "SOURCE_PARENT_MISSING"
     assert blocked.outcome["merge_error"]["code"] == "SOURCE_PARENT_MISSING"
-    assert sum(1 for attempt in result.attempts if attempt.status == "COMPLETED") == 1
+    assert (
+        sum(
+            1
+            for attempt in result.attempts
+            if attempt.status == "COMPLETED"
+            and (attempt.outcome or {}).get("code") != "SOURCE_PARENT_MISSING"
+        )
+        == 1
+    )
     assert any(source["url"] == sibling_url for source in result.sources)
     assert any(
         "CLIENT_SELECTED member(s) failed" in warning for warning in result.warnings
@@ -776,7 +787,10 @@ def test_client_selected_missing_parent_retry_then_valid_merges(tmp_path: Path) 
         for attempt in result.attempts
         if attempt.branch_id == "branch:roster:librarian"
     ]
-    assert [attempt.status for attempt in librarian_attempts] == ["FAILED", "COMPLETED"]
+    assert [attempt.status for attempt in librarian_attempts] == [
+        "COMPLETED",
+        "COMPLETED",
+    ]
     assert librarian_attempts[0].outcome["code"] == "SOURCE_PARENT_MISSING"
     assert librarian_attempts[1].retry_of_attempt_id == librarian_attempts[0].attempt_id
     assert any(source["url"] == retry_url for source in result.sources)
@@ -955,7 +969,10 @@ def test_client_selected_panel_still_blocks_numbered_seed_parent_missing(
         for attempt in result.attempts
         if attempt.branch_id == "branch:roster:librarian"
     ]
-    assert [attempt.status for attempt in librarian_attempts] == ["FAILED", "FAILED"]
+    assert [attempt.status for attempt in librarian_attempts] == [
+        "COMPLETED",
+        "COMPLETED",
+    ]
     assert librarian_attempts[1].retry_of_attempt_id == librarian_attempts[0].attempt_id
 
 
