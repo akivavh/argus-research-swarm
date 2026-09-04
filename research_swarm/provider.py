@@ -633,6 +633,7 @@ WORKER_OUTPUT_SCHEMA: dict[str, Any] = {
                         "items": {"type": "string", "minLength": 1},
                     },
                     "root_claim_id": {"type": ["string", "null"]},
+                    "role": {"type": ["string", "null"]},
                 },
             },
         },
