@@ -10,14 +10,21 @@ In the example: ship-or-wait this quarter, and the two conditions that would mak
 
 ## 2. Context the lenses cannot find
 
-Attach only what the lenses cannot discover: proprietary documents, decisions already taken, current internal state. Each attachment needs a size and a one-line justification. Public pages go in `seed_urls`; they are discovered, not attached.
+Attach only what is own and central: proprietary documents, decisions already taken, current internal state — material the lenses cannot find outside. Each attachment needs its host-projected size and a one-line reason. Public pages and research already on the web go in `seed_urls`; they are discovered, not attached.
+
+Campaign G arm K (width 4, n=2, same question) measured the class:
+
+- The two owner law documents paid: **+70 %** retained claims versus no attachments.
+- Stacking three research reports already on the web on top of those laws did not add claims and saturated lenses: **+14 %** versus no attachments, below "laws only"; one lens reached 505k input tokens.
+
+Runs: `rs_01M1PK5914F6X9A8RPPP24R5CP`, `rs_01M1PK59Y9QQ12Y0S6N2ZBPK4Y`, `rs_01M1PK5AW515M5ECWQCNPVD96F`, `rs_01M1PK5BZZTH46A3FCP2F00SXG`, `rs_01M1PK5D5A2ZH665GSF913JM5C`, `rs_01M1PK5EGAMATG6TGCH8JWKPNH`.
 
 | Path | Size (host projection) | Why attach |
 |---|---|---|
 | `owner-decision-log.md` | replace with `canonical_byte_count` after freeze | Internal go/no-go history; not on the public web |
 | `current-ui-state.md` | replace with `canonical_byte_count` after freeze | Live surface the public spec does not describe |
 
-`start` / `create` prints `context_budget.share_of_budget` (estimator `canonical_bytes/3` of that projection). Optional request field `context_budget.warn_threshold` (0–1, default 0.25) is sealed on the request; start and the receipt both read that stored value. The CLI env `RESEARCH_SWARM_CONTEXT_BUDGET_WARN_THRESHOLD` is only a default when constructing a request from flags. Above the sealed threshold it warns and suggests splitting the material by lens (`focus`) or trimming it. It does not refuse.
+`start` / `create` prints `context_budget.share_of_budget` (estimator `canonical_bytes/3` of that projection). Optional request field `context_budget.warn_threshold` (0–1, default 0.25) is sealed on the request; start and the receipt both read that stored value. The CLI env `RESEARCH_SWARM_CONTEXT_BUDGET_WARN_THRESHOLD` is only a default when constructing a request from flags. At or above the sealed threshold it warns and suggests splitting the material by lens (`focus`) or trimming it. It does not refuse. The 25 % warning is the brake, not the goal: stay below it by attaching only the own, central files; do not fill the share with public material.
 
 ## 3. Search shape
 
@@ -40,4 +47,4 @@ After the run is terminal, the receipt and contract decide whether it paid. Do n
 | `capability_usage` | `final/run-receipt.v1.json` | Which authorised surfaces were used |
 | `context_budget` | same receipt, next to `capability_usage` | Tokens of attached material vs lens input (min / median / max from envelopes) and retained claims |
 
-Attachments paid if the cell with them retains enough verified claims to justify the share they took. Arm K of the lens campaign is the measurement, not this template.
+Attachments paid when they were own and central (arm K, +70 % retained claims). Public reports stacked on that class did not (+14 %, below "laws only"). Score `context_budget.retained_claims` against the share attached material took.

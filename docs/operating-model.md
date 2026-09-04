@@ -88,9 +88,18 @@ because intake JSON cannot carry them. The JSON is valid intake as written.
 1. **The result needed.** `question` is a decision or a deliverable with
    acceptance criteria, not a topic. `deliverable` says what would make that
    result sufficient.
-2. **Context the lenses cannot find.** Proprietary documents, decisions, current
-   state. Each `local_sources` path needs its size and a one-line justification
-   (the sibling markdown). Public URLs are `seed_urls`, discovered not attached.
+2. **Context the lenses cannot find.** Attach only what is own and central —
+   proprietary documents, decisions, current state that the lenses cannot
+   find outside. Each `local_sources` path needs its size and a one-line
+   justification (the sibling markdown). Public URLs and research already
+   on the web are `seed_urls`, discovered not attached. Campaign G arm K
+   (width 4, n=2) measured the split: two owner law documents retained
+   **+70 %** claims versus no attachments; stacking three public reports on
+   top of those laws was **+14 %** versus no attachments (below "laws
+   only") and one lens hit 505k input tokens. Runs
+   `rs_01M1PK5914F6X9A8RPPP24R5CP`, `rs_01M1PK59Y9QQ12Y0S6N2ZBPK4Y`,
+   `rs_01M1PK5AW515M5ECWQCNPVD96F`, `rs_01M1PK5BZZTH46A3FCP2F00SXG`,
+   `rs_01M1PK5D5A2ZH665GSF913JM5C`, `rs_01M1PK5EGAMATG6TGCH8JWKPNH`.
 3. **Search shape**, from measured data: width 4–8 for a bounded question, 32
    for a survey; depth rounds when follow-ups are expected; `tool_policy` /
    X-first `focus` when the answer lives in recent discourse; `branch_budget`
@@ -109,10 +118,13 @@ both read that stored value, so they cannot disagree. The CLI env
 constructing a request from flags; a value outside 0–1 is
 `INVALID_RESEARCH_REQUEST` and no run is created. At or above the sealed
 threshold the JSON includes `warning` suggesting a split by lens (`focus`) or
-a trim. It does not refuse. Seed pages actually fetched are already in tool
-usage; they are not added to that estimate. The same block is sealed on
-`final/run-receipt.v1.json` next to `capability_usage`, with lens input-token
-min / median / max from `provider/attempt-*/stdout*.json` and `retained_claims`.
+a trim. It does not refuse. The 25 % warning is the brake, not the goal:
+attach only the own, central files and stay well below the threshold; do
+not fill the share with public material. Seed pages actually fetched are
+already in tool usage; they are not added to that estimate. The same block
+is sealed on `final/run-receipt.v1.json` next to `capability_usage`, with
+lens input-token min / median / max from `provider/attempt-*/stdout*.json`
+and `retained_claims`.
 
 ## Worktrees and the editable install
 
