@@ -2913,15 +2913,26 @@ class ResearchController:
         if not isinstance(prior, Mapping):
             return
         existing = {str(row.get("claim_id")) for row in result.claims}
+        projected: dict[str, Mapping[str, Any]] = {}
         for row in prior.get("claims") or []:
             if not isinstance(row, Mapping):
                 continue
             raw_id = str(row.get("claim_id") or "").strip()
             if not raw_id:
                 continue
+            projected[_safe_id("claim", raw_id)] = row
+        raw_ids = prior.get("known_claim_ids")
+        if isinstance(raw_ids, list) and raw_ids:
+            ordered_ids = [
+                str(item).strip() for item in raw_ids if str(item).strip()
+            ]
+        else:
+            ordered_ids = list(projected)
+        for raw_id in ordered_ids:
             claim_id = _safe_id("claim", raw_id)
             if claim_id in existing:
                 continue
+            row = projected.get(claim_id, {})
             result.claims.append(
                 {
                     "claim_id": claim_id,
@@ -2930,7 +2941,7 @@ class ResearchController:
                     "claim_type": "material",
                     "is_atomic": True,
                     "temporal_scope": "current_snapshot",
-                    "owner_branch_id": row.get("owner_branch_id"),
+                    "owner_branch_id": row.get("owner_branch_id") if row else None,
                     "declaration_kind": "prior_claim",
                 }
             )
