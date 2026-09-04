@@ -306,3 +306,31 @@ def test_service_never_reinvokes_when_retrieval_preceded_failed_checkpoint_repla
         if line.strip()
     ]
     assert len({event["event_id"] for event in events}) == len(events)
+
+
+def test_atomic_write_replaces_checkpoint_while_a_reader_holds_it(
+    tmp_path: Path,
+) -> None:
+    """Windows denies os.replace if another handle still has the dest open.
+
+    MCP get_research polls checkpoint.v1.json while the supervisor writes it.
+    WinError 5 there is SUPERVISOR_FAILED and flakes the stdio reconnect test.
+    """
+
+    import threading
+    import time
+
+    from research_swarm.archive import atomic_write
+
+    dest = tmp_path / "runtime" / "checkpoint.v1.json"
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b'{"old":true}')
+    holder = dest.open("rb")
+
+    def release() -> None:
+        time.sleep(0.2)
+        holder.close()
+
+    threading.Thread(target=release, daemon=True).start()
+    atomic_write(dest, b'{"new":true}')
+    assert dest.read_bytes() == b'{"new":true}'

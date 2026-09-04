@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts for every worker call in the run, including the in-place cancelled retry), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` (representable-subset pruning: claim ids and `{evidence_id, claim_id, source_id}` rows, including worker-minted ids that never bound a source node). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` (representable-subset pruning: claim ids and `{evidence_id, claim_id, source_id}` rows, including worker-minted ids that never bound a source node). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -719,6 +719,73 @@ rates come from `final/run-receipt.v1.json` → `attempts_by_stop_reason`.
 
 Inspect `provider/attempt-*/stdout.json`, `stdout.retry-1.json`, and
 `attempt-retried.json`.
+
+### Oversized fetched pages
+
+Symptoms on a PANEL or SINGLE whose `seed_urls` (or discovered pages) are
+living standards: repeated `cancelled` / `WORKER_OUTPUT_MISSING`, interim
+status objects that say the page came back "truncated", `usage.input_tokens`
+already 100k+ by turn 2. Observed on WCAG 2.2 (`~512 KiB` origin HTML) and
+the WHATWG HTML multipage index (`rs_01M1NCAH7WN2EMDHV21DJ8HX5J`,
+`rs_01M1NAHN2BS4W3S75BNA5ZW9ZZ`). The #95 in-place retry hits the same
+pages the same way and does not help.
+
+Grok CLI delivers native `WebFetch` results straight to the model. The host
+does not intercept that tool result: `host_fetch.py` is a *second* origin
+retrieval for retention, after the session. grok 1.0.5 (`grok --help` and
+`[toolset.web_fetch]`, 2026-09-04) has `proxy_endpoint` / `allow_local` /
+`allowed_domains` and `GROK_WEB_FETCH=0|1` — no payload-cap flag. Grok
+already truncates with `[web_fetch content truncated: showing first N of M
+bytes.]` and saves the rest to the session folder; that remainder is still
+large enough to cancel the worker.
+
+`[toolset.web_fetch].proxy_endpoint` (and `GROK_WEB_FETCH_PROXY`) is a
+classic HTTP *egress* proxy, not a fetch-service the host can rewrite.
+Measured 2026-09-04 against grok 1.0.5 (`5115b46bc9`) in an isolated
+`GROK_HOME` (user `~/.grok/config.toml` untouched):
+
+```toml
+[toolset.web_fetch]
+proxy_endpoint = "http://127.0.0.1:52021"
+allow_local = true
+allowed_domains = ["example.com"]
+```
+
+`grok inspect --json` accepted the key (no `configWarnings` for
+`toolset.web_fetch`). A logging listener on that port then saw, for
+`WebFetch` of `https://example.com`:
+
+```text
+CONNECT example.com:443 HTTP/1.1
+Host: example.com:443
+```
+
+followed by a TLS ClientHello (`16 03 01…`). There was no `GET`/`POST` of
+the target URL as a parameter, and a distinctive `GATEWAY_MARKER` body
+never reached the model (`HTTP request failed` after the tunnel was not
+completed). HTTP target URLs are upgraded to HTTPS before fetch, so the
+same CONNECT+TLS path applies. A CONNECT proxy cannot return a capped
+body without MITM, which grok's rustls roots would reject. The host
+therefore cannot cap the worker-facing payload today.
+
+What the engine does:
+
+- System prompt: after grok's own truncation marker (or the word
+  `TRUNCATED`), fetch by section/anchor or `WebSearch` the clause; never a
+  second full `WebFetch` of the same URL. That instruction is the only
+  live mitigation.
+- There is no `web_fetch_payload_cap_bytes` field and no
+  `project_web_fetch_payload_for_worker` helper. A request that sets the
+  field is rejected as an unsupported intake key.
+- Origin bytes in `sources/raw` stay a second host GET after the session
+  (`HostSourceFetcher`); they are not the bytes the worker read.
+- `attempts_by_stop_reason` reads every `provider/attempt-*/stdout*.json`
+  (including `stdout.retry-1.json`). A run whose attempts all failed still
+  reports e.g. `{"cancelled": 2, "end_turn": 1}` instead of `{}`.
+
+```text
+python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('attempts_by_stop_reason'))"
+```
 
 ## Legitimate non-FAILED terminals
 

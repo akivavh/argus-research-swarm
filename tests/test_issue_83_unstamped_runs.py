@@ -278,6 +278,11 @@ def test_unstamped_stale_mismatch_does_not_block_get_recovery(
         owner_id="owner",
         client_id="codex",
     )
+    with catalog._transaction() as connection:
+        connection.execute(
+            "UPDATE runs SET created_at='2000-01-01T00:00:00Z' WHERE run_id=?",
+            (run.run_id,),
+        )
 
     polled = service.get_research(run.run_id)
     assert polled["recovery_requested"] is True

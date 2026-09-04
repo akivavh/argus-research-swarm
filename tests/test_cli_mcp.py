@@ -1481,6 +1481,38 @@ def test_input_is_consumed_once_and_changes_resumed_provider_invocation(
     assert catalog.verify_run(run_id, "same-owner", "cursor").valid
 
 
+def test_get_research_does_not_relaunch_a_newborn_queued_run(tmp_path: Path) -> None:
+    """A just-started QUEUED run has no lease yet; that is not an orphan.
+
+    get_research used to treat missing lease_owner as recovery and CIM-launch a
+    new supervisor on every poll. On Windows that storms Win32_Process.Create
+    and flakes test_mcp_stdio_survives_disconnect_and_reconnects_cross_client.
+    """
+
+    launches: list[str] = []
+    catalog = Catalog(tmp_path)
+    service = ResearchService(
+        root=tmp_path,
+        owner_id="owner",
+        client_id="cursor",
+        catalog=catalog,
+        launcher=launches.append,
+    )
+    started = service.start_research(
+        {"question": "q", "deliverable": "d", "visibility": "shared"},
+        idempotency_key="newborn-1",
+        roster=minimal_qualified_roster(),
+    )
+    run_id = started["run_id"]
+    assert started["state"] == "QUEUED"
+    assert launches == [run_id]
+    for _ in range(20):
+        polled = service.get_research(run_id)
+        assert polled["state"] == "QUEUED"
+        assert "recovery_requested" not in polled
+    assert launches == [run_id]
+
+
 def test_polling_recovers_expired_supervisor_but_respects_active_lease(
     tmp_path: Path,
 ) -> None:
