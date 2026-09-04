@@ -82,7 +82,10 @@ def _envelope(
     text: str,
     *,
     parent: str | None = None,
+    parent_claim_id: str | None = None,
 ) -> dict[str, Any]:
+    row = claim(claim_id, source_id, text, text)
+    row["parent_claim_id"] = parent_claim_id
     return output(
         sources=[
             source(
@@ -94,7 +97,7 @@ def _envelope(
                 access_state="retrieved",
             )
         ],
-        claims=[claim(claim_id, source_id, text, text)],
+        claims=[row],
         summary=text,
         stop_reason="No novel useful next action remains.",
     )
@@ -237,12 +240,21 @@ def test_continue_merges_child_source_linked_to_parent_source(tmp_path: Path) ->
             if row.get("source_id")
         ]
         parent_id = next(item for item in prior_ids if "parent-page" in item)
+        prior_claims = [
+            str(row.get("claim_id"))
+            for row in (invocation.prior_research_record.get("claims") or [])
+            if row.get("claim_id")
+        ]
+        parent_claim = next(
+            item for item in prior_claims if "c-parent" in item or "parent" in item
+        )
         return _envelope(
             "child-follow",
             "https://example.com/child-follow",
             "c-child",
             "Round 2 child cites the parent page.",
             parent=parent_id,
+            parent_claim_id=parent_claim,
         )
 
     provider = ScriptedProvider(script, resolved_model="grok-4.6")
@@ -314,6 +326,16 @@ def test_continue_merges_child_source_linked_to_parent_source(tmp_path: Path) ->
         for row in invocation.known_sources
     }
     assert parent_source_id in known_ids
+    child_claim = next(
+        row
+        for row in record["claims"]
+        if "Round 2 child cites the parent page." in str(row.get("text") or "")
+    )
+    assert child_claim.get("parent_claim_id")
+    round1_claim_ids = {
+        row.get("claim_id") for row in (round1["research_record"].get("claims") or [])
+    }
+    assert child_claim.get("parent_claim_id") in round1_claim_ids
 
 
 def test_continue_still_rejects_parent_source_absent_from_prior_and_run(

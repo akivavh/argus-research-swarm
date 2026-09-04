@@ -677,6 +677,7 @@ class ResearchController:
             return result
         result.state = "RUNNING"
         self._register_prior_sources(result)
+        self._register_prior_claims(result)
         self._apply_research_inputs(result, input_bindings)
         branch_index = {branch.branch_id: branch for branch in result.branches}
         source_index = {source["source_id"]: source for source in result.sources}
@@ -2528,6 +2529,38 @@ class ResearchController:
                 extra = tuple(item for item in prior_ids if item not in branch.source_ids)
                 if extra:
                     branch.source_ids = branch.source_ids + extra
+
+    def _register_prior_claims(self, result: ControllerResult) -> None:
+        """Put continuation-of claims on the child ledger as known_claims.
+
+        A child worker may parent a new claim on a prior ``claim_id``. Without
+        this copy, merge raises CLAIM_PARENT_MISSING and the record seals empty.
+        Ids that are in neither the prior record nor this run stay rejected.
+        """
+
+        prior = result.prior_research_record
+        if not isinstance(prior, Mapping):
+            return
+        existing = {str(row.get("claim_id")) for row in result.claims}
+        for row in prior.get("claims") or []:
+            if not isinstance(row, Mapping):
+                continue
+            claim_id = str(row.get("claim_id") or "").strip()
+            if not claim_id or claim_id in existing:
+                continue
+            result.claims.append(
+                {
+                    "claim_id": claim_id,
+                    "parent_claim_id": None,
+                    "text": str(row.get("text") or ""),
+                    "claim_type": "material",
+                    "is_atomic": True,
+                    "temporal_scope": "current_snapshot",
+                    "owner_branch_id": row.get("owner_branch_id"),
+                    "declaration_kind": "prior_claim",
+                }
+            )
+            existing.add(claim_id)
 
     def _new_client_selected_result(
         self,
