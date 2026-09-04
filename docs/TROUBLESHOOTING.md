@@ -45,10 +45,12 @@ wheels of the same version are distinguished by `distribution_tree_sha256`.
 `catalog.py` writes `runtime/engine-identity.v1.json` when the run is created
 (CLI and MCP both go through `create_run`). The supervisor recaptures its own
 identity at start and compares the receipt fields; a mismatch fails with
-`ENGINE_IDENTITY_MISMATCH` before any provider call. The receipt copies the
-creation snapshot at seal (`receipt_engine` in `engine_identity.py`). Capture
-is at creation on purpose: a checkout under a live run must not change what
-the receipt says ran.
+`ENGINE_IDENTITY_MISMATCH` before any provider call. A missing stamp (runs
+created before #39/#80) is not a mismatch: the supervisor adopts its live
+identity, writes the file, records `engine_identity_adopted`, and continues.
+The receipt copies the creation snapshot at seal (`receipt_engine` in
+`engine_identity.py`). Capture is at creation on purpose: a checkout under a
+live run must not change what the receipt says ran.
 
 `source: "installed"` with null git fields is **not** the same as "git was
 unavailable":
@@ -92,6 +94,32 @@ from the worktree whose code should run; an editable `.pth` pointing at
 another checkout is not enough. Recreate the run from that tree — do not
 resume the mismatched one.
 
+### Unstamped legacy runs (no `engine-identity.v1.json`)
+
+Runs created before #39/#80 have no `runtime/engine-identity.v1.json`. A
+missing stamp is **not** `ENGINE_IDENTITY_MISMATCH` (that code is only for a
+stamp that is present and different). The supervisor writes the live identity
+as the stamp, records `engine_identity_adopted` in the event journal, and
+continues. A previous supervisor that wrote `engine-identity-mismatch.v1.json`
+against `expected: null` does not block recovery.
+
+`research-swarm cancel <run_id>` only sets `cancel_requested=1`. Cooperative
+cancellation runs inside the supervisor, which honours that flag **before**
+comparing identities and **without** constructing the provider:
+
+```text
+research-swarm cancel <run_id> --idempotency-key <key>
+research-swarm get <run_id>
+```
+
+`get` relaunches recovery when the lease is expired or null. The recovered
+supervisor takes the run to `CANCELLED` (event journal and `final/run-receipt.v1.json`).
+
+`profiles normalize` counts as active only runs whose `lease_expires_at` is
+in the future. `QUEUED`/`RUNNING` with a null or expired lease are ignored
+orphans: they do not raise `REGISTRY_ACTIVE_RUNS`, and `--dry-run` (and a
+real normalize) lists each as `ignored orphan: <run_id>=<state> lease_expires_at=...`.
+
 ### `MISSING_ISOLATION_CONFIG`
 
 Intake refused to create a run because `RESEARCH_SWARM_GROK_ISOLATION_ROOT`
@@ -131,7 +159,9 @@ archive root. It rewrites every registry file to the current form, prints
 `profile_id@version: old -> new` or `sin cambios`, is idempotent, accepts
 `--dry-run`, copies rewritten files to
 `profile-registry/normalize-backup/<timestamp>/`, and refuses with
-`REGISTRY_ACTIVE_RUNS` while any run is `RUNNING` or `QUEUED`. Sealed roster
+`REGISTRY_ACTIVE_RUNS` while any run has a live lease (`lease_expires_at` in
+the future). `QUEUED`/`RUNNING` with a null or expired lease are ignored
+orphans and listed on stdout; they do not block normalize. Sealed roster
 pins are not rewritten; a pin of the old hash against a normalized file is
 still `ROSTER_PROFILE_HASH_MISMATCH`.
 

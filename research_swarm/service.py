@@ -1609,18 +1609,32 @@ class ResearchService:
         return "\n".join(lines) + "\n"
 
     def _refuse_mismatched_engine(self, run_id: str, archive: Any) -> None:
-        """Abort before provider work when this process is not the sealed engine."""
+        """Abort before provider work when this process is not the sealed engine.
+
+        A missing creation stamp is not a mismatch: adopt the live identity,
+        write ``runtime/engine-identity.v1.json``, and continue. Only a stamp
+        that is present and different refuses.
+        """
 
         from .engine_identity import (
             capture_engine_identity,
             identities_match,
             load_engine_identity,
             receipt_engine,
+            write_engine_identity,
             write_engine_identity_mismatch,
         )
 
         expected = load_engine_identity(archive)
         actual = capture_engine_identity()
+        if expected is None:
+            write_engine_identity(archive, actual)
+            archive.append_event(
+                "engine_identity_adopted",
+                {"identity": receipt_engine(actual)},
+                event_id=f"evt_engine-identity-adopted-{run_id}",
+            )
+            return
         if identities_match(expected, actual):
             return
         error = {
@@ -1669,15 +1683,18 @@ class ResearchService:
             raise ServiceError(exc.code, exc.message) from exc
 
     def _has_engine_identity_mismatch(self, run_id: str, record: Any) -> bool:
+        from .engine_identity import load_engine_identity, load_engine_identity_mismatch
+
+        archive = self.catalog.archive(run_id)
+        if load_engine_identity(archive) is None:
+            return False
         value = _plain(record)
         result = value.get("result")
         if isinstance(result, Mapping):
             error = result.get("error")
             if isinstance(error, Mapping) and error.get("code") == "ENGINE_IDENTITY_MISMATCH":
                 return True
-        from .engine_identity import load_engine_identity_mismatch
-
-        payload = load_engine_identity_mismatch(self.catalog.archive(run_id))
+        payload = load_engine_identity_mismatch(archive)
         return isinstance(payload, dict) and payload.get("code") == "ENGINE_IDENTITY_MISMATCH"
 
     @staticmethod
@@ -1755,11 +1772,12 @@ class ResearchService:
     def supervise(self, run_id: str) -> None:
         """Acquire a fenced lease, execute one run, archive, and seal it."""
 
-        self._get(run_id)
+        record = self._get(run_id)
         archive = self.catalog.archive(run_id)
         if not archive.sealed:
-            self._refuse_mismatched_engine(run_id, archive)
-            self._refuse_invalid_roster_profiles(run_id)
+            if not _plain(record).get("cancel_requested"):
+                self._refuse_mismatched_engine(run_id, archive)
+                self._refuse_invalid_roster_profiles(run_id)
         supervisor_id = f"sup-{uuid.uuid4().hex}"
         try:
             lease = self.catalog.acquire_lease(run_id, supervisor_id, ttl_seconds=900)

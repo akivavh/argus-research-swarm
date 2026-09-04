@@ -100,6 +100,7 @@ def test_normalize_refuses_running_or_queued_runs(tmp_path: Path) -> None:
         client_id="cli",
     )
     assert queued.state is RunState.QUEUED
+    lease = catalog.acquire_lease(queued.run_id, "normalize-guard")
     registry = ProfileRegistry(root / "profile-registry")
     with pytest.raises(ProfileRegistryError) as refused:
         registry.normalize()
@@ -111,6 +112,7 @@ def test_normalize_refuses_running_or_queued_runs(tmp_path: Path) -> None:
         state=RunState.RUNNING,
         owner_id="owner",
         client_id="cli",
+        fencing_token=lease.fencing_token,
     )
     with pytest.raises(ProfileRegistryError) as running:
         registry.normalize(dry_run=True)
