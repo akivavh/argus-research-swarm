@@ -24,7 +24,8 @@ frozen contract and the report **without paying for a new run** — see
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
 | `runtime/checkpoint.v1.json` | live state while the run is executing |
-| `runtime/engine-identity.v1.json` | Snapshot of tree hash, package version, `source`, and git fields taken at run **start**. The receipt copies this; a later checkout does not rewrite it. |
+| `runtime/engine-identity.v1.json` | Snapshot of tree hash, package version, `source`, and git fields taken at run **creation**. The receipt copies this; a later checkout does not rewrite it. |
+| `runtime/engine-identity-mismatch.v1.json` | Written when the supervisor's identity differs from the creation snapshot. The run stays `QUEUED`; no provider call is made. |
 
 ## Engine identity
 
@@ -41,10 +42,13 @@ wheels of the same version are distinguished by `distribution_tree_sha256`.
 | `branch` | `git rev-parse --abbrev-ref HEAD` at the same moment. Filled only when `source` is `checkout`. |
 | `dirty` | `true` when `git status --porcelain --untracked-files=all` is non-empty. Filled only when `source` is `checkout`. |
 
-`catalog.py` writes `runtime/engine-identity.v1.json` when the run is created.
-The receipt copies that snapshot at seal (`receipt_engine` in
-`engine_identity.py`). Capture is at start on purpose: a checkout under a
-live run must not change what the receipt says ran.
+`catalog.py` writes `runtime/engine-identity.v1.json` when the run is created
+(CLI and MCP both go through `create_run`). The supervisor recaptures its own
+identity at start and compares the receipt fields; a mismatch fails with
+`ENGINE_IDENTITY_MISMATCH` before any provider call. The receipt copies the
+creation snapshot at seal (`receipt_engine` in `engine_identity.py`). Capture
+is at creation on purpose: a checkout under a live run must not change what
+the receipt says ran.
 
 `source: "installed"` with null git fields is **not** the same as "git was
 unavailable":
@@ -64,6 +68,29 @@ python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='
 ```
 
 ## Error codes
+
+### `ENGINE_IDENTITY_MISMATCH`
+
+The supervisor that picked up the run is not the engine that created it. The
+creation snapshot (`runtime/engine-identity.v1.json`) and the supervisor's
+live identity differ on a receipt field (`distribution_tree_sha256`,
+`package_version`, `source`, `commit`, `branch`, or `dirty`). The run stays
+`QUEUED`. The mismatch is in `runtime/engine-identity-mismatch.v1.json`, the
+event journal, and `get_research` → `result.error`. No provider call is made.
+
+Typical cause on Windows: `_launch_detached` used to create the supervisor
+through `Win32_Process.Create` without `CurrentDirectory`. WMI does not
+inherit the caller's cwd, so `python -m research_swarm` resolved through the
+editable install (the principal checkout) instead of the worktree that created
+the run. `Start-Process` from a grok session is the other failure: the child
+dies with that session's Job Object when the turn ends, leaving `QUEUED` with
+`lease_owner: null`.
+
+The launcher now passes `CurrentDirectory` as the caller's cwd and still uses
+`Win32_Process.Create` so the supervisor is outside the Job Object. Launch
+from the worktree whose code should run; an editable `.pth` pointing at
+another checkout is not enough. Recreate the run from that tree — do not
+resume the mismatched one.
 
 ### `MISSING_ISOLATION_CONFIG`
 
@@ -88,6 +115,25 @@ the broken entry in `dropped: [{id, reason}]`. A whole external catalog that
 fails to load appears in `dropped` with its path. `list_runs` /
 `search_evidence` put an unreadable `RESEARCH_SWARM_EXTERNAL_ROOTS` path in
 `warnings: [{root, reason}]` instead of returning a silent partial list.
+
+`PROFILE_INVALID` on a live registry file whose stored `content_sha256` does
+not match the current canonical recomputation (historical `qualification_state`
+still on disk, hash from a pre-#72 engine) names `research-swarm profiles
+normalize`. `get_profile`, `resolve_roster`, and supervisor start fail with
+that code **before** a provider call. Do not wait for
+`attempt profile_ref does not match its archived snapshot` after workers run.
+
+Two engine generations must not share `%LOCALAPPDATA%\ResearchSwarm`. A
+pre-#72 engine rewrites files it reads: it puts `qualification_state` back and
+re-hashes, so pins taken under the current engine drift. After the old engine
+stops, run `research-swarm profiles normalize` (owner CLI, never MCP) on that
+archive root. It rewrites every registry file to the current form, prints
+`profile_id@version: old -> new` or `sin cambios`, is idempotent, accepts
+`--dry-run`, copies rewritten files to
+`profile-registry/normalize-backup/<timestamp>/`, and refuses with
+`REGISTRY_ACTIVE_RUNS` while any run is `RUNNING` or `QUEUED`. Sealed roster
+pins are not rewritten; a pin of the old hash against a normalized file is
+still `ROSTER_PROFILE_HASH_MISMATCH`.
 
 ### `MODE_TOPOLOGY_MISMATCH`
 

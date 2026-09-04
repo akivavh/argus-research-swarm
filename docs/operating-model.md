@@ -23,6 +23,7 @@ heading on this page.
 | `create_profile` or `adapt_profile`? | [Create or adapt](#create-or-adapt) |
 | How does the catalog work without certification states? | [Catalog without states](#catalog-without-states) |
 | What does the usage ledger measure? | [Usage ledger](#usage-ledger) |
+| How do git worktrees interact with the editable install? | [Worktrees and the editable install](#worktrees-and-the-editable-install) |
 
 ## Order of operations
 
@@ -69,6 +70,20 @@ not `report.md`. `report.md` is a projection of the same record.
 Hermes, Codex, Cursor, and unnamed MCP hosts: `selecting_client.client_kind`
 is one of `CODEX`, `CLAUDE`, `CURSOR`, `CLI`, `OTHER`. A host that is not the
 named three uses `OTHER`.
+
+## Worktrees and the editable install
+
+An editable install (`.pth` into the principal checkout) does not decide which
+tree a detached supervisor runs. On Windows the launcher creates the
+supervisor with `Win32_Process.Create` and sets `CurrentDirectory` to the
+caller's cwd, so `python -m research_swarm` imports that tree. The supervisor
+then compares its `engine_identity` with the snapshot sealed at creation and
+refuses `ENGINE_IDENTITY_MISMATCH` if they differ — the run stays `QUEUED`
+and the provider is not called.
+
+Launch from the worktree whose commit should execute. `engine.commit` on the
+receipt is that tree's HEAD, not the editable checkout's. See
+[ENGINE_IDENTITY_MISMATCH](TROUBLESHOOTING.md#engine_identity_mismatch).
 
 ## Two fields, not one
 
@@ -316,11 +331,14 @@ personal or privileged data to a provider.
 `qualification_state`, `qualification`, or `schema_version`.
 
 CLI equivalents live under `research-swarm profiles` (owner/admin; **not** MCP
-tools): `register`, `import-candidate`, `import-candidate-bundle`, `adapt`.
-`import-candidate` stores the source bytes and checks
+tools): `register`, `import-candidate`, `import-candidate-bundle`, `adapt`,
+`normalize`. `import-candidate` stores the source bytes and checks
 `provenance.upstream_sha256`. `import-candidate-bundle` seals a rebase
-directory inventoried by `manifest.v1.json`. There are no `qualify`,
-`prefer`, or `retire` verbs.
+directory inventoried by `manifest.v1.json`. `normalize` rewrites live
+registry files to the current canonical form (historical
+`qualification_state` stripped, `content_sha256` recomputed) and refuses
+while any run is `RUNNING` or `QUEUED`. There are no `qualify`, `prefer`,
+or `retire` verbs.
 
 MCP `create_profile` / `adapt_profile` call the same registry `register` path
 through `ClientCatalog`. Roster.v2 records origin and sharpening, not a

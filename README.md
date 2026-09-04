@@ -105,6 +105,8 @@ register the server as `command` + `args` only; they do not inherit a custom
 
 Without both, intake rejects the request with `MISSING_ISOLATION_CONFIG` before a run exists. `research-swarm doctor` checks the binary, the auth reference, and that the isolation root is writable.
 
+Git worktrees: launch from the checkout that should run. The detached supervisor inherits that cwd (`Win32_Process.Create` `CurrentDirectory` on Windows) so `python -m research_swarm` does not silently pick up the editable install's tree. If the supervisor's engine identity does not match the snapshot sealed at creation, the run stays `QUEUED` with `ENGINE_IDENTITY_MISMATCH`. Details: [docs/operating-model.md](docs/operating-model.md#worktrees-and-the-editable-install).
+
 Mutating operations require a fresh `idempotency_key`. Closing the stdio process does not stop a run. A terminal run is sealed and immobilized; blocked and failed runs are archived too.
 
 ## Command line
@@ -127,7 +129,7 @@ research-swarm artifacts RUN_ID
 research-swarm verify RUN_ID
 ```
 
-`start` requires `--roster`: the exact resolved `roster.v2` JSON (object, `@path`, or `-` for stdin; sealed `roster.v1` documents still start). Grok is research-only and cannot invent the roster. Default catalog flow: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start` with that roster. Imported catalogs are seed material. There is no `research-swarm resolve-roster` verb; produce the roster through MCP or by assembling roster JSON. What each catalog step *means* is [docs/operating-model.md](docs/operating-model.md).
+`start` requires `--roster`: the exact resolved `roster.v2` JSON (object, `@path`, or `-` for stdin; sealed `roster.v1` documents still start). Grok is research-only and cannot invent the roster. Default catalog flow: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start` with that roster. Imported catalogs are seed material. There is no `research-swarm resolve-roster` verb; produce the roster through MCP or by assembling roster JSON. Owner/admin profile verbs live under `research-swarm profiles` (`register`, `import-candidate`, `import-candidate-bundle`, `adapt`, `normalize`) and are never MCP tools. `profiles normalize` rewrites a live registry that a pre-#72 engine rehashed; see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#panel_invalid--profile_invalid). What each catalog step *means* is [docs/operating-model.md](docs/operating-model.md).
 
 The request form is `"local_sources": ["C:\\path\\to\\audit.canvas"]`; the CLI
 flag `--local-source` is repeatable. Supported audit formats include `.canvas`,
