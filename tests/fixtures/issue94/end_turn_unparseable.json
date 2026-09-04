@@ -1,0 +1,14 @@
+{
+  "stopReason": "end_turn",
+  "num_turns": 4,
+  "structuredOutput": null,
+  "sessionId": "ac5b9ea1-6bcd-5bc6-86b5-761ab7417110",
+  "text": "worker finished without a JSON object",
+  "usage": {
+    "input_tokens": 261488,
+    "output_tokens": 18419,
+    "total_tokens": 332387
+  },
+  "requestId": "39c5ad8d-3d05-4c03-94de-f41a1ac3c137",
+  "structuredOutputError": "model did not produce structured output"
+}

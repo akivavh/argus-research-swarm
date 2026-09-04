@@ -1530,6 +1530,18 @@ class ResearchController:
         attempt: DynamicAttempt,
         exc: ProviderError,
     ) -> None:
+        details = exc.details if isinstance(exc.details, Mapping) else {}
+        if details.get("retried"):
+            self._emit(
+                "attempt_retried",
+                {
+                    "attempt_id": attempt.attempt_id,
+                    "reason": str(details.get("stop_reason") or "cancelled"),
+                    "session_id": attempt.session_id,
+                    "num_turns": details.get("num_turns"),
+                    "structured_output_error": details.get("structured_output_error"),
+                },
+            )
         if exc.ambiguous:
             try:
                 reconciled = self.provider.reconcile(
@@ -1934,6 +1946,16 @@ class ResearchController:
         invocation: ProviderInvocation | None = None,
     ) -> None:
         receipt = provider_result.receipt
+        if receipt.attempt_retried:
+            self._emit(
+                "attempt_retried",
+                {
+                    "attempt_id": attempt.attempt_id,
+                    "reason": receipt.attempt_retry_reason or "cancelled",
+                    "session_id": receipt.session_id,
+                    "cli_stop_reasons": list(receipt.cli_stop_reasons),
+                },
+            )
         try:
             output, artifacts = self._namespace_provider_result(
                 result, branch, attempt, provider_result
