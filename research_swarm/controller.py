@@ -52,8 +52,20 @@ from .provider import (
     REQUESTED_MODEL,
     TOOL_CONTRACT_ASSIGNED,
     TOOL_CONTRACT_NONE,
+    TOOL_CONTRACT_WEB,
     WEB_TOOLS,
     WorkerOutput,
+)
+from .source_origin import (
+    annotate_coverage_origins,
+    annotate_source_origins,
+    summarize_sources_by_origin,
+    tool_call_counts,
+)
+from .tool_policy import (
+    TOOL_POLICY_VIOLATION,
+    resolve_allowed_native_tools,
+    unknown_tool_policy_members,
 )
 from .retention import RetainedArtifact, RetentionError, RetentionStore
 from .models import (
@@ -636,6 +648,19 @@ class ResearchController:
         prior_research_record: Mapping[str, Any] | None = None,
     ) -> ControllerResult:
         payload = _request_mapping(request)
+        policy = payload.get("tool_policy")
+        if isinstance(policy, Mapping) and policy.get("members"):
+            roster_members = (
+                list(roster.get("members") or [])
+                if isinstance(roster, Mapping)
+                else []
+            )
+            unknown = unknown_tool_policy_members(policy, roster_members)
+            if unknown:
+                raise ControllerError(
+                    "TOOL_POLICY_UNKNOWN_MEMBER",
+                    f"tool_policy.members names unknown member_id(s): {unknown}",
+                )
         declared_local_sources = tuple(payload.get("local_sources", []))
         if declared_local_sources:
             if not isinstance(local_source_bundle, Mapping):
@@ -1293,6 +1318,17 @@ class ResearchController:
         ):
             # Local files and empty seed_urls have nothing to fetch, in any topology.
             tool_contract = TOOL_CONTRACT_NONE
+        member_binding = result.roster_bindings.get(branch.branch_id)
+        member_id = None
+        if isinstance(member_binding, Mapping) and member_binding.get("member_id"):
+            member_id = str(member_binding["member_id"])
+        resolved_contract = (
+            tool_contract if tool_contract is not None else TOOL_CONTRACT_WEB
+        )
+        policy = payload.get("tool_policy") if isinstance(payload.get("tool_policy"), Mapping) else None
+        allowed = resolve_allowed_native_tools(
+            resolved_contract, policy, member_id=member_id
+        )
         return ProviderInvocation(
             run_id=result.run_id,
             attempt_id=attempt.attempt_id,
@@ -1309,6 +1345,11 @@ class ResearchController:
             ),
             local_source_documents=assigned_docs,
             assigned_urls=assigned_urls,
+            **(
+                {"allowed_native_tools": tuple(sorted(allowed))}
+                if allowed is not None
+                else {}
+            ),
             failed_branches=failed_branches,
             partition_shape=partition_shape,
             **({"tool_contract": tool_contract} if tool_contract is not None else {}),
@@ -1534,6 +1575,8 @@ class ResearchController:
             failure["details"] = exc.details
         result.failed_branches.append(failure)
         result.error = {"code": "PARTIAL_PROVIDER_FAILURE", "message": exc.message}
+        if exc.code == TOOL_POLICY_VIOLATION:
+            self._emit("tool_policy_violation", failure)
         self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
         self._checkpoint(result)
 
@@ -4355,6 +4398,8 @@ class ResearchController:
         counts = {state: 0 for state in sorted(terminal)}
         for row in result.coverage:
             counts[row["state"]] += 1
+        annotate_source_origins(result.sources)
+        annotate_coverage_origins(result.coverage)
         result.coverage_manifest = {
             "bounded_to": "provider_visible_result_set",
             "completeness_claim": False,
@@ -4363,6 +4408,13 @@ class ResearchController:
             "merged_rows": extra_rows,
             "social_scope": result.request.get("social_scope"),
             "time_window": result.request.get("time_window"),
+            "sources_by_origin": summarize_sources_by_origin(
+                result.sources,
+                tool_call_counts(
+                    journal_events=result.journal_events,
+                    provider_receipts=result.provider_receipts,
+                ),
+            ),
         }
 
     @staticmethod

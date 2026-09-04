@@ -29,7 +29,7 @@ _CLAIM_FIELDS = (
     "exact_gap",
     "owner_branch_id",
 )
-_SOURCE_FIELDS = ("source_id", "url", "access_state", "title", "kind")
+_SOURCE_FIELDS = ("source_id", "url", "access_state", "title", "kind", "origin")
 _FOLLOWUP_FIELDS = ("claim_id", "state", "exact_action")
 _GAP_FIELDS = ("claim_id", "text")
 
@@ -59,6 +59,9 @@ def build_research_record(
         for row in result.get("sources") or []
         if isinstance(row, Mapping)
     ]
+    from .source_origin import annotate_source_origins
+
+    annotate_source_origins(sources)
     limitations: list[dict[str, Any]] = []
     for claim in claims:
         gap = claim.get("exact_gap")

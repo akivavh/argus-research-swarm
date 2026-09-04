@@ -25,6 +25,7 @@ from .local_sources import (
     reject_undeclared_local_source_mentions,
 )
 from .models import IntakeError, ResearchMode, ResearchRequest, Visibility
+from .tool_policy import normalize_tool_policy
 
 
 ALLOWED_FIELDS = frozenset(
@@ -39,6 +40,7 @@ ALLOWED_FIELDS = frozenset(
         "local_sources",
         "lots",
         "owner_context",
+        "tool_policy",
         "mode",
         "visibility",
     }
@@ -287,6 +289,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         local_sources=local_sources,
         lots=lots,
         owner_context=_owner_context(value.get("owner_context")),
+        tool_policy=normalize_tool_policy(value.get("tool_policy")),
         mode=mode,
         visibility=visibility,
         schema_version=schema_version,

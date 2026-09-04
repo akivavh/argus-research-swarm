@@ -605,6 +605,9 @@ class ResearchRequest:
     # Who the research is for, each line tagged with who asserted it. A client
     # may infer the owner's profile; it may not sign the owner's name to it.
     owner_context: tuple[Mapping[str, str], ...] = ()
+    # Per-run native tool allow/deny (WebSearch, WebFetch, XSearch). Omitted
+    # means the current WEB/ASSIGNED/NONE contract is unchanged.
+    tool_policy: Mapping[str, Any] | None = None
     mode: ResearchMode = ResearchMode.AUTO
     visibility: Visibility = Visibility.SHARED
     schema_version: str = "research-request.v1"
@@ -633,6 +636,15 @@ class ResearchRequest:
             value["local_sources"] = list(self.local_sources)
         if self.lots:
             value["lots"] = [dict(row) for row in self.lots]
+        if self.tool_policy:
+            value["tool_policy"] = dict(self.tool_policy)
+            members = self.tool_policy.get("members")
+            if isinstance(members, Mapping):
+                value["tool_policy"]["members"] = {
+                    str(member_id): dict(layer)
+                    for member_id, layer in members.items()
+                    if isinstance(layer, Mapping)
+                }
         return value
 
 
