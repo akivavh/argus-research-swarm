@@ -9,7 +9,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ..controller import ControllerResult, resolve_registered_source_id
+from ..controller import (
+    ControllerResult,
+    apply_only_x_claim_followup,
+    bind_discovered_via,
+    resolve_registered_source_id,
+)
+from ..source_origin import annotate_source_origins
 from .shared_v1 import (
     CONTRACT_VERSION,
     SharedResearchContract,
@@ -826,6 +832,9 @@ def compile_shared_contract(
 
     if not isinstance(result, ControllerResult):
         result = ControllerResult.from_sealed_payload(result)
+    annotate_source_origins(result.sources)
+    bind_discovered_via(result.sources, result.source_aliases, result.journal_events)
+    apply_only_x_claim_followup(result)
     if not result.contract_ready:
         raise CompilationError(
             "RUN_NOT_CONTRACT_READY",
@@ -1067,6 +1076,8 @@ def compile_shared_contract(
     ledger: list[dict[str, Any]] = deepcopy(result.ledger_revisions)
     synthesis_claims: list[dict[str, Any]] = []
     latest_by_claim: dict[str, dict[str, Any]] = {}
+    class_counts: dict[str, int] = defaultdict(int)
+    class_notes: list[str] = []
     for event in ledger:
         latest_by_claim[event["claim_id"]] = event
     for claim in result.claims:
@@ -1084,6 +1095,10 @@ def compile_shared_contract(
                 "statement": claim["text"],
             }
         )
+        klass = claim.get("verification_class")
+        if klass in {"only_x", "x_verified_web", "only_web"}:
+            class_counts[str(klass)] += 1
+            class_notes.append(f"{claim['claim_id']}: {klass}")
 
     input_artifacts = []
     observed_artifacts: set[tuple[str, str]] = set()
@@ -1197,11 +1212,24 @@ def compile_shared_contract(
             "claims": synthesis_claims,
             "recommendation": {
                 "decision": "EVIDENCE_LEDGER_RESULT",
-                "summary": _synthesis_summary(synthesis_claims),
+                "summary": _synthesis_summary(synthesis_claims, class_counts),
                 "conditions": [item["exact_action"] for item in followups if item["state"] == "requested"],
             },
             "limitations": [
                 "Social/community nodes are discovery lineage and cannot alone decide world claims.",
+                *(
+                    [
+                        (
+                            "Verification class: "
+                            f"{class_counts['only_x']} only_x, "
+                            f"{class_counts['x_verified_web']} x_verified_web, "
+                            f"{class_counts['only_web']} only_web."
+                        )
+                    ]
+                    if class_counts
+                    else []
+                ),
+                *class_notes,
                 *(result.warnings or []),
             ],
             "open_followup_ids": open_followups,
@@ -1266,14 +1294,25 @@ def _ledger_reason(disposition: str, packets: list[dict[str, Any]]) -> str:
     return "Available material is insufficient for adopt or reject."
 
 
-def _synthesis_summary(claims: list[dict[str, Any]]) -> str:
+def _synthesis_summary(
+    claims: list[dict[str, Any]],
+    class_counts: Mapping[str, int] | None = None,
+) -> str:
     counts: dict[str, int] = defaultdict(int)
     for claim in claims:
         counts[claim["disposition"]] += 1
-    return (
+    summary = (
         f"Evidence ledger: {counts['adopt']} adopted, {counts['reject']} rejected, "
         f"{counts['followup_required']} follow-up required, {counts['unknown']} unknown."
     )
+    if class_counts:
+        summary += (
+            " Verification class: "
+            f"{int(class_counts.get('only_x') or 0)} only_x, "
+            f"{int(class_counts.get('x_verified_web') or 0)} x_verified_web, "
+            f"{int(class_counts.get('only_web') or 0)} only_web."
+        )
+    return summary
 
 
 __all__ = [

@@ -29,7 +29,15 @@ _CLAIM_FIELDS = (
     "exact_gap",
     "owner_branch_id",
 )
-_SOURCE_FIELDS = ("source_id", "url", "access_state", "title", "kind", "origin")
+_SOURCE_FIELDS = (
+    "source_id",
+    "url",
+    "access_state",
+    "title",
+    "kind",
+    "origin",
+    "discovered_via",
+)
 _FOLLOWUP_FIELDS = ("claim_id", "state", "exact_action")
 _GAP_FIELDS = ("claim_id", "text")
 

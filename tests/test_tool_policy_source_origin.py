@@ -405,9 +405,10 @@ def test_summarize_sources_by_origin_counts_exclusive_mixed_locators() -> None:
         ],
         {"XSearch": 2, "WebSearch": 1, "WebFetch": 3},
     )
-    assert summary["x"] == {"retained": 2, "exclusive": 1}
-    assert summary["web"] == {"retained": 1, "exclusive": 1}
-    assert summary["local"] == {"retained": 1, "exclusive": 1}
+    zeros = {"leads": 0, "verified_via": 0, "supporting_claims": 0}
+    assert summary["x"] == {"retained": 2, "exclusive": 1, **zeros}
+    assert summary["web"] == {"retained": 1, "exclusive": 1, **zeros}
+    assert summary["local"] == {"retained": 1, "exclusive": 1, **zeros}
     assert summary["tool_calls"] == {
         "XSearch": 2,
         "WebSearch": 1,

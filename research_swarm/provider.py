@@ -235,6 +235,11 @@ _WEB_V2_TOOL_LIMIT = (
 _X_DISCOVERY_HIERARCHY = (
     "X/social posts as discovery leads only, never as world authority"
 )
+_X_VERIFY_WEB_INSTRUCTION = (
+    "When you assert from an X/social post, cite the web source you verified "
+    "against in the same claim (a second evidence packet), or mark the claim "
+    "followup_required."
+)
 FROZEN_CORPUS_SYSTEM_PROMPT = (
     "You are one analysis worker inside a host-controlled paired profile evaluation. "
     "Use only the immutable frozen corpus embedded in the prompt. No tools are available: "
@@ -4033,6 +4038,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             "On DOI/paper 403/Cloudflare/reCAPTCHA, use paper-search-mcp before marking inaccessible.",
             "For every WebFetch-backed source, set source.url to that call's exact URL argument.",
             "Report source hops, access gaps, quote proposals, coverage, and novel branch proposals only.",
+            _X_VERIFY_WEB_INSTRUCTION,
         ]
     from .lots import BATCHES_SYNTHESIS_BRANCH_ID
 
@@ -4191,8 +4197,13 @@ def _web_v2_method_overlay(method: Mapping[str, Any]) -> dict[str, Any]:
         rewritten.insert(0, _WEB_V2_TOOL_LIMIT)
     overlay["limits"] = rewritten
     hierarchy = [str(item) for item in (overlay.get("source_hierarchy") or [])]
+    prepended: list[str] = []
     if _X_DISCOVERY_HIERARCHY not in hierarchy:
-        overlay["source_hierarchy"] = [_X_DISCOVERY_HIERARCHY, *hierarchy]
+        prepended.append(_X_DISCOVERY_HIERARCHY)
+    if _X_VERIFY_WEB_INSTRUCTION not in hierarchy:
+        prepended.append(_X_VERIFY_WEB_INSTRUCTION)
+    if prepended:
+        overlay["source_hierarchy"] = [*prepended, *hierarchy]
     return overlay
 
 

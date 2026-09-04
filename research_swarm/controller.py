@@ -14,7 +14,7 @@ import hashlib
 import json
 import uuid
 from collections import deque
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
@@ -58,8 +58,11 @@ from .provider import (
     WorkerOutput,
 )
 from .source_origin import (
+    DISCOVERY_KINDS,
     annotate_coverage_origins,
     annotate_source_origins,
+    claim_verification_class,
+    origin_for_source,
     summarize_sources_by_origin,
     tool_call_counts,
 )
@@ -357,6 +360,239 @@ def rewrite_registered_parent_ids(
             source["parent_source_id"] = resolved
         elif parent not in source_index and is_invented_seed_label(parent):
             source["parent_source_id"] = None
+
+
+def _canonical_locator(url: str | None) -> str | None:
+    if not isinstance(url, str) or not url.strip():
+        return None
+    try:
+        return canonical_url(url)
+    except PolicyViolation:
+        return url.strip()
+
+
+def bind_discovered_via(
+    sources: list[dict[str, Any]],
+    source_aliases: Mapping[str, str] | None = None,
+    journal_events: Sequence[Mapping[str, Any]] = (),
+) -> None:
+    """Host-bind discovered_via from lead URLs and discovery parents.
+
+    Distinct from ``parent_source_id`` (fetch chain). A retrieved URL that
+    first appeared on a lead/signal, or whose parent is a discovery/x node,
+    points at that discovering source. Self-links are stored as null.
+    """
+
+    aliases = dict(source_aliases or {})
+    by_id = {str(item["source_id"]): item for item in sources if item.get("source_id")}
+    lead_by_url: dict[str, str] = {}
+
+    def _resolve(source_id: str | None) -> str | None:
+        if not source_id:
+            return None
+        current = aliases.get(source_id, source_id)
+        return current if current in by_id else None
+
+    def _remember_lead(url: str | None, source_id: str | None) -> None:
+        key = _canonical_locator(url)
+        resolved = _resolve(source_id)
+        if key and resolved:
+            lead_by_url.setdefault(key, resolved)
+
+    for event in journal_events:
+        if not isinstance(event, Mapping):
+            continue
+        if event.get("event_type") not in {"lead_extracted", "signal_observed"}:
+            continue
+        payload = event.get("payload")
+        if not isinstance(payload, Mapping):
+            continue
+        url = payload.get("url") if isinstance(payload.get("url"), str) else None
+        source_id = payload.get("source_id") if isinstance(payload.get("source_id"), str) else None
+        _remember_lead(url, source_id)
+    for source in sources:
+        if source.get("kind") not in DISCOVERY_KINDS:
+            continue
+        url = source.get("url") if isinstance(source.get("url"), str) else None
+        _remember_lead(url, str(source.get("source_id") or ""))
+
+    for source in sources:
+        source_id = str(source.get("source_id") or "")
+        url_key = _canonical_locator(
+            source.get("url") if isinstance(source.get("url"), str) else None
+        )
+        via: str | None = None
+        lead_id = lead_by_url.get(url_key) if url_key else None
+        if lead_id and lead_id != source_id:
+            via = lead_id
+        parent = source.get("parent_source_id")
+        parent_id = _resolve(str(parent) if parent else None)
+        parent_node = by_id.get(parent_id) if parent_id else None
+        if via is None and parent_node is not None and parent_id != source_id:
+            parent_kind = parent_node.get("kind")
+            parent_origin = parent_node.get("origin") or origin_for_source(parent_node)
+            if parent_kind in DISCOVERY_KINDS or parent_origin == "x":
+                via = parent_id
+            elif lead_id == source_id:
+                via = parent_id
+        if via == source_id:
+            via = None
+        source["discovered_via"] = via
+
+
+ONLY_X_FOLLOWUP_GAP = (
+    "only_x claim needs a web verification packet on the same claim, "
+    "or an explicit followup_required mark."
+)
+
+
+def append_ledger_revision(
+    result: ControllerResult,
+    claim_id: str,
+    *,
+    reason: str | None = None,
+) -> dict[str, Any] | None:
+    packets = [row for row in result.evidence if row["claim_id"] == claim_id]
+    decisive = {row["disposition"] for row in packets}
+    if "adopt" in decisive and "reject" in decisive:
+        disposition = (
+            "followup_required"
+            if any(
+                row["claim_id"] == claim_id and row.get("state") == "requested"
+                for row in result.followups
+            )
+            else "unknown"
+        )
+    elif "reject" in decisive:
+        disposition = "reject"
+    elif "adopt" in decisive:
+        disposition = "adopt"
+    elif "followup_required" in decisive:
+        disposition = "followup_required"
+    else:
+        disposition = "unknown"
+    previous = next(
+        (row for row in reversed(result.ledger_revisions) if row["claim_id"] == claim_id),
+        None,
+    )
+    evidence_ids = sorted(row["evidence_id"] for row in packets)
+    if (
+        previous
+        and previous["evidence_ids"] == evidence_ids
+        and previous["disposition"] == disposition
+    ):
+        return None
+    ordinal = 1 + sum(row["claim_id"] == claim_id for row in result.ledger_revisions)
+    event = {
+        "event_id": _safe_id("ledger", f"{result.run_id}:{claim_id}:{ordinal}"),
+        "event_type": "append" if previous is None else "revision",
+        "occurred_at": _utc_now(),
+        "claim_id": claim_id,
+        "disposition": disposition,
+        "evidence_ids": evidence_ids,
+        "actor": "research-swarm-controller-v1",
+        "rule_id": "SOURCE-FIRST-EXACT-CITATION-SEMANTIC-V1",
+        "previous_event_id": previous["event_id"] if previous else None,
+        "previous_event_hash": previous["event_hash"] if previous else None,
+        "event_hash": "0" * 64,
+        "reason": reason
+        or (
+            "Conflicting decisive material remains unresolved."
+            if "adopt" in decisive and "reject" in decisive
+            else "Disposition recomputed from all host-validated evidence packets."
+        ),
+    }
+    event["event_hash"] = ledger_event_hash(event)
+    result.ledger_revisions.append(event)
+    return event
+
+
+def apply_only_x_claim_followup(result: ControllerResult) -> list[str]:
+    """Class claims and mark unmarked only_x as followup_required."""
+
+    annotate_source_origins(result.sources)
+    added: list[str] = []
+    covered = {
+        item.get("claim_id")
+        for item in result.followups
+        if isinstance(item, Mapping) and item.get("claim_id")
+    }
+    default_branch = result.branches[0].branch_id if result.branches else None
+    for claim in result.claims:
+        claim_id = str(claim.get("claim_id") or "")
+        if not claim_id:
+            continue
+        klass = claim_verification_class(
+            claim_id, evidence=result.evidence, sources=result.sources
+        )
+        claim["verification_class"] = klass
+        if klass != "only_x":
+            continue
+        latest = next(
+            (
+                row
+                for row in reversed(result.ledger_revisions)
+                if row.get("claim_id") == claim_id
+            ),
+            None,
+        )
+        already = latest is not None and latest.get("disposition") == "followup_required"
+        if not already:
+            for packet in result.evidence:
+                if packet.get("claim_id") != claim_id:
+                    continue
+                if packet.get("disposition") not in {"adopt", "reject"}:
+                    packet["disposition"] = "followup_required"
+                    if not packet.get("exact_gap"):
+                        packet["exact_gap"] = ONLY_X_FOLLOWUP_GAP
+            reason = "only_x claim auto-marked followup_required."
+            if latest is not None:
+                # In-place: a new revision with the same packets fails
+                # revision_without_new_evidence on the frozen contract.
+                latest["disposition"] = "followup_required"
+                latest["reason"] = reason
+                latest["event_hash"] = ledger_event_hash(latest)
+            else:
+                append_ledger_revision(result, claim_id, reason=reason)
+        if claim_id not in covered:
+            followup_id = _safe_id("followup", f"only-x:{claim_id}")
+            owner = claim.get("owner_branch_id") or default_branch
+            result.followups.append(
+                {
+                    "followup_id": followup_id,
+                    "claim_id": claim_id,
+                    "gap": ONLY_X_FOLLOWUP_GAP,
+                    "exact_action": (
+                        "Cite a web source verified against this X/social lead "
+                        "in the same claim, or keep followup_required."
+                    ),
+                    "decision_change": (
+                        "A web verification packet can change the disposition "
+                        "of this only_x claim."
+                    ),
+                    "owner_branch_id": owner,
+                    "state": "requested",
+                    "evidence_ids": [
+                        row["evidence_id"]
+                        for row in result.evidence
+                        if row.get("claim_id") == claim_id
+                    ],
+                    "source_ids": [
+                        row["source_id"]
+                        for row in result.evidence
+                        if row.get("claim_id") == claim_id and row.get("source_id")
+                    ],
+                }
+            )
+            covered.add(claim_id)
+        warning = (
+            f"only_x claim {claim_id} marked followup_required "
+            "(no web verification packet)."
+        )
+        if warning not in result.warnings:
+            result.warnings.append(warning)
+            added.append(warning)
+    return added
 
 
 class ControllerError(RuntimeError):
@@ -961,6 +1197,7 @@ class ResearchController:
                         )
                     else:
                         result.state = "COMPLETED"
+                        self._prepare_lineage(result)
                         result.stop_reason = self._derive_stop_reason(result)
                         if result.failed_branches and result.selection_mode == "CLIENT_SELECTED":
                             if is_batch_mode(result.route_mode):
@@ -2501,6 +2738,7 @@ class ResearchController:
                 {
                     "source_id": seed_ids[index],
                     "parent_source_id": None,
+                    "discovered_via": None,
                     "kind": "signal" if is_social_url(url) else "lead",
                     "url": canonical_url(url),
                     "title": "Owner-provided seed",
@@ -2558,6 +2796,7 @@ class ResearchController:
             source = {
                 "source_id": source_id,
                 "parent_source_id": None,
+                "discovered_via": None,
                 "kind": "material",
                 "url": None,
                 "title": f"Owner-provided local source {index}",
@@ -2773,6 +3012,7 @@ class ResearchController:
                 {
                     "source_id": seed_ids[index],
                     "parent_source_id": None,
+                    "discovered_via": None,
                     "kind": "signal" if is_social_url(url) else "lead",
                     "url": canonical_url(url),
                     "title": "Owner-provided seed",
@@ -3822,6 +4062,7 @@ class ResearchController:
                 **deepcopy(proposed),
                 "source_id": source_id,
                 "parent_source_id": parent_id,
+                "discovered_via": None,
                 "url": url,
                 "kind": kind,
                 "access_state": access_state,
@@ -3866,6 +4107,9 @@ class ResearchController:
             )
         rewrite_registered_parent_ids(
             result.sources, source_index, result.source_aliases
+        )
+        bind_discovered_via(
+            result.sources, result.source_aliases, result.journal_events
         )
         return added
 
@@ -4052,54 +4296,9 @@ class ResearchController:
                 )
 
     def _append_ledger_revision(self, result: ControllerResult, claim_id: str) -> None:
-        packets = [row for row in result.evidence if row["claim_id"] == claim_id]
-        decisive = {row["disposition"] for row in packets}
-        if "adopt" in decisive and "reject" in decisive:
-            disposition = "followup_required" if any(
-                row["claim_id"] == claim_id and row.get("state") == "requested"
-                for row in result.followups
-            ) else "unknown"
-        elif "reject" in decisive:
-            disposition = "reject"
-        elif "adopt" in decisive:
-            disposition = "adopt"
-        elif "followup_required" in decisive:
-            disposition = "followup_required"
-        else:
-            disposition = "unknown"
-        previous = next(
-            (
-                row
-                for row in reversed(result.ledger_revisions)
-                if row["claim_id"] == claim_id
-            ),
-            None,
-        )
-        evidence_ids = sorted(row["evidence_id"] for row in packets)
-        if previous and previous["evidence_ids"] == evidence_ids and previous["disposition"] == disposition:
-            return
-        ordinal = 1 + sum(row["claim_id"] == claim_id for row in result.ledger_revisions)
-        event = {
-            "event_id": _safe_id("ledger", f"{result.run_id}:{claim_id}:{ordinal}"),
-            "event_type": "append" if previous is None else "revision",
-            "occurred_at": _utc_now(),
-            "claim_id": claim_id,
-            "disposition": disposition,
-            "evidence_ids": evidence_ids,
-            "actor": "research-swarm-controller-v1",
-            "rule_id": "SOURCE-FIRST-EXACT-CITATION-SEMANTIC-V1",
-            "previous_event_id": previous["event_id"] if previous else None,
-            "previous_event_hash": previous["event_hash"] if previous else None,
-            "event_hash": "0" * 64,
-            "reason": (
-                "Conflicting decisive material remains unresolved."
-                if "adopt" in decisive and "reject" in decisive
-                else "Disposition recomputed from all host-validated evidence packets."
-            ),
-        }
-        event["event_hash"] = ledger_event_hash(event)
-        result.ledger_revisions.append(event)
-        self._emit("ledger_revised", event)
+        event = append_ledger_revision(result, claim_id)
+        if event is not None:
+            self._emit("ledger_revised", event)
 
     def _project_absence_ledger(self, result: ControllerResult) -> None:
         """Republish each absence with the sources it was actually bounded to.
@@ -4448,7 +4647,7 @@ class ResearchController:
         counts = {state: 0 for state in sorted(terminal)}
         for row in result.coverage:
             counts[row["state"]] += 1
-        annotate_source_origins(result.sources)
+        ResearchController._prepare_lineage(result)
         annotate_coverage_origins(result.coverage)
         result.coverage_manifest = {
             "bounded_to": "provider_visible_result_set",
@@ -4464,8 +4663,18 @@ class ResearchController:
                     journal_events=result.journal_events,
                     provider_receipts=result.provider_receipts,
                 ),
+                evidence=result.evidence,
+                claims=result.claims,
             ),
         }
+
+    @staticmethod
+    def _prepare_lineage(result: ControllerResult) -> None:
+        annotate_source_origins(result.sources)
+        bind_discovered_via(
+            result.sources, result.source_aliases, result.journal_events
+        )
+        apply_only_x_claim_followup(result)
 
     @staticmethod
     def _aggregate_telemetry(result: ControllerResult) -> None:
