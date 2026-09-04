@@ -405,6 +405,16 @@ def build_parser() -> argparse.ArgumentParser:
     adapt.add_argument("version", help="immutable source version")
     adapt.add_argument("--snapshot", required=True, metavar="@FILE")
 
+    profile_normalize = profile_sub.add_parser(
+        "normalize",
+        help="rewrite registry files to the current canonical form; owner/admin, never MCP",
+    )
+    profile_normalize.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="report old -> new hashes without rewriting files",
+    )
+
     sub.add_parser("mcp")
 
     supervise = sub.add_parser("_supervise", help=argparse.SUPPRESS)
@@ -468,12 +478,16 @@ def _dispatch_profiles(args: argparse.Namespace) -> dict[str, Any]:
                 args.version,
                 _profile_snapshot(args.snapshot),
             )
+        elif command == "normalize":
+            return registry.normalize(dry_run=bool(args.dry_run))
         else:
             raise ServiceError("PROFILE_OPERATION_FAILED", f"unknown profile command: {command}")
         return {"operation": command, "profile": selected.snapshot}
     except ServiceError:
         raise
     except ProfileRegistryError as exc:
+        if exc.code != "PROFILE_STORE_ERROR":
+            raise ServiceError(exc.code, str(exc)) from exc
         raise ServiceError("PROFILE_OPERATION_FAILED", str(exc)) from exc
     except Exception as exc:
         # Model/schema validation errors remain machine-readable at the CLI
@@ -771,6 +785,9 @@ def main(
             return 0
         if args.command == "profiles":
             result = _dispatch_profiles(args)
+            if args.profile_command == "normalize":
+                print("\n".join(result["table"]), file=sys.stdout, flush=True)
+                return 0
             print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
             return 0
         if args.command == "live-campaign":

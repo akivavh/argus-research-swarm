@@ -116,6 +116,25 @@ fails to load appears in `dropped` with its path. `list_runs` /
 `search_evidence` put an unreadable `RESEARCH_SWARM_EXTERNAL_ROOTS` path in
 `warnings: [{root, reason}]` instead of returning a silent partial list.
 
+`PROFILE_INVALID` on a live registry file whose stored `content_sha256` does
+not match the current canonical recomputation (historical `qualification_state`
+still on disk, hash from a pre-#72 engine) names `research-swarm profiles
+normalize`. `get_profile`, `resolve_roster`, and supervisor start fail with
+that code **before** a provider call. Do not wait for
+`attempt profile_ref does not match its archived snapshot` after workers run.
+
+Two engine generations must not share `%LOCALAPPDATA%\ResearchSwarm`. A
+pre-#72 engine rewrites files it reads: it puts `qualification_state` back and
+re-hashes, so pins taken under the current engine drift. After the old engine
+stops, run `research-swarm profiles normalize` (owner CLI, never MCP) on that
+archive root. It rewrites every registry file to the current form, prints
+`profile_id@version: old -> new` or `sin cambios`, is idempotent, accepts
+`--dry-run`, copies rewritten files to
+`profile-registry/normalize-backup/<timestamp>/`, and refuses with
+`REGISTRY_ACTIVE_RUNS` while any run is `RUNNING` or `QUEUED`. Sealed roster
+pins are not rewritten; a pin of the old hash against a normalized file is
+still `ROSTER_PROFILE_HASH_MISMATCH`.
+
 ### `MODE_TOPOLOGY_MISMATCH`
 
 `start_research` (or `continue_research`) received a roster and an explicit

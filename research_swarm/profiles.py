@@ -22,10 +22,11 @@ from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Iterable, Mapping
 
-from .archive import RunArchive, _ExclusiveFileLock, canonical_json, sha256_bytes
+from .archive import RunArchive, _ExclusiveFileLock, atomic_write, canonical_json, sha256_bytes
 from .models import (
     HISTORICAL_QUALIFICATION_STATES,
     Capability,
+    RunState,
     drop_historical_qualification_state,
     validate_profile_ref,
     validate_specialist_profile_snapshot,
@@ -73,6 +74,8 @@ _LEGAL_DATA_CLASSES = frozenset(
         "LEGALLY_PRIVILEGED",
     }
 )
+_NORMALIZE_HINT = "run `research-swarm profiles normalize`"
+_ACTIVE_RUN_STATES = frozenset({RunState.RUNNING, RunState.QUEUED})
 
 
 def _canonical_bytes(value: Mapping[str, Any]) -> bytes:
@@ -928,20 +931,127 @@ class ProfileRegistry:
     def _read(self, path: Path) -> dict[str, Any]:
         return self._read_unverified(path)
 
+    def normalize(self, *, dry_run: bool = False) -> dict[str, Any]:
+        """Rewrite every registry file to the current canonical form.
+
+        Strips historical ``qualification_state`` and recomputes
+        ``content_sha256``. Refuses to run while any catalog run is
+        ``RUNNING`` or ``QUEUED``. Owner/admin CLI only.
+        """
+
+        self._refuse_active_runs()
+        rows: list[dict[str, Any]] = []
+        table: list[str] = []
+        rewritten: list[tuple[Path, bytes, bytes]] = []
+        if self.profiles_dir.is_dir():
+            with self._lock, _ExclusiveFileLock(self._process_lock_path):
+                for path in sorted(self.profiles_dir.glob("profile-*.json")):
+                    raw = self._load_registry_object(path)
+                    try:
+                        canonical = validate_specialist_profile_snapshot(
+                            drop_historical_qualification_state(raw)
+                        )
+                    except Exception as exc:
+                        raise ProfileRegistryError(
+                            f"cannot normalize {path.name}: {exc}",
+                            code="PROFILE_INVALID",
+                        ) from exc
+                    old_hash = str(raw.get("content_sha256") or "")
+                    new_hash = str(canonical["content_sha256"])
+                    profile_id = str(canonical["profile_id"])
+                    version = str(canonical["version"])
+                    new_bytes = _canonical_bytes(canonical)
+                    old_bytes = path.read_bytes()
+                    changed = old_bytes != new_bytes
+                    label = f"{profile_id}@{version}"
+                    table.append(
+                        f"{label}: {old_hash} -> {new_hash}" if changed else f"{label}: sin cambios"
+                    )
+                    rows.append(
+                        {
+                            "profile_id": profile_id,
+                            "version": version,
+                            "old_content_sha256": old_hash,
+                            "new_content_sha256": new_hash,
+                            "changed": changed,
+                        }
+                    )
+                    if changed:
+                        rewritten.append((path, old_bytes, new_bytes))
+                backup_dir = None
+                if rewritten and not dry_run:
+                    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                    backup_root = self.root / "normalize-backup" / stamp
+                    backup_root.mkdir(parents=True, exist_ok=True)
+                    for path, old_bytes, new_bytes in rewritten:
+                        (backup_root / path.name).write_bytes(old_bytes)
+                        atomic_write(path, new_bytes)
+                    backup_dir = str(backup_root)
+        else:
+            backup_dir = None
+        return {
+            "operation": "normalize",
+            "dry_run": dry_run,
+            "backup_dir": backup_dir,
+            "rows": rows,
+            "table": table,
+        }
+
+    def _refuse_active_runs(self) -> None:
+        db_path = self.archive_root / "catalog.sqlite"
+        if not db_path.is_file():
+            return
+        from .catalog import Catalog
+
+        catalog = Catalog.open_existing(self.archive_root)
+        active = [
+            record
+            for record in catalog.list_visible_runs()
+            if record.state in _ACTIVE_RUN_STATES
+        ]
+        if not active:
+            return
+        listed = ", ".join(f"{record.run_id}={record.state.value}" for record in active)
+        raise ProfileRegistryError(
+            "profiles normalize refuses to run while the catalog has RUNNING or "
+            f"QUEUED runs: {listed}",
+            code="REGISTRY_ACTIVE_RUNS",
+        )
+
     @staticmethod
-    def _read_unverified(path: Path) -> dict[str, Any]:
+    def _load_registry_object(path: Path) -> dict[str, Any]:
         if path.is_symlink() or not path.is_file():
             raise ProfileRegistryError(f"unsafe registry entry: {path}")
         try:
             value = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise ProfileRegistryError(f"invalid registry entry {path.name}: {exc}") from exc
+        if not isinstance(value, dict):
+            raise ProfileRegistryError(f"invalid registry entry {path.name}: not an object")
+        return value
+
+    @staticmethod
+    def _noncanonical_hash_error(path: Path) -> ProfileRegistryError:
+        return ProfileRegistryError(
+            f"registry entry {path.name} content_sha256 does not match the "
+            f"current canonical form; {_NORMALIZE_HINT}",
+            code="PROFILE_INVALID",
+        )
+
+    @staticmethod
+    def _read_unverified(path: Path) -> dict[str, Any]:
+        value = ProfileRegistry._load_registry_object(path)
         try:
             normalized = validate_specialist_profile_snapshot(value)
         except Exception as exc:
+            if "content_sha256 mismatch" in str(exc):
+                raise ProfileRegistry._noncanonical_hash_error(path) from exc
             raise ProfileRegistryError(f"invalid registry entry {path.name}: {exc}") from exc
         if path.name != _identity_name(normalized["profile_id"], normalized["version"]):
             raise ProfileRegistryError(f"registry identity/path mismatch: {path.name}")
+        canonical = drop_historical_qualification_state(normalized)
+        if str(canonical.get("content_sha256")) != str(normalized["content_sha256"]):
+            raise ProfileRegistry._noncanonical_hash_error(path)
         return normalized
 
 

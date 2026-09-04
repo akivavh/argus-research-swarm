@@ -1654,6 +1654,20 @@ class ResearchService:
             pass
         raise ServiceError(error["code"], error["message"])
 
+    def _refuse_invalid_roster_profiles(self, run_id: str) -> None:
+        """Abort before the provider factory when a live registry file is unusable."""
+
+        roster = self.catalog.load_roster(run_id)
+        if not roster:
+            return
+        members = roster.get("members") or []
+        if not isinstance(members, list):
+            return
+        try:
+            self.client_catalog.verify_roster_profile_pins(members)
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
     def _has_engine_identity_mismatch(self, run_id: str, record: Any) -> bool:
         value = _plain(record)
         result = value.get("result")
@@ -1745,6 +1759,7 @@ class ResearchService:
         archive = self.catalog.archive(run_id)
         if not archive.sealed:
             self._refuse_mismatched_engine(run_id, archive)
+            self._refuse_invalid_roster_profiles(run_id)
         supervisor_id = f"sup-{uuid.uuid4().hex}"
         try:
             lease = self.catalog.acquire_lease(run_id, supervisor_id, ttl_seconds=900)
