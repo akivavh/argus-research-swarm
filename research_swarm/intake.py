@@ -25,6 +25,11 @@ from .local_sources import (
     reject_undeclared_local_source_mentions,
 )
 from .models import IntakeError, ResearchMode, ResearchRequest, Visibility
+from .host_fetch import (
+    DEFAULT_WEB_FETCH_PAYLOAD_CAP_BYTES,
+    MAX_WEB_FETCH_PAYLOAD_CAP_BYTES,
+    MIN_WEB_FETCH_PAYLOAD_CAP_BYTES,
+)
 from .tool_policy import normalize_tool_policy
 
 
@@ -41,6 +46,7 @@ ALLOWED_FIELDS = frozenset(
         "lots",
         "owner_context",
         "tool_policy",
+        "web_fetch_payload_cap_bytes",
         "mode",
         "visibility",
     }
@@ -176,6 +182,19 @@ def _owner_context(value: Any) -> tuple[Mapping[str, str], ...]:
     return tuple(output)
 
 
+def _web_fetch_payload_cap_bytes(value: Any) -> int:
+    if value is None:
+        return DEFAULT_WEB_FETCH_PAYLOAD_CAP_BYTES
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise IntakeError("web_fetch_payload_cap_bytes must be an integer")
+    if value < MIN_WEB_FETCH_PAYLOAD_CAP_BYTES or value > MAX_WEB_FETCH_PAYLOAD_CAP_BYTES:
+        raise IntakeError(
+            "web_fetch_payload_cap_bytes must be between "
+            f"{MIN_WEB_FETCH_PAYLOAD_CAP_BYTES} and {MAX_WEB_FETCH_PAYLOAD_CAP_BYTES}"
+        )
+    return value
+
+
 def _seed_urls(value: Any) -> tuple[str, ...]:
     values = _string_tuple(value, "seed_urls")
     output: list[str] = []
@@ -290,6 +309,9 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         lots=lots,
         owner_context=_owner_context(value.get("owner_context")),
         tool_policy=normalize_tool_policy(value.get("tool_policy")),
+        web_fetch_payload_cap_bytes=_web_fetch_payload_cap_bytes(
+            value.get("web_fetch_payload_cap_bytes")
+        ),
         mode=mode,
         visibility=visibility,
         schema_version=schema_version,

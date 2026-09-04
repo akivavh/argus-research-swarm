@@ -220,11 +220,53 @@ def _search_queries_from_receipts(
     return queries
 
 
+def _stop_reason_from_envelope_file(path: Path) -> str | None:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    from .provider import _cli_envelope_from_stdout, _cli_stop_reason
+
+    return _cli_stop_reason(_cli_envelope_from_stdout(raw))
+
+
+def _attempts_by_stop_reason_from_envelopes(run_root: Path | None) -> dict[str, int] | None:
+    """Count stopReason on every provider/attempt-*/stdout*.json, retries included."""
+
+    if run_root is None:
+        return None
+    provider = run_root / "provider"
+    if not provider.is_dir():
+        return None
+    counts: dict[str, int] = {}
+    found = False
+    for path in sorted(provider.glob("*/stdout*.json")):
+        if not path.is_file():
+            continue
+        found = True
+        reason = _stop_reason_from_envelope_file(path)
+        if not reason:
+            continue
+        counts[reason] = counts.get(reason, 0) + 1
+    if not found:
+        return None
+    return counts
+
+
 def _attempts_by_stop_reason(
     receipts: Sequence[Mapping[str, Any]] | Sequence[Any],
+    *,
+    run_root: Path | None = None,
 ) -> dict[str, int]:
-    """Count grok CLI stopReason values across every attempt, retries included."""
+    """Count grok CLI stopReason values across every attempt, retries included.
 
+    Failed attempts never land in provider_receipts. Envelope files on disk
+    (stdout.json, stdout.retry-1.json) are the complete set.
+    """
+
+    envelope_counts = _attempts_by_stop_reason_from_envelopes(run_root)
+    if envelope_counts is not None:
+        return envelope_counts
     counts: dict[str, int] = {}
     for receipt in receipts:
         if not isinstance(receipt, Mapping):
@@ -238,6 +280,17 @@ def _attempts_by_stop_reason(
                 continue
             counts[key] = counts.get(key, 0) + 1
     return counts
+
+
+def _receipt_web_fetch_payload_cap_bytes(request_payload: Any) -> int:
+    from .host_fetch import DEFAULT_WEB_FETCH_PAYLOAD_CAP_BYTES
+
+    if not isinstance(request_payload, Mapping):
+        return DEFAULT_WEB_FETCH_PAYLOAD_CAP_BYTES
+    value = request_payload.get("web_fetch_payload_cap_bytes")
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return DEFAULT_WEB_FETCH_PAYLOAD_CAP_BYTES
 
 
 def _initial_phase_empty_by_profile_id(
@@ -2423,7 +2476,12 @@ class ResearchService:
             ],
             "inaccessible_audit_sources": inaccessible_audit_sources,
             "provider_receipts": provider_receipts,
-            "attempts_by_stop_reason": _attempts_by_stop_reason(provider_receipts),
+            "attempts_by_stop_reason": _attempts_by_stop_reason(
+                provider_receipts, run_root=archive.path
+            ),
+            "web_fetch_payload_cap_bytes": _receipt_web_fetch_payload_cap_bytes(
+                request_payload
+            ),
             "search_queries": _search_queries_from_receipts(provider_receipts),
             "branch_genealogy": list(result_dict.get("branch_genealogy") or []),
             "profile_selections": profile_selections,
