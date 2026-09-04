@@ -23,6 +23,7 @@ heading on this page.
 | `create_profile` or `adapt_profile`? | [Create or adapt](#create-or-adapt) |
 | How does the catalog work without certification states? | [Catalog without states](#catalog-without-states) |
 | What does the usage ledger measure? | [Usage ledger](#usage-ledger) |
+| How do I restrict WebSearch / WebFetch / XSearch for a run? | [Tool policy](#tool-policy) |
 | How do git worktrees interact with the editable install? | [Worktrees and the editable install](#worktrees-and-the-editable-install) |
 
 ## Order of operations
@@ -399,6 +400,37 @@ can show different numbers to different clients. A `private` run of another
 
 It does not judge quality, rank lenses, or replace the width experiment.
 Issue #49 is where search diversity versus per-run `focus` is measured.
+
+## Tool policy
+
+A run may declare which native Grok tools workers may use. Put it on
+`research-request.v1` as `tool_policy`. Names are the native surfaces:
+`WebSearch`, `WebFetch`, `XSearch`. Omit the field and the current
+WEB / ASSIGNED / NONE contract is unchanged.
+
+```json
+{
+  "tool_policy": {
+    "deny": ["XSearch"]
+  }
+}
+```
+
+`allow` is optional: if present, the worker only receives those tools
+(intersected with the contract). `deny` is subtracted after that. Optional
+`members` overlays the same shape per `member_id` from the roster. Unknown
+member ids fail closed (`TOOL_POLICY_UNKNOWN_MEMBER`) before a provider call.
+
+The host withholds denied tools from the Grok session (`--tools` / `--allow` /
+`--deny`, same mechanism ASSIGNED uses to restrict WebFetch). If a worker
+still calls a denied tool, the attempt is not accepted: event
+`tool_policy_violation` and `failed_branches[].code` = `TOOL_POLICY_VIOLATION`.
+
+The sealed `request.v1.json` stores the declared policy. `final/run-receipt.v1.json`
+echoes it as `tool_policy` with `applied_native_tools` (the run-level WEB set
+after allow/deny). Per-source host class (`x`, `web`, `local`) and the run
+summary `sources_by_origin` live on the same receipt; see
+[TROUBLESHOOTING.md](TROUBLESHOOTING.md#sources_by_origin).
 
 ## After start
 

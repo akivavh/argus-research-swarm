@@ -825,6 +825,21 @@ class ResearchService:
             request=request_dict,
             allow_controller_owned_topology=allow_controller_owned_topology,
         )
+        from .tool_policy import unknown_tool_policy_members
+
+        unknown_members = unknown_tool_policy_members(
+            request_dict.get("tool_policy")
+            if isinstance(request_dict.get("tool_policy"), Mapping)
+            else None,
+            list((validated_roster or {}).get("members") or [])
+            if isinstance(validated_roster, Mapping)
+            else [],
+        )
+        if unknown_members:
+            raise ServiceError(
+                "TOOL_POLICY_UNKNOWN_MEMBER",
+                f"tool_policy.members names unknown member_id(s): {unknown_members}",
+            )
         mode_note = self._mode_resolution_note(request_dict, validated_roster)
         local_source_loader = None
         if parsed.local_sources:
@@ -2329,6 +2344,39 @@ class ResearchService:
         except Exception:
             sealed_roster = None
         provider_receipts = list(result_dict.get("provider_receipts", []))
+        from .source_origin import (
+            annotate_source_origins,
+            summarize_sources_by_origin,
+            tool_call_counts,
+        )
+        from .tool_policy import receipt_tool_policy
+
+        sources = [
+            dict(row)
+            if isinstance(row, Mapping)
+            else row
+            for row in (result_dict.get("sources") or [])
+        ]
+        annotate_source_origins(
+            [row for row in sources if isinstance(row, Mapping)]
+        )
+        manifest = dict(result_dict.get("coverage_manifest") or {})
+        origin_summary = manifest.get("sources_by_origin")
+        if not isinstance(origin_summary, Mapping):
+            origin_summary = summarize_sources_by_origin(
+                [row for row in sources if isinstance(row, Mapping)],
+                tool_call_counts(
+                    journal_events=result_dict.get("journal_events") or [],
+                    provider_receipts=provider_receipts,
+                ),
+            )
+            manifest["sources_by_origin"] = origin_summary
+        request_payload = result_dict.get("request")
+        echoed_policy = receipt_tool_policy(
+            request_payload.get("tool_policy")
+            if isinstance(request_payload, Mapping)
+            else None
+        )
         receipt = {
             "schema_version": "run-receipt.v1",
             "run_id": run_id,
@@ -2361,7 +2409,9 @@ class ResearchService:
             "initial_phase_empty_by_profile_id": _initial_phase_empty_by_profile_id(
                 result_dict
             ),
-            "coverage_manifest": dict(result_dict.get("coverage_manifest") or {}),
+            "coverage_manifest": manifest,
+            "sources_by_origin": dict(origin_summary),
+            **({"tool_policy": echoed_policy} if echoed_policy else {}),
             "terminal_artifact_ids": [
                 "controller-result-v1",
                 RECORD_ARTIFACT_ID,
