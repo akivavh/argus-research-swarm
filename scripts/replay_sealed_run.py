@@ -340,23 +340,38 @@ def _omission_record(omitted: Any) -> dict[str, list[Any]]:
             dict(row) if isinstance(row, Mapping) else {"evidence_id": row}
             for row in omitted.get("omitted_packets") or []
         ]
+        rebound = [
+            dict(row) if isinstance(row, Mapping) else {"evidence_id": row}
+            for row in omitted.get("rebound_packets") or []
+        ]
         return {
             "omitted_claims": [str(item) for item in omitted.get("omitted_claims") or []],
             "omitted_packets": packets,
+            "rebound_packets": rebound,
         }
     if isinstance(omitted, list):
-        return {"omitted_claims": [str(item) for item in omitted], "omitted_packets": []}
-    return {"omitted_claims": [], "omitted_packets": []}
+        return {
+            "omitted_claims": [str(item) for item in omitted],
+            "omitted_packets": [],
+            "rebound_packets": [],
+        }
+    return {"omitted_claims": [], "omitted_packets": [], "rebound_packets": []}
 
 
 def _merge_omissions(*records: Any) -> dict[str, list[Any]]:
     claims: list[str] = []
     packets: list[dict[str, Any]] = []
+    rebound: list[dict[str, Any]] = []
     seen_claims: set[str] = set()
     seen_packets: set[str] = set()
+    seen_rebound: set[str] = set()
     for record in records:
         if isinstance(record, list) and record and not isinstance(record[0], Mapping):
-            normalized = {"omitted_claims": record, "omitted_packets": []}
+            normalized = {
+                "omitted_claims": record,
+                "omitted_packets": [],
+                "rebound_packets": [],
+            }
         else:
             normalized = _omission_record(record)
         for claim_id in normalized["omitted_claims"]:
@@ -364,11 +379,20 @@ def _merge_omissions(*records: Any) -> dict[str, list[Any]]:
                 seen_claims.add(claim_id)
                 claims.append(claim_id)
         for packet in normalized["omitted_packets"]:
-            key = str(packet.get("evidence_id") or packet)
+            key = str(packet.get("evidence_id") or packet.get("followup_id") or packet)
             if key not in seen_packets:
                 seen_packets.add(key)
                 packets.append(packet)
-    return {"omitted_claims": claims, "omitted_packets": packets}
+        for packet in normalized.get("rebound_packets") or []:
+            key = str(packet.get("evidence_id") or packet)
+            if key not in seen_rebound:
+                seen_rebound.add(key)
+                rebound.append(packet)
+    return {
+        "omitted_claims": claims,
+        "omitted_packets": packets,
+        "rebound_packets": rebound,
+    }
 
 
 def compile_replayed(
@@ -383,7 +407,11 @@ def compile_replayed(
         "schema_version": None,
         "synthesis_claims": 0,
         "full_compile_error": None,
-        "subset_omitted": {"omitted_claims": [], "omitted_packets": []},
+        "subset_omitted": {
+            "omitted_claims": [],
+            "omitted_packets": [],
+            "rebound_packets": [],
+        },
         "subset_compile_error": None,
         "document": None,
     }
