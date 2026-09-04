@@ -420,6 +420,7 @@ def _seal_receipt(
     *,
     request_body: dict[str, Any],
     result_extra: dict[str, Any] | None = None,
+    idempotency_key: str = "seal-policy",
 ) -> dict[str, Any]:
     catalog = Catalog(tmp_path)
     service = ResearchService(
@@ -431,7 +432,7 @@ def _seal_receipt(
     )
     started = service.start_research(
         request_body,
-        idempotency_key="seal-policy",
+        idempotency_key=idempotency_key,
         roster=minimal_qualified_roster(),
     )
     run_id = started["run_id"]
