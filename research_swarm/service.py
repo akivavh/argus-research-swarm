@@ -970,6 +970,7 @@ class ResearchService:
         )
         if response["state"] not in TERMINAL_STATES:
             self._launcher(response["run_id"])
+        response["context_budget"] = self._intake_context_budget(response["run_id"])
         return response
 
     def get_research(self, run_id: str) -> dict[str, Any]:
@@ -1150,6 +1151,7 @@ class ResearchService:
                 write_prior_research_record(archive, ingest)
         if response["state"] not in TERMINAL_STATES:
             self._launcher(response["run_id"])
+        response["context_budget"] = self._intake_context_budget(response["run_id"])
         return response
 
     def cancel_research(self, run_id: str, *, idempotency_key: str) -> dict[str, Any]:
@@ -2489,6 +2491,7 @@ class ResearchService:
         except Exception:
             continuation_of = None
         from .capability_usage import derive_capability_usage
+        from .context_budget import derive_context_budget
 
         capability_usage = derive_capability_usage(
             result=result_dict,
@@ -2496,6 +2499,10 @@ class ResearchService:
             tool_policy=echoed_policy,
             mode_resolution=mode_resolution,
             continuation_of=continuation_of,
+        )
+        context_budget = derive_context_budget(
+            run_root=archive.path,
+            result=result_dict,
         )
         receipt = {
             "schema_version": "run-receipt.v1",
@@ -2544,6 +2551,7 @@ class ResearchService:
             "sources_by_origin": dict(origin_summary),
             **({"tool_policy": echoed_policy} if echoed_policy else {}),
             "capability_usage": capability_usage,
+            "context_budget": context_budget,
             "terminal_artifact_ids": [
                 "controller-result-v1",
                 RECORD_ARTIFACT_ID,
@@ -3234,6 +3242,15 @@ class ResearchService:
         if note is not None:
             response["mode_resolution"] = note
         return response
+
+    def _intake_context_budget(self, run_id: str) -> dict[str, Any]:
+        from .context_budget import intake_context_budget
+
+        try:
+            root = self.catalog.archive(run_id).path
+        except Exception:
+            root = None
+        return intake_context_budget(root)
 
     def _configured_provider_context(self) -> dict[str, Any]:
         fixture_configured = bool(os.environ.get("RESEARCH_SWARM_TEST_PROVIDER_FIXTURE"))

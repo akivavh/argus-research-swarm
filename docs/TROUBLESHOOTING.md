@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds; native `calls` reuse `sources_by_origin.tool_calls`), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` (representable-subset pruning: claim ids and `{evidence_id, claim_id, source_id}` rows, including worker-minted ids that never bound a source node). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive counts by host class `x`/`web`/`local`, plus `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds; native `calls` reuse `sources_by_origin.tool_calls`), `context_budget` (attached-material token estimate `canonical_bytes/4`, share of the per-lens budget, lens input-token min/median/max from envelopes, retained claims), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` (representable-subset pruning: claim ids and `{evidence_id, claim_id, source_id}` rows, including worker-minted ids that never bound a source node). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -392,6 +392,19 @@ from `runtime/events.v1.jsonl` and marked `derived_from_events`. See
 
 ```text
 python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('capability_usage'))"
+```
+
+### `context_budget`
+
+`final/run-receipt.v1.json` → `context_budget` is derived at seal. Attached
+material is host-projected local sources (`canonical_bytes/4`); seed fetches
+stay in tool usage. `lens_input_tokens` is min / median / max of
+`usage.input_tokens` on `provider/attempt-*/stdout*.json`. `start` prints the
+same share and, at or above 25% of the 475,424-token per-lens budget, a warning
+to split by `focus` or trim — it does not refuse.
+
+```text
+python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('context_budget'))"
 ```
 
 ### `TRACE_TOOL_RECEIPT_ORPHAN`
