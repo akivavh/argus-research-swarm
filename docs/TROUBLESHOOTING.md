@@ -617,11 +617,40 @@ absent after stripping, the pinned Grok binary is the defect.
 
 ### `CLAIM_PARENT_MISSING`
 
-A claim names a `parent_claim_id` that is not in the run ledger. The offending
-branch fails alone; siblings are preserved. Usual causes: worker invented a
-parent id, or a rooted follow-up cited a claim from another branch that never
-merged. Fix the packet / parent wiring; on old runs, reprocess to keep the
-intact siblings.
+A claim names a `parent_claim_id` that is not in the run ledger after
+canonicalization. Current engines **do not fail the run**: they clear that
+parent link, keep the claim, record a warning, and add an `absence_ledger` /
+`limitations` note. Sibling members keep their claims and the run still
+emits a contract.
+
+Two observed causes:
+
+1. **Doubled prefix (engine defect).** Continuation workers copy a prior
+   `claim_id` that already starts with `claim:` and prepend `claim:` again.
+   `attempt_outputs` then carry `parent_claim_id` values like
+   `claim:claim:attempt:branch:roster:m2:2:claim:d7-40-70` while the parent
+   record has `claim:attempt:branch:roster:m2:2:claim:d7-40-70`. Identify it
+   with `python -c` (never open the whole file):
+
+   ```text
+   python -c "import json; d=json.load(open('final/controller-result.v1.json', encoding='utf-8')); rows=[(c.get('claim_id'), c.get('parent_claim_id')) for out in (d.get('attempt_outputs') or {}).values() for c in out.get('claims') or [] if str(c.get('parent_claim_id') or '').startswith('claim:claim:')];
+   [print(a, b) for a, b in rows[:12]]; print('doubled', len(rows))"
+   ```
+
+   Current engines collapse `claim:claim:X` to `claim:X` at worker ingest,
+   namespacing, prior-claim registration, and merge (same helper for
+   `source:` / `attempt:` / `followup:`). Replay leftover
+   `attempt_outputs` through the current merge to recover the claims.
+
+2. **Invented or truncated parent.** The cited id is still absent after
+   canonicalization (worker invented it, or the prior-record ingest omitted
+   that claim). The link is cleared; the claim and the rest of the panel
+   stay. Older engines raised `CLAIM_PARENT_MISSING` at merge and, when
+   every member hit it, sealed **0 claims** with
+   `PARTIAL_MEMBER_FAILURE` (`rs_01M1N6WEJM5Q72P489DFVGNT06`,
+   `rs_01M1N80NC70QQT7Q6Q8X9T2C1Y`, continuations of
+   `rs_01M1N5RHBP1TKEG8K9J6KYE1GN`). Reprocess those archives; do not pay
+   for a new run just to recover the leftover outputs.
 
 ### `PROMPT_EXCEEDS_PROVIDER_BUDGET`
 
