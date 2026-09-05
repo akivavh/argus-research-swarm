@@ -58,13 +58,17 @@ from .provider import (
     WorkerOutput,
 )
 from .source_origin import (
+    DECISIVE_DISPOSITIONS,
     DISCOVERY_KINDS,
     annotate_coverage_origins,
     annotate_source_origins,
-    claim_verification_class,
+    claim_evidence_profile,
+    discovery_origin_from_profile,
     origin_for_source,
+    sources_by_id,
     summarize_sources_by_origin,
     tool_call_counts,
+    verification_class_from_profile,
 )
 from .tool_policy import (
     TOOL_POLICY_VIOLATION,
@@ -518,14 +522,17 @@ def apply_only_x_claim_followup(result: ControllerResult) -> list[str]:
         if isinstance(item, Mapping) and item.get("claim_id")
     }
     default_branch = result.branches[0].branch_id if result.branches else None
+    by_source_id = sources_by_id(result.sources)
     for claim in result.claims:
         claim_id = str(claim.get("claim_id") or "")
         if not claim_id:
             continue
-        klass = claim_verification_class(
-            claim_id, evidence=result.evidence, sources=result.sources
+        profile = claim_evidence_profile(
+            claim_id, evidence=result.evidence, sources=by_source_id
         )
+        klass = verification_class_from_profile(profile)
         claim["verification_class"] = klass
+        claim["discovery_origin"] = discovery_origin_from_profile(profile)
         if klass != "only_x":
             continue
         latest = next(
@@ -536,6 +543,10 @@ def apply_only_x_claim_followup(result: ControllerResult) -> list[str]:
             ),
             None,
         )
+        if latest is not None and latest.get("disposition") in DECISIVE_DISPOSITIONS:
+            # Host-validated evidence already decided this claim. An only_x
+            # claim refuted by a cited web packet is not an open X-only gap.
+            continue
         already = latest is not None and latest.get("disposition") == "followup_required"
         if not already:
             for packet in result.evidence:
