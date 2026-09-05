@@ -225,8 +225,26 @@ def initial_phase_empty_retry_step(
 
 
 def _branch_budget_enabled(request: Mapping[str, Any]) -> bool:
+    """True when the sealed budget authorizes any branch expansion at all.
+
+    `None` on an axis is the explicit "no cap" declaration and turns the budget
+    on; `0` is a cap of zero. All zeros stays off.
+    """
+
     budget = effective_branch_budget(request.get("branch_budget"))
-    return any(budget[key] > 0 for key in ("max_per_lens", "max_total", "max_waves"))
+    return any(
+        budget[key] is None or budget[key] > 0
+        for key in ("max_per_lens", "max_total", "max_waves")
+    )
+
+
+def _branch_budget_cap(value: int | None) -> int:
+    """Resolve one sealed axis to a comparable cap.
+
+    Only an explicit `None` ("no cap") becomes unbounded. A `0` stays `0`.
+    """
+
+    return 10**9 if value is None else int(value)
 
 
 def _proposal_question_key(_capability: str, objective: str) -> str:
@@ -4861,8 +4879,10 @@ class ResearchController:
         """Turn ranked lens proposals into sibling attempts under a sealed budget.
 
         CLIENT_SELECTED only. Budget 0/0/0 is a no-op so roster topology stays
-        client-owned. Planned branches enter the next execute-loop wave the
-        same way intra-wave retries do: PENDING + `_branch_is_runnable`.
+        client-owned, and a zero on a single axis inside an enabled budget is a
+        cap of zero on that axis: only an explicit `null` means "no cap".
+        Planned branches enter the next execute-loop wave the same way
+        intra-wave retries do: PENDING + `_branch_is_runnable`.
         """
 
         if result.selection_mode != "CLIENT_SELECTED":
@@ -4870,9 +4890,9 @@ class ResearchController:
         if not _branch_budget_enabled(result.request):
             return
         budget = effective_branch_budget(result.request.get("branch_budget"))
-        max_per_lens = budget["max_per_lens"] or 10**9
-        max_total = budget["max_total"] or 10**9
-        max_waves = budget["max_waves"] or 1
+        max_per_lens = _branch_budget_cap(budget["max_per_lens"])
+        max_total = _branch_budget_cap(budget["max_total"])
+        max_waves = _branch_budget_cap(budget["max_waves"])
         consumed = self._consumed_proposal_ids(result)
         candidates = self._unconsumed_wave_proposals(
             result, wave_attempts, consumed

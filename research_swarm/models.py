@@ -614,8 +614,9 @@ class ResearchRequest:
         default_factory=lambda: {"warn_threshold": 0.25}
     )
     # Sealed lens-proposal budget. Omitted or 0/0/0 leaves CLIENT_SELECTED
-    # topology client-owned: worker branch_proposals are ignored.
-    branch_budget: Mapping[str, int] | None = None
+    # topology client-owned: worker branch_proposals are ignored. `None` on an
+    # axis is the explicit "no cap" declaration; `0` is a cap of zero.
+    branch_budget: Mapping[str, int | None] | None = None
     # Continuation projection budget in tokens. Omitted uses the host default.
     prior_projection_tokens: int | None = None
     mode: ResearchMode = ResearchMode.AUTO

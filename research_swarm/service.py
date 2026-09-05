@@ -220,7 +220,7 @@ def _search_queries_from_receipts(
     return queries
 
 
-def _receipt_branch_budget(request: Mapping[str, Any] | None) -> dict[str, int]:
+def _receipt_branch_budget(request: Mapping[str, Any] | None) -> dict[str, int | None]:
     from .intake import effective_branch_budget
 
     raw = request.get("branch_budget") if isinstance(request, Mapping) else None

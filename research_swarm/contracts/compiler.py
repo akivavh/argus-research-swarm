@@ -1,4 +1,10 @@
-"""Compile a completed dynamic run into frozen SharedResearchContract v1.1.0."""
+"""Compile a completed dynamic run into frozen SharedResearchContract v1.2.0.
+
+Budget blocks report observed usage and, for `authorized`, the truth about
+authorization. The engine has no attempt-authorization ceiling to read today,
+so `authorized` is `null` (undeclared) instead of a copy of `used`, which made
+the frozen validator's `used <= authorized` check vacuous.
+"""
 
 from __future__ import annotations
 
@@ -1020,7 +1026,9 @@ def compile_shared_contract(
                 "budget": {
                     "unit": "provider_attempts",
                     "proposed": used,
-                    "authorized": used,
+                    # No sealed authorization ceiling exists for lane attempts
+                    # yet; `null` says so instead of echoing `used`.
+                    "authorized": None,
                     "used": used,
                 },
                 "request": {
@@ -1281,7 +1289,7 @@ def compile_shared_contract(
             "budget": {
                 "unit": "provider_attempts",
                 "proposed": attempt_count,
-                "authorized": attempt_count,
+                "authorized": None,
                 "used": attempt_count,
             },
             "human_override": deepcopy(human_override),
@@ -1340,6 +1348,7 @@ def compile_shared_contract(
             "warnings": [
                 f"visibility={visibility} is mutable catalog policy outside this sealed contract.",
                 "The dynamic compiler reuses the pinned P8 lane adapter audit and frozen validator; it does not modify either boundary.",
+                "budget.authorized is null: no provider-attempt authorization ceiling is declared for this run, so used-vs-authorized proves nothing here.",
                 *(
                     [
                         "The frozen top-level PANEL label is legacy; generic scout lanes without profile_ref are not represented as qualified professionals."
@@ -1360,7 +1369,7 @@ def compile_shared_contract(
             "budget": {
                 "unit": "provider_attempts",
                 "proposed": attempt_count,
-                "authorized": attempt_count,
+                "authorized": None,
                 "used": attempt_count,
             },
             "review_events": [],

@@ -231,11 +231,13 @@ def require_isolation_config() -> None:
     )
 
 
-def normalize_branch_budget(value: Any) -> dict[str, int] | None:
+def normalize_branch_budget(value: Any) -> dict[str, int | None] | None:
     """Validate a sealed proposal budget, or None if the request omitted it.
 
-    Missing keys default to 0. All zeros is current CLIENT_SELECTED behaviour:
-    worker branch_proposals are recorded and ignored.
+    An explicit `0` is a cap of zero. "No cap on this axis" has to be spelled
+    out as `null`; it is never inferred from a zero. Missing keys default to 0,
+    so a partial budget is fail-closed. All zeros is current CLIENT_SELECTED
+    behaviour: worker branch_proposals are recorded and ignored.
     """
 
     if value is None:
@@ -248,19 +250,27 @@ def normalize_branch_budget(value: Any) -> dict[str, int] | None:
         raise IntakeError(
             f"branch_budget contains unsupported fields: {sorted(unknown)}"
         )
-    normalized: dict[str, int] = {}
+    normalized: dict[str, int | None] = {}
     for key in ("max_per_lens", "max_total", "max_waves"):
         raw = value.get(key, 0)
         if raw is None:
-            raw = 0
+            normalized[key] = None
+            continue
         if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
-            raise IntakeError(f"branch_budget.{key} must be a non-negative integer")
+            raise IntakeError(
+                f"branch_budget.{key} must be a non-negative integer, "
+                "or null for no cap on that axis"
+            )
         normalized[key] = raw
     return normalized
 
 
-def effective_branch_budget(value: Any) -> dict[str, int]:
-    """Budget the controller and receipt use; omitted means 0/0/0."""
+def effective_branch_budget(value: Any) -> dict[str, int | None]:
+    """Budget the controller and receipt use; omitted means 0/0/0.
+
+    A value of `None` on an axis is the sealed "no cap" declaration; a `0` is
+    a cap of zero. The two are never collapsed into one another.
+    """
 
     try:
         parsed = normalize_branch_budget(value)

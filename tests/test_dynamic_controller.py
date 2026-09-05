@@ -393,7 +393,7 @@ def test_signal_lead_primary_material_is_dynamic_and_compiles_frozen_contract(
 
     contract = compile_shared_contract(result, artifact_root=tmp_path)
     assert contract.receipt["ok"] is True
-    assert contract.document["schema_version"] == "shared-research-contract.v1.1.0"
+    assert contract.document["schema_version"] == "shared-research-contract.v1.2.0"
     assert contract.document["ledger_events"][0]["disposition"] == "adopt"
     assert contract.document["audit"]["adapters"][0]["transform_version"] == "lane-v2-to-shared-v1"
     assert [item["kind"] for item in contract.document["router_decision"]["composition"]] == [
