@@ -477,6 +477,17 @@ WEB / ASSIGNED / NONE contract is unchanged.
 `members` overlays the same shape per `member_id` from the roster. Unknown
 member ids fail closed (`TOOL_POLICY_UNKNOWN_MEMBER`) before a provider call.
 
+The contract is not always WEB outside BATCHES. A request that carries
+`local_sources` and leaves `seed_urls` empty is forced onto `NONE` in any
+topology (`research_swarm/controller.py:1576-1580`), not only on a lot worker.
+Because `allow` is intersected with the contract, no `tool_policy` can give
+search back to such a run: attaching context is what removes discovery.
+`applied_native_tools` on the receipt is still computed against WEB
+(`research_swarm/tool_policy.py:138-143`), so it can name tools the run never
+received. #124 tracks declaring the offline intent explicitly on the request
+instead of inferring it from the attachment; see
+[templates/research-request.template.md](../templates/research-request.template.md).
+
 The host withholds denied tools from the Grok session (`--tools` / `--allow` /
 `--deny`, same mechanism ASSIGNED uses to restrict WebFetch). If a worker
 still calls a denied tool, the attempt is not accepted: event
