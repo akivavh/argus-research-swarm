@@ -26,7 +26,12 @@ from .local_sources import (
 )
 from .models import IntakeError, ResearchMode, ResearchRequest, Visibility
 from .context_budget import normalize_context_budget
-from .tool_policy import normalize_tool_policy
+from .tool_policy import (
+    DEFAULT_RETRIEVAL,
+    RETRIEVAL_NONE,
+    normalize_retrieval,
+    normalize_tool_policy,
+)
 
 
 ALLOWED_FIELDS = frozenset(
@@ -38,6 +43,7 @@ ALLOWED_FIELDS = frozenset(
         "social_scope",
         "time_window",
         "seed_urls",
+        "retrieval",
         "local_sources",
         "lots",
         "owner_context",
@@ -271,6 +277,54 @@ def effective_branch_budget(value: Any) -> dict[str, int]:
     return parsed
 
 
+RETRIEVAL_INTENT_SCHEMA = "retrieval-intent.v1"
+UNDECLARED_RETRIEVAL_WARNING = (
+    "Attachments were declared with no seed_urls and no retrieval intent. "
+    "This run keeps the search surface; declare retrieval 'none' if the "
+    "attached material is the whole corpus."
+)
+
+
+def retrieval_intake_notice(value: Any) -> dict[str, Any]:
+    """Declared retrieval intent plus the warning for the ambiguous shape.
+
+    Attachments with no seeds used to be read as "offline" outside BATCHES,
+    which removed discovery from a research question. The inference is gone;
+    this block says what the run will do and flags the request that would have
+    meant something else before (issue #124).
+    """
+
+    declared = isinstance(value, Mapping) and value.get("retrieval") is not None
+    if isinstance(value, Mapping):
+        effective = normalize_retrieval(value.get("retrieval"))
+        mode = str(value.get("mode", "AUTO")).upper()
+        has_local = bool(value.get("local_sources"))
+        has_seeds = bool(
+            [url for url in (value.get("seed_urls") or ()) if str(url).strip()]
+        )
+    else:
+        effective = DEFAULT_RETRIEVAL
+        mode = "AUTO"
+        has_local = False
+        has_seeds = False
+    # BATCHES still infers offline per lot, and that inference is documented.
+    warned = (
+        not declared
+        and has_local
+        and not has_seeds
+        and mode not in {"BATCH", "BATCHES"}
+    )
+    block: dict[str, Any] = {
+        "schema_version": RETRIEVAL_INTENT_SCHEMA,
+        "declared": declared,
+        "effective": effective,
+        "warned": warned,
+    }
+    if warned:
+        block["warning"] = UNDECLARED_RETRIEVAL_WARNING
+    return block
+
+
 def normalize_prior_projection_tokens(value: Any) -> int | None:
     """Validate the continuation projection budget, or None if omitted."""
 
@@ -323,6 +377,12 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     local_sources = declared_local_source_paths(value.get("local_sources"))
     reject_undeclared_local_source_mentions(value, local_sources)
     seed_urls = _seed_urls(value.get("seed_urls"))
+    retrieval = normalize_retrieval(value.get("retrieval"))
+    if retrieval == RETRIEVAL_NONE and seed_urls:
+        raise IntakeError(
+            "retrieval 'none' contradicts seed_urls: a declared offline run has "
+            "no tool with which to fetch them"
+        )
     from .lots import normalize_lots
 
     lots = normalize_lots(
@@ -343,6 +403,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         local_sources=local_sources,
         lots=lots,
         owner_context=_owner_context(value.get("owner_context")),
+        retrieval=retrieval,
         tool_policy=normalize_tool_policy(value.get("tool_policy")),
         context_budget=normalize_context_budget(value.get("context_budget")),
         branch_budget=normalize_branch_budget(value.get("branch_budget")),

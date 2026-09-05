@@ -14,7 +14,11 @@ from typing import Any
 
 from .archive import RunArchive
 from .source_origin import ORIGIN_CLASSES, NATIVE_TOOL_CALL_ORDER, tool_call_counts
-from .tool_policy import NATIVE_RESEARCH_TOOLS, resolve_allowed_native_tools
+from .tool_policy import (
+    NATIVE_RESEARCH_TOOLS,
+    applied_native_tools,
+    dispatched_tool_contracts,
+)
 
 
 CAPABILITY_USAGE_SCHEMA = "capability-usage.v1"
@@ -115,30 +119,18 @@ def _paper_search_calls(result: Mapping[str, Any]) -> int:
 
 
 def _dominant_contract(receipts: Sequence[Mapping[str, Any]]) -> str:
-    contracts = [
-        str(row.get("tool_contract") or "").upper()
-        for row in receipts
-        if str(row.get("tool_contract") or "").upper() in {"WEB", "ASSIGNED", "NONE"}
-    ]
-    if not contracts or "WEB" in contracts:
+    """Widest contract the run actually dispatched; NONE when it dispatched none.
+
+    A run with no provider receipt reached no tool at all, so it reports NONE
+    rather than the WEB the request would have allowed (issue #124).
+    """
+
+    contracts = dispatched_tool_contracts(receipts)
+    if "WEB" in contracts:
         return "WEB"
     if "ASSIGNED" in contracts:
         return "ASSIGNED"
     return "NONE"
-
-
-def _authorized_native_tools(
-    policy: Mapping[str, Any] | None,
-    contract: str,
-) -> list[str]:
-    if contract == "NONE":
-        return []
-    allowed = resolve_allowed_native_tools(contract, policy)
-    if allowed is None:
-        if contract == "ASSIGNED":
-            return ["WebFetch"]
-        return list(NATIVE_RESEARCH_TOOLS)
-    return [name for name in NATIVE_RESEARCH_TOOLS if name in allowed]
 
 
 def _retained_by_tool(result: Mapping[str, Any]) -> tuple[dict[str, int], int]:
@@ -292,8 +284,9 @@ def derive_capability_usage(
         raw_resolution = result.get("mode_resolution")
         resolution = raw_resolution if isinstance(raw_resolution, Mapping) else None
 
-    contract = _dominant_contract(_receipts_of(result))
-    authorized = set(_authorized_native_tools(policy, contract))
+    receipts = _receipts_of(result)
+    contract = _dominant_contract(receipts)
+    authorized = set(applied_native_tools(policy, provider_receipts=receipts))
     calls = _native_call_counts(result, origin)
     retained, paper_retained = _retained_by_tool(result)
     tools: dict[str, Any] = {}

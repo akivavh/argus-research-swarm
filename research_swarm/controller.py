@@ -67,8 +67,11 @@ from .source_origin import (
     tool_call_counts,
 )
 from .tool_policy import (
+    RETRIEVAL_NONE,
     TOOL_POLICY_VIOLATION,
+    normalize_retrieval,
     resolve_allowed_native_tools,
+    retrieval_intent,
     unknown_tool_policy_members,
 )
 from .retention import RetainedArtifact, RetentionError, RetentionStore
@@ -76,6 +79,7 @@ from .models import (
     CatalogError,
     EvidenceBranch,
     InputLifecycleState,
+    IntakeError,
     InputRequestKind,
     PendingInputRequest,
     ResearchInputBinding,
@@ -262,6 +266,10 @@ def _request_mapping(request: Any) -> dict[str, Any]:
     payload.setdefault("constraints", [])
     payload.setdefault("seed_urls", [])
     payload.setdefault("local_sources", [])
+    try:
+        payload["retrieval"] = normalize_retrieval(payload.get("retrieval"))
+    except IntakeError as exc:
+        raise ControllerError("INVALID_RESEARCH_REQUEST", str(exc)) from exc
     return payload
 
 
@@ -1573,10 +1581,11 @@ class ResearchController:
                         for source in result.sources
                         if str(source.get("source_id")) in assigned_ids
                     )
-        elif assigned_docs and not any(
-            str(url).strip() for url in (payload.get("seed_urls") or ())
-        ):
-            # Local files and empty seed_urls have nothing to fetch, in any topology.
+        elif retrieval_intent(payload) == RETRIEVAL_NONE:
+            # Offline is declared, never inferred from attachments: adding
+            # context to a research question must not remove discovery. The
+            # attachment inference survives only inside BATCHES above, where a
+            # lot without seed URLs is the documented offline unit (issue #124).
             tool_contract = TOOL_CONTRACT_NONE
         member_binding = result.roster_bindings.get(branch.branch_id)
         member_id = None

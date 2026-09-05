@@ -1041,6 +1041,7 @@ class ResearchService:
         if response["state"] not in TERMINAL_STATES:
             self._launcher(response["run_id"])
         response["context_budget"] = self._intake_context_budget(response["run_id"])
+        response["retrieval"] = self._retrieval_notice(request)
         return response
 
     def get_research(self, run_id: str) -> dict[str, Any]:
@@ -1225,6 +1226,7 @@ class ResearchService:
         if response["state"] not in TERMINAL_STATES:
             self._launcher(response["run_id"])
         response["context_budget"] = self._intake_context_budget(response["run_id"])
+        response["retrieval"] = self._retrieval_notice(request)
         return response
 
     def cancel_research(self, run_id: str, *, idempotency_key: str) -> dict[str, Any]:
@@ -2580,7 +2582,8 @@ class ResearchService:
         echoed_policy = receipt_tool_policy(
             request_payload.get("tool_policy")
             if isinstance(request_payload, Mapping)
-            else None
+            else None,
+            provider_receipts=provider_receipts,
         )
         continuation_of = None
         try:
@@ -3367,6 +3370,17 @@ class ResearchService:
         if note is not None:
             response["mode_resolution"] = note
         return response
+
+    def _retrieval_notice(self, request: Any) -> dict[str, Any]:
+        """Declared retrieval intent for the start/continue response."""
+
+        from .intake import retrieval_intake_notice
+
+        if isinstance(request, Mapping):
+            return retrieval_intake_notice(request)
+        # A caller that hands over an already parsed ResearchRequest has made
+        # the choice explicitly; there is no undeclared shape left to warn on.
+        return retrieval_intake_notice(_request_dict(request))
 
     def _intake_context_budget(self, run_id: str) -> dict[str, Any]:
         from .context_budget import intake_context_budget
