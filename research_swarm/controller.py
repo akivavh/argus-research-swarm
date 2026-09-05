@@ -1684,12 +1684,7 @@ class ResearchController:
             for existing in result.attempts
         ):
             return None
-        contract_failures = sum(
-            1
-            for existing in result.attempts
-            if existing.branch_id == branch.branch_id
-            and self._is_contract_retry_miss(existing)
-        )
+        contract_failures = self._contract_retry_miss_count(result, branch.branch_id)
         if contract_failures >= 1:
             return None
         branch.next_possible_step = retry_step
@@ -1947,10 +1942,7 @@ class ResearchController:
         last = attempts[-1]
         if not self._is_contract_retry_miss(last):
             return False
-        contract_failures = sum(
-            1 for attempt in attempts if self._is_contract_retry_miss(attempt)
-        )
-        return contract_failures < 2
+        return self._contract_retry_miss_count(result, branch.branch_id) < 2
 
     @staticmethod
     def _is_contract_retry_miss(attempt: DynamicAttempt) -> bool:
@@ -1968,6 +1960,31 @@ class ResearchController:
         return (
             attempt.status == "COMPLETED"
             and (attempt.outcome or {}).get("staged") is False
+        )
+
+    @classmethod
+    def _contract_retry_miss_count(
+        cls,
+        result: ControllerResult,
+        branch_id: str,
+        *,
+        excluding_attempt_id: str | None = None,
+    ) -> int:
+        """Contract misses already recorded on one logical branch.
+
+        Retry planning and terminal failure handling must agree on this
+        number. Counting a COMPLETED-but-unmerged retrieval in one place and
+        not the other let a second miss refuse a retry while the failure
+        handler still believed the branch was retryable, stranding it RUNNING
+        with no attempt and outside ``failed_branches``.
+        """
+
+        return sum(
+            1
+            for attempt in result.attempts
+            if attempt.branch_id == branch_id
+            and attempt.attempt_id != excluding_attempt_id
+            and cls._is_contract_retry_miss(attempt)
         )
 
     def _fail_initial_phase_empty(
@@ -2020,15 +2037,8 @@ class ResearchController:
             "code": "INITIAL_PHASE_EMPTY",
             "message": message,
         }
-        empty_failures = 1 + sum(
-            1
-            for existing in result.attempts
-            if existing.branch_id == branch.branch_id
-            and existing.attempt_id != attempt.attempt_id
-            and existing.status == "FAILED"
-            and (existing.outcome or {}).get("code") in CONTRACT_RETRY_CODES
-        )
-        retryable = self._empty_retry_applies(result, branch) and empty_failures < 2
+        contract_misses = self._contract_retry_miss_count(result, branch.branch_id)
+        retryable = self._empty_retry_applies(result, branch) and contract_misses < 2
         branch.updated_at = _utc_now()
         if retryable:
             # The catalog already recorded RUNNING at wave start. PENDING is
@@ -2076,12 +2086,8 @@ class ResearchController:
         """
 
         prior = attempt.outcome or {}
-        contract_failures = sum(
-            1
-            for existing in result.attempts
-            if existing.branch_id == branch.branch_id
-            and existing.attempt_id != attempt.attempt_id
-            and self._is_contract_retry_miss(existing)
+        contract_failures = self._contract_retry_miss_count(
+            result, branch.branch_id, excluding_attempt_id=attempt.attempt_id
         )
         if (
             exc.code == "SOURCE_PARENT_MISSING"
@@ -2590,9 +2596,6 @@ class ResearchController:
             branch = branch_index[attempt.branch_id]
             output = staged["output"]
             try:
-                result.summaries.append(
-                    {"branch_id": branch.branch_id, "summary": str(output["summary"])}
-                )
                 new_sources = self._merge_sources(
                     tuple(output["sources"]), branch, result, source_index
                 )
@@ -2622,6 +2625,11 @@ class ResearchController:
                     result,
                     branch_index,
                     source_index,
+                )
+                # Recorded only once the ledger accepted this attempt: a
+                # retrieval whose merge raised is not a contribution.
+                result.summaries.append(
+                    {"branch_id": branch.branch_id, "summary": str(output["summary"])}
                 )
                 branch.status = (
                     "WAITING_FOR_INPUT"

@@ -324,6 +324,12 @@ by design.
 A worker returned a *plan* instead of research. The runtime marks that
 attempt failed and retries it — it never counts as a completed sibling.
 
+The retry budget is shared with the other codes in `CONTRACT_RETRY_CODES`,
+not per code: `_contract_retry_miss_count` counts every contract miss on the
+branch, including a `SOURCE_PARENT_MISSING` retrieval recorded `COMPLETED`
+with `staged: false`. A branch that misses twice under any mix of those codes
+is `BLOCKED` and listed in `failed_branches`.
+
 `stop_reason` is **not** a closed enum. The worker schema declares it as a
 free string (`minLength: 1`) so a finished title can carry information an
 enum would drop. Classification is `initial_phase_empty_retry_step` in
@@ -530,8 +536,11 @@ run. Three observed causes:
 
 The runtime retries `SOURCE_PARENT_MISSING` **once** at the worker boundary
 (`CONTRACT_RETRY_CODES` in `controller.py`). A second miss blocks that
-branch alone; siblings are preserved. Retrieval has already sealed the
-attempt `COMPLETED`; the retry is a new attempt id. The catalog will not
+branch alone; siblings are preserved. The budget is shared across the
+contract codes: a `SOURCE_PARENT_MISSING` followed by an
+`INITIAL_PHASE_EMPTY` is two misses on that branch, not one each. Retrieval
+has already sealed the attempt `COMPLETED`; the retry is a new attempt id.
+The catalog will not
 accept `COMPLETED` → `FAILED` (that rewrite was `SUPERVISOR_FAILED` on
 continue of a sealed PANEL — see above). A continuation worker that cites
 `source_id`s from `prior_research_record` (the parent's namespaced ids) is
