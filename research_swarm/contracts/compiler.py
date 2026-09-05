@@ -407,11 +407,13 @@ def _downgrade_adopt_on_non_material(
 
     The frozen contract accepts only ``material`` / ``corroborating`` support
     for ``adopt``; a lead, signal, echo or contradictory node under an adopted
-    claim raises ``adopt_non_material`` at compile time. The claim and its
-    packets stay on the subset: only the latest ledger event is re-marked
-    ``followup_required`` in place (a new revision with the same packets would
-    raise ``revision_without_new_evidence``) and the claim receives the
-    explicit follow-up the frozen contract demands for that disposition.
+    claim raises ``adopt_non_material`` at compile time, and the schema checks
+    every ledger event, not only the latest one. The claim and its packets stay
+    on the subset: each violating event is re-marked ``followup_required`` in
+    place (a new revision carrying the same packets would raise
+    ``revision_without_new_evidence``), the claim's hash chain is re-linked
+    from the first rewritten event on, and the claim receives the explicit
+    follow-up the frozen contract demands for that disposition.
     """
 
     packets_by_id = {
@@ -423,19 +425,17 @@ def _downgrade_adopt_on_non_material(
     for packet in evidence:
         if isinstance(packet, Mapping) and isinstance(packet.get("claim_id"), str):
             packets_by_claim[str(packet["claim_id"])].append(packet)
-    latest_by_claim: dict[str, dict[str, Any]] = {}
+    events_by_claim: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for event in ledger:
         if isinstance(event, dict) and isinstance(event.get("claim_id"), str):
-            latest_by_claim[str(event["claim_id"])] = event
+            events_by_claim[str(event["claim_id"])].append(event)
     covered = {
         str(item.get("claim_id"))
         for item in followups
         if isinstance(item, Mapping) and item.get("claim_id")
     }
-    downgraded: list[dict[str, Any]] = []
-    for claim_id, event in latest_by_claim.items():
-        if event.get("disposition") != "adopt":
-            continue
+
+    def adopt_is_representable(event: Mapping[str, Any]) -> bool:
         supporting = [
             packet
             for evidence_id in event.get("evidence_ids") or []
@@ -443,20 +443,37 @@ def _downgrade_adopt_on_non_material(
             and packet.get("evidence_relation") == "supports"
         ]
         if not supporting:
-            continue
-        if not any(
+            return True
+        return all(
             (sources_by_id.get(str(packet.get("source_id"))) or {}).get("kind")
-            not in _ADOPT_SUPPORT_SOURCE_KINDS
+            in _ADOPT_SUPPORT_SOURCE_KINDS
             for packet in supporting
-        ):
-            continue
-        event["disposition"] = "followup_required"
-        event["reason"] = (
-            "Adopt support binds a source the frozen contract does not accept "
-            "as material; the representable subset marks the claim "
-            "followup_required."
         )
-        event["event_hash"] = ledger_event_hash(event)
+
+    downgraded: list[dict[str, Any]] = []
+    for claim_id, events in events_by_claim.items():
+        first_rewritten: int | None = None
+        for position, event in enumerate(events):
+            if event.get("disposition") != "adopt":
+                continue
+            if adopt_is_representable(event):
+                continue
+            event["disposition"] = "followup_required"
+            event["reason"] = (
+                "Adopt support binds a source the frozen contract does not "
+                "accept as material; the representable subset marks the claim "
+                "followup_required."
+            )
+            if first_rewritten is None:
+                first_rewritten = position
+        if first_rewritten is None:
+            continue
+        for position in range(first_rewritten, len(events)):
+            if position:
+                events[position]["previous_event_hash"] = events[position - 1][
+                    "event_hash"
+                ]
+            events[position]["event_hash"] = ledger_event_hash(events[position])
         downgraded.append(
             {"claim_id": claim_id, "reason": _ADOPT_NON_MATERIAL_REASON}
         )
