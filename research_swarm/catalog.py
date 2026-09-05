@@ -29,7 +29,12 @@ from .archive import (
     sha256_bytes,
     utc_now,
 )
-from .engine_identity import capture_engine_identity, write_engine_identity
+from .engine_identity import (
+    capture_engine_identity,
+    load_engine_identity,
+    receipt_engine,
+    write_engine_identity,
+)
 from .intake import validate_research_request
 from .local_sources import (
     FrozenLocalSourceBundle,
@@ -419,7 +424,9 @@ class Catalog:
                     external_path TEXT,
                     external_tree_hash TEXT,
                     external_file_count INTEGER,
-                    external_total_bytes INTEGER
+                    external_total_bytes INTEGER,
+                    seal_sha256 TEXT,
+                    seal_engine_json TEXT
                 );
                 CREATE INDEX IF NOT EXISTS runs_owner_created ON runs(owner_id, created_at DESC);
                 CREATE TABLE IF NOT EXISTS mutations (
@@ -538,6 +545,22 @@ class Catalog:
                 "CREATE VIRTUAL TABLE IF NOT EXISTS evidence_fts USING fts5("
                 "run_id UNINDEXED, evidence_id UNINDEXED, text, source_uri UNINDEXED)"
             )
+            self._add_missing_columns(connection)
+
+    @staticmethod
+    def _add_missing_columns(connection: sqlite3.Connection) -> None:
+        """Additive schema evolution for catalogs created by an older engine.
+
+        ``CREATE TABLE IF NOT EXISTS`` leaves an existing table untouched, so a
+        column added to the statement above never reaches a database already on
+        disk. Adding it here is additive and nullable: existing rows keep their
+        values and read back as legacy, never as a mismatch.
+        """
+
+        present = {row["name"] for row in connection.execute("PRAGMA table_info(runs)")}
+        for name in ("seal_sha256", "seal_engine_json"):
+            if name not in present:
+                connection.execute(f"ALTER TABLE runs ADD COLUMN {name} TEXT")
 
     def close(self) -> None:
         """Compatibility hook; connections are already scoped per operation."""
@@ -571,6 +594,8 @@ class Catalog:
             cancel_requested=bool(row["cancel_requested"]),
             external_path=row["external_path"],
             external_tree_hash=row["external_tree_hash"],
+            seal_sha256=row["seal_sha256"],
+            seal_engine=_decode(row["seal_engine_json"]),
         )
 
     @staticmethod
@@ -1115,10 +1140,40 @@ class Catalog:
             client_id=client_id,
         )
         archive.append_event("RUN_COMPLETED", {"result_path": "final/controller-result.v1.json"})
-        verified = archive.seal()
+        verified = self.seal_run(run_id, owner_id=owner_id, client_id=client_id)
         if not verified.valid:
             raise ArchiveError("newly sealed run failed verification")
         return self.update_run(run_id, RunState.COMPLETED, result, owner_id, fencing_token, client_id)
+
+    def seal_run(
+        self,
+        run_id: str,
+        owner_id: str | None = None,
+        client_id: str | None = None,
+    ) -> VerificationResult:
+        """Seal the archive and record its manifest digest outside the archive.
+
+        The seal manifest inventories the run directory and hashes itself, so an
+        editor who rewrites a file and recomputes the manifest still produces a
+        self-consistent archive. The digest recorded here lives in the catalog,
+        which the archive cannot rewrite, and is what ``verify_run`` compares
+        against. It is written once: a re-seal never overwrites it.
+        """
+
+        archive = self.archive(run_id)
+        verified = archive.seal()
+        if not verified.valid or not verified.seal_sha256:
+            return verified
+        engine = receipt_engine(load_engine_identity(archive))
+        with self._transaction() as connection:
+            connection.execute(
+                "UPDATE runs SET seal_sha256=?,seal_engine_json=? "
+                "WHERE run_id=? AND seal_sha256 IS NULL",
+                (verified.seal_sha256, _json(engine), run_id),
+            )
+        return self._verified_against_record(
+            verified, self.get_run(run_id, owner_id, client_id)
+        )
 
     def acquire_lease(
         self, run_id: str, supervisor_id: str, ttl_seconds: int = 900
@@ -2795,7 +2850,34 @@ class Catalog:
         record = self.get_run(run_id, owner_id, client_id)
         if record.external_path:
             return self.verify_external_archive(run_id, owner_id, client_id)
-        return self.archive(run_id).verify()
+        return self._verified_against_record(self.archive(run_id).verify(), record)
+
+    @staticmethod
+    def _verified_against_record(
+        verified: VerificationResult, record: RunRecord
+    ) -> VerificationResult:
+        """Compare the recomputed manifest digest with the one held at sealing.
+
+        Runs sealed before the catalog kept a digest have nothing to compare
+        against. That is reported as unverifiable, not as a mismatch: absence of
+        a recorded digest is not evidence of tampering.
+        """
+
+        if not record.seal_sha256:
+            return replace(verified, seal_digest_state="UNRECORDED_LEGACY")
+        if verified.seal_sha256 == record.seal_sha256:
+            return replace(verified, seal_digest_state="MATCHED")
+        return replace(
+            verified,
+            valid=False,
+            errors=(
+                *verified.errors,
+                "SEAL_DIGEST_MISMATCH: recomputed seal manifest digest "
+                f"{verified.seal_sha256} does not match the digest recorded at "
+                f"sealing time {record.seal_sha256}",
+            ),
+            seal_digest_state="MISMATCH",
+        )
 
     def pending_outbox(self, limit: int = 100) -> list[Mapping[str, Any]]:
         with self._transaction() as connection:

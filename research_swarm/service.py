@@ -2691,7 +2691,9 @@ class ResearchService:
             relative_path="final/run-receipt.v1.json",
             client_id=self.client_id,
         )
-        verification = archive.seal()
+        verification = self.catalog.seal_run(
+            run_id, owner_id=self.owner_id, client_id=self.client_id
+        )
         final_result = result_dict
         final_result["seal"] = _plain(verification)
         self.catalog.update_run(
