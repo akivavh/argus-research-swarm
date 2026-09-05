@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 import jsonschema
 
-from research_swarm.archive import RunArchive, canonical_json
+from research_swarm.archive import canonical_json
 from research_swarm.catalog import Catalog
 from research_swarm.models import (
     RouteValidationError,
@@ -25,29 +25,6 @@ from research_swarm.profiles import (
     ProfileRegistryError,
     inspect_candidate_bundle,
 )
-
-
-KERNEL_BYTES = b"controlled evidence kernel v1\n"
-TOOL_CONTRACT = {
-    "version": "web-tools.v1",
-    "allowed_tools": ["WebSearch", "WebFetch"],
-    "reasoning_effort": "provider_default",
-    "subagents": False,
-}
-BENCHMARK_PACK = {
-    "schema_version": "specialist-profile-benchmark-pack.v1",
-    "pack_id": "science-held-out",
-    "version": "1",
-    "workloads": [
-        {
-            "workload_id": "science-held-out-1",
-            "question": "Assess the held-out scientific methods fixture.",
-            "deliverable": "A source-bound methodological assessment.",
-            "capability": "SCIENTIFIC_METHOD",
-            "objective": "Detect design limitations without overclaiming.",
-        }
-    ],
-}
 
 
 def identity(value: dict[str, Any]) -> dict[str, str]:
@@ -199,134 +176,6 @@ def bundle_candidate(bundle_root: Path) -> dict[str, Any]:
     }
     value["content_sha256"] = specialist_profile_content_sha256(value)
     return value
-
-
-def promote_snapshot(
-    source: dict[str, Any],
-    *,
-    version: str,
-    state: str,
-    run_id: str,
-    comparison: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    target = deepcopy(source)
-    target["version"] = version
-    target["qualification_state"] = state
-    if state == "QUALIFIED":
-        target["qualification"] = {
-            "workload_ids": ["science-held-out-1"],
-            "run_ids": [run_id],
-            "metrics": {"citation_fidelity": 1.0},
-            "known_failures": [],
-            "decision_reason": "Treatment cleared every hard gate and exceeded the delta.",
-            "qualification_binding": deepcopy(profile(state="QUALIFIED")["qualification"]["qualification_binding"]),
-            "head_to_head_refs": [],
-        }
-        target["qualification"]["qualification_binding"]["scope"] = {
-            "domain": source["domain"]
-        }
-    elif state == "PREFERRED":
-        target["qualification"] = {
-            "workload_ids": list(
-                dict.fromkeys(source["qualification"]["workload_ids"] + ["science-held-out-1"])
-            ),
-            "run_ids": list(dict.fromkeys(source["qualification"]["run_ids"] + [run_id])),
-            "metrics": {
-                "qualification": source["qualification"]["metrics"],
-                "head_to_head": {"citation_fidelity": 1.0},
-            },
-            "known_failures": source["qualification"]["known_failures"],
-            "decision_reason": "Winner exceeded the registered comparator by the declared delta.",
-            "qualification_binding": deepcopy(source["qualification"]["qualification_binding"]),
-            "head_to_head_refs": list(
-                dict.fromkeys(
-                    source["qualification"]["head_to_head_refs"]
-                    + [f"research://runs/{run_id}"]
-                )
-            ),
-        }
-        assert comparison is not None
-    else:
-        raise AssertionError(state)
-    target["content_sha256"] = specialist_profile_content_sha256(target)
-    return target
-
-
-def sealed_promotion(
-    registry: ProfileRegistry,
-    source: dict[str, Any],
-    target: dict[str, Any],
-    *,
-    run_id: str,
-    comparison: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    archive = RunArchive(registry.archive_root, run_id).create(
-        {"question": "fixture", "deliverable": "fixture", "visibility": "shared"},
-        {
-            "owner_id": "controlled-qualification-fixture",
-            "client_id": "controlled-test",
-            "visibility_at_creation": "shared",
-        },
-    )
-    kernel = archive.write_once("artifacts/evidence-kernel.txt", KERNEL_BYTES)
-    tools = archive.write_once("artifacts/tool-contract.json", canonical_json(TOOL_CONTRACT))
-    benchmark = archive.write_once(
-        "artifacts/benchmark-pack.json", canonical_json(BENCHMARK_PACK)
-    )
-    is_preference = target["qualification_state"] == "PREFERRED"
-    evaluation = {
-        "schema_version": "specialist-profile-evaluation.v1",
-        "evaluation_kind": "HEAD_TO_HEAD" if is_preference else "QUALIFICATION",
-        "run_id": run_id,
-        "source_profile": identity(source),
-        "comparison_profiles": [identity(comparison)] if comparison is not None else [],
-        "qualification_binding": target["qualification"]["qualification_binding"],
-        "workload_ids": ["science-held-out-1"],
-        "binding_artifacts": {
-            "evidence_kernel": {"path": kernel["path"], "sha256": kernel["sha256"]},
-            "tool_contract": {"path": tools["path"], "sha256": tools["sha256"]},
-            "benchmark_pack": {"path": benchmark["path"], "sha256": benchmark["sha256"]},
-        },
-        "hard_gates": {
-            "citation_fidelity": True,
-            "critical_claim_support": True,
-            "social_authority": True,
-            "scope_control": True,
-            "provenance_license": True,
-            "trace_model_binding": True,
-        },
-        "objective": {
-            "baseline_score": 0.5,
-            "treatment_score": 0.8,
-            "minimum_material_gain": 0.2,
-            "direction": "higher_is_better",
-        },
-        "metrics": {"citation_fidelity": 1.0},
-        "known_failures": [],
-        "decision_reason": target["qualification"]["decision_reason"],
-        "decision": "PREFER" if is_preference else "QUALIFY",
-        "winner_profile": identity(source),
-    }
-    evaluation_ref = archive.write_once(
-        "artifacts/profile-evaluation.v1.json", canonical_json(evaluation)
-    )
-    verified = archive.seal()
-    assert verified.valid and verified.seal_sha256
-    receipt = {
-        "schema_version": "specialist-profile-promotion-receipt.v1",
-        "transition": "PREFER" if is_preference else "QUALIFY",
-        "source_profile": identity(source),
-        "target_profile": identity(target),
-        "evaluation_artifact": {
-            "run_id": run_id,
-            "artifact_path": evaluation_ref["path"],
-            "artifact_sha256": evaluation_ref["sha256"],
-            "seal_sha256": verified.seal_sha256,
-        },
-        "receipt_sha256": "",
-    }
-    receipt["receipt_sha256"] = promotion_receipt_content_sha256(receipt)
-    return receipt
 
 
 def qualify_candidate(
