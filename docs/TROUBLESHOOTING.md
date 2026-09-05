@@ -948,9 +948,8 @@ matches `citation.artifact_sha256` (when a citation is present) and whose
 `scope` / `authority` equal that source; every remaining follow-up
 references a remaining claim or is a worker-gap; every remaining
 source-graph node whose `kind` is material has a retained artifact in
-this run; and every remaining claim whose latest ledger disposition is
-`adopt` is supported only by packets bound to `material` /
-`corroborating` sources. Anything that violates the invariant is pruned
+this run; and every remaining ledger event with disposition `adopt` is
+supported only by packets bound to `material` / `corroborating` sources. Anything that violates the invariant is pruned
 and listed with a reason (`unbound`, `unknown_source`,
 `citation_artifact_mismatch`, `orphan_followup`,
 `material_source_unretained`); the disposition rule downgrades instead of
@@ -1016,11 +1015,12 @@ support for disposition `adopt`; a `lead`, `signal`, `echo` or
 at `$.ledger_events[N].evidence_ids`. Packet binding, artifact match and
 scope were checked by the subset invariant, the disposition-versus-kind
 pairing was not, so a full 128-member PANEL could still lose the whole
-stamp over a single claim. The subset now re-marks that claim's latest
-ledger event `followup_required` in place (a new revision carrying the
-same packets would raise `revision_without_new_evidence`), rehashes the
-event, and adds the explicit follow-up the frozen contract requires for
-that disposition. The claim, its packets and its sources stay on the
+stamp over a single claim. The schema checks every ledger event, not only
+the latest one, so the subset re-marks each violating event
+`followup_required` in place (a new revision carrying the same packets
+would raise `revision_without_new_evidence`), re-links and rehashes the
+claim's event chain from the first rewritten event on, and adds the
+explicit follow-up the frozen contract requires for that disposition. The claim, its packets and its sources stay on the
 subset; the change is listed as `downgraded_claims`
 (`{claim_id, reason: adopt_non_material_downgraded}`) and as one warning
 per claim, which the stamp carries into `synthesis.limitations`. Seeing
