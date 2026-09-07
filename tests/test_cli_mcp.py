@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -13,7 +14,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import IO, Any, Iterator
 
 import pytest
 
@@ -63,6 +64,25 @@ def _wire_test_entrypoint() -> tuple[str, list[str]]:
             )
         return str(candidate), []
     return str(Path(sys.executable).resolve()), ["-m", "research_swarm"]
+
+
+@contextlib.contextmanager
+def _mcp_server_stderr() -> Iterator[IO[str]]:
+    """Capture the stdio server's stderr and attach it to any failure.
+
+    ``stdio_client`` reports a server that died during startup only as
+    ``Connection closed``; without the child's stderr the cause is invisible in
+    a CI log.
+    """
+
+    with tempfile.TemporaryFile(mode="w+") as errors:
+        try:
+            yield errors
+        except BaseException as exc:
+            errors.seek(0)
+            captured = errors.read().strip()
+            exc.add_note("MCP server stderr:" + os.linesep + (captured or "(empty)"))
+            raise
 
 
 def _input_gate_output() -> dict[str, Any]:
@@ -2218,7 +2238,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
             args=[*entry_prefix, "mcp"],
             env={**base_env, "RESEARCH_SWARM_CLIENT_ID": "cursor"},
         )
-        with tempfile.TemporaryFile(mode="w+") as errors:
+        with _mcp_server_stderr() as errors:
             async with stdio_client(params, errlog=errors) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
@@ -2294,7 +2314,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
             args=[*entry_prefix, "mcp"],
             env={**base_env, "RESEARCH_SWARM_CLIENT_ID": "codex"},
         )
-        with tempfile.TemporaryFile(mode="w+") as errors:
+        with _mcp_server_stderr() as errors:
             async with stdio_client(params, errlog=errors) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
@@ -2341,7 +2361,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
             args=[*entry_prefix, "mcp"],
             env={**base_env, "RESEARCH_SWARM_CLIENT_ID": "claude-desktop"},
         )
-        with tempfile.TemporaryFile(mode="w+") as errors:
+        with _mcp_server_stderr() as errors:
             async with stdio_client(params, errlog=errors) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
