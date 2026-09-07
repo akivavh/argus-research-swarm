@@ -39,9 +39,11 @@ install leaves the checkout behind `site-packages` on `sys.path`, and
 `scripts.<helper>` imports resolve to the two-file copy the wheel ships instead
 of the checkout; do not remove it.
 
-The repository currently collects 834 tests. A Windows run reports
-`822 passed, 12 skipped`; the skip count is platform-dependent, because some
-tests guard on symlink creation and on case-sensitive paths. Focused pytest
+The repository currently collects 835 tests. CI reports
+`823 passed, 12 skipped` on `ubuntu-latest` and `825 passed, 10 skipped` on
+`windows-latest`; the skip counts differ by platform because some tests guard
+on symlink creation, on Windows junctions, and on case-sensitive paths. A local
+Windows run without symlink privilege skips more than the runner does. Focused pytest
 invocations are useful while developing, but they are not a substitute for the
 complete suite: every pull request must pass `uv run pytest -q` before review
 and in CI. Run it after your final edit, including documentation or workflow
