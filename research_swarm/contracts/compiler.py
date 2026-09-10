@@ -860,6 +860,29 @@ def _frozen_mode(mode: str) -> str:
     }[mode]
 
 
+def _discarded_alternatives(
+    result: ControllerResult, chosen: str
+) -> list[dict[str, str]]:
+    """Report why unchosen frozen modes were not used, from selection evidence."""
+
+    alternatives: list[dict[str, str]] = []
+    for mode in ("SINGLE", "HOMOGENEOUS_BATCHES", "ADAPTIVE_PROFESSIONAL_PANEL"):
+        if mode == chosen:
+            continue
+        if result.selection_mode == "CLIENT_SELECTED":
+            reason = (
+                f"CLIENT_SELECTED pinned {chosen}; {mode} was not requested "
+                "and was not evaluated against topology invariants."
+            )
+        else:
+            reason = (
+                f"Routing selected {chosen}; {mode} was not the selected topology. "
+                f"Selection evidence: {result.route_reason}"
+            )
+        alternatives.append({"mode": mode, "reason": reason})
+    return alternatives
+
+
 def _composition_kind(mode: str, *, principal: bool, professional: bool = False) -> str:
     if principal:
         return "principal"
@@ -1318,15 +1341,7 @@ def compile_shared_contract(
                 observed_artifacts.add(identity)
 
     chosen = frozen_mode
-    alternatives = []
-    for mode in ("SINGLE", "HOMOGENEOUS_BATCHES", "ADAPTIVE_PROFESSIONAL_PANEL"):
-        if mode != chosen:
-            alternatives.append(
-                {
-                    "mode": mode,
-                    "reason": f"Host routing selected {chosen}; {mode} did not satisfy the active topology invariants.",
-                }
-            )
+    alternatives = _discarded_alternatives(result, chosen)
     visibility = result.request["visibility"]
     override_applied = result.request["mode"] != "AUTO"
     human_override = {
