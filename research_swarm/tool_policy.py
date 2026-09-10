@@ -3,6 +3,10 @@
 Allow/deny lists apply to Grok's native research surfaces (WebSearch, WebFetch,
 XSearch). The host intersects them with the invocation's tool contract, withholds
 denied tools from the worker session, and rejects a trace that still calls one.
+
+``retrieval`` is the owner's declared intent for that surface: ``web`` (the
+default) keeps discovery, ``none`` is an offline run. Outside BATCHES it is the
+only way to reach an offline dispatch; attachments alone no longer imply one.
 """
 
 from __future__ import annotations
@@ -16,6 +20,45 @@ from .models import IntakeError
 NATIVE_RESEARCH_TOOLS = ("WebSearch", "WebFetch", "XSearch")
 NATIVE_RESEARCH_TOOL_SET = frozenset(NATIVE_RESEARCH_TOOLS)
 TOOL_POLICY_VIOLATION = "TOOL_POLICY_VIOLATION"
+# Local mirror of provider.TOOL_CONTRACTS; provider imports this module.
+TOOL_CONTRACT_NAMES = frozenset({"WEB", "NONE", "ASSIGNED"})
+
+RETRIEVAL_WEB = "web"
+RETRIEVAL_NONE = "none"
+RETRIEVAL_MODES = (RETRIEVAL_WEB, RETRIEVAL_NONE)
+DEFAULT_RETRIEVAL = RETRIEVAL_WEB
+
+
+def normalize_retrieval(value: Any) -> str:
+    """Validate the declared retrieval intent; omitted means ``web``."""
+
+    if value is None:
+        return DEFAULT_RETRIEVAL
+    if not isinstance(value, str):
+        raise IntakeError(f"retrieval must be one of {list(RETRIEVAL_MODES)}")
+    parsed = value.strip().casefold()
+    if parsed not in RETRIEVAL_MODES:
+        raise IntakeError(f"retrieval must be one of {list(RETRIEVAL_MODES)}")
+    return parsed
+
+
+def retrieval_intent(request: Mapping[str, Any] | None) -> str:
+    """Retrieval intent of a request payload, defaulting to ``web``.
+
+    A request sealed before this field existed reads as ``web``; the offline
+    dispatch it may have taken was an inference, and inferences are not
+    reproduced from an artifact that never declared one.
+    """
+
+    if not isinstance(request, Mapping):
+        return DEFAULT_RETRIEVAL
+    raw = request.get("retrieval")
+    if raw is None:
+        return DEFAULT_RETRIEVAL
+    try:
+        return normalize_retrieval(raw)
+    except IntakeError:
+        return DEFAULT_RETRIEVAL
 
 
 def _tool_name_list(value: Any, field: str) -> list[str]:
@@ -135,20 +178,56 @@ def resolve_allowed_native_tools(
     return frozenset(effective)
 
 
-def applied_native_tools(policy: Mapping[str, Any] | None) -> list[str]:
-    """Run-level WEB tools after allow/deny; used on the receipt."""
+def dispatched_tool_contracts(
+    provider_receipts: Sequence[Mapping[str, Any]] | None,
+) -> list[str]:
+    """Tool contracts the run actually dispatched, one per provider receipt.
 
-    allowed = resolve_allowed_native_tools("WEB", policy)
-    if allowed is None:
-        return list(NATIVE_RESEARCH_TOOLS)
-    return [name for name in NATIVE_RESEARCH_TOOLS if name in allowed]
+    A receipt with no ``tool_contract`` predates the field, when WEB was the
+    only dispatch; an empty list means nothing was dispatched at all.
+    """
+
+    contracts: list[str] = []
+    for row in provider_receipts or ():
+        if not isinstance(row, Mapping):
+            continue
+        declared = str(row.get("tool_contract") or "").upper()
+        contracts.append(declared if declared in TOOL_CONTRACT_NAMES else "WEB")
+    return contracts
 
 
-def receipt_tool_policy(policy: Mapping[str, Any] | None) -> dict[str, Any] | None:
+def applied_native_tools(
+    policy: Mapping[str, Any] | None,
+    *,
+    provider_receipts: Sequence[Mapping[str, Any]] | None = None,
+) -> list[str]:
+    """Native tools the run dispatched, after allow/deny; used on the receipt.
+
+    Derived from the contracts on the provider receipts, never from an assumed
+    WEB contract: a run dispatched under NONE reports no tools even when the
+    request declared an allow list (issue #124).
+    """
+
+    effective: set[str] = set()
+    for contract in dispatched_tool_contracts(provider_receipts):
+        allowed = resolve_allowed_native_tools(contract, policy)
+        if allowed is None:
+            allowed = _contract_native_tools(contract)
+        effective |= set(allowed)
+    return [name for name in NATIVE_RESEARCH_TOOLS if name in effective]
+
+
+def receipt_tool_policy(
+    policy: Mapping[str, Any] | None,
+    *,
+    provider_receipts: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any] | None:
     if not policy:
         return None
     echoed = dict(policy)
-    echoed["applied_native_tools"] = applied_native_tools(policy)
+    echoed["applied_native_tools"] = applied_native_tools(
+        policy, provider_receipts=provider_receipts
+    )
     return echoed
 
 

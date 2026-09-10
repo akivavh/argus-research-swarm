@@ -1,4 +1,10 @@
-"""Compile a completed dynamic run into frozen SharedResearchContract v1.1.0."""
+"""Compile a completed dynamic run into frozen SharedResearchContract v1.2.0.
+
+Budget blocks report observed usage and, for `authorized`, the truth about
+authorization. The engine has no attempt-authorization ceiling to read today,
+so `authorized` is `null` (undeclared) instead of a copy of `used`, which made
+the frozen validator's `used <= authorized` check vacuous.
+"""
 
 from __future__ import annotations
 
@@ -15,6 +21,7 @@ from ..controller import (
     bind_discovered_via,
     resolve_registered_source_id,
 )
+from ..prefixed_ids import safe_id
 from ..source_origin import annotate_source_origins
 from .shared_v1 import (
     CONTRACT_VERSION,
@@ -137,6 +144,9 @@ def _source_id_resolves(
 
 _MATERIAL_SOURCE_KINDS = frozenset({"material", "corroborating", "contradictory"})
 _REFERENCE_SOURCE_KIND = "lead"
+# The frozen contract accepts only these two kinds as support for ``adopt``.
+_ADOPT_SUPPORT_SOURCE_KINDS = frozenset({"material", "corroborating"})
+_ADOPT_NON_MATERIAL_REASON = "adopt_non_material_downgraded"
 
 
 def _artifact_sha(source: Mapping[str, Any] | None) -> str | None:
@@ -302,6 +312,7 @@ def _omission_record(
     omitted_packets: Collection[Mapping[str, Any]],
     rebound_packets: Collection[Mapping[str, Any]] | None = None,
     omitted_sources: Collection[Mapping[str, Any]] | None = None,
+    downgraded_claims: Collection[Mapping[str, Any]] | None = None,
 ) -> dict[str, list[Any]]:
     packets = []
     for row in omitted_packets:
@@ -347,11 +358,21 @@ def _omission_record(
         if row.get("source_id")
     ]
     sources.sort(key=lambda row: str(row.get("source_id") or ""))
+    downgraded = [
+        {
+            "claim_id": row.get("claim_id"),
+            "reason": row.get("reason") or _ADOPT_NON_MATERIAL_REASON,
+        }
+        for row in downgraded_claims or []
+        if row.get("claim_id")
+    ]
+    downgraded.sort(key=lambda row: str(row.get("claim_id") or ""))
     return {
         "omitted_claims": sorted(omitted_claims),
         "omitted_packets": packets,
         "omitted_sources": sources,
         "rebound_packets": rebound,
+        "downgraded_claims": downgraded,
     }
 
 
@@ -379,6 +400,127 @@ def _rewrite_packet_source_ids(
             else value
             for value in counter
         ]
+
+
+def _downgrade_adopt_on_non_material(
+    ledger: list[dict[str, Any]],
+    evidence: Collection[Mapping[str, Any]],
+    followups: list[dict[str, Any]],
+    claims_by_id: Mapping[str, Mapping[str, Any]],
+    sources_by_id: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Mark ``adopt`` unrepresentable when its support is not material.
+
+    The frozen contract accepts only ``material`` / ``corroborating`` support
+    for ``adopt``; a lead, signal, echo or contradictory node under an adopted
+    claim raises ``adopt_non_material`` at compile time, and the schema checks
+    every ledger event, not only the latest one. The claim and its packets stay
+    on the subset: each violating event is re-marked ``followup_required`` in
+    place (a new revision carrying the same packets would raise
+    ``revision_without_new_evidence``), the claim's hash chain is re-linked
+    from the first rewritten event on, and the claim receives the explicit
+    follow-up the frozen contract demands for that disposition.
+    """
+
+    packets_by_id = {
+        str(packet["evidence_id"]): packet
+        for packet in evidence
+        if isinstance(packet, Mapping) and packet.get("evidence_id")
+    }
+    packets_by_claim: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for packet in evidence:
+        if isinstance(packet, Mapping) and isinstance(packet.get("claim_id"), str):
+            packets_by_claim[str(packet["claim_id"])].append(packet)
+    events_by_claim: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for event in ledger:
+        if isinstance(event, dict) and isinstance(event.get("claim_id"), str):
+            events_by_claim[str(event["claim_id"])].append(event)
+    covered = {
+        str(item.get("claim_id"))
+        for item in followups
+        if isinstance(item, Mapping) and item.get("claim_id")
+    }
+
+    def adopt_is_representable(event: Mapping[str, Any]) -> bool:
+        supporting = [
+            packet
+            for evidence_id in event.get("evidence_ids") or []
+            if (packet := packets_by_id.get(str(evidence_id))) is not None
+            and packet.get("evidence_relation") == "supports"
+        ]
+        if not supporting:
+            return True
+        return all(
+            (sources_by_id.get(str(packet.get("source_id"))) or {}).get("kind")
+            in _ADOPT_SUPPORT_SOURCE_KINDS
+            for packet in supporting
+        )
+
+    downgraded: list[dict[str, Any]] = []
+    for claim_id, events in events_by_claim.items():
+        first_rewritten: int | None = None
+        for position, event in enumerate(events):
+            if event.get("disposition") != "adopt":
+                continue
+            if adopt_is_representable(event):
+                continue
+            event["disposition"] = "followup_required"
+            event["reason"] = (
+                "Adopt support binds a source the frozen contract does not "
+                "accept as material; the representable subset marks the claim "
+                "followup_required."
+            )
+            if first_rewritten is None:
+                first_rewritten = position
+        if first_rewritten is None:
+            continue
+        for position in range(first_rewritten, len(events)):
+            if position:
+                events[position]["previous_event_hash"] = events[position - 1][
+                    "event_hash"
+                ]
+            events[position]["event_hash"] = ledger_event_hash(events[position])
+        downgraded.append(
+            {"claim_id": claim_id, "reason": _ADOPT_NON_MATERIAL_REASON}
+        )
+        if claim_id in covered:
+            continue
+        claim = claims_by_id.get(claim_id) or {}
+        claim_packets = packets_by_claim.get(claim_id) or []
+        source_ids: list[str] = []
+        for packet in claim_packets:
+            source_id = packet.get("source_id")
+            if isinstance(source_id, str) and source_id not in source_ids:
+                source_ids.append(source_id)
+        followups.append(
+            {
+                "followup_id": safe_id("followup", f"adopt-non-material:{claim_id}"),
+                "claim_id": claim_id,
+                "gap": (
+                    "The adopted disposition rests on evidence bound to a "
+                    "non-material source kind."
+                ),
+                "exact_action": (
+                    "Retrieve and cite a material or corroborating source for "
+                    "this claim, or keep followup_required."
+                ),
+                "decision_change": (
+                    "A material or corroborating citation can restore the "
+                    "adopt disposition for this claim."
+                ),
+                "owner_branch_id": claim.get("owner_branch_id"),
+                "state": "requested",
+                "evidence_ids": [
+                    str(packet["evidence_id"])
+                    for packet in claim_packets
+                    if packet.get("evidence_id")
+                ],
+                "source_ids": source_ids,
+            }
+        )
+        covered.add(claim_id)
+    downgraded.sort(key=lambda row: str(row.get("claim_id") or ""))
+    return downgraded
 
 
 def client_selected_representable_result(
@@ -605,6 +747,13 @@ def client_selected_representable_result(
         if item.get("claim_id") in remaining_ids
         or (not item.get("claim_id") and _is_worker_gap_followup(item))
     ]
+    downgraded_claim_rows = _downgrade_adopt_on_non_material(
+        remaining_ledger,
+        remaining_evidence,
+        remaining_followups,
+        {str(claim.get("claim_id")): claim for claim in remaining_claims},
+        sources_by_id,
+    )
     remaining_evidence_ids = {
         packet.get("evidence_id") for packet in remaining_evidence
     }
@@ -657,6 +806,7 @@ def client_selected_representable_result(
             if row.get("evidence_id") in remaining_evidence_ids
         ],
         omitted_source_rows,
+        downgraded_claim_rows,
     )
     for item in remaining_followups:
         item["source_ids"] = [
@@ -678,6 +828,16 @@ def client_selected_representable_result(
     payload["ledger_revisions"] = remaining_ledger
     payload["followups"] = remaining_followups
     payload["sources"] = rewrite_sources
+    warnings = payload.get("warnings")
+    if not isinstance(warnings, list):
+        warnings = []
+    for row in downgraded_claim_rows:
+        warnings.append(
+            f"{_ADOPT_NON_MATERIAL_REASON}: claim {row['claim_id']} was adopted "
+            "on non-material support; the representable subset marks it "
+            "followup_required."
+        )
+    payload["warnings"] = warnings
     outputs = payload.get("attempt_outputs")
     if not isinstance(outputs, dict):
         outputs = {}
@@ -1020,7 +1180,9 @@ def compile_shared_contract(
                 "budget": {
                     "unit": "provider_attempts",
                     "proposed": used,
-                    "authorized": used,
+                    # No sealed authorization ceiling exists for lane attempts
+                    # yet; `null` says so instead of echoing `used`.
+                    "authorized": None,
                     "used": used,
                 },
                 "request": {
@@ -1144,7 +1306,7 @@ def compile_shared_contract(
             "budget": {
                 "unit": "provider_attempts",
                 "proposed": 1,
-                "authorized": 1,
+                "authorized": None,
                 "used": 0,
             },
             "state": item["state"],
@@ -1281,7 +1443,7 @@ def compile_shared_contract(
             "budget": {
                 "unit": "provider_attempts",
                 "proposed": attempt_count,
-                "authorized": attempt_count,
+                "authorized": None,
                 "used": attempt_count,
             },
             "human_override": deepcopy(human_override),
@@ -1340,6 +1502,7 @@ def compile_shared_contract(
             "warnings": [
                 f"visibility={visibility} is mutable catalog policy outside this sealed contract.",
                 "The dynamic compiler reuses the pinned P8 lane adapter audit and frozen validator; it does not modify either boundary.",
+                "budget.authorized is null: no provider-attempt authorization ceiling is declared for this run, so used-vs-authorized proves nothing here.",
                 *(
                     [
                         "The frozen top-level PANEL label is legacy; generic scout lanes without profile_ref are not represented as qualified professionals."
@@ -1360,7 +1523,7 @@ def compile_shared_contract(
             "budget": {
                 "unit": "provider_attempts",
                 "proposed": attempt_count,
-                "authorized": attempt_count,
+                "authorized": None,
                 "used": attempt_count,
             },
             "review_events": [],

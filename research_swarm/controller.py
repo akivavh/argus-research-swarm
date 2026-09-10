@@ -70,8 +70,11 @@ from .source_origin import (
     verification_class_from_profile,
 )
 from .tool_policy import (
+    RETRIEVAL_NONE,
     TOOL_POLICY_VIOLATION,
+    normalize_retrieval,
     resolve_allowed_native_tools,
+    retrieval_intent,
     unknown_tool_policy_members,
 )
 from .retention import RetainedArtifact, RetentionError, RetentionStore
@@ -79,6 +82,7 @@ from .models import (
     CatalogError,
     EvidenceBranch,
     InputLifecycleState,
+    IntakeError,
     InputRequestKind,
     PendingInputRequest,
     ResearchInputBinding,
@@ -228,8 +232,26 @@ def initial_phase_empty_retry_step(
 
 
 def _branch_budget_enabled(request: Mapping[str, Any]) -> bool:
+    """True when the sealed budget authorizes any branch expansion at all.
+
+    `None` on an axis is the explicit "no cap" declaration and turns the budget
+    on; `0` is a cap of zero. All zeros stays off.
+    """
+
     budget = effective_branch_budget(request.get("branch_budget"))
-    return any(budget[key] > 0 for key in ("max_per_lens", "max_total", "max_waves"))
+    return any(
+        budget[key] is None or budget[key] > 0
+        for key in ("max_per_lens", "max_total", "max_waves")
+    )
+
+
+def _branch_budget_cap(value: int | None) -> int:
+    """Resolve one sealed axis to a comparable cap.
+
+    Only an explicit `None` ("no cap") becomes unbounded. A `0` stays `0`.
+    """
+
+    return 10**9 if value is None else int(value)
 
 
 def _proposal_question_key(_capability: str, objective: str) -> str:
@@ -265,6 +287,10 @@ def _request_mapping(request: Any) -> dict[str, Any]:
     payload.setdefault("constraints", [])
     payload.setdefault("seed_urls", [])
     payload.setdefault("local_sources", [])
+    try:
+        payload["retrieval"] = normalize_retrieval(payload.get("retrieval"))
+    except IntakeError as exc:
+        raise ControllerError("INVALID_RESEARCH_REQUEST", str(exc)) from exc
     return payload
 
 
@@ -1590,10 +1616,11 @@ class ResearchController:
                         for source in result.sources
                         if str(source.get("source_id")) in assigned_ids
                     )
-        elif assigned_docs and not any(
-            str(url).strip() for url in (payload.get("seed_urls") or ())
-        ):
-            # Local files and empty seed_urls have nothing to fetch, in any topology.
+        elif retrieval_intent(payload) == RETRIEVAL_NONE:
+            # Offline is declared, never inferred from attachments: adding
+            # context to a research question must not remove discovery. The
+            # attachment inference survives only inside BATCHES above, where a
+            # lot without seed URLs is the documented offline unit (issue #124).
             tool_contract = TOOL_CONTRACT_NONE
         member_binding = result.roster_bindings.get(branch.branch_id)
         member_id = None
@@ -1701,12 +1728,7 @@ class ResearchController:
             for existing in result.attempts
         ):
             return None
-        contract_failures = sum(
-            1
-            for existing in result.attempts
-            if existing.branch_id == branch.branch_id
-            and self._is_contract_retry_miss(existing)
-        )
+        contract_failures = self._contract_retry_miss_count(result, branch.branch_id)
         if contract_failures >= 1:
             return None
         branch.next_possible_step = retry_step
@@ -1964,10 +1986,7 @@ class ResearchController:
         last = attempts[-1]
         if not self._is_contract_retry_miss(last):
             return False
-        contract_failures = sum(
-            1 for attempt in attempts if self._is_contract_retry_miss(attempt)
-        )
-        return contract_failures < 2
+        return self._contract_retry_miss_count(result, branch.branch_id) < 2
 
     @staticmethod
     def _is_contract_retry_miss(attempt: DynamicAttempt) -> bool:
@@ -1985,6 +2004,31 @@ class ResearchController:
         return (
             attempt.status == "COMPLETED"
             and (attempt.outcome or {}).get("staged") is False
+        )
+
+    @classmethod
+    def _contract_retry_miss_count(
+        cls,
+        result: ControllerResult,
+        branch_id: str,
+        *,
+        excluding_attempt_id: str | None = None,
+    ) -> int:
+        """Contract misses already recorded on one logical branch.
+
+        Retry planning and terminal failure handling must agree on this
+        number. Counting a COMPLETED-but-unmerged retrieval in one place and
+        not the other let a second miss refuse a retry while the failure
+        handler still believed the branch was retryable, stranding it RUNNING
+        with no attempt and outside ``failed_branches``.
+        """
+
+        return sum(
+            1
+            for attempt in result.attempts
+            if attempt.branch_id == branch_id
+            and attempt.attempt_id != excluding_attempt_id
+            and cls._is_contract_retry_miss(attempt)
         )
 
     def _fail_initial_phase_empty(
@@ -2037,15 +2081,8 @@ class ResearchController:
             "code": "INITIAL_PHASE_EMPTY",
             "message": message,
         }
-        empty_failures = 1 + sum(
-            1
-            for existing in result.attempts
-            if existing.branch_id == branch.branch_id
-            and existing.attempt_id != attempt.attempt_id
-            and existing.status == "FAILED"
-            and (existing.outcome or {}).get("code") in CONTRACT_RETRY_CODES
-        )
-        retryable = self._empty_retry_applies(result, branch) and empty_failures < 2
+        contract_misses = self._contract_retry_miss_count(result, branch.branch_id)
+        retryable = self._empty_retry_applies(result, branch) and contract_misses < 2
         branch.updated_at = _utc_now()
         if retryable:
             # The catalog already recorded RUNNING at wave start. PENDING is
@@ -2093,12 +2130,8 @@ class ResearchController:
         """
 
         prior = attempt.outcome or {}
-        contract_failures = sum(
-            1
-            for existing in result.attempts
-            if existing.branch_id == branch.branch_id
-            and existing.attempt_id != attempt.attempt_id
-            and self._is_contract_retry_miss(existing)
+        contract_failures = self._contract_retry_miss_count(
+            result, branch.branch_id, excluding_attempt_id=attempt.attempt_id
         )
         if (
             exc.code == "SOURCE_PARENT_MISSING"
@@ -2607,9 +2640,6 @@ class ResearchController:
             branch = branch_index[attempt.branch_id]
             output = staged["output"]
             try:
-                result.summaries.append(
-                    {"branch_id": branch.branch_id, "summary": str(output["summary"])}
-                )
                 new_sources = self._merge_sources(
                     tuple(output["sources"]), branch, result, source_index
                 )
@@ -2639,6 +2669,11 @@ class ResearchController:
                     result,
                     branch_index,
                     source_index,
+                )
+                # Recorded only once the ledger accepted this attempt: a
+                # retrieval whose merge raised is not a contribution.
+                result.summaries.append(
+                    {"branch_id": branch.branch_id, "summary": str(output["summary"])}
                 )
                 branch.status = (
                     "WAITING_FOR_INPUT"
@@ -4878,8 +4913,10 @@ class ResearchController:
         """Turn ranked lens proposals into sibling attempts under a sealed budget.
 
         CLIENT_SELECTED only. Budget 0/0/0 is a no-op so roster topology stays
-        client-owned. Planned branches enter the next execute-loop wave the
-        same way intra-wave retries do: PENDING + `_branch_is_runnable`.
+        client-owned, and a zero on a single axis inside an enabled budget is a
+        cap of zero on that axis: only an explicit `null` means "no cap".
+        Planned branches enter the next execute-loop wave the same way
+        intra-wave retries do: PENDING + `_branch_is_runnable`.
         """
 
         if result.selection_mode != "CLIENT_SELECTED":
@@ -4887,9 +4924,9 @@ class ResearchController:
         if not _branch_budget_enabled(result.request):
             return
         budget = effective_branch_budget(result.request.get("branch_budget"))
-        max_per_lens = budget["max_per_lens"] or 10**9
-        max_total = budget["max_total"] or 10**9
-        max_waves = budget["max_waves"] or 1
+        max_per_lens = _branch_budget_cap(budget["max_per_lens"])
+        max_total = _branch_budget_cap(budget["max_total"])
+        max_waves = _branch_budget_cap(budget["max_waves"])
         consumed = self._consumed_proposal_ids(result)
         candidates = self._unconsumed_wave_proposals(
             result, wave_attempts, consumed

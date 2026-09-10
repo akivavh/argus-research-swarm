@@ -477,15 +477,16 @@ WEB / ASSIGNED / NONE contract is unchanged.
 `members` overlays the same shape per `member_id` from the roster. Unknown
 member ids fail closed (`TOOL_POLICY_UNKNOWN_MEMBER`) before a provider call.
 
-The contract is not always WEB outside BATCHES. A request that carries
-`local_sources` and leaves `seed_urls` empty is forced onto `NONE` in any
-topology (`research_swarm/controller.py:1576-1580`), not only on a lot worker.
+The contract is not always WEB outside BATCHES. Declaring `retrieval: none`
+(or `--retrieval none` on `research-swarm start`) is what reaches `NONE`
+(`research_swarm/controller.py:1584-1589`); attachments with empty `seed_urls`
+no longer imply it. BATCHES still infers `NONE` for a lot without seed URLs.
 Because `allow` is intersected with the contract, no `tool_policy` can give
-search back to such a run: attaching context is what removes discovery.
-`applied_native_tools` on the receipt is still computed against WEB
-(`research_swarm/tool_policy.py:138-143`), so it can name tools the run never
-received. #124 tracks declaring the offline intent explicitly on the request
-instead of inferring it from the attachment; see
+search back to a NONE dispatch. `applied_native_tools` on the receipt is
+computed from the dispatched tool contracts
+(`research_swarm/tool_policy.py:199-217`), so a NONE run reports no tools even
+when the request declared an allow list. The earlier inference from
+attachments, and the WEB-assumed receipt, were the #124 defect; see
 [templates/research-request.template.md](../templates/research-request.template.md).
 
 The host withholds denied tools from the Grok session (`--tools` / `--allow` /
@@ -494,8 +495,8 @@ still calls a denied tool, the attempt is not accepted: event
 `tool_policy_violation` and `failed_branches[].code` = `TOOL_POLICY_VIOLATION`.
 
 The sealed `request.v1.json` stores the declared policy. `final/run-receipt.v1.json`
-echoes it as `tool_policy` with `applied_native_tools` (the run-level WEB set
-after allow/deny). Per-source host class (`x`, `web`, `local`) and the run
+echoes it as `tool_policy` with `applied_native_tools` (the tools the run
+dispatched after allow/deny). Per-source host class (`x`, `web`, `local`) and the run
 summary `sources_by_origin` live on the same receipt; see
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md#sources_by_origin).
 
@@ -508,7 +509,8 @@ safe form of lens-driven parallelism is extra attempts the controller plans
 itself, each with a profile binding and a receipt.
 
 Put the lever on `research-request.v1` as `branch_budget`. Omit it, or send
-`{max_per_lens: 0, max_total: 0, max_waves: 0}`, and nothing changes.
+`{max_per_lens: 0, max_total: 0, max_waves: 0}`, and nothing changes. A cap
+is an integer `>= 0` or `null`; `null` is the only way to say "no cap".
 
 ```json
 {
@@ -520,7 +522,7 @@ Put the lever on `research-request.v1` as `branch_budget`. Omit it, or send
 }
 ```
 
-When any field is non-zero, after a wave merges the controller ranks the
+When any field is non-zero or `null`, after a wave merges the controller ranks the
 merged proposals (dedup by question; drop duplicates of an existing branch),
 and plans up to the budget as sibling attempts in a **new** wave. Each
 inherits the proposing lens's profile unless the proposal names a roster
@@ -530,8 +532,13 @@ the budget are followups with `kind: branch-proposal`. Events:
 `branch_proposal_planned` / `branch_proposal_skipped`. The receipt echoes
 `branch_budget` and `proposals: {emitted, executed, skipped_by_reason}`.
 
-A zero on an individual cap, once the budget is on, means that cap is not
-applied (`max_waves` 0 means one extra wave). All zeros remains off.
+A zero on an individual cap means **zero**, including once the budget is on:
+`{max_per_lens: 0, max_total: 0, max_waves: 1}` plans nothing and every
+proposal is skipped with `over_per_lens`. "No cap on this axis" has to be
+spelled out as `null` (`{max_per_lens: null, max_total: 8, max_waves: 1}`
+plans up to eight in total, with no per-lens ceiling). A key left out of the
+budget object defaults to `0`, so a partial budget is fail-closed. All zeros
+remains off, and the receipt echoes `null` where a cap was declared absent.
 
 ## Capability usage
 

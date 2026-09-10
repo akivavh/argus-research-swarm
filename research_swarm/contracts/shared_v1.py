@@ -1,4 +1,4 @@
-"""Typed facade over the SharedResearchContract validator (v1.0.0 and v1.1.0)."""
+"""Typed facade over the SharedResearchContract validator (v1.0.0 to v1.2.0)."""
 
 from __future__ import annotations
 

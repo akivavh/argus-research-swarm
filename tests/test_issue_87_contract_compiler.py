@@ -26,25 +26,41 @@ from tests.test_client_selected_controller import (
 
 CONTRACT_V1_0_0 = "shared-research-contract.v1.0.0"
 CONTRACT_V1_1_0 = "shared-research-contract.v1.1.0"
+CONTRACT_V1_2_0 = "shared-research-contract.v1.2.0"
 
 
 def _as_v1_0_0(document: dict[str, Any]) -> dict[str, Any]:
-    """Strip v1.1.0-only follow-up fields so the document is a v1.0.0 fixture."""
+    """Strip v1.1.0/v1.2.0-only fields so the document is a v1.0.0 fixture.
+
+    v1.0.0 has no way to say "no authorization ceiling was declared": its
+    `authorized` is a required number. The downgrade therefore has to put a
+    number back, which is exactly the expressiveness gap v1.2.0 closes.
+    """
 
     out = deepcopy(document)
     out["schema_version"] = CONTRACT_V1_0_0
     for row in out.get("followups") or []:
         row.pop("kind", None)
         row.pop("attempt_id", None)
+    for budget in _budgets(out):
+        if budget["authorized"] is None:
+            budget["authorized"] = budget["used"]
     for adapter in out.get("audit", {}).get("adapters") or []:
         if str(adapter.get("target_schema", "")).startswith("shared-research-contract."):
             adapter["target_schema"] = CONTRACT_V1_0_0
     intake = out.get("intake")
     if isinstance(intake, dict) and isinstance(intake.get("source_contract"), str):
         intake["source_contract"] = intake["source_contract"].replace(
-            CONTRACT_V1_1_0, CONTRACT_V1_0_0
+            CONTRACT_V1_2_0, CONTRACT_V1_0_0
         )
     return out
+
+
+def _budgets(document: dict[str, Any]) -> list[dict[str, Any]]:
+    rows = [document["router_decision"]["budget"], document["audit"]["budget"]]
+    rows.extend(lane["budget"] for lane in document["lane_exchanges"])
+    rows.extend(row["budget"] for row in document["followups"])
+    return rows
 
 
 def _two_member_clean_result(tmp_path: Any, *, suffix: str) -> Any:
@@ -186,7 +202,7 @@ def test_worker_gap_followup_emits_full_contract(tmp_path: Any) -> None:
         result, artifact_root=tmp_path, verify_artifacts=False
     )
     assert contract.receipt["ok"] is True
-    assert contract.document["schema_version"] == CONTRACT_V1_1_0
+    assert contract.document["schema_version"] == CONTRACT_V1_2_0
     frozen = [
         row
         for row in contract.document["followups"]
@@ -359,14 +375,14 @@ def test_v1_0_0_null_claim_id_is_rejected(tmp_path: Any) -> None:
     assert "claim_id" in captured.value.path or "null" in str(captured.value).lower()
 
 
-def test_compiler_emits_v1_1_0_and_validates(tmp_path: Any) -> None:
-    result = _two_member_clean_result(tmp_path, suffix="compiler-v110")
+def test_compiler_emits_the_current_version_and_validates(tmp_path: Any) -> None:
+    result = _two_member_clean_result(tmp_path, suffix="compiler-current")
     contract = compile_shared_contract(
         result, artifact_root=tmp_path, verify_artifacts=False
     )
-    assert contract.document["schema_version"] == CONTRACT_V1_1_0
+    assert contract.document["schema_version"] == CONTRACT_V1_2_0
     assert contract.receipt["ok"] is True
-    assert contract.receipt["schema_version"] == CONTRACT_V1_1_0
+    assert contract.receipt["schema_version"] == CONTRACT_V1_2_0
     receipt = validate_contract(
         contract.document, artifact_root=tmp_path, verify_artifacts=False
     )

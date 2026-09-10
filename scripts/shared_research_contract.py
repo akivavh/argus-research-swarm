@@ -24,10 +24,12 @@ from jsonschema import Draft202012Validator, FormatChecker
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_V1_0_0 = "shared-research-contract.v1.0.0"
 CONTRACT_V1_1_0 = "shared-research-contract.v1.1.0"
-CONTRACT_VERSION = CONTRACT_V1_1_0
+CONTRACT_V1_2_0 = "shared-research-contract.v1.2.0"
+CONTRACT_VERSION = CONTRACT_V1_2_0
 SUPPORTED_CONTRACT_SCHEMAS = {
     CONTRACT_V1_0_0: ROOT / "schemas" / "shared-research-contract.v1.0.0.schema.json",
     CONTRACT_V1_1_0: ROOT / "schemas" / "shared-research-contract.v1.1.0.schema.json",
+    CONTRACT_V1_2_0: ROOT / "schemas" / "shared-research-contract.v1.2.0.schema.json",
 }
 SCHEMA_PATH = SUPPORTED_CONTRACT_SCHEMAS[CONTRACT_VERSION]
 
@@ -42,14 +44,19 @@ PINNED_SCHEMA_HASHES = {
 ADAPTER_VERSIONS = {
     ("research-task.v0", CONTRACT_V1_0_0): "task-v0-to-shared-v1",
     ("research-task.v0", CONTRACT_V1_1_0): "task-v0-to-shared-v1",
+    ("research-task.v0", CONTRACT_V1_2_0): "task-v0-to-shared-v1",
     ("p8-1-lane-response.v2", CONTRACT_V1_0_0): "lane-v2-to-shared-v1",
     ("p8-1-lane-response.v2", CONTRACT_V1_1_0): "lane-v2-to-shared-v1",
+    ("p8-1-lane-response.v2", CONTRACT_V1_2_0): "lane-v2-to-shared-v1",
     ("evidence-packet.v0", CONTRACT_V1_0_0): "evidence-v0-to-shared-v1",
     ("evidence-packet.v0", CONTRACT_V1_1_0): "evidence-v0-to-shared-v1",
+    ("evidence-packet.v0", CONTRACT_V1_2_0): "evidence-v0-to-shared-v1",
     ("p8-1k-semantic-ledger-row.v1", CONTRACT_V1_0_0): "ledger-v1-to-shared-v1",
     ("p8-1k-semantic-ledger-row.v1", CONTRACT_V1_1_0): "ledger-v1-to-shared-v1",
+    ("p8-1k-semantic-ledger-row.v1", CONTRACT_V1_2_0): "ledger-v1-to-shared-v1",
     (CONTRACT_V1_0_0, "research-result.v0"): "shared-v1-to-result-v0",
     (CONTRACT_V1_1_0, "research-result.v0"): "shared-v1-to-result-v0",
+    (CONTRACT_V1_2_0, "research-result.v0"): "shared-v1-to-result-v0",
 }
 
 GENERIC_FOLLOWUPS = {
@@ -110,6 +117,19 @@ def _json_path(parts: Iterable[Any]) -> str:
     for part in parts:
         result += f"[{part}]" if isinstance(part, int) else f".{part}"
     return result
+
+
+def _budget_is_exceeded(budget: dict[str, Any]) -> bool:
+    """True when a declared authorization ceiling was overspent.
+
+    From v1.2.0 `authorized` may be `null`: the producer states that no
+    authorization ceiling exists for this unit rather than echoing `used` back
+    and making the comparison vacuous. A null ceiling authorizes nothing and
+    proves nothing; it is reported, not compared.
+    """
+
+    authorized = budget["authorized"]
+    return authorized is not None and budget["used"] > authorized
 
 
 def schema_path_for_version(schema_version: Any) -> Path:
@@ -388,7 +408,7 @@ def validate_contract(
                 path=f"{prefix}.response",
             )
         budget = lane["budget"]
-        if budget["used"] > budget["authorized"]:
+        if _budget_is_exceeded(budget):
             raise ContractValidationError(
                 "budget_exceeded",
                 "lane used budget exceeds authorization",
@@ -533,7 +553,7 @@ def validate_contract(
                 code="broken_source_reference",
                 path=f"{prefix}.source_ids",
             )
-        if followup["budget"]["used"] > followup["budget"]["authorized"]:
+        if _budget_is_exceeded(followup["budget"]):
             raise ContractValidationError(
                 "budget_exceeded",
                 "follow-up used budget exceeds authorization",
@@ -762,7 +782,7 @@ def validate_contract(
         ("$.router_decision.budget", document["router_decision"]["budget"]),
         ("$.audit.budget", document["audit"]["budget"]),
     ):
-        if budget["used"] > budget["authorized"]:
+        if _budget_is_exceeded(budget):
             raise ContractValidationError(
                 "budget_exceeded",
                 "used budget exceeds authorization",
@@ -1324,14 +1344,19 @@ Adapter = Callable[[dict[str, Any]], dict[str, Any]]
 ADAPTER_REGISTRY: dict[tuple[str, str], Adapter] = {
     ("research-task.v0", CONTRACT_V1_0_0): adapt_research_task_v0,
     ("research-task.v0", CONTRACT_V1_1_0): adapt_research_task_v0,
+    ("research-task.v0", CONTRACT_V1_2_0): adapt_research_task_v0,
     ("p8-1-lane-response.v2", CONTRACT_V1_0_0): adapt_lane_response_v2,
     ("p8-1-lane-response.v2", CONTRACT_V1_1_0): adapt_lane_response_v2,
+    ("p8-1-lane-response.v2", CONTRACT_V1_2_0): adapt_lane_response_v2,
     ("evidence-packet.v0", CONTRACT_V1_0_0): adapt_evidence_packet_v0,
     ("evidence-packet.v0", CONTRACT_V1_1_0): adapt_evidence_packet_v0,
+    ("evidence-packet.v0", CONTRACT_V1_2_0): adapt_evidence_packet_v0,
     ("p8-1k-semantic-ledger-row.v1", CONTRACT_V1_0_0): adapt_semantic_ledger_v1,
     ("p8-1k-semantic-ledger-row.v1", CONTRACT_V1_1_0): adapt_semantic_ledger_v1,
+    ("p8-1k-semantic-ledger-row.v1", CONTRACT_V1_2_0): adapt_semantic_ledger_v1,
     (CONTRACT_V1_0_0, "research-result.v0"): project_research_result_v0,
     (CONTRACT_V1_1_0, "research-result.v0"): project_research_result_v0,
+    (CONTRACT_V1_2_0, "research-result.v0"): project_research_result_v0,
 }
 
 

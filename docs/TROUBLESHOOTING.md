@@ -19,7 +19,7 @@ frozen contract and the report **without paying for a new run** — see
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive/leads/verified_via/supporting_claims/contradicting_claims by host class `x`/`web`/`local`, plus `claims_basis` — `published_contract` when the claim counters were recomputed on the emitted subset, `ledger` otherwise — and `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools`, omitted when the request had no policy), `branch_budget` (`max_per_lens` / `max_total` / `max_waves`, `0/0/0` when the request omitted it), `proposals` (`emitted` / `executed` / `skipped_by_reason` from worker `branch_proposals` and `branch_proposal_*` events), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds; native `calls` reuse `sources_by_origin.tool_calls`), `context_budget` (attached-material token estimate `canonical_bytes/3`, share of the per-lens budget, sealed `warn_threshold` from the request, lens input-token min/median/max from envelopes, retained claims), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation), `prior_record` (continuations only: `parent_run_id`, `parent_claims`, `projected_claims`, `omitted_claims`, `projection_tokens` — see [prior_record](#prior_record-continuation-ingest); a root run has no such key). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/exclusive/leads/verified_via/supporting_claims/contradicting_claims by host class `x`/`web`/`local`, plus `claims_basis` — `published_contract` when the claim counters were recomputed on the emitted subset, `ledger` otherwise — and `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools` from the dispatched contracts, omitted when the request had no policy), `branch_budget` (`max_per_lens` / `max_total` / `max_waves`, `0/0/0` when the request omitted it; a cap of `0` is zero and `null` is the declared absence of a cap), `proposals` (`emitted` / `executed` / `skipped_by_reason` from worker `branch_proposals` and `branch_proposal_*` events), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds; native `calls` reuse `sources_by_origin.tool_calls`), `context_budget` (attached-material token estimate `canonical_bytes/3`, share of the per-lens budget, sealed `warn_threshold` from the request, lens input-token min/median/max from envelopes, retained claims), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation), `prior_record` (continuations only: `parent_run_id`, `parent_claims`, `projected_claims`, `omitted_claims`, `projection_tokens` — see [prior_record](#prior_record-continuation-ingest); a root run has no such key). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -119,6 +119,42 @@ supervisor takes the run to `CANCELLED` (event journal and `final/run-receipt.v1
 in the future. `QUEUED`/`RUNNING` with a null or expired lease are ignored
 orphans: they do not raise `REGISTRY_ACTIVE_RUNS`, and `--dry-run` (and a
 real normalize) lists each as `ignored orphan: <run_id>=<state> lease_expires_at=...`.
+
+### `SEAL_DIGEST_MISMATCH`
+
+`verify_run` recomputed the seal manifest and its digest differs from the
+digest the catalog recorded when the run was sealed. The archive may be
+internally consistent — the manifest lists what is on disk and hashes itself —
+and still be a rewrite: `seal-manifest.v1.json` lives inside the run directory,
+so whoever can edit a retained file can also re-derive the manifest. The
+catalog row is the only copy the archive cannot rewrite.
+
+`verify_run` reports the comparison in `seal_digest_state`:
+
+| value | meaning |
+| --- | --- |
+| `MATCHED` | Recomputed manifest digest equals the digest recorded at sealing. |
+| `MISMATCH` | They differ. `valid` is `false` and `errors` carries `SEAL_DIGEST_MISMATCH` with both digests. |
+| `UNRECORDED_LEGACY` | No digest in the catalog column and none in `result.seal.seal_sha256`. |
+
+`UNRECORDED_LEGACY` is unverifiable, not tampered. Native runs sealed before
+the catalog kept a column already stored the digest on
+`result_json.seal.seal_sha256` (237 of 237 COMPLETED native rows on a
+2026-09-07 copy of the production catalog; that copy was not re-measured
+here). `verify_run` falls back to that value when the column is empty; a
+non-empty column always wins. A rebuilt index
+(`Catalog.rebuild_from_archives`) still has nothing to compare against because
+it can only read the archive it is meant to check. A digest in the column is
+written once at sealing and a re-seal never overwrites it.
+
+What the seal still does **not** cover: `catalog.sqlite` itself is outside the
+manifest, so an edit that changes both the archive and the recorded digest is
+not caught here, and evidence rows returned from SQLite are not resolved to
+sealed bytes.
+
+```text
+research-swarm verify <run_id>
+```
 
 ### `MISSING_ISOLATION_CONFIG`
 
@@ -323,6 +359,12 @@ by design.
 
 A worker returned a *plan* instead of research. The runtime marks that
 attempt failed and retries it — it never counts as a completed sibling.
+
+The retry budget is shared with the other codes in `CONTRACT_RETRY_CODES`,
+not per code: `_contract_retry_miss_count` counts every contract miss on the
+branch, including a `SOURCE_PARENT_MISSING` retrieval recorded `COMPLETED`
+with `staged: false`. A branch that misses twice under any mix of those codes
+is `BLOCKED` and listed in `failed_branches`.
 
 `stop_reason` is **not** a closed enum. The worker schema declares it as a
 free string (`minLength: 1`) so a finished title can carry information an
@@ -550,8 +592,11 @@ run. Three observed causes:
 
 The runtime retries `SOURCE_PARENT_MISSING` **once** at the worker boundary
 (`CONTRACT_RETRY_CODES` in `controller.py`). A second miss blocks that
-branch alone; siblings are preserved. Retrieval has already sealed the
-attempt `COMPLETED`; the retry is a new attempt id. The catalog will not
+branch alone; siblings are preserved. The budget is shared across the
+contract codes: a `SOURCE_PARENT_MISSING` followed by an
+`INITIAL_PHASE_EMPTY` is two misses on that branch, not one each. Retrieval
+has already sealed the attempt `COMPLETED`; the retry is a new attempt id.
+The catalog will not
 accept `COMPLETED` → `FAILED` (that rewrite was `SUPERVISOR_FAILED` on
 continue of a sealed PANEL — see above). A continuation worker that cites
 `source_id`s from `prior_research_record` (the parent's namespaced ids) is
@@ -968,9 +1013,12 @@ matches `citation.artifact_sha256` (when a citation is present) and whose
 `scope` / `authority` equal that source; every remaining follow-up
 references a remaining claim or is a worker-gap; every remaining
 source-graph node whose `kind` is material has a retained artifact in
-this run. Anything that violates the invariant is pruned and listed with
-a reason (`unbound`, `unknown_source`, `citation_artifact_mismatch`,
-`orphan_followup`, `material_source_unretained`).
+this run; and every remaining ledger event with disposition `adopt` is
+supported only by packets bound to `material` / `corroborating` sources. Anything that violates the invariant is pruned
+and listed with a reason (`unbound`, `unknown_source`,
+`citation_artifact_mismatch`, `orphan_followup`,
+`material_source_unretained`); the disposition rule downgrades instead of
+pruning and is listed under `downgraded_claims`.
 
 A worker-minted short id (for example `source:apcacontrast.com-calc`) that is
 neither a registered node (`source:attempt:…` / `source:seed:N`), an alias,
@@ -1024,6 +1072,26 @@ that cite either kind of unretained node (`omitted_sources` /
 Seeing `material_source_invalid` inside a subset compile after reprocess
 is a compiler bug.
 
+### `adopt_non_material` under `contract_emitted=false`
+
+The frozen contract accepts only `material` / `corroborating` sources as
+support for disposition `adopt`; a `lead`, `signal`, `echo` or
+`contradictory` node under an adopted claim raises `adopt_non_material`
+at `$.ledger_events[N].evidence_ids`. Packet binding, artifact match and
+scope were checked by the subset invariant, the disposition-versus-kind
+pairing was not, so a full 128-member PANEL could still lose the whole
+stamp over a single claim. The schema checks every ledger event, not only
+the latest one, so the subset re-marks each violating event
+`followup_required` in place (a new revision carrying the same packets
+would raise `revision_without_new_evidence`), re-links and rehashes the
+claim's event chain from the first rewritten event on, and adds the
+explicit follow-up the frozen contract requires for that disposition. The claim, its packets and its sources stay on the
+subset; the change is listed as `downgraded_claims`
+(`{claim_id, reason: adopt_non_material_downgraded}`) and as one warning
+per claim, which the stamp carries into `synthesis.limitations`. Seeing
+`adopt_non_material` inside a subset compile after reprocess is a
+compiler bug.
+
 ### worker-gap follow-ups under `contract_emitted=false`
 
 A worker may declare an actionable gap with no `claim_id` (`kind` on the
@@ -1040,7 +1108,21 @@ a change is a new versioned file. Validation selects the schema from the
 document's `schema_version`, so sealed `v1.0.0` contracts still validate
 against `schemas/shared-research-contract.v1.0.0.schema.json` and a
 `v1.0.0` document with `claim_id: null` stays invalid. Unknown
-`schema_version` values are rejected. The compiler emits `v1.1.0`.
+`schema_version` values are rejected. The compiler emits `v1.2.0`, which
+differs from `v1.1.0` in one field: `budget.authorized` may be `null`.
+
+### budget.authorized
+
+`null` on a budget block means **no authorization ceiling was declared** for
+that unit. It is not "unlimited" and it is not zero: it is the absence of a
+declaration. The engine has no attempt-authorization source yet, so every
+block the compiler emits carries `authorized: null` plus an `audit.warnings`
+line saying so. Before `v1.2.0` the compiler wrote `authorized = used`, so
+the frozen validator's `used <= authorized` check could never fail and a
+green contract said nothing about spend. The check now runs whenever a
+number is present and is skipped, not faked, when it is `null`. Sealed
+`v1.0.0`/`v1.1.0` contracts keep their numeric field and their own schema
+file.
 
 ## Failed-branch surface
 

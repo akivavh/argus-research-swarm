@@ -26,7 +26,12 @@ from .local_sources import (
 )
 from .models import IntakeError, ResearchMode, ResearchRequest, Visibility
 from .context_budget import normalize_context_budget
-from .tool_policy import normalize_tool_policy
+from .tool_policy import (
+    DEFAULT_RETRIEVAL,
+    RETRIEVAL_NONE,
+    normalize_retrieval,
+    normalize_tool_policy,
+)
 
 
 ALLOWED_FIELDS = frozenset(
@@ -38,6 +43,7 @@ ALLOWED_FIELDS = frozenset(
         "social_scope",
         "time_window",
         "seed_urls",
+        "retrieval",
         "local_sources",
         "lots",
         "owner_context",
@@ -231,11 +237,13 @@ def require_isolation_config() -> None:
     )
 
 
-def normalize_branch_budget(value: Any) -> dict[str, int] | None:
+def normalize_branch_budget(value: Any) -> dict[str, int | None] | None:
     """Validate a sealed proposal budget, or None if the request omitted it.
 
-    Missing keys default to 0. All zeros is current CLIENT_SELECTED behaviour:
-    worker branch_proposals are recorded and ignored.
+    An explicit `0` is a cap of zero. "No cap on this axis" has to be spelled
+    out as `null`; it is never inferred from a zero. Missing keys default to 0,
+    so a partial budget is fail-closed. All zeros is current CLIENT_SELECTED
+    behaviour: worker branch_proposals are recorded and ignored.
     """
 
     if value is None:
@@ -248,19 +256,27 @@ def normalize_branch_budget(value: Any) -> dict[str, int] | None:
         raise IntakeError(
             f"branch_budget contains unsupported fields: {sorted(unknown)}"
         )
-    normalized: dict[str, int] = {}
+    normalized: dict[str, int | None] = {}
     for key in ("max_per_lens", "max_total", "max_waves"):
         raw = value.get(key, 0)
         if raw is None:
-            raw = 0
+            normalized[key] = None
+            continue
         if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
-            raise IntakeError(f"branch_budget.{key} must be a non-negative integer")
+            raise IntakeError(
+                f"branch_budget.{key} must be a non-negative integer, "
+                "or null for no cap on that axis"
+            )
         normalized[key] = raw
     return normalized
 
 
-def effective_branch_budget(value: Any) -> dict[str, int]:
-    """Budget the controller and receipt use; omitted means 0/0/0."""
+def effective_branch_budget(value: Any) -> dict[str, int | None]:
+    """Budget the controller and receipt use; omitted means 0/0/0.
+
+    A value of `None` on an axis is the sealed "no cap" declaration; a `0` is
+    a cap of zero. The two are never collapsed into one another.
+    """
 
     try:
         parsed = normalize_branch_budget(value)
@@ -269,6 +285,54 @@ def effective_branch_budget(value: Any) -> dict[str, int]:
     if parsed is None:
         return {"max_per_lens": 0, "max_total": 0, "max_waves": 0}
     return parsed
+
+
+RETRIEVAL_INTENT_SCHEMA = "retrieval-intent.v1"
+UNDECLARED_RETRIEVAL_WARNING = (
+    "Attachments were declared with no seed_urls and no retrieval intent. "
+    "This run keeps the search surface; declare retrieval 'none' if the "
+    "attached material is the whole corpus."
+)
+
+
+def retrieval_intake_notice(value: Any) -> dict[str, Any]:
+    """Declared retrieval intent plus the warning for the ambiguous shape.
+
+    Attachments with no seeds used to be read as "offline" outside BATCHES,
+    which removed discovery from a research question. The inference is gone;
+    this block says what the run will do and flags the request that would have
+    meant something else before (issue #124).
+    """
+
+    declared = isinstance(value, Mapping) and value.get("retrieval") is not None
+    if isinstance(value, Mapping):
+        effective = normalize_retrieval(value.get("retrieval"))
+        mode = str(value.get("mode", "AUTO")).upper()
+        has_local = bool(value.get("local_sources"))
+        has_seeds = bool(
+            [url for url in (value.get("seed_urls") or ()) if str(url).strip()]
+        )
+    else:
+        effective = DEFAULT_RETRIEVAL
+        mode = "AUTO"
+        has_local = False
+        has_seeds = False
+    # BATCHES still infers offline per lot, and that inference is documented.
+    warned = (
+        not declared
+        and has_local
+        and not has_seeds
+        and mode not in {"BATCH", "BATCHES"}
+    )
+    block: dict[str, Any] = {
+        "schema_version": RETRIEVAL_INTENT_SCHEMA,
+        "declared": declared,
+        "effective": effective,
+        "warned": warned,
+    }
+    if warned:
+        block["warning"] = UNDECLARED_RETRIEVAL_WARNING
+    return block
 
 
 def normalize_prior_projection_tokens(value: Any) -> int | None:
@@ -323,6 +387,12 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     local_sources = declared_local_source_paths(value.get("local_sources"))
     reject_undeclared_local_source_mentions(value, local_sources)
     seed_urls = _seed_urls(value.get("seed_urls"))
+    retrieval = normalize_retrieval(value.get("retrieval"))
+    if retrieval == RETRIEVAL_NONE and seed_urls:
+        raise IntakeError(
+            "retrieval 'none' contradicts seed_urls: a declared offline run has "
+            "no tool with which to fetch them"
+        )
     from .lots import normalize_lots
 
     lots = normalize_lots(
@@ -343,6 +413,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         local_sources=local_sources,
         lots=lots,
         owner_context=_owner_context(value.get("owner_context")),
+        retrieval=retrieval,
         tool_policy=normalize_tool_policy(value.get("tool_policy")),
         context_budget=normalize_context_budget(value.get("context_budget")),
         branch_budget=normalize_branch_budget(value.get("branch_budget")),
