@@ -509,7 +509,8 @@ safe form of lens-driven parallelism is extra attempts the controller plans
 itself, each with a profile binding and a receipt.
 
 Put the lever on `research-request.v1` as `branch_budget`. Omit it, or send
-`{max_per_lens: 0, max_total: 0, max_waves: 0}`, and nothing changes.
+`{max_per_lens: 0, max_total: 0, max_waves: 0}`, and nothing changes. A cap
+is an integer `>= 0` or `null`; `null` is the only way to say "no cap".
 
 ```json
 {
@@ -521,7 +522,7 @@ Put the lever on `research-request.v1` as `branch_budget`. Omit it, or send
 }
 ```
 
-When any field is non-zero, after a wave merges the controller ranks the
+When any field is non-zero or `null`, after a wave merges the controller ranks the
 merged proposals (dedup by question; drop duplicates of an existing branch),
 and plans up to the budget as sibling attempts in a **new** wave. Each
 inherits the proposing lens's profile unless the proposal names a roster
@@ -531,8 +532,13 @@ the budget are followups with `kind: branch-proposal`. Events:
 `branch_proposal_planned` / `branch_proposal_skipped`. The receipt echoes
 `branch_budget` and `proposals: {emitted, executed, skipped_by_reason}`.
 
-A zero on an individual cap, once the budget is on, means that cap is not
-applied (`max_waves` 0 means one extra wave). All zeros remains off.
+A zero on an individual cap means **zero**, including once the budget is on:
+`{max_per_lens: 0, max_total: 0, max_waves: 1}` plans nothing and every
+proposal is skipped with `over_per_lens`. "No cap on this axis" has to be
+spelled out as `null` (`{max_per_lens: null, max_total: 8, max_waves: 1}`
+plans up to eight in total, with no per-lens ceiling). A key left out of the
+budget object defaults to `0`, so a partial budget is fail-closed. All zeros
+remains off, and the receipt echoes `null` where a cap was declared absent.
 
 ## Capability usage
 
