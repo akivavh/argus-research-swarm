@@ -1,11 +1,11 @@
 {
   "schema": "eval-manifest.v1",
-  "engine_commit": "7a9c64f7a2ae0607ddf113e16cef06b8aa7f5d57",
-  "distribution_tree_sha256": "174915afde201baa44f62e129a66f85123d188ac54d748d6ae8dd023fbf0ce53",
-  "dirty": true,
+  "engine_commit": "f466f0415ca475001d93e9c19ef20bb27ac6f9a5",
+  "distribution_tree_sha256": "4c49a8824c60139d3f4d6871eeffedc3e19e3470dc6559e80b1dab0b1bb5d5a8",
+  "dirty": false,
   "runs_dir_operator": "%LOCALAPPDATA%/ResearchSwarm/runs",
   "source_ids": "scripts/data/issue138_usage_ids.json same_question",
-  "baseline_note": "Replay of copies at engine_commit (derived_from_seal). Not original-seal retained (32/64 were 0). dirty=true because the freeze tree had uncommitted eval_gate/docs; those paths do not participate in replay. Original seal mtimes unchanged.",
+  "baseline_note": "Replay of copies at engine_commit (derived_from_seal), after merging origin/main. Not original-seal retained (32/64 were 0). Original seal mtimes unchanged.",
   "runs": [
     {
       "run_id": "rs_01M1MZHEHAM0PN0MNSZJS29H5D",

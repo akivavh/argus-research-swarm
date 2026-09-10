@@ -363,7 +363,7 @@ def test_checked_in_manifest_has_16_32_64_and_no_claim_text() -> None:
     commit = str(payload["engine_commit"])
     assert len(commit) == 40
     assert commit.isalnum()
-    assert commit == "7a9c64f7a2ae0607ddf113e16cef06b8aa7f5d57"
+    assert commit == "f466f0415ca475001d93e9c19ef20bb27ac6f9a5"
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     assert commit != digest
     for row in payload["runs"]:
