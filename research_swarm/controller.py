@@ -43,6 +43,7 @@ from .lots import (
     seed_urls_for_lot,
 )
 from .prefixed_ids import safe_id as _safe_id
+from .proposition_identity import apply_proposition_identity
 from .provider import (
     Provider,
     ProviderArtifact,
@@ -4560,6 +4561,7 @@ class ResearchController:
                 result.evidence.append(packet)
                 self._link_counterevidence(result, packet)
                 self._append_ledger_revision(result, claim_id)
+        apply_proposition_identity(result)
 
     def _insufficient_evidence(
         self,

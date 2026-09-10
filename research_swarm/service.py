@@ -220,6 +220,12 @@ def _search_queries_from_receipts(
     return queries
 
 
+def _receipt_propositions(result: Mapping[str, Any]) -> dict[str, Any]:
+    from .proposition_identity import propositions_block
+
+    return propositions_block(result)
+
+
 def _receipt_branch_budget(request: Mapping[str, Any] | None) -> dict[str, int | None]:
     from .intake import effective_branch_budget
 
@@ -2719,6 +2725,9 @@ class ResearchService:
         )
         mode_resolution = _load_mode_resolution(archive)
         result_dict = dict(result)
+        from .proposition_identity import apply_proposition_identity
+
+        apply_proposition_identity(result_dict)
         contract_document: dict[str, Any] | None = None
         self._index_controller_evidence(run_id, result_dict)
         try:
@@ -3095,6 +3104,7 @@ class ResearchService:
             "proposals": _receipt_proposals(result_dict),
             "capability_usage": capability_usage,
             "context_budget": context_budget,
+            "propositions": _receipt_propositions(result_dict),
             **(
                 {"usage_budget": usage_budget_block}
                 if (usage_budget_block := _receipt_usage_budget(archive.path, result_dict))

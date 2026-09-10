@@ -58,163 +58,33 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
-import unicodedata
-from collections import Counter, defaultdict
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-NORMALIZATION_ID = "exact-text-scope.v1"
-ABSENT = "<absent>"
-DECISIVE_ADOPT = "adopt"
-DECISIVE_REJECT = "reject"
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from research_swarm.proposition_identity import (  # noqa: E402
+    NORMALIZATION_ID,
+    normalize_claim_text,
+    observation_disposition,
+    proposition_key,
+    summarize_propositions,
+)
+
 RECORD_CANDIDATES = (
     "final/research-record.v1.json",
     "final/controller-result.v1.json",
 )
-_WHITESPACE = re.compile(r"\s+", re.UNICODE)
-
-
-def normalize_claim_text(text: Any) -> str:
-    """Case-folded NFKC text with whitespace runs collapsed. Nothing else."""
-
-    if not isinstance(text, str):
-        return ""
-    folded = unicodedata.normalize("NFKC", text).casefold()
-    return _WHITESPACE.sub(" ", folded).strip()
-
-
-def _scope_token(value: Any) -> str:
-    if not isinstance(value, str) or not value.strip():
-        return ABSENT
-    return unicodedata.normalize("NFKC", value).casefold().strip()
-
-
-def scope_key(
-    claim: Mapping[str, Any], evidence_rows: Sequence[Mapping[str, Any]]
-) -> tuple[str, str, tuple[str, ...]]:
-    """Claim type, temporal scope and the evidence scopes bound to the claim."""
-
-    evidence_scopes = sorted({_scope_token(row.get("scope")) for row in evidence_rows})
-    return (
-        _scope_token(claim.get("claim_type")),
-        _scope_token(claim.get("temporal_scope")),
-        tuple(evidence_scopes),
-    )
-
-
-def proposition_key(
-    claim: Mapping[str, Any], evidence_rows: Sequence[Mapping[str, Any]]
-) -> tuple[str, tuple[str, str, tuple[str, ...]], str]:
-    """Conservative proposition identity: exact normalised text plus scope."""
-
-    text = normalize_claim_text(claim.get("text"))
-    unmergeable = "" if text else str(claim.get("claim_id") or id(claim))
-    return (text, scope_key(claim, evidence_rows), unmergeable)
-
-
-def observation_disposition(
-    claim_id: str,
-    *,
-    epistemic: Mapping[str, Any],
-    ledger_revisions: Sequence[Mapping[str, Any]],
-    evidence_rows: Sequence[Mapping[str, Any]],
-) -> str:
-    """Claim-level disposition: epistemic, then ledger, then packets."""
-
-    recorded = epistemic.get(claim_id)
-    if isinstance(recorded, str) and recorded.strip():
-        return recorded.strip()
-    for row in reversed(list(ledger_revisions)):
-        if row.get("claim_id") != claim_id:
-            continue
-        value = row.get("disposition")
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-        break
-    decisive = {
-        str(row.get("disposition") or "").strip()
-        for row in evidence_rows
-        if str(row.get("disposition") or "").strip()
-    }
-    if DECISIVE_ADOPT in decisive and DECISIVE_REJECT in decisive:
-        return "unknown"
-    for candidate in (DECISIVE_REJECT, DECISIVE_ADOPT, "followup_required"):
-        if candidate in decisive:
-            return candidate
-    return "unknown"
-
-
-def _evidence_by_claim(record: Mapping[str, Any]) -> dict[str, list[Mapping[str, Any]]]:
-    grouped: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
-    for row in record.get("evidence") or []:
-        if not isinstance(row, Mapping):
-            continue
-        claim_id = str(row.get("claim_id") or "")
-        if claim_id:
-            grouped[claim_id].append(row)
-    return grouped
 
 
 def recount_record(record: Mapping[str, Any]) -> dict[str, Any]:
     """Group the sealed claim rows of one run into propositions."""
 
-    epistemic = record.get("epistemic")
-    epistemic = epistemic if isinstance(epistemic, Mapping) else {}
-    ledger = [
-        row for row in (record.get("ledger_revisions") or []) if isinstance(row, Mapping)
-    ]
-    by_claim = _evidence_by_claim(record)
-
-    groups: dict[Any, dict[str, Any]] = {}
-    text_only: set[Any] = set()
-    dispositions: Counter[str] = Counter()
-    observations = 0
-    for claim in record.get("claims") or []:
-        if not isinstance(claim, Mapping):
-            continue
-        observations += 1
-        claim_id = str(claim.get("claim_id") or "")
-        packets = by_claim.get(claim_id, [])
-        key = proposition_key(claim, packets)
-        disposition = observation_disposition(
-            claim_id,
-            epistemic=epistemic,
-            ledger_revisions=ledger,
-            evidence_rows=packets,
-        )
-        dispositions[disposition] += 1
-        group = groups.setdefault(
-            key, {"observations": 0, "dispositions": set(), "lenses": set()}
-        )
-        group["observations"] += 1
-        group["dispositions"].add(disposition)
-        group["lenses"].add(str(claim.get("owner_branch_id") or ""))
-        text_only.add((key[0], key[2]))
-
-    unique = len(groups)
-    contested = sum(
-        1
-        for group in groups.values()
-        if DECISIVE_ADOPT in group["dispositions"]
-        and DECISIVE_REJECT in group["dispositions"]
-    )
-    duplicated = sum(1 for group in groups.values() if group["observations"] > 1)
-    multi_lens = sum(1 for group in groups.values() if len(group["lenses"]) > 1)
-    largest = max((group["observations"] for group in groups.values()), default=0)
-    return {
-        "normalization": NORMALIZATION_ID,
-        "observations": observations,
-        "unique_propositions": unique,
-        "unique_propositions_text_only": len(text_only),
-        "contested_propositions": contested,
-        "duplicated_propositions": duplicated,
-        "propositions_with_multiple_lenses": multi_lens,
-        "max_observations_on_one_proposition": largest,
-        "observations_per_proposition": round(observations / unique, 3) if unique else 0.0,
-        "dispositions": dict(sorted(dispositions.items())),
-    }
+    return summarize_propositions(record)
 
 
 def load_sealed_record(run_dir: Path) -> tuple[Mapping[str, Any], str]:

@@ -103,6 +103,20 @@ def build_research_record(
         disposition = event.get("disposition")
         if isinstance(claim_id, str) and isinstance(disposition, str):
             dispositions[claim_id] = disposition
+    evidence = [
+        deepcopy(dict(row))
+        for row in result.get("evidence") or []
+        if isinstance(row, Mapping)
+    ]
+    from .proposition_identity import apply_proposition_identity, propositions_block
+
+    identified = {
+        "claims": claims,
+        "evidence": evidence,
+        "ledger_revisions": result.get("ledger_revisions") or [],
+        "epistemic": dispositions,
+    }
+    apply_proposition_identity(identified)
     return {
         "schema_version": RECORD_SCHEMA_VERSION,
         "run_id": result.get("run_id"),
@@ -113,17 +127,14 @@ def build_research_record(
         else {},
         "claims": claims,
         "sources": sources,
-        "evidence": [
-            deepcopy(dict(row))
-            for row in result.get("evidence") or []
-            if isinstance(row, Mapping)
-        ],
+        "evidence": evidence,
         "ledger_revisions": [
             deepcopy(dict(row))
             for row in result.get("ledger_revisions") or []
             if isinstance(row, Mapping)
         ],
         "epistemic": dispositions,
+        "propositions": propositions_block(identified),
         "absence_ledger": [
             deepcopy(dict(row))
             for row in result.get("absence_ledger") or []
