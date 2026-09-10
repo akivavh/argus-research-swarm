@@ -1,2 +1,5 @@
 # Catalog source bytes are pinned by sha256. core.autocrlf must not rewrite them.
 catalogs/** -text
+# Schema bytes are pinned by sha256 in scripts/shared_research_contract.py
+# (PINNED_SCHEMA_HASHES). Same rule. Refs #139.
+schemas/** -text

@@ -30,10 +30,24 @@ The complete suite is:
 uv run pytest -q
 ```
 
-The repository currently collects about 400 tests. Focused pytest invocations
-are useful while developing, but they are not a substitute for the complete
-suite: every pull request must pass `uv run pytest -q` before review and in CI.
-Run it after your final edit, including documentation or workflow changes.
+That is the exact command `.github/workflows/ci.yml` runs on `ubuntu-latest`
+and `windows-latest`; run it as written rather than substituting
+`python -m pytest`, so a local result means what a CI result means. It works
+from the bare `pytest` entry point because `[tool.pytest.ini_options]` in
+`pyproject.toml` sets `pythonpath = ["."]`. Without that setting the editable
+install leaves the checkout behind `site-packages` on `sys.path`, and
+`scripts.<helper>` imports resolve to the two-file copy the wheel ships instead
+of the checkout; do not remove it.
+
+The repository currently collects 835 tests. CI reports
+`823 passed, 12 skipped` on `ubuntu-latest` and `825 passed, 10 skipped` on
+`windows-latest`; the skip counts differ by platform because some tests guard
+on symlink creation, on Windows junctions, and on case-sensitive paths. A local
+Windows run without symlink privilege skips more than the runner does. Focused pytest
+invocations are useful while developing, but they are not a substitute for the
+complete suite: every pull request must pass `uv run pytest -q` before review
+and in CI. Run it after your final edit, including documentation or workflow
+changes.
 
 When behavior changes, add or update a test that demonstrates the observable
 contract. Keep fixtures offline and deterministic; live provider spend is not a
