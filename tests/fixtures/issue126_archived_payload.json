@@ -11,7 +11,8 @@
       "source": "checkout"
     },
     "archived_challenge_status": "RUNNING",
-    "note": "Worker structuredOutput copied from a read-only archive copy. Not a sealed catalog row. Re-execution goes through ResearchController.execute."
+    "note": "Worker structuredOutput copied from a read-only archive copy. Not a sealed catalog row. Re-execution goes through ResearchController.execute. Scripted retention bytes are synthetic (marker string), not the copy raw files. This is a controller-cycle fixture, not a faithful evidence reconciliation.",
+    "retention_bytes": "synthetic"
   },
   "request": {
     "branch_budget": {

@@ -45,6 +45,9 @@ ARCHIVED_PAYLOAD = (
     Path(__file__).resolve().parent / "fixtures" / "issue126_archived_payload.json"
 )
 
+# Scripted retention for the cycle tests. Not the archived raw bytes.
+SYNTHETIC_RETENTION_MARKER = "archived payload bytes for"
+
 TERMINAL_BRANCH_STATES = frozenset(
     {"MERGED", "STOPPED", "BLOCKED", "WAITING_FOR_INPUT"}
 )
@@ -323,7 +326,12 @@ def _load_archived_payload() -> dict[str, Any]:
 
 
 def _envelopes_with_artifacts(raw_envelopes: dict[str, list[dict[str, Any]]]) -> dict[str, list[Any]]:
-    """Attach scripted retention bytes. Merge still uses the worker JSON."""
+    """Attach synthetic retention bytes so merge can run.
+
+    This is a controller-cycle fixture, not a faithful evidence
+    reconciliation: the raw bytes are the marker string, not the copy's
+    retained files.
+    """
 
     script: dict[str, list[Any]] = {}
     for branch_id, envelopes in raw_envelopes.items():
@@ -339,7 +347,7 @@ def _envelopes_with_artifacts(raw_envelopes: dict[str, list[dict[str, Any]]]) ->
                     artifact(
                         str(source["source_id"]),
                         str(source.get("url") or "https://example.test/archived"),
-                        f"archived payload bytes for {source['source_id']}",
+                        f"{SYNTHETIC_RETENTION_MARKER} {source['source_id']}",
                     )
                 )
             if artifacts:
@@ -400,14 +408,27 @@ def _execute_archived_panel(
     return result, provider, payload
 
 
+def test_archived_payload_fixture_declares_synthetic_retention_bytes() -> None:
+    """Cycle tests must not be mistaken for recovered archive evidence."""
+
+    payload = _load_archived_payload()
+    declared = json.dumps(payload["provenance"]).casefold()
+    assert "synthetic" in declared
+    assert "not a faithful evidence reconciliation" in declared
+    helper_src = Path(__file__).read_text(encoding="utf-8")
+    assert "SYNTHETIC_RETENTION_MARKER" in helper_src
+    assert SYNTHETIC_RETENTION_MARKER in helper_src
+
+
 def test_archived_payload_reexecutes_the_failure_cycle(tmp_path: Path) -> None:
-    """Criterion 4: real worker JSON through execute(), not restage-merge.
+    """Controller cycle from archived worker JSON, synthetic retention bytes.
 
     ``scripts/replay_sealed_run.py`` re-merges COMPLETED ``attempt_outputs``
     and can BLOCK ``challenge`` via ``_block_member_merge_failure`` on the
     first attempt. That is not the stranded-branch cycle: the original miss
     is ``_fail_initial_phase_empty`` on the retry. This test drives that
-    handler with the archived structuredOutput.
+    handler with the archived structuredOutput. Retention bytes are the
+    synthetic marker, not the copy's retained files.
     """
 
     result, provider, payload = _execute_archived_panel(tmp_path, suffix="archived")
@@ -458,6 +479,8 @@ def test_archived_payload_reexecutes_the_failure_cycle(tmp_path: Path) -> None:
 
 
 def test_archived_payload_issue_packet_names_challenge(tmp_path: Path) -> None:
+    """Issue packet names challenge after the synthetic-byte cycle, not recovered evidence."""
+
     payload = _load_archived_payload()
     catalog = Catalog(tmp_path)
     service = ResearchService(
