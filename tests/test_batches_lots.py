@@ -593,7 +593,14 @@ def test_lot_without_seed_urls_runs_none_lot_with_urls_runs_assigned() -> None:
 
 
 def test_single_local_sources_without_seed_urls_run_none() -> None:
-    """Issue #33: SINGLE with files on disk and empty seed_urls is NONE, like BATCHES."""
+    """Issue #33 digest, re-expressed under issue #124's declared intent.
+
+    The case is still SINGLE with files on disk and empty seed_urls dispatching
+    NONE. What changed is why: the attachments no longer imply it, the request
+    declares ``retrieval: none``. The same request without that declaration is
+    a research question and keeps the search surface (see
+    ``tests/test_issue_124_explicit_offline_intent.py``).
+    """
 
     roster, tracer = _single_roster()
     files = [
@@ -618,6 +625,7 @@ def test_single_local_sources_without_seed_urls_run_none() -> None:
             "question": "Digest the assigned session.",
             "deliverable": "Digest.",
             "mode": "SINGLE",
+            "retrieval": "none",
             "local_sources": ["session.md", "session__subagents__agent-1.md"],
             "seed_urls": [],
         },

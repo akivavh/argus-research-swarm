@@ -602,6 +602,10 @@ class ResearchRequest:
     # BATCHES only: declared causal groups. The worker ceiling is a constraint
     # on each lot, not the rule that cuts them.
     lots: tuple[Mapping[str, Any], ...] = ()
+    # Declared retrieval intent: "web" keeps the native search surface, "none"
+    # is an offline run. Outside BATCHES it is the only way to reach an offline
+    # dispatch; attached files alone no longer imply one.
+    retrieval: str = "web"
     # Who the research is for, each line tagged with who asserted it. A client
     # may infer the owner's profile; it may not sign the owner's name to it.
     owner_context: tuple[Mapping[str, str], ...] = ()
@@ -639,6 +643,7 @@ class ResearchRequest:
             "social_scope": list(self.social_scope),
             "time_window": dict(self.time_window) if self.time_window else None,
             "seed_urls": list(self.seed_urls),
+            "retrieval": self.retrieval,
             "owner_context": [dict(row) for row in self.owner_context],
             "mode": self.mode.value,
             "visibility": self.visibility.value,
@@ -841,6 +846,8 @@ class RunRecord:
     cancel_requested: bool = False
     external_path: str | None = None
     external_tree_hash: str | None = None
+    seal_sha256: str | None = None
+    seal_engine: Mapping[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -879,6 +886,9 @@ class VerificationResult:
     errors: tuple[str, ...] = field(default_factory=tuple)
     checked_files: int = 0
     seal_sha256: str | None = None
+    # None until a catalog row is consulted: a bare archive verification proves
+    # self-consistency only. MATCHED / MISMATCH / UNRECORDED_LEGACY otherwise.
+    seal_digest_state: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
