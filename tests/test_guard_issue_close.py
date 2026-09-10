@@ -400,6 +400,18 @@ def test_remaining_experiment_refs_is_allowed() -> None:
     )
 
 
+def test_remote_pr_fields_parses_gh_color_json() -> None:
+    """Measured Windows `gh pr view --json`: stdout is ANSI-colored, rc=0."""
+    colored = (
+        "\x1b[1;37m{\x1b[m\n"
+        '  \x1b[1;34m"title"\x1b[m\x1b[1;37m:\x1b[m \x1b[32m"t"\x1b[m\x1b[1;37m,\x1b[m\n'
+        '  \x1b[1;34m"body"\x1b[m\x1b[1;37m:\x1b[m \x1b[32m"Remaining experiment tracked in Refs #101"\x1b[m\n'
+        "\x1b[1;37m}\x1b[m\n"
+    )
+    fields = guard._parse_pr_view_stdout(colored)
+    assert fields == ("t", "Remaining experiment tracked in Refs #101")
+
+
 def _repo_with_commit(tmp_path: Path, message: str) -> Path:
     import os
     import subprocess
