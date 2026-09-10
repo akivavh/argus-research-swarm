@@ -400,6 +400,55 @@ def test_remaining_experiment_refs_is_allowed() -> None:
     )
 
 
+_PR152_NOARG_MERGE = "gh pr merge --merge"
+
+
+def test_pr152_noarg_merge_denied_even_with_dangerous_remote(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Real merge used for PR #152: no PR number, so remote body is never read."""
+    monkeypatch.setattr(
+        guard,
+        "_remote_pr_fields",
+        lambda number, cwd: ("t", _PR149_BODY),
+        raising=False,
+    )
+    reason = guard.evaluate(_PR152_NOARG_MERGE)
+    assert reason is not None
+    assert "gh pr merge n" in reason.lower()
+
+
+@pytest.mark.parametrize(
+    "command",
+    (
+        "gh pr merge --merge",
+        "gh pr merge",
+        "gh pr merge feat/codex-guard-pr-autoclose --merge",
+        "gh pr merge https://github.com/akivavh/argus-research-swarm/pull/152 --merge",
+        "gh pr merge --squash 50",
+    ),
+)
+def test_unsupported_merge_forms_are_denied(command: str) -> None:
+    reason = guard.evaluate(command)
+    assert reason is not None
+    assert "gh pr merge n" in reason.lower()
+
+
+def test_stdin_hook_denies_noarg_merge() -> None:
+    proc = _hook_stdin(
+        {
+            "hookEventName": "pre_tool_use",
+            "toolName": "run_terminal_command",
+            "toolInput": {"command": _PR152_NOARG_MERGE},
+            "cwd": ".",
+        }
+    )
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout or "{}")
+    assert data.get("decision") == "deny"
+    assert "gh pr merge n" in data.get("reason", "").lower()
+
+
 def test_remote_pr_fields_parses_gh_color_json() -> None:
     """Measured Windows `gh pr view --json`: stdout is ANSI-colored, rc=0."""
     colored = (

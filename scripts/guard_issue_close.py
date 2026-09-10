@@ -9,7 +9,8 @@ cerró el #33 (issue #37). Este hook mira el contenido de `gh pr create`,
 `gh pr edit`, `gh pr merge` y `git commit`. Con `--fill`, lee
 `git log <base>..HEAD --format=%B`. Un `--body-file` ilegible se rechaza.
 `gh pr merge N` lee título y cuerpo remotos (GitHub cierra por el cuerpo
-del PR). También mira MCP `issue_write` (cierre y reapertura),
+del PR). `gh pr merge` sin número literal se rechaza. También mira MCP
+`issue_write` (cierre y reapertura),
 `create_pull_request` / `update_pull_request` (cuerpo) y
 `merge_pull_request` (mensaje de commit).
 
@@ -53,6 +54,7 @@ _CLOSING_REF = re.compile(
 
 _PR_WRITE = re.compile(r"\bgh(?:\.exe)?\s+pr\s+(?:create|edit|merge)\b", re.I)
 _PR_CREATE = re.compile(r"\bgh(?:\.exe)?\s+pr\s+create\b", re.I)
+_PR_MERGE = re.compile(r"\bgh(?:\.exe)?\s+pr\s+merge\b", re.I)
 _PR_MERGE_NUM = re.compile(r"\bgh(?:\.exe)?\s+pr\s+merge\s+(\d+)\b", re.I)
 _GIT_COMMIT = re.compile(r"\bgit(?:\.exe)?\s+commit\b", re.I)
 _FILL = re.compile(r"(?:^|\s)--fill(?:-first|-verbose)?(?:\s|=|$)", re.I)
@@ -200,6 +202,11 @@ def evaluate(command: str, cwd: str | Path | None = None) -> str | None:
         return local
     number = _merge_pr_number(command)
     if not number:
+        if _PR_MERGE.search(command):
+            return (
+                "Rechazado: gh pr merge requiere un número de PR literal "
+                "(gh pr merge N). Sin él el hook no lee el cuerpo remoto."
+            )
         return None
     fields = _remote_pr_fields(number, root)
     if fields is None:
