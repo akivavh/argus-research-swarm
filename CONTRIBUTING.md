@@ -9,6 +9,10 @@ preserve its central contract:
 That applies to code, documentation, bug reports, and tests. If something was
 not verified, describe the gap instead of presenting an inference as fact.
 
+The self-improvement loop (`research-swarm loop`) and its offline/live metric
+gate are documented in
+[docs/operating-model.md](docs/operating-model.md#self-improvement-loop).
+
 ## Set up the repository
 
 You need Python 3.11–3.14 and
@@ -39,7 +43,7 @@ install leaves the checkout behind `site-packages` on `sys.path`, and
 `scripts.<helper>` imports resolve to the two-file copy the wheel ships instead
 of the checkout; do not remove it.
 
-The repository currently collects 1037 tests. Skip counts differ by platform
+The repository currently collects 1054 tests. Skip counts differ by platform
 because some tests guard
 on symlink creation, on Windows junctions, and on case-sensitive paths. A local
 Windows run without symlink privilege skips more than the runner does. Focused pytest

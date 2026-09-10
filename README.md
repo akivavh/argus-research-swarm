@@ -21,6 +21,8 @@ Which of those to pick, in what order, and what the choice means — including
 that MCP/CLI starts pin a roster **topology**, that AUTO-as-growth is
 not on those surfaces, and that `chosen_max_concurrency` does not cap a
 CLIENT_SELECTED wave — is [docs/operating-model.md](docs/operating-model.md).
+The self-improvement loop and its offline/live metric gate are
+[Self-improvement loop](docs/operating-model.md#self-improvement-loop).
 The wave itself is [Concurrency](docs/operating-model.md#concurrency).
 Do not reconstruct it from `controller.py`.
 

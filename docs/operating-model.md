@@ -31,6 +31,7 @@ heading on this page.
 | How does a campaign close? | [Campaign closing](#campaign-closing) |
 | Where does the swarm ask about itself? | [Self-question arm](#self-question-arm) |
 | How do git worktrees interact with the editable install? | [Worktrees and the editable install](#worktrees-and-the-editable-install) |
+| How does the self-improvement loop measure a change? | [Self-improvement loop](#self-improvement-loop) |
 
 ## Order of operations
 
@@ -690,6 +691,83 @@ with `continue_research` if the campaign has a depth round.
 The cell does not replace the closing template. It produces the claims the
 template requires, so a campaign that skips this arm still has to write them
 by hand — and that is the failure mode this page exists to stop.
+
+## Self-improvement loop
+
+`research-swarm loop` is a host loop, not a research run. The cheap gate is
+the suite. The expensive gate is a **comparable metric**, not “COMPLETED with
+at least one claim”.
+
+Two measurement paths, chosen by the files the turn touched:
+
+1. **Offline** — `research_swarm/contracts/`, `publication.py`,
+   `research_record.py`, `proposition_identity.py`. Replay the frozen
+   sealed-run set (`scripts/eval_frozen_manifest.py` /
+   `research-swarm eval --manifest`). No provider call. Output must not
+   overwrite a sealed tree.
+2. **Live** — controller / provider / service / the rest of
+   `research_swarm/` except the innocuous whitelist. The canary run is
+   compared only if the request is equivalent to the reference (same
+   question, topology, width, profile ids, seed URLs). A mismatch is
+   `not_measured`, never `improved`.
+
+The vector is `contract_emitted`, `retained_claims`,
+`verified_retained_claims`, `sources_retained`, `unique_propositions`.
+`retained_claims` are claims in the published contract. 
+`verified_retained_claims` are those published claims that still have an
+eligible adopt/reject packet under `contracts/eligibility.py` (material
+source, retrieved, complete citation). Origin labels such as `only_web`
+do not count. `sources_retained` are source ids cited by published
+claims, not the whole `result.sources` list. Keep/revert uses **only**
+`verified_retained_claims`. Extra unverified claims cannot produce
+`improved`. Dropping an emitted contract is `regressed`.
+
+The set verdict is conservative: one `regressed` cell makes the aggregate
+`regressed` even if another cell improved. Sums are diagnostic, not the
+keep/revert rule. Any `not_measured` cell makes the set `not_measured`.
+
+`verdict` ∈ {`improved`, `unchanged`, `regressed`, `not_measured`}.
+`regressed` fails the expensive gate. `unchanged` for `stagnation_k`
+turns stops the loop. `not_measured` is `required_not_run`.
+
+Exit codes from `research-swarm eval` / `scripts/eval_frozen_manifest.py`:
+
+| verdict | exit |
+|---|---|
+| improved | 0 |
+| unchanged | 1 |
+| regressed | 2 |
+| not_measured | 3 |
+
+Live comparison reads `request.v1.json` and `roster.v1.json` through the
+seal-anchored inventory (same helper as replay). It compares question,
+deliverable, local sources, seed URLs, topology, and each member's
+`profile_id` plus `focus`. Same profile with a different focus is not
+equivalent. The catalog sqlite is not the source for that comparison.
+
+### Freeze and refresh the manifest
+
+`scripts/data/eval_manifest.v1.json` lists the 16 / 32 / 64 same-question
+runs from `scripts/data/issue138_usage_ids.json` and the catalog-recorded
+seal digest. It holds numbers, not claim text. The archive stays local.
+
+Baseline numbers are the **replay at `engine_commit`**, labelled
+`derived_from_seal`. They are not the original seal’s retained count
+(32 and 64 originally retained 0). After an accepted change:
+
+```text
+python scripts/eval_frozen_manifest.py --manifest scripts/data/eval_manifest.v1.json --runs-dir %LOCALAPPDATA%/ResearchSwarm/runs --out <outside-the-seal>
+```
+
+Copy the per-run current vectors into each run's `baseline`. Set
+`engine_commit` (and `distribution_tree_sha256`) from
+`capture_engine_identity()` of the engine that ran the freeze — that is
+HEAD **before** the commit that stores the numbers, never a hash of the
+manifest itself and never the original seal's engine. If the tree is
+dirty, record `dirty: true`. Pytest never replays 16 / 32 / 64.
+
+`research-swarm loop --eval-manifest scripts/data/eval_manifest.v1.json`
+is how the loop consumes that file.
 
 ## After start
 

@@ -1,0 +1,47 @@
+{
+  "schema": "eval-manifest.v1",
+  "engine_commit": "f466f0415ca475001d93e9c19ef20bb27ac6f9a5",
+  "distribution_tree_sha256": "4c49a8824c60139d3f4d6871eeffedc3e19e3470dc6559e80b1dab0b1bb5d5a8",
+  "dirty": false,
+  "runs_dir_operator": "%LOCALAPPDATA%/ResearchSwarm/runs",
+  "source_ids": "scripts/data/issue138_usage_ids.json same_question",
+  "baseline_note": "Replay of copies at engine_commit (derived_from_seal), after merging origin/main. Not original-seal retained (32/64 were 0). Original seal mtimes unchanged.",
+  "runs": [
+    {
+      "run_id": "rs_01M1MZHEHAM0PN0MNSZJS29H5D",
+      "width": 16,
+      "recorded_seal_sha256": "b030a23bc83a216d7480f9601ad3ba06e810fcda41956e110d6f2c5751da031d",
+      "baseline": {
+        "contract_emitted": true,
+        "retained_claims": 470,
+        "verified_retained_claims": 33,
+        "sources_retained": 109,
+        "unique_propositions": 470
+      }
+    },
+    {
+      "run_id": "rs_01M1N2P5JWNDJDAY7XG05ES05W",
+      "width": 32,
+      "recorded_seal_sha256": "19b54d6fc113b6ecf7951cc76887ffb6127d4d47489449cb207c3e21245dcdcf",
+      "baseline": {
+        "contract_emitted": true,
+        "retained_claims": 942,
+        "verified_retained_claims": 54,
+        "sources_retained": 171,
+        "unique_propositions": 942
+      }
+    },
+    {
+      "run_id": "rs_01M1NG1T7JYXH6XVRA5HPWSH73",
+      "width": 64,
+      "recorded_seal_sha256": "ae0ec5cb53a55c0b6d56fce7d87c41a4633043e2b3b9b7329ddfa2251d2a18d4",
+      "baseline": {
+        "contract_emitted": true,
+        "retained_claims": 2128,
+        "verified_retained_claims": 109,
+        "sources_retained": 244,
+        "unique_propositions": 2124
+      }
+    }
+  ]
+}

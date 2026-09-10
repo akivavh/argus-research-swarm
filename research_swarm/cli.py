@@ -245,6 +245,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     loop.add_argument("--work-dir", type=Path, default=None)
     loop.add_argument("--runner", choices=("demo", "grok"), default="demo")
+    loop.add_argument(
+        "--eval-manifest",
+        type=Path,
+        default=None,
+        help="frozen eval-manifest.v1.json for offline/live metric comparison",
+    )
+    eval_cmd = sub.add_parser(
+        "eval",
+        help="replay a frozen sealed-run manifest and diff against its baseline",
+    )
+    eval_cmd.add_argument("--manifest", type=Path, required=True)
+    eval_cmd.add_argument("--runs-dir", type=Path, default=None)
+    eval_cmd.add_argument("--out", type=Path, required=True)
     sub.add_parser(
         "doctor",
         help="check Grok binary, auth reference, and isolation-root writability",
@@ -913,11 +926,25 @@ def main(
                     stagnation_k=args.stagnation_k,
                     work_dir=args.work_dir,
                     runner=args.runner,
+                    eval_manifest=args.eval_manifest,
                 )
             except LoopError as exc:
                 raise ServiceError(exc.code, str(exc)) from exc
             print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
             return 0
+        if args.command == "eval":
+            from scripts.eval_frozen_manifest import evaluate
+
+            runs_dir = args.runs_dir
+            if runs_dir is None:
+                runs_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "ResearchSwarm" / "runs"
+            report = evaluate(
+                args.manifest,
+                runs_dir=runs_dir,
+                out_root=args.out,
+            )
+            print(json.dumps(report, indent=2, sort_keys=True), file=sys.stdout, flush=True)
+            return int(report["exit_code"])
         if args.command == "map-corpus":
             from .corpus_map import map_corpus
 
