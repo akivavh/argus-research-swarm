@@ -2129,21 +2129,27 @@ def test_client_selected_representable_result_excludes_empty_completed_attempt(
     ]
     assert len(empty_attempts) == 1
     empty_id = empty_attempts[0].attempt_id
-    with pytest.raises(CompilationError) as captured:
-        compile_shared_contract(result, artifact_root=tmp_path, verify_artifacts=False)
-    assert captured.value.code == "LANE_ADAPTER_ATTEMPT_EMPTY"
+    contract = compile_shared_contract(
+        result, artifact_root=tmp_path, verify_artifacts=False
+    )
+    assert contract.receipt["ok"] is True
+    assert len(contract.document["audit"]["adapters"]) == 1
+    assert (
+        contract.document["audit"]["adapters"][0]["transform_version"]
+        == "dynamic-compiler-v1"
+    )
 
     subset, _omitted = client_selected_representable_result(result)
     assert subset is not None
     assert all(attempt.attempt_id != empty_id for attempt in subset.attempts)
     assert empty_id not in subset.attempt_outputs
-    contract = compile_shared_contract(
+    subset_contract = compile_shared_contract(
         subset, artifact_root=tmp_path, verify_artifacts=False
     )
-    assert contract.receipt["ok"] is True
+    assert subset_contract.receipt["ok"] is True
     adapter_tasks = [
         row.get("task_id")
-        for row in contract.document["audit"]["adapters"]
+        for row in subset_contract.document["audit"]["adapters"]
         if isinstance(row, dict)
     ]
     assert f"adapter-task:{empty_id}" not in adapter_tasks

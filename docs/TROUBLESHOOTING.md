@@ -1159,6 +1159,16 @@ and were not evaluated against routing invariants. AUTO/legacy routing
 reports the selected topology and `route_reason`. The compiler does not
 write that an unchosen mode "failed invariants" after the fact.
 
+### audit.adapters on native publication
+
+Native compile writes one `dynamic-controller-result.v1` → current contract
+adapter record (`dynamic-compiler-v1`). It does not rebuild a P8 lane
+payload or invoke `run_lane_v2_adapter`. That adapter remains the
+import/export boundary for real `p8-1-lane-response.v2` documents.
+`CLIENT_SELECTED` still omits empty COMPLETED attempts from the representable
+subset so a sibling without sources cannot hide a contract-ready ledger;
+native full compile no longer aborts on `LANE_ADAPTER_ATTEMPT_EMPTY`.
+
 ### USAGE_BUDGET_EXCEEDED / USAGE_BUDGET_EXHAUSTED
 
 `USAGE_BUDGET_EXCEEDED` is intake/preflight: the estimate exceeds

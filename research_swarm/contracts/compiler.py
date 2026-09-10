@@ -25,7 +25,6 @@ from .shared_v1 import (
     CONTRACT_VERSION,
     SharedResearchContract,
     ledger_event_hash,
-    run_lane_v2_adapter,
 )
 
 
@@ -900,129 +899,34 @@ def _composition_kind(mode: str, *, principal: bool, professional: bool = False)
     return "scout"
 
 
-def _lane_adapter_audits(result: ControllerResult) -> list[dict[str, Any]]:
-    """Normalize every completed worker attempt across the pinned adapter."""
-
-    audits: list[dict[str, Any]] = []
-    attempt_index = {attempt.attempt_id: attempt for attempt in result.attempts}
-    source_index = {source["source_id"]: source for source in result.sources}
-    claim_index = {claim["claim_id"]: claim for claim in result.claims}
-    evidence_index = {
-        (item["claim_id"], item.get("source_id")): item for item in result.evidence
-    }
-    for attempt_id, output in result.attempt_outputs.items():
-        attempt = attempt_index.get(attempt_id)
-        if attempt is None or attempt.status != "COMPLETED":
-            continue
-        if not output.get("sources"):
-            raise CompilationError(
-                "LANE_ADAPTER_ATTEMPT_EMPTY",
-                f"completed attempt {attempt_id} has no source packet representable by the frozen adapter",
-            )
-        packets = []
-        for emitted in output["sources"]:
-            emitted_source_id = emitted["source_id"]
-            canonical_source_id = result.source_aliases.get(
-                emitted_source_id, emitted_source_id
-            )
-            source = source_index.get(canonical_source_id)
-            if source is None:
-                continue
-            related_claim = next(
-                (
-                    claim
-                    for claim in output.get("claims", [])
-                    if claim.get("source_id") == emitted_source_id
-                ),
-                None,
-            )
-            claim = claim_index.get(related_claim["claim_id"]) if related_claim else None
-            evidence = (
-                evidence_index.get((claim["claim_id"], canonical_source_id))
-                if claim
-                else None
-            )
-            packets.append(_lane_packet(source, claim, evidence))
-        if not packets:
-            raise CompilationError(
-                "LANE_ADAPTER_ATTEMPT_UNBOUND",
-                f"completed attempt {attempt_id} sources cannot be bound to the controller graph",
-            )
-        payload = {
-            "run_id": result.run_id,
-            "board_id": f"dynamic:{result.run_id}",
-            "task_id": f"adapter-task:{attempt_id}",
-            "parent_task_id": f"task:{result.run_id}",
-            "agent_id": attempt.worker_id or "dynamic-controller",
-            "surface": "source-first-dynamic",
-            "quota_requested": len(packets),
-            "source_packets": packets,
-            "patterns": [],
-            "warnings": [],
-            "recommended_next_queries": [],
-            "coverage_assessment": {
-                "met_quota": True,
-                "coverage_notes": "All sources emitted by this completed attempt crossed the pinned adapter.",
-                "best_sources": [packet["source_id"] for packet in packets],
-            },
-        }
-        audit = run_lane_v2_adapter(payload)["audit"]
-        audits.append(audit)
-    if not audits:
-        raise CompilationError(
-            "LANE_ADAPTER_AUDIT_MISSING",
-            "no completed attempt with sources can cross the frozen lane adapter",
-        )
-    return audits
+_NATIVE_COMPILER_SOURCE_SCHEMA = "dynamic-controller-result.v1"
+_NATIVE_COMPILER_TRANSFORM = "dynamic-compiler-v1"
 
 
-def _lane_packet(
-    source: Mapping[str, Any],
-    claim: Mapping[str, Any] | None,
-    evidence: Mapping[str, Any] | None,
-) -> dict[str, Any]:
-    source_type = "other"
-    url = source.get("url") or ""
-    if "x.com/" in url or "twitter.com/" in url:
-        source_type = "x"
-    elif "reddit.com/" in url:
-        source_type = "reddit"
-    elif "youtube.com/" in url:
-        source_type = "youtube"
-    elif source["kind"] == "material":
-        source_type = "docs"
+def _native_compiler_adapter_audit() -> dict[str, Any]:
+    """Audit the native compile boundary; do not synthesize a P8 round trip."""
+
     return {
-                "source_id": source["source_id"],
-                "title": source.get("title") or source["source_id"],
-                "url": source.get("url"),
-                "source_type": source_type,
-                "author_or_org": source.get("publisher", ""),
-                "date_or_version": source.get("observed_at", "unknown"),
-                "claim": claim["text"] if claim else (source.get("title") or source["source_id"]),
-                "evidence_quote_or_observation": (
-                    ((evidence or {}).get("citation") or {}).get("quote")
-                    or (evidence or {}).get("exact_gap")
-                    or "Dynamic source observation."
-                ),
-                "why_it_matters": "This observation is part of the dynamic source lineage.",
-                "implementation_idea": "Adjudicate only after host retention and citation validation.",
-                "license_or_safety_notes": "Clean-room dynamic runtime output.",
-                "confidence": "high" if (evidence or {}).get("citation") else "low",
-                "verification_status": "verified" if (evidence or {}).get("citation") else "needs_manual_check",
-                "primary_confirmation_url": None,
-                "primary_confirmation_source_type": None,
-                "primary_confirmation_observation": None,
-                "primary_confirmation_quote_proposal": None,
-                "primary_confirmation_locator": None,
-                "claim_scope": (
-                    "about_the_post" if source["scope"] == "about_the_post" else "about_the_world"
-                ),
-                "claim_scope_reason": "Scope is preserved from the host-validated source graph.",
-                "actionability_status": (
-                    "actionable_with_primary_confirmation"
-                    if (evidence or {}).get("citation")
-                    else "signal_only_needs_primary_confirmation"
-                ),
+        "source_schema": _NATIVE_COMPILER_SOURCE_SCHEMA,
+        "target_schema": CONTRACT_VERSION,
+        "transform_version": _NATIVE_COMPILER_TRANSFORM,
+        "preserved_fields": [
+            "run_id",
+            "claims",
+            "sources",
+            "evidence",
+            "followups",
+            "route_mode",
+            "route_reason",
+            "selection_mode",
+        ],
+        "derived_fields": [
+            "router_decision",
+            "lane_exchanges",
+            "synthesis",
+            "ledger_events",
+        ],
+        "unavailable_fields": ["p8-1-lane-response.v2"],
     }
 
 
@@ -1440,10 +1344,10 @@ def compile_shared_contract(
             "created_at": result.completed_at or _utc_now(),
             "canonicalization": "RFC8785-like-json-sort-keys-utf8-v1",
             "input_artifacts": input_artifacts,
-            "adapters": _lane_adapter_audits(result),
+            "adapters": [_native_compiler_adapter_audit()],
             "warnings": [
                 f"visibility={visibility} is mutable catalog policy outside this sealed contract.",
-                "The dynamic compiler reuses the pinned P8 lane adapter audit and frozen validator; it does not modify either boundary.",
+                "Native publication compiles the controller result directly; the pinned P8 lane adapter remains an import/export boundary and is not invoked here.",
                 *([warning] if (warning := _authorized_warning(run_authorized)) else []),
                 *(
                     [
