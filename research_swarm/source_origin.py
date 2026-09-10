@@ -13,10 +13,11 @@ claim as support can verify it.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 
 X_HOSTS = frozenset({"x.com", "twitter.com", "t.co"})
@@ -33,7 +34,7 @@ CLAIM_BASIS_PUBLISHED = "published_contract"
 CLAIM_CONTRIBUTION_KEYS = ("supporting_claims", "contradicting_claims")
 ORIGIN_CONTRIBUTION_KEYS = (
     "retained",
-    "exclusive",
+    "single_origin",
     "leads",
     "verified_via",
     *CLAIM_CONTRIBUTION_KEYS,
@@ -127,9 +128,96 @@ def _locator_origins(source: Mapping[str, Any]) -> set[str]:
     return {source_origin(item) for item in locators}
 
 
-def source_is_exclusive(source: Mapping[str, Any]) -> bool:
+def source_is_single_origin(source: Mapping[str, Any]) -> bool:
+    """True when every locator of the source is the same host class."""
+
     classes = _locator_origins(source)
     return len(classes) == 1
+
+
+def canonical_measurement_url(url: str) -> str:
+    """Normalize an HTTP URL the way sealed width tables already measure it."""
+
+    text = (url or "").strip()
+    if not text:
+        return ""
+    parts = urlsplit(text)
+    path = parts.path.rstrip("/") or "/"
+    return urlunsplit(
+        (parts.scheme.lower(), parts.netloc.lower(), path, parts.query, "")
+    )
+
+
+def _source_http_url(source: Mapping[str, Any]) -> str | None:
+    if source.get("declaration_kind") == "local_source":
+        return None
+    candidates: list[Any] = []
+    url = source.get("url")
+    if isinstance(url, str):
+        candidates.append(url)
+    observed = source.get("observed_urls") or ()
+    if isinstance(observed, (list, tuple)):
+        candidates.extend(observed)
+    for item in candidates:
+        if isinstance(item, str) and item.startswith(("http://", "https://")):
+            return canonical_measurement_url(item)
+    return None
+
+
+def web_url_discovery_metrics(sources: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Lens exclusivity from ``discovered_by``. Unknown attribution is not exclusive."""
+
+    url_members: dict[str, set[str]] = defaultdict(set)
+    unique: set[str] = set()
+    for source in sources:
+        if not isinstance(source, Mapping):
+            continue
+        url = _source_http_url(source)
+        if not url:
+            continue
+        unique.add(url)
+        discovered = source.get("discovered_by")
+        if not isinstance(discovered, (list, tuple)):
+            continue
+        for member in discovered:
+            if isinstance(member, str) and member.strip():
+                url_members[url].add(member.strip())
+    exclusive = sorted(
+        url for url, members in url_members.items() if len(members) == 1
+    )
+    shared = sorted(url for url, members in url_members.items() if len(members) >= 2)
+    return {
+        "n_web_unique": len(unique),
+        "n_web_exclusive": len(exclusive),
+        "shared_urls": len(shared),
+        "unique_urls": sorted(unique),
+        "exclusive_urls": exclusive,
+        "shared_url_list": shared,
+    }
+
+
+def paired_url_exclusivity(
+    left_urls: Sequence[str],
+    right_urls: Sequence[str],
+) -> dict[str, Any]:
+    """Cross-arm URL presence: two explicit run-set unions, not member attribution."""
+
+    left = {canonical_measurement_url(url) for url in left_urls}
+    left.discard("")
+    right = {canonical_measurement_url(url) for url in right_urls}
+    right.discard("")
+    left_only = sorted(left - right)
+    right_only = sorted(right - left)
+    shared = sorted(left & right)
+    return {
+        "schema_version": "paired-url-exclusivity.v1",
+        "n_left_only": len(left_only),
+        "n_right_only": len(right_only),
+        "n_shared": len(shared),
+        "left_only": left_only,
+        "right_only": right_only,
+        "shared": shared,
+    }
 
 
 def tool_call_counts(
@@ -472,8 +560,8 @@ def summarize_sources_by_origin(
         if source.get("access_state") != "retrieved":
             continue
         summary[origin]["retained"] += 1
-        if source_is_exclusive(source):
-            summary[origin]["exclusive"] += 1
+        if source_is_single_origin(source):
+            summary[origin]["single_origin"] += 1
         seen_via: set[str] = set()
         for node in discovered_via_nodes(source, by_id):
             via_origin = _origin_of(node)

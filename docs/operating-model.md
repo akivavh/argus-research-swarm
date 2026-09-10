@@ -105,7 +105,7 @@ because intake JSON cannot carry them. The JSON is valid intake as written.
    for a survey; depth rounds when follow-ups are expected; `tool_policy` /
    X-first `focus` when the answer lives in recent discourse; `branch_budget`
    when lenses should open new lines (omit that field until intake accepts it).
-4. **How to read the result.** Retained claims, exclusive sources, omitted
+4. **How to read the result.** Retained claims, single-origin sources, omitted
    items and reasons, `capability_usage`, and `context_budget` on the sealed
    receipt decide whether the run paid. `report.md` does not.
 
@@ -181,7 +181,7 @@ a fifth of a weekly pool and still needs an explicit
 `usage_budget.max_total_tokens` of at least 200 M. #117 is not in `main`.
 
 The 2026-09-07 issue table (31/61/9/2/2/4 rows; 128 exclusive 341 from
-receipt `web.exclusive`; 32/64/128 "retained" counts were emitted
+receipt `web.exclusive` (now `web.single_origin`); 32/64/128 "retained" counts were emitted
 observations) is dated historical in README
 [Sizing a run](../README.md#sizing-a-run). 32 and 64 token median/max match
 that snapshot. Do not hand-edit either table: regenerate the script.

@@ -2,8 +2,9 @@
 """Regenerate the #138 sizing tables from sealed run bytes.
 
 Reads only inventoried files against a digest recorded *outside* the copy.
-No provider call. Exclusive web sources use the post-dedup rule in
-``scripts.replay_sealed_run.measure_sources_and_claims``. Partial usage is
+No provider call. Exclusive web sources use ``discovered_by`` via
+``scripts.replay_sealed_run.measure_sources_and_claims`` (unknown attribution
+is not exclusive). Partial usage is
 named incomplete and is not summed as if it were exact.
 
     python scripts/usage_table_from_sealed_runs.py \\

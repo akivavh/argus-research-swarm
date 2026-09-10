@@ -44,7 +44,7 @@ After the run is terminal, the receipt and contract decide whether it paid. Do n
 | Field | Where | What it answers |
 |---|---|---|
 | retained claims | `final/research-record.v1.json` and `context_budget.retained_claims` | Did the run keep verifiable claims? |
-| exclusive sources | `sources_by_origin` | Did any host class (`x` / `web` / `local`) add sources no other class had? |
+| single-origin sources | `sources_by_origin` | Did any host class (`x` / `web` / `local`) add sources no other class had? |
 | omitted items and reasons | `omitted_claims` / `omitted_packets` | What the representable subset dropped, and why |
 | `capability_usage` | `final/run-receipt.v1.json` | Which authorised surfaces were used |
 | `context_budget` | same receipt, next to `capability_usage` | Tokens of attached material vs lens input (min / median / max from envelopes) and retained claims |
