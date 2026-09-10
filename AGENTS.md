@@ -171,12 +171,20 @@ tests que escribiste tú.** Si el cambio afecta a lo que produce una corrida,
 antes va un canario. Si no lo afecta —un refactor, un mensaje de error, una
 regla de intake— la suite basta y mergeas.
 
-Cerrar issues sigue siendo de Akiva: cerrar es declarar el problema resuelto, y
-ese juicio no lo hace quien lo arregló. No hay un mecanismo que cubra **todas**
-las vías; hay tres capas con alcances distintos, y lo que queda fuera se nombra.
+**Autorización de Akiva, 2026-09-10:** Grok cierra los issues cuando estén
+completamente resueltos y verificados, sin pedir permiso de nuevo. Antes de
+cerrar, contrasta todos los criterios del issue con los cambios integrados,
+la suite y el canario cuando el cambio afecta a corridas. Un PR parcial no
+basta. Usa `gh issue close N --reason completed --comment "<evidencia>"`,
+incluye los PRs y resultados verificables, y confirma el estado con
+`gh issue view N --json state,closedAt`. Este criterio de suficiencia es
+política del proyecto, no una comprobación automática del hook.
 
-- **`[permission] deny` (forma, no puede fallar).** `Bash(gh issue close:*)`
-  y `Bash(gh issue reopen:*)`. Issue #54: también `Bash(gh api *issues*)` y
+Se conserva la protección contra cierres accidentales por keywords y las
+rutas alternativas. El cierre autorizado se realiza explícitamente por CLI.
+
+- **`[permission] deny` (forma, no puede fallar).** `Bash(gh issue reopen:*)`.
+  Issue #54: también `Bash(gh api *issues*)` y
   `Bash(gh api *pulls*)` — `gh api -X PATCH …/issues/N -f state=closed` no
   es `gh issue close`. La lectura de issues y PRs sigue por `gh issue view`,
   `gh pr view` y `gh pr diff`; un `gh api …/pulls/50/files` lo para el deny
@@ -230,7 +238,7 @@ política, no como control.
   `--yolo`, y no ejecuta nada que pueda reventar. Cubre `rm`/`del`/`git rm`/
   `Remove-Item` sobre `*test*`; `sed -i`, `mv`, `git mv`, `git checkout * --
   *test*`, `git restore` sobre tests; `Set-Content`/`Out-File` sobre
-  `*test*`; crear `pytest.ini`/`setup.cfg`; `gh issue close`/`reopen`; y
+  `*test*`; crear `pytest.ini`/`setup.cfg`; `gh issue reopen`; y
   `gh api *issues*` / `gh api *pulls*`.
 - **el hook `guard_tests.py`** — lo que exige mirar **contenido**. Matcher
   `search_replace|Edit|Write|MultiEdit` **y** `Bash|run_terminal_command`.
