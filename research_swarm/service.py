@@ -314,13 +314,20 @@ def _receipt_prior_record(result: Mapping[str, Any]) -> dict[str, Any] | None:
         from .research_record import projection_token_count
 
         projection_tokens = projection_token_count(prior)
-    return {
+    receipt = {
         "parent_run_id": parent_run_id,
         "parent_claims": len(known),
         "projected_claims": len(projected),
         "omitted_claims": omitted_claims,
         "projection_tokens": projection_tokens,
     }
+    parent_seal = prior.get("parent_seal")
+    if isinstance(parent_seal, Mapping) and "seal_digest_state" in parent_seal:
+        receipt["parent_seal"] = {
+            "seal_sha256": parent_seal.get("seal_sha256"),
+            "seal_digest_state": parent_seal.get("seal_digest_state"),
+        }
+    return receipt
 
 
 def _receipt_proposals(result: Mapping[str, Any]) -> dict[str, Any]:
@@ -1217,14 +1224,57 @@ class ResearchService:
         catalog, record, satellite = self._resolve_run(run_id)
         response = self._run_response(record, catalog=catalog, satellite=satellite)
         if response["state"] in TERMINAL_STATES:
-            from .research_record import load_canonical_record
+            from .catalog import Catalog
+            from .models import CatalogError
+            from .research_record import (
+                RECORD_ARTIFACT_ID,
+                RECORD_RELATIVE_PATH,
+                parse_canonical_record,
+            )
 
+            owner_id, client_id = self._catalog_scope(satellite)
             try:
-                canonical = load_canonical_record(catalog.archive(run_id).path)
+                recorded = Catalog._recorded_seal_digest(record)
+                if recorded:
+                    from .archive import (
+                        anchored_seal_inventory,
+                        read_inventoried_bytes,
+                    )
+
+                    inventory = anchored_seal_inventory(
+                        catalog.archive(run_id), recorded
+                    )
+                    if RECORD_RELATIVE_PATH in inventory:
+                        raw = read_inventoried_bytes(
+                            catalog.archive(run_id),
+                            RECORD_RELATIVE_PATH,
+                            inventory,
+                        )
+                        response["research_record"] = parse_canonical_record(raw)
+                        response["record_seal"] = {
+                            "seal_sha256": recorded,
+                            "seal_digest_state": "MATCHED",
+                        }
+                else:
+                    try:
+                        artifact = catalog.read_artifact(
+                            run_id,
+                            RECORD_ARTIFACT_ID,
+                            owner_id=owner_id,
+                            client_id=client_id,
+                        )
+                    except CatalogError:
+                        pass
+                    else:
+                        response["research_record"] = parse_canonical_record(
+                            artifact["content"]
+                        )
+                        response["record_seal"] = {
+                            "seal_sha256": None,
+                            "seal_digest_state": "UNRECORDED_LEGACY",
+                        }
             except Exception as exc:
                 raise self._translate(exc) from exc
-            if canonical is not None:
-                response["research_record"] = canonical
         if response["state"] not in TERMINAL_STATES:
             owner_id, client_id = self._catalog_scope(satellite)
             try:
@@ -1452,6 +1502,79 @@ class ResearchService:
             merged = [run for run in merged if run["state"] == wanted]
         return {"runs": merged[:limit], "warnings": warnings}
 
+    def _seal_inventory_for_run(
+        self,
+        catalog: Any,
+        run_id: str,
+        owner_id: str | None,
+        client_id: str | None,
+        cache: dict[tuple[str, str], tuple[str | None, Mapping[str, Mapping[str, Any]] | None]],
+    ) -> tuple[str | None, Mapping[str, Mapping[str, Any]] | None]:
+        key = (str(getattr(catalog, "root", "")), run_id)
+        if key in cache:
+            return cache[key]
+        if not run_id:
+            cache[key] = (None, None)
+            return cache[key]
+        from .archive import anchored_seal_inventory
+        from .catalog import Catalog
+
+        try:
+            record = catalog.get_run(run_id, owner_id=owner_id, client_id=client_id)
+            recorded = Catalog._recorded_seal_digest(record)
+            if not recorded:
+                cache[key] = (None, None)
+                return cache[key]
+            inventory = anchored_seal_inventory(catalog.archive(run_id), recorded)
+        except Exception:
+            cache[key] = (None, None)
+            return cache[key]
+        cache[key] = (recorded, inventory)
+        return cache[key]
+
+    def _resolve_evidence_match(
+        self,
+        catalog: Any,
+        item: Mapping[str, Any],
+        inventory: Mapping[str, Mapping[str, Any]] | None,
+        recorded: str | None,
+    ) -> dict[str, Any]:
+        from .archive import read_inventoried_bytes, sha256_bytes
+        from .catalog import _storage_name
+
+        value = dict(item)
+        value.pop("artifact_id", None)
+        value.pop("artifact_sha256", None)
+        if not recorded or inventory is None:
+            value["index_only"] = True
+            return value
+        evidence_id = str(value.get("evidence_id") or "")
+        relative = f"runtime/evidence/{_storage_name(evidence_id, 'evidence')}"
+        try:
+            raw = read_inventoried_bytes(
+                catalog.archive(str(value.get("run_id") or "")),
+                relative,
+                inventory,
+            )
+        except Exception:
+            value["index_only"] = True
+            return value
+        try:
+            durable = json.loads(raw)
+        except json.JSONDecodeError:
+            value["index_only"] = True
+            return value
+        if not isinstance(durable, Mapping) or not isinstance(durable.get("text"), str):
+            value["index_only"] = True
+            return value
+        value["text"] = durable["text"]
+        value["source_uri"] = durable.get("source_uri")
+        payload = durable.get("payload")
+        value["payload"] = dict(payload) if isinstance(payload, Mapping) else payload
+        value["index_only"] = False
+        value["artifact_sha256"] = sha256_bytes(raw)
+        return value
+
     def search_evidence(
         self,
         query: str,
@@ -1463,6 +1586,10 @@ class ResearchService:
             raise ServiceError("INVALID_QUERY", "query must be non-empty")
         if limit < 1 or limit > 200:
             raise ServiceError("INVALID_LIMIT", "limit must be between 1 and 200")
+        cache: dict[
+            tuple[str, str],
+            tuple[str | None, Mapping[str, Mapping[str, Any]] | None],
+        ] = {}
         if run_id:
             catalog, _record, satellite = self._resolve_run(run_id)
             owner_id, client_id = self._catalog_scope(satellite)
@@ -1476,11 +1603,19 @@ class ResearchService:
                 )
             except Exception as exc:
                 raise self._translate(exc) from exc
+            recorded, inventory = self._seal_inventory_for_run(
+                catalog, run_id, owner_id, client_id, cache
+            )
             _satellites, warnings = self._satellite_scope()
             return {
                 "query": query,
                 "matches": [
-                    _plain(item) if not isinstance(item, dict) else item
+                    self._resolve_evidence_match(
+                        catalog,
+                        _plain(item) if not isinstance(item, dict) else item,
+                        inventory,
+                        recorded,
+                    )
                     for item in matches
                 ],
                 "warnings": warnings,
@@ -1511,7 +1646,12 @@ class ResearchService:
                 if identity in seen:
                     continue
                 seen.add(identity)
-                merged.append(value)
+                recorded, inventory = self._seal_inventory_for_run(
+                    catalog, str(value.get("run_id") or ""), owner_id, client_id, cache
+                )
+                merged.append(
+                    self._resolve_evidence_match(catalog, value, inventory, recorded)
+                )
         def _rank(item: Mapping[str, Any]) -> float:
             rank = item.get("rank")
             try:
@@ -3492,25 +3632,66 @@ class ResearchService:
     def _prior_ingest(
         self, prior: Any, *, projection_tokens: int | None = None
     ) -> dict[str, Any] | None:
-        from .research_record import compact_ingest, load_canonical_record
+        from .archive import read_path_against_recorded_seal
+        from .catalog import Catalog
+        from .models import CatalogError
+        from .research_record import (
+            RECORD_ARTIFACT_ID,
+            RECORD_RELATIVE_PATH,
+            compact_ingest,
+            parse_canonical_record,
+        )
 
         value = _plain(prior)
         if str(value.get("state") or "").upper() not in TERMINAL_STATES:
             return None
+        parent_id = str(value["run_id"])
         try:
-            canonical = load_canonical_record(
-                self.catalog.archive(str(value["run_id"])).path
+            parent = self.catalog.get_run(
+                parent_id, owner_id=self.owner_id, client_id=self.client_id
             )
-        except Exception as exc:
-            raise self._translate(exc) from exc
-        if canonical is None:
+            recorded = Catalog._recorded_seal_digest(parent)
+            if recorded:
+                raw = read_path_against_recorded_seal(
+                    self.catalog.archive(parent_id),
+                    RECORD_RELATIVE_PATH,
+                    recorded,
+                )
+                canonical = parse_canonical_record(raw)
+                digest_state = "MATCHED"
+            else:
+                try:
+                    artifact = self.catalog.read_artifact(
+                        parent_id,
+                        RECORD_ARTIFACT_ID,
+                        owner_id=self.owner_id,
+                        client_id=self.client_id,
+                    )
+                except CatalogError as exc:
+                    raise ServiceError(
+                        "PRIOR_RECORD_MISSING",
+                        "continue_research on a terminal run requires "
+                        "final/research-record.v1.json",
+                    ) from exc
+                canonical = parse_canonical_record(artifact["content"])
+                digest_state = "UNRECORDED_LEGACY"
+        except ServiceError:
+            raise
+        except FileNotFoundError as exc:
             raise ServiceError(
                 "PRIOR_RECORD_MISSING",
                 "continue_research on a terminal run requires "
                 "final/research-record.v1.json",
-            )
+            ) from exc
+        except Exception as exc:
+            raise self._translate(exc) from exc
         tokens = projection_tokens if isinstance(projection_tokens, int) else None
-        return compact_ingest(canonical, projection_tokens=tokens)
+        ingest = compact_ingest(canonical, projection_tokens=tokens)
+        ingest["parent_seal"] = {
+            "seal_sha256": recorded,
+            "seal_digest_state": digest_state,
+        }
+        return ingest
 
     def _mode_resolution_note(
         self,
