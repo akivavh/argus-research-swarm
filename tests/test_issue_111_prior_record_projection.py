@@ -519,6 +519,7 @@ def test_continue_receipt_records_prior_record_and_worker_is_told_to_cite_ids(
         "projected_claims": len(ingest["claims"]),
         "omitted_claims": 0,
         "projection_tokens": ingest["projection_tokens"],
+        "parent_seal": ingest["parent_seal"],
     }
     child_row = next(
         row

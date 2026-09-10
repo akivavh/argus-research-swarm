@@ -372,13 +372,12 @@ def compact_ingest(
     return payload
 
 
-def load_canonical_record(run_root: str | Path) -> dict[str, Any] | None:
-    path = Path(run_root) / RECORD_RELATIVE_PATH
-    if not path.is_file():
-        return None
+def parse_canonical_record(raw: bytes | str) -> dict[str, Any]:
+    """Shape-check already-fetched research-record bytes."""
+
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        payload = json.loads(raw if isinstance(raw, str) else raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ResearchRecordError(
             "PRIOR_RECORD_INVALID",
             f"{RECORD_RELATIVE_PATH} is unreadable: {exc}",
@@ -394,6 +393,13 @@ def load_canonical_record(run_root: str | Path) -> dict[str, Any] | None:
             f"{RECORD_RELATIVE_PATH} schema_version must be {RECORD_SCHEMA_VERSION}",
         )
     return payload
+
+
+def load_canonical_record(run_root: str | Path) -> dict[str, Any] | None:
+    path = Path(run_root) / RECORD_RELATIVE_PATH
+    if not path.is_file():
+        return None
+    return parse_canonical_record(path.read_bytes())
 
 
 def load_prior_research_record(run_root: str | Path) -> dict[str, Any] | None:

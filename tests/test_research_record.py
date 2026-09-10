@@ -516,7 +516,9 @@ def test_continue_from_terminal_prior_without_record_fails(
         / "research-record.v1.json"
     )
     record_path.unlink()
-    with pytest.raises(ServiceError, match="PRIOR_RECORD_MISSING"):
+    # The file was inventoried at seal; deleting it is drift, not a
+    # legitimate terminal-without-record.
+    with pytest.raises(ServiceError, match="ARCHIVE_ERROR"):
         service.continue_research(
             started["run_id"],
             {"question": "q2", "deliverable": "d2"},
