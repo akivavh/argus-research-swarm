@@ -910,6 +910,7 @@ class ResearchController:
         profile_lookup: Callable[[str, str, str], Mapping[str, Any]] | None = None,
         provider_kind: str | None = None,
         test_mode: bool | None = None,
+        campaign_session_reserver: Callable[[Any], None] | None = None,
     ) -> None:
         self.provider = provider
         self.retention = retention
@@ -920,6 +921,7 @@ class ResearchController:
         self.profile_registry = profile_registry
         self.profile_selection_sink = profile_selection_sink
         self.profile_lookup = profile_lookup
+        self.campaign_session_reserver = campaign_session_reserver
         inferred_kind, inferred_test_mode = self._provider_context(provider)
         self.provider_kind = provider_kind or inferred_kind
         self.test_mode = inferred_test_mode if test_mode is None else bool(test_mode)
@@ -1052,6 +1054,29 @@ class ResearchController:
         self._active_lot_by_member = lot_by_member
 
         try:
+            self._restore_observed_budget(result)
+            halt = self._budget_halt_reason(result)
+            if halt:
+                result.telemetry["budget_stop_reason"] = halt
+                result.telemetry["stopped_by_budget"] = halt == "USAGE_BUDGET_EXHAUSTED"
+                result.stop_reason = str(halt)
+                now = _utc_now()
+                for attempt in result.attempts:
+                    if attempt.status == "RUNNING":
+                        attempt.status = "CANCELLED"
+                        attempt.finished_at = now
+                        attempt.outcome = {
+                            "code": str(halt),
+                            "message": "usage budget halted recovered in-flight work",
+                        }
+                for branch in result.branches:
+                    if branch.status in {"LEASED", "RUNNING"}:
+                        branch.status = "STOPPED"
+                        branch.stop_reason = str(halt)
+                        branch.updated_at = now
+                result.state = "COMPLETED"
+                self._checkpoint(result)
+                return result
             self._recover_checkpoint(result, branch_index)
             if result.state == "BLOCKED":
                 self._checkpoint(result)
@@ -1119,7 +1144,21 @@ class ResearchController:
                 self._checkpoint(result)
                 outcomes = self._invoke_wave(result, wave)
                 provider_failures = False
+                halt = result.telemetry.get("budget_stop_reason")
+                if halt:
+                    result.stop_reason = str(halt)
+                    for branch, attempt, invocation in wave:
+                        if attempt.attempt_id in outcomes:
+                            continue
+                        attempt.status = "CANCELLED"
+                        attempt.finished_at = _utc_now()
+                        attempt.outcome = {
+                            "code": str(halt),
+                            "message": "usage budget halted further dispatch",
+                        }
                 for branch, attempt, invocation in wave:
+                    if attempt.attempt_id not in outcomes:
+                        continue
                     outcome = outcomes[attempt.attempt_id]
                     try:
                         if isinstance(outcome, ProviderError):
@@ -1158,19 +1197,22 @@ class ResearchController:
                     claim_index,
                     retained_index,
                 )
-                self._maybe_plan_branch_proposal_wave(
-                    result,
-                    branch_index,
-                    source_index,
-                    retained_index,
-                    wave_attempts=tuple(attempt for _, attempt, _ in wave),
-                )
-                for branch in result.branches:
-                    if (
-                        self._branch_is_runnable(result, branch)
-                        and branch.branch_id not in queue
-                    ):
-                        queue.append(branch.branch_id)
+                if halt:
+                    queue.clear()
+                else:
+                    self._maybe_plan_branch_proposal_wave(
+                        result,
+                        branch_index,
+                        source_index,
+                        retained_index,
+                        wave_attempts=tuple(attempt for _, attempt, _ in wave),
+                    )
+                    for branch in result.branches:
+                        if (
+                            self._branch_is_runnable(result, branch)
+                            and branch.branch_id not in queue
+                        ):
+                            queue.append(branch.branch_id)
                 self._update_route(result)
                 self._checkpoint(result)
                 if provider_failures:
@@ -1751,6 +1793,104 @@ class ResearchController:
         self._emit("attempt_started", attempt.to_dict())
         return (branch, attempt, retry_invocation)
 
+    def _usage_ceiling(self, result: ControllerResult) -> int | None:
+        budget = result.request.get("usage_budget")
+        if not isinstance(budget, Mapping):
+            return None
+        raw = budget.get("max_total_tokens")
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+            return None
+        return raw
+
+    def _receipt_total_tokens(self, outcome: ProviderResult | ProviderError) -> int | None:
+        if isinstance(outcome, ProviderError):
+            details = outcome.details if isinstance(outcome.details, Mapping) else {}
+            raw = details.get("total_tokens")
+            if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+                return raw
+            return None
+        receipt = getattr(outcome, "receipt", None)
+        raw = getattr(receipt, "total_tokens", None)
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+            return raw
+        if isinstance(receipt, Mapping):
+            value = receipt.get("total_tokens")
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                return value
+        return None
+
+    def _receipt_usage_missing_reason(
+        self, outcome: ProviderResult | ProviderError
+    ) -> str | None:
+        if isinstance(outcome, ProviderError):
+            details = outcome.details if isinstance(outcome.details, Mapping) else {}
+            reason = details.get("usage_missing_reason")
+            return str(reason) if reason else None
+        receipt = getattr(outcome, "receipt", None)
+        reason = getattr(receipt, "usage_missing_reason", None)
+        if reason:
+            return str(reason)
+        if isinstance(receipt, Mapping):
+            raw = receipt.get("usage_missing_reason")
+            return str(raw) if raw else None
+        return None
+
+    def _note_retrieved_usage(
+        self,
+        result: ControllerResult,
+        outcome: ProviderResult | ProviderError,
+        *,
+        attempt_id: str | None = None,
+    ) -> None:
+        counted = result.telemetry.setdefault("budget_counted_attempt_ids", [])
+        if attempt_id and attempt_id in counted:
+            return
+        tokens = self._receipt_total_tokens(outcome)
+        observed = result.telemetry.setdefault("budget_observed_tokens", 0)
+        if tokens is None:
+            reason = self._receipt_usage_missing_reason(outcome)
+            # Scripted tests have no CLI meter. That gap is not "0 used" and
+            # is not an unobserved live receipt that should halt the run.
+            if reason and reason != (
+                "Scripted provider has no authoritative token or cost telemetry."
+            ):
+                result.telemetry["budget_usage_missing"] = True
+            if attempt_id:
+                counted.append(attempt_id)
+            return
+        result.telemetry["budget_observed_tokens"] = int(observed) + int(tokens)
+        if attempt_id:
+            counted.append(attempt_id)
+
+    def _restore_observed_budget(self, result: ControllerResult) -> None:
+        """Re-apply tokens from checkpointed receipts without double-counting."""
+
+        counted = result.telemetry.setdefault("budget_counted_attempt_ids", [])
+        observed = int(result.telemetry.get("budget_observed_tokens") or 0)
+        for attempt in result.attempts:
+            if attempt.attempt_id in counted:
+                continue
+            receipt = attempt.receipt
+            if not isinstance(receipt, Mapping):
+                continue
+            raw = receipt.get("total_tokens")
+            if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+                observed += raw
+                counted.append(attempt.attempt_id)
+        result.telemetry["budget_observed_tokens"] = observed
+        result.telemetry["budget_counted_attempt_ids"] = counted
+
+    def _budget_halt_reason(self, result: ControllerResult) -> str | None:
+        ceiling = self._usage_ceiling(result)
+        if ceiling is None:
+            return None
+        if result.telemetry.get("budget_usage_missing"):
+            return "USAGE_UNOBSERVED"
+        observed = int(result.telemetry.get("budget_observed_tokens") or 0)
+        if observed >= ceiling:
+            return "USAGE_BUDGET_EXHAUSTED"
+        return None
+
     def _invoke_wave(
         self,
         result: ControllerResult,
@@ -1759,17 +1899,18 @@ class ResearchController:
         outcomes: dict[str, ProviderResult | ProviderError] = {}
         if not wave:
             return outcomes
-        # CLIENT_SELECTED has no wave ceiling; size the pool for one in-wave
-        # retry per original member. BATCHES/LEGACY keep the calibrated cap
-        # and only submit a retry when a slot is free.
+        # CLIENT_SELECTED keeps requested parallelism. Cutoff cancels futures
+        # that have not started and blocks retries; in-flight work may overshoot.
         if result.selection_mode == "CLIENT_SELECTED":
             max_workers = max(len(wave) * 2, 1)
         else:
             max_workers = max(len(wave), 1)
+        dispatch_cap = max_workers
         item_by_attempt = {
             attempt.attempt_id: (branch, attempt, invocation)
             for branch, attempt, invocation in wave
         }
+        unsubmitted = deque(wave)
         with ThreadPoolExecutor(
             max_workers=max_workers, thread_name_prefix="research-wave"
         ) as pool:
@@ -1779,11 +1920,23 @@ class ResearchController:
                 item: tuple[DynamicBranch, DynamicAttempt, ProviderInvocation],
             ) -> Future[ProviderResult]:
                 _branch, attempt, invocation = item
+                if self.campaign_session_reserver is not None:
+                    self.campaign_session_reserver(invocation)
                 future = pool.submit(self.provider.invoke, invocation)
                 futures[future] = attempt.attempt_id
                 return future
 
-            pending: set[Future[ProviderResult]] = {submit(item) for item in wave}
+            pending: set[Future[ProviderResult]] = set()
+
+            def fill() -> None:
+                while unsubmitted and len(pending) < dispatch_cap:
+                    if self._budget_halt_reason(result):
+                        unsubmitted.clear()
+                        return
+                    item = unsubmitted.popleft()
+                    pending.add(submit(item))
+
+            fill()
             # wait(FIRST_COMPLETED) is as_completed over a set that grows when
             # a contract retry is submitted mid-wave. as_completed(original)
             # would freeze the first list and miss the retry future.
@@ -1799,6 +1952,15 @@ class ResearchController:
                         outcomes[attempt_id] = ProviderError(
                             "PROVIDER_INVOCATION_FAILED", str(exc), ambiguous=True
                         )
+                    self._note_retrieved_usage(
+                        result, outcomes[attempt_id], attempt_id=attempt_id
+                    )
+                    halt = self._budget_halt_reason(result)
+                    if halt:
+                        result.telemetry["budget_stop_reason"] = halt
+                        unsubmitted.clear()
+                        pending = {fut for fut in pending if not fut.cancel()}
+                        continue
                     branch, attempt, invocation = item_by_attempt[attempt_id]
                     retry_item = self._maybe_plan_intra_wave_retry(
                         result,
@@ -1813,7 +1975,12 @@ class ResearchController:
                     wave.append(retry_item)
                     retry_attempt = retry_item[1]
                     item_by_attempt[retry_attempt.attempt_id] = retry_item
-                    pending.add(submit(retry_item))
+                    unsubmitted.append(retry_item)
+                fill()
+        halt = self._budget_halt_reason(result)
+        if halt:
+            result.telemetry["budget_stop_reason"] = halt
+            result.telemetry["stopped_by_budget"] = halt == "USAGE_BUDGET_EXHAUSTED"
         return outcomes
 
     def _block_provider_failure(
@@ -4742,6 +4909,17 @@ class ResearchController:
     @staticmethod
     def _aggregate_telemetry(result: ControllerResult) -> None:
         receipts = result.provider_receipts
+        budget_keys = {
+            key: result.telemetry.get(key)
+            for key in (
+                "budget_observed_tokens",
+                "budget_usage_missing",
+                "budget_stop_reason",
+                "stopped_by_budget",
+                "budget_counted_attempt_ids",
+            )
+            if isinstance(result.telemetry, Mapping) and key in result.telemetry
+        }
         result.telemetry = {
             "provider_calls": sum(int(row.get("provider_call_count", 1)) for row in receipts),
             "tool_calls": sum(len(row.get("tool_receipts", [])) for row in receipts),
@@ -4766,6 +4944,7 @@ class ResearchController:
                 else None
             ),
             "latency_ms": sum(int(row.get("duration_ms") or 0) for row in receipts),
+            **budget_keys,
         }
 
     def _merge_branch_proposals(
@@ -5395,6 +5574,9 @@ class ResearchController:
 
     @staticmethod
     def _derive_stop_reason(result: ControllerResult) -> str:
+        halt = result.telemetry.get("budget_stop_reason")
+        if halt in {"USAGE_BUDGET_EXHAUSTED", "USAGE_UNOBSERVED"}:
+            return str(halt)
         if any(item.get("state") == "requested" for item in result.followups):
             return "Novel actionable gaps remain and are preserved as FOLLOWUP_REQUIRED."
         if any(item["state"] in {"inaccessible", "failed"} for item in result.coverage):

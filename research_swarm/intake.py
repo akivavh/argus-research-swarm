@@ -25,7 +25,14 @@ from .local_sources import (
     reject_undeclared_local_source_mentions,
 )
 from .models import IntakeError, ResearchMode, ResearchRequest, Visibility
+from .campaign_policy import normalize_campaign
 from .context_budget import normalize_context_budget
+from .usage_budget import (
+    ACCEPTED_REQUEST_SCHEMAS,
+    REQUEST_SCHEMA_V1,
+    REQUEST_SCHEMA_V1_1,
+    normalize_usage_budget,
+)
 from .tool_policy import (
     DEFAULT_RETRIEVAL,
     RETRIEVAL_NONE,
@@ -50,6 +57,8 @@ ALLOWED_FIELDS = frozenset(
         "tool_policy",
         "context_budget",
         "branch_budget",
+        "usage_budget",
+        "campaign",
         "prior_projection_tokens",
         "mode",
         "visibility",
@@ -371,9 +380,11 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     except PolicyViolation as exc:
         raise IntakeError(str(exc), code=exc.code) from exc
 
-    schema_version = value.get("schema_version", "research-request.v1")
-    if schema_version != "research-request.v1":
-        raise IntakeError("schema_version must be research-request.v1")
+    schema_version = value.get("schema_version", REQUEST_SCHEMA_V1)
+    if schema_version not in ACCEPTED_REQUEST_SCHEMAS:
+        raise IntakeError(
+            "schema_version must be research-request.v1 or research-request.v1.1"
+        )
 
     try:
         mode = ResearchMode(str(value.get("mode", ResearchMode.AUTO.value)).upper())
@@ -403,6 +414,16 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     )
     require_isolation_config()
 
+    branch_budget = normalize_branch_budget(value.get("branch_budget"))
+    campaign = normalize_campaign(value.get("campaign"))
+    if campaign and branch_budget:
+        unbounded = [key for key, raw in branch_budget.items() if raw is None]
+        if unbounded:
+            raise IntakeError(
+                "campaign-bound requests cannot set branch_budget axes to null "
+                f"(unbounded): {unbounded}"
+            )
+
     return ResearchRequest(
         question=_text(value.get("question"), "question"),
         deliverable=_text(value.get("deliverable"), "deliverable", maximum=10_000),
@@ -416,11 +437,13 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         retrieval=retrieval,
         tool_policy=normalize_tool_policy(value.get("tool_policy")),
         context_budget=normalize_context_budget(value.get("context_budget")),
-        branch_budget=normalize_branch_budget(value.get("branch_budget")),
+        branch_budget=branch_budget,
+        usage_budget=normalize_usage_budget(value.get("usage_budget")),
+        campaign=campaign,
         prior_projection_tokens=normalize_prior_projection_tokens(
             value.get("prior_projection_tokens")
         ),
         mode=mode,
         visibility=visibility,
-        schema_version=schema_version,
+        schema_version=REQUEST_SCHEMA_V1_1,
     )

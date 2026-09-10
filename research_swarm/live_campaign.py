@@ -580,6 +580,50 @@ def _execution_policy(campaign: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _refuse_over_budget_prepare_cells(campaign: Mapping[str, Any]) -> None:
+    """Refuse prepare when a stage cell estimate exceeds remaining campaign tokens."""
+
+    remaining = campaign.get("max_total_tokens")
+    if remaining is None:
+        return
+    from .intake import validate_research_request
+    from .usage_budget import estimate_usage, refuse_cells_exceeding_remaining_tokens
+
+    estimates: list[dict[str, Any]] = []
+    for stage in campaign["stages"]:
+        payload = stage.get("input") if isinstance(stage.get("input"), Mapping) else {}
+        requests: list[tuple[str, Mapping[str, Any]]] = []
+        raw_request = payload.get("request")
+        if isinstance(raw_request, Mapping):
+            requests.append((str(stage["stage_id"]), raw_request))
+        for index, reserve in enumerate(payload.get("reserve_requests") or []):
+            if isinstance(reserve, Mapping):
+                requests.append((f"{stage['stage_id']}-reserve-{index}", reserve))
+        for name, raw in requests:
+            sealed = validate_research_request(raw).to_dict()
+            maximum = stage.get("maximum_provider_sessions")
+            minimum = stage.get("minimum_provider_sessions")
+            width = maximum if isinstance(maximum, int) and maximum > 0 else None
+            if width is None and isinstance(minimum, int) and minimum > 0:
+                width = minimum
+            if width is None:
+                raise LiveCampaignError(
+                    "CAMPAIGN_CELL_WIDTH_REQUIRED",
+                    f"{name} needs maximum_provider_sessions to estimate the cell; "
+                    "width is not guessed as 8 or 16",
+                )
+            roster = {"members": [{}] * width}
+            projected = estimate_usage(request=sealed, roster=roster)["projected_total"]
+            estimates.append({"stage_id": name, "projected_total": projected})
+    try:
+        refuse_cells_exceeding_remaining_tokens(
+            remaining=int(remaining), estimates=estimates
+        )
+    except Exception as exc:
+        code = getattr(exc, "code", "CAMPAIGN_TOKEN_CEILING_EXCEEDED")
+        raise LiveCampaignError(code, str(getattr(exc, "message", exc))) from exc
+
+
 def validate_live_campaign(value: Mapping[str, Any]) -> dict[str, Any]:
     """Validate the exact campaign stages and its self-describing seal."""
 
@@ -1180,6 +1224,7 @@ class LiveCampaignStore:
             )
         campaign_source, campaign_raw = _safe_existing_file(campaign_path, label="campaign manifest")
         campaign = validate_live_campaign(_json_object(campaign_raw, label="campaign manifest"))
+        _refuse_over_budget_prepare_cells(campaign)
         alignment_source, alignment_raw = _safe_existing_file(alignment_path, label="campaign alignment")
         alignment = validate_live_alignment(
             _json_object(alignment_raw, label="campaign alignment"), campaign=campaign

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/live-campaign-preflight.v1.schema.json",
+  "title": "live-campaign-preflight.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "campaign_id",
+    "campaign_sha256",
+    "authorization_sha256",
+    "status",
+    "provider_calls",
+    "requested_model_available",
+    "isolation",
+    "web_tools",
+    "offline_judges",
+    "evidence",
+    "reasons",
+    "idempotency_key",
+    "created_at",
+    "receipt_sha256"
+  ],
+  "properties": {
+    "schema_version": {"const": "live-campaign-preflight.v1"},
+    "campaign_id": {"type": "string"},
+    "campaign_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "authorization_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "status": {"type": "string"},
+    "provider_calls": {"type": ["integer", "null"]},
+    "requested_model_available": {"type": ["boolean", "null"]},
+    "isolation": {"type": ["object", "boolean", "null"]},
+    "web_tools": {"type": ["object", "array", "boolean", "null"]},
+    "offline_judges": {"type": ["object", "array", "boolean", "null"]},
+    "evidence": {"type": "array"},
+    "reasons": {"type": "array"},
+    "idempotency_key": {"type": "string"},
+    "created_at": {"type": "string"},
+    "receipt_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  }
+}

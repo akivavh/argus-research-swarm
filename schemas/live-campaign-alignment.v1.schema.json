@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/live-campaign-alignment.v1.schema.json",
+  "title": "live-campaign-alignment.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "alignment_id",
+    "owner_outcome_id",
+    "authorized_campaign",
+    "authorization_scope"
+  ],
+  "properties": {
+    "schema_version": {"const": "live-campaign-alignment.v1"},
+    "alignment_id": {"type": "string", "minLength": 1},
+    "owner_outcome_id": {"type": "string", "minLength": 1},
+    "authorized_campaign": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["campaign_id", "campaign_sha256"],
+      "properties": {
+        "campaign_id": {"type": "string", "minLength": 1},
+        "campaign_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+      }
+    },
+    "authorization_scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "requested_model",
+        "expected_backend_model",
+        "allowed_tools",
+        "reasoning_effort",
+        "memory",
+        "subagents",
+        "model_fallback",
+        "offline_judges",
+        "stage_ids"
+      ],
+      "properties": {
+        "provider": {"type": "string"},
+        "requested_model": {"type": "string"},
+        "expected_backend_model": {"type": "string"},
+        "allowed_tools": {"type": "array", "items": {"type": "string"}},
+        "reasoning_effort": {"type": "string"},
+        "memory": {"type": "boolean"},
+        "subagents": {"type": "boolean"},
+        "model_fallback": {"type": "boolean"},
+        "offline_judges": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["judge_ids", "tools", "web", "blinding", "maximum_total_calls"],
+          "properties": {
+            "judge_ids": {"type": "array", "items": {"type": "string"}},
+            "tools": {"type": "array", "items": {"type": "string"}},
+            "web": {"type": "boolean"},
+            "blinding": {"type": "boolean"},
+            "maximum_total_calls": {"type": "integer", "minimum": 0}
+          }
+        },
+        "stage_ids": {
+          "type": "array",
+          "items": {"type": "string"}
+        }
+      }
+    }
+  }
+}

@@ -362,6 +362,9 @@ def create_server(
     ) -> dict[str, Any]:
         """Start a durable run with an exact roster; fails with ROSTER_REQUIRED if omitted.
 
+        request may carry research-request.v1 or v1.1 fields including
+        usage_budget and campaign. Omitted usage_budget applies the 50M default.
+
         Self-managed AUTO (allow_controller_owned_topology) is not a parameter
         of this tool; it exists only on ResearchService.start_research.
 

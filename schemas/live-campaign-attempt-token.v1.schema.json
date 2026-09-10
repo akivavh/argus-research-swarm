@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/live-campaign-attempt-token.v1.schema.json",
+  "title": "live-campaign-attempt-token.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "campaign_id",
+    "campaign_sha256",
+    "authorization_sha256",
+    "preflight_receipt_sha256",
+    "stage_id",
+    "stage_sha256",
+    "attempt_id",
+    "idempotency_key",
+    "execution_policy",
+    "minimum_provider_sessions",
+    "maximum_provider_sessions",
+    "issued_at",
+    "token_sha256"
+  ],
+  "properties": {
+    "schema_version": {"const": "live-campaign-attempt-token.v1"},
+    "campaign_id": {"type": "string"},
+    "campaign_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "authorization_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "preflight_receipt_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "stage_id": {"type": "string"},
+    "stage_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "attempt_id": {"type": "string"},
+    "idempotency_key": {"type": "string"},
+    "execution_policy": {"type": "object"},
+    "minimum_provider_sessions": {"type": "integer"},
+    "maximum_provider_sessions": {"type": ["integer", "null"]},
+    "issued_at": {"type": "string"},
+    "token_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  }
+}

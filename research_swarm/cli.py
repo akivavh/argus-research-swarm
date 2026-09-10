@@ -250,6 +250,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="check Grok binary, auth reference, and isolation-root writability",
     )
 
+    estimate = sub.add_parser("estimate")
+    estimate.add_argument("--request", required=True, help="JSON object, @path, or - for stdin")
+    estimate.add_argument("--roster", required=True, help="resolved roster JSON object, @path, or -")
     start = sub.add_parser("start")
     _add_request_arguments(start)
     start.add_argument("--idempotency-key", required=True)
@@ -853,6 +856,49 @@ def main(
 
             mapped = map_corpus(args.path, ceiling_bytes=args.ceiling_bytes)
             print(json.dumps(mapped, sort_keys=True), file=sys.stdout, flush=True)
+            return 0
+        if args.command == "estimate":
+            from .intake import validate_research_request
+            from .usage_budget import (
+                USAGE_BUDGET_EXCEEDED,
+                USAGE_ESTIMATE_ROSTER_REQUIRED,
+                collect_sealed_usage_samples,
+                estimate_usage,
+                reject_width_without_explicit_ceiling,
+                roster_member_count,
+            )
+
+            request_payload = _json_value(args.request, label="request")
+            roster_payload = _json_value(args.roster, label="roster")
+            if roster_payload is None:
+                raise ServiceError(
+                    USAGE_ESTIMATE_ROSTER_REQUIRED,
+                    "estimate requires --roster; width is not defaulted to 16",
+                )
+            parsed = validate_research_request(request_payload)
+            request_dict = parsed.to_dict()
+            root = args.root.expanduser().resolve() if args.root is not None else default_archive_root()
+            catalog = Catalog(root)
+            estimate = estimate_usage(
+                request=request_dict,
+                roster=roster_payload,
+                samples=collect_sealed_usage_samples(
+                    catalog,
+                    os.environ.get("RESEARCH_SWARM_OWNER_ID", "owner"),
+                    "cli",
+                ),
+            )
+            try:
+                reject_width_without_explicit_ceiling(
+                    roster_member_count(roster_payload), parsed.usage_budget or {}
+                )
+            except Exception as exc:
+                raise ServiceError(
+                    str(getattr(exc, "code", USAGE_BUDGET_EXCEEDED)), str(exc)
+                ) from exc
+            print(json.dumps(estimate, sort_keys=True), file=sys.stdout, flush=True)
+            if estimate["exceeds_ceiling"] and not estimate["acknowledge_over_estimate"]:
+                return 2
             return 0
         if args.command == "doctor":
             from .grok_isolation import diagnose_operator_isolation

@@ -16,6 +16,7 @@ heading on this page.
 |---|---|
 | In what order do I call the tools? | [Order of operations](#order-of-operations) |
 | What goes in the request? | [Request template](#request-template) |
+| How much of a weekly pool does a width cost? | [Sizing a run](#sizing-a-run) |
 | AUTO, SINGLE, BATCHES, or PANEL — which, and why? | [Two fields, not one](#two-fields-not-one) and [Which topology](#which-topology) |
 | What does AUTO actually do? | [AUTO](#auto) |
 | Does `chosen_max_concurrency: 1` block a wide panel? | [Concurrency](#concurrency) |
@@ -125,6 +126,70 @@ already in tool usage; they are not added to that estimate. The same block
 is sealed on `final/run-receipt.v1.json` next to `capability_usage`, with
 lens input-token min / median / max from `provider/attempt-*/stdout*.json`
 and `retained_claims`.
+
+Width, token ceilings and `research-swarm estimate` are in README
+[Sizing a run](../README.md#sizing-a-run) and in [Sizing a run](#sizing-a-run)
+below. `usage_budget` omitted applies the documented 50 M default; 128
+members still need an explicit 200 M field.
+
+## Sizing a run
+
+The request-template width hints above are not a cost table. The numbers here
+are regenerated 2026-09-10 from sealed COMPLETED PANEL archives (catalog-
+recorded digest, CLI `stdout.json` usage, cache reads included). The weekly
+pool default is 1.05 billion CLI-reported tokens — an equivalent, not a
+contract. No currency figures. Refresh:
+
+```
+python scripts/usage_table_from_sealed_runs.py --manifest scripts/data/issue138_usage_ids.json --runs-dir %LOCALAPPDATA%/ResearchSwarm/runs --historical
+```
+
+The script refuses unsigned receipts, binds `--recorded-seal` (or the
+catalog fallback `result.seal.seal_sha256`), and hashes only the files it
+reads. Partial usage is listed as incomplete and is not treated as exact.
+
+| PANEL members | runs | tokens per run, median | max | share of one weekly pool (median) |
+|---|---|---|---|---|
+| 4 | 46 | 4.4 M | 10.8 M | 0.4 % |
+| 8 | 3 | 11.5 M | 11.8 M | 1.1 % |
+| 16 | 3 | 21.2 M | 30.0 M | 2.0 % |
+| 32 | 2 | 39.7 M | 40.5 M | 3.8 % |
+| 64 | 2 | 85.7 M | 89.7 M | 8.2 % |
+| 128 | 2 | 165.6 M | 189.1 M | 15.8 % |
+
+Per lens (stdout attempt/session, n=947): min ~0, median 1.0 M, p75 1.4 M,
+max 3.2 M. Cache reads are 76 % of this volume. Historical 2026-09-07: per-lens
+median 0.99 M, p75 1.42 M, max 3.86 M; new (non-cached) median 0.24 M;
+BATCHES lots 0.20 M per worker; cache reads 69 %.
+
+Same question (#49 design-laws audit). Exclusive web sources are post-dedup
+sealed nodes (`measure_sources_and_claims`). Retained claims are
+`synthesis.claims` on the original seal.
+
+| members | tokens per run | share of a weekly pool | retained claims | exclusive web sources | claims per M tokens | new sources per M tokens |
+|---|---|---|---|---|---|---|
+| 16 | 21.2 M | 2.0 % | 470 | 107 | 22.2 | 5.1 |
+| 32 | 40.5 M | 3.9 % | 0 | 173 | 0.0 | 4.3 |
+| 64 | 89.7 M | 8.5 % | 0 | 231 | 0.0 | 2.6 |
+| 128 | 189.1 M | 18.0 % | 0 | 383 | 0.0 | 2.0 |
+
+128-member original `rs_01M1PQ49DWKX93QMFKAW2DHCX2` (engine `f2952ad`, seal
+`8100cedb…`) emitted 4075 claims and retained 0 (`contract_emitted: false`).
+#116 is in `main`; a later derivation recovered 4075 / 4070. Those figures
+are derivation, never the original seal. A 128-member PANEL still costs about
+a fifth of a weekly pool and still needs an explicit
+`usage_budget.max_total_tokens` of at least 200 M. #117 is not in `main`.
+
+The 2026-09-07 issue table (31/61/9/2/2/4 rows; 128 exclusive 341 from
+receipt `web.exclusive`; 32/64/128 "retained" counts were emitted
+observations) is dated historical in README
+[Sizing a run](../README.md#sizing-a-run). 32 and 64 token median/max match
+that snapshot. Do not hand-edit either table: regenerate the script.
+
+Six-point width rule: documented default 16, explicit roster wins; depth
+before doubling width; 32 for broad coverage from the start; 64 only for
+maximal coverage and only once #116 and #117 are in `main`; 128 is not a
+default (200 M explicit ceiling); default 50 M ceiling is rule 3.
 
 ## Worktrees and the editable install
 
@@ -330,7 +395,9 @@ a roster):
 
 Honest sentence: PANEL 11 verified completed with claims (10 with a
 contract); 15 only declared. BATCHES 45 verified completed with a contract;
-60 invoked then failed. Wider than that is assumed.
+60 invoked then failed. Wider than that is assumed. Token cost by width is
+[Sizing a run](#sizing-a-run) (regenerated 2026-09-10; 128-member
+zero-retention on the original seal is historical, #116 landed).
 
 Width also has a **convergence** cost, not only a capacity cost. Same
 material, different width, both sealed:

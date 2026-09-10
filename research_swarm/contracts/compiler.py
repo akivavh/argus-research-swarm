@@ -1,9 +1,7 @@
 """Compile a completed dynamic run into frozen SharedResearchContract v1.2.0.
 
-Budget blocks report observed usage and, for `authorized`, the truth about
-authorization. The engine has no attempt-authorization ceiling to read today,
-so `authorized` is `null` (undeclared) instead of a copy of `used`, which made
-the frozen validator's `used <= authorized` check vacuous.
+Budget blocks report observed usage and, for `authorized`, the sealed campaign
+policy's max_physical_sessions when present, else `null` (undeclared).
 """
 
 from __future__ import annotations
@@ -35,6 +33,37 @@ class CompilationError(ValueError):
     def __init__(self, code: str, message: str) -> None:
         self.code = code
         super().__init__(f"{code}: {message}")
+
+
+def _attempt_budget(used: int, authorized: int | None) -> dict[str, Any]:
+    return {
+        "unit": "provider_attempts",
+        "proposed": used,
+        "authorized": authorized,
+        "used": used,
+    }
+
+
+def _run_authorized_attempts(result: ControllerResult) -> int | None:
+    campaign = result.request.get("campaign") if isinstance(result.request, Mapping) else None
+    if not isinstance(campaign, Mapping):
+        return None
+    policy = campaign.get("policy")
+    if not isinstance(policy, Mapping):
+        return None
+    raw = policy.get("max_physical_sessions")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return raw
+
+
+def _authorized_warning(authorized: int | None) -> str | None:
+    if authorized is None:
+        return (
+            "budget.authorized is null: no provider-attempt authorization ceiling "
+            "is declared for this run, so used-vs-authorized proves nothing here."
+        )
+    return None
 
 
 def _is_worker_gap_followup(item: Mapping[str, Any]) -> bool:
@@ -1085,6 +1114,7 @@ def compile_shared_contract(
 
     if not isinstance(result, ControllerResult):
         result = ControllerResult.from_sealed_payload(result)
+    run_authorized = _run_authorized_attempts(result)
     annotate_source_origins(result.sources)
     bind_discovered_via(result.sources, result.source_aliases, result.journal_events)
     apply_only_x_claim_followup(result)
@@ -1177,14 +1207,7 @@ def compile_shared_contract(
                 "parent_lane_id": parent_lane_id,
                 "capability": branch.capability,
                 "mission": branch.objective,
-                "budget": {
-                    "unit": "provider_attempts",
-                    "proposed": used,
-                    # No sealed authorization ceiling exists for lane attempts
-                    # yet; `null` says so instead of echoing `used`.
-                    "authorized": None,
-                    "used": used,
-                },
+                "budget": _attempt_budget(used, run_authorized),
                 "request": {
                     "claim_ids": owned_claims,
                     "source_leads": [
@@ -1303,12 +1326,8 @@ def compile_shared_contract(
             "exact_action": item["exact_action"],
             "decision_change": item["decision_change"],
             "owner_lane_id": lane_by_branch[item["owner_branch_id"]],
-            "budget": {
-                "unit": "provider_attempts",
-                "proposed": 1,
-                "authorized": None,
-                "used": 0,
-            },
+            "budget": _attempt_budget(0, run_authorized)
+            | {"proposed": 1},
             "state": item["state"],
             "evidence_ids": [value for value in item["evidence_ids"] if value in evidence_ids],
             "source_ids": resolved_sources,
@@ -1440,12 +1459,7 @@ def compile_shared_contract(
             "composition": composition,
             "why_selected": result.route_reason,
             "discarded_alternatives": alternatives,
-            "budget": {
-                "unit": "provider_attempts",
-                "proposed": attempt_count,
-                "authorized": None,
-                "used": attempt_count,
-            },
+            "budget": _attempt_budget(attempt_count, run_authorized),
             "human_override": deepcopy(human_override),
             "review_gate": {
                 "status": "required" if open_followups else "not_required",
@@ -1502,7 +1516,7 @@ def compile_shared_contract(
             "warnings": [
                 f"visibility={visibility} is mutable catalog policy outside this sealed contract.",
                 "The dynamic compiler reuses the pinned P8 lane adapter audit and frozen validator; it does not modify either boundary.",
-                "budget.authorized is null: no provider-attempt authorization ceiling is declared for this run, so used-vs-authorized proves nothing here.",
+                *([warning] if (warning := _authorized_warning(run_authorized)) else []),
                 *(
                     [
                         "The frozen top-level PANEL label is legacy; generic scout lanes without profile_ref are not represented as qualified professionals."
@@ -1520,12 +1534,7 @@ def compile_shared_contract(
                     else []
                 ),
             ],
-            "budget": {
-                "unit": "provider_attempts",
-                "proposed": attempt_count,
-                "authorized": None,
-                "used": attempt_count,
-            },
+            "budget": _attempt_budget(attempt_count, run_authorized),
             "review_events": [],
         },
     }

@@ -539,6 +539,46 @@ class Catalog:
                     event_hash TEXT NOT NULL,
                     occurred_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS campaign_policies (
+                    owner_id TEXT NOT NULL,
+                    client_id TEXT NOT NULL,
+                    campaign_id TEXT NOT NULL,
+                    policy_digest TEXT NOT NULL,
+                    policy_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (owner_id, client_id, campaign_id)
+                );
+                CREATE TABLE IF NOT EXISTS campaign_cells (
+                    owner_id TEXT NOT NULL,
+                    client_id TEXT NOT NULL,
+                    campaign_id TEXT NOT NULL,
+                    cell_slot TEXT NOT NULL,
+                    run_id TEXT,
+                    idempotency_key TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (owner_id, client_id, campaign_id, cell_slot)
+                );
+                CREATE TABLE IF NOT EXISTS campaign_capacity (
+                    capacity_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    owner_id TEXT NOT NULL,
+                    client_id TEXT NOT NULL,
+                    campaign_id TEXT NOT NULL,
+                    cell_slot TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    units INTEGER NOT NULL,
+                    run_id TEXT,
+                    attempt_id TEXT,
+                    session_id TEXT,
+                    status TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS campaign_session_identity
+                    ON campaign_capacity(
+                        owner_id, client_id, campaign_id, session_id
+                    )
+                    WHERE kind = 'session'
+                      AND session_id IS NOT NULL
+                      AND status != 'released';
                 """
             )
             connection.execute(
@@ -561,6 +601,514 @@ class Catalog:
         for name in ("seal_sha256", "seal_engine_json"):
             if name not in present:
                 connection.execute(f"ALTER TABLE runs ADD COLUMN {name} TEXT")
+        capacity_cols = {
+            row["name"] for row in connection.execute("PRAGMA table_info(campaign_capacity)")
+        }
+        if capacity_cols and "cell_slot" not in capacity_cols:
+            connection.execute("ALTER TABLE campaign_capacity ADD COLUMN cell_slot TEXT")
+
+    @staticmethod
+    def _assert_campaign_wall(started_at: str, wall: int, campaign_id: str) -> None:
+        from datetime import datetime as dt
+
+        from .campaign_policy import CAMPAIGN_WALL_EXCEEDED, CampaignReservationError
+
+        try:
+            origin = dt.fromisoformat(str(started_at).replace("Z", "+00:00"))
+            now = dt.fromisoformat(utc_now().replace("Z", "+00:00"))
+        except Exception as exc:
+            raise CampaignReservationError(
+                CAMPAIGN_WALL_EXCEEDED,
+                f"campaign {campaign_id} wall clock cannot be read",
+            ) from exc
+        if (now - origin).total_seconds() > wall:
+            raise CampaignReservationError(
+                CAMPAIGN_WALL_EXCEEDED,
+                f"campaign {campaign_id} exceeded max_wall_s={wall}",
+            )
+
+    @staticmethod
+    def _campaign_snapshot_from_connection(
+        connection: sqlite3.Connection,
+        *,
+        owner_id: str,
+        client_id: str,
+        campaign_id: str,
+        cell_slot: str,
+        digest: str,
+        policy: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        def _sum(kind: str, statuses: tuple[str, ...]) -> int:
+            placeholders = ",".join("?" * len(statuses))
+            return int(
+                connection.execute(
+                    "SELECT COALESCE(SUM(units),0) FROM campaign_capacity "
+                    "WHERE owner_id=? AND client_id=? AND campaign_id=? "
+                    f"AND kind=? AND status IN ({placeholders})",
+                    (owner_id, client_id, campaign_id, kind, *statuses),
+                ).fetchone()[0]
+            )
+
+        token_cap = policy.get("max_total_tokens")
+        reserved_runs = _sum("run", ("reserved", "consumed"))
+        reserved_sessions = _sum("session", ("reserved", "consumed"))
+        reserved_tokens = _sum("tokens", ("reserved", "consumed"))
+        consumed_tokens = _sum("tokens", ("consumed",))
+        return {
+            "campaign_id": campaign_id,
+            "cell_slot": cell_slot,
+            "policy_digest": digest,
+            "policy": dict(policy),
+            "authorized": {
+                "runs": int(policy["max_runs"]),
+                "sessions": int(policy["max_physical_sessions"]),
+                "tokens": token_cap,
+            },
+            "reserved": {
+                "runs": reserved_runs,
+                "sessions": reserved_sessions,
+                "tokens": reserved_tokens,
+            },
+            "consumed": {"tokens": consumed_tokens},
+            "remaining": {
+                "runs": int(policy["max_runs"]) - reserved_runs,
+                "sessions": int(policy["max_physical_sessions"]) - reserved_sessions,
+                "tokens": (
+                    None if token_cap is None else int(token_cap) - reserved_tokens
+                ),
+            },
+        }
+
+    def reserve_campaign_start(
+        self,
+        *,
+        owner_id: str,
+        client_id: str,
+        campaign: Mapping[str, Any],
+        member_count: int,
+        estimated_tokens: int,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Atomically seal policy, take a unique cell, and reserve run+token units."""
+
+        from .campaign_policy import (
+            CAMPAIGN_CELL_SLOT_USED,
+            CAMPAIGN_MEMBER_CAP_EXCEEDED,
+            CAMPAIGN_POLICY_MISMATCH,
+            CAMPAIGN_RUN_CAP_EXHAUSTED,
+            CAMPAIGN_TOKEN_CEILING_EXCEEDED,
+            CAMPAIGN_WALL_EXCEEDED,
+            CampaignReservationError,
+        )
+
+        campaign_id = str(campaign["id"])
+        cell_slot = str(campaign["cell_slot"])
+        digest = str(campaign["policy_digest"])
+        now = utc_now()
+        with self._transaction() as connection:
+            stored = connection.execute(
+                "SELECT policy_digest, policy_json, created_at FROM campaign_policies "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=?",
+                (owner_id, client_id, campaign_id),
+            ).fetchone()
+            policy = campaign.get("policy")
+            if stored is None:
+                if not isinstance(policy, Mapping):
+                    raise CampaignReservationError(
+                        CAMPAIGN_POLICY_MISMATCH,
+                        "the first request for a campaign must include campaign.policy",
+                    )
+                connection.execute(
+                    "INSERT INTO campaign_policies("
+                    "owner_id, client_id, campaign_id, policy_digest, policy_json, created_at"
+                    ") VALUES(?,?,?,?,?,?)",
+                    (
+                        owner_id,
+                        client_id,
+                        campaign_id,
+                        digest,
+                        json.dumps(dict(policy), sort_keys=True),
+                        now,
+                    ),
+                )
+                sealed_policy = dict(policy)
+                started_at = now
+            else:
+                if stored["policy_digest"] != digest:
+                    raise CampaignReservationError(
+                        CAMPAIGN_POLICY_MISMATCH,
+                        "campaign.policy_digest does not match the sealed campaign policy",
+                    )
+                sealed_policy = json.loads(stored["policy_json"])
+                started_at = stored["created_at"]
+            if member_count > int(sealed_policy["max_members_per_run"]):
+                raise CampaignReservationError(
+                    CAMPAIGN_MEMBER_CAP_EXCEEDED,
+                    f"roster has {member_count} members; policy max_members_per_run is "
+                    f"{sealed_policy['max_members_per_run']}",
+                )
+            wall = int(sealed_policy["max_wall_s"])
+            if wall == 0:
+                raise CampaignReservationError(
+                    CAMPAIGN_WALL_EXCEEDED,
+                    f"campaign {campaign_id} max_wall_s=0 is immediate exhaustion, not unlimited",
+                )
+            if wall > 0:
+                self._assert_campaign_wall(started_at, wall, campaign_id)
+            existing_cell = connection.execute(
+                "SELECT idempotency_key, run_id FROM campaign_cells "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=? AND cell_slot=?",
+                (owner_id, client_id, campaign_id, cell_slot),
+            ).fetchone()
+            if existing_cell is not None:
+                if str(existing_cell["idempotency_key"]) != idempotency_key:
+                    raise CampaignReservationError(
+                        CAMPAIGN_CELL_SLOT_USED,
+                        f"campaign {campaign_id} cell_slot {cell_slot!r} is already used",
+                    )
+                return self._campaign_snapshot_from_connection(
+                    connection,
+                    owner_id=owner_id,
+                    client_id=client_id,
+                    campaign_id=campaign_id,
+                    cell_slot=cell_slot,
+                    digest=digest,
+                    policy=sealed_policy,
+                )
+            try:
+                connection.execute(
+                    "INSERT INTO campaign_cells("
+                    "owner_id, client_id, campaign_id, cell_slot, run_id, "
+                    "idempotency_key, created_at"
+                    ") VALUES(?,?,?,?,NULL,?,?)",
+                    (
+                        owner_id,
+                        client_id,
+                        campaign_id,
+                        cell_slot,
+                        idempotency_key,
+                        now,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise CampaignReservationError(
+                    CAMPAIGN_CELL_SLOT_USED,
+                    f"campaign {campaign_id} cell_slot {cell_slot!r} is already used",
+                ) from exc
+            run_count = connection.execute(
+                "SELECT COUNT(*) FROM campaign_capacity "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=? "
+                "AND kind='run' AND status!='released'",
+                (owner_id, client_id, campaign_id),
+            ).fetchone()[0]
+            if run_count >= int(sealed_policy["max_runs"]):
+                raise CampaignReservationError(
+                    CAMPAIGN_RUN_CAP_EXHAUSTED,
+                    f"campaign {campaign_id} already reserved {run_count} runs "
+                    f"(max_runs={sealed_policy['max_runs']})",
+                )
+            token_cap = sealed_policy.get("max_total_tokens")
+            token_used = connection.execute(
+                "SELECT COALESCE(SUM(units),0) FROM campaign_capacity "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=? "
+                "AND kind='tokens' AND status IN ('reserved','consumed')",
+                (owner_id, client_id, campaign_id),
+            ).fetchone()[0]
+            if (
+                token_cap is not None
+                and int(token_used) + int(estimated_tokens) > int(token_cap)
+            ):
+                remaining = max(0, int(token_cap) - int(token_used))
+                raise CampaignReservationError(
+                    CAMPAIGN_TOKEN_CEILING_EXCEEDED,
+                    f"{cell_slot} estimate {estimated_tokens} exceeds remaining "
+                    f"campaign tokens {remaining}",
+                )
+            connection.execute(
+                "INSERT INTO campaign_capacity("
+                "owner_id, client_id, campaign_id, cell_slot, kind, units, run_id, "
+                "attempt_id, session_id, status, created_at"
+                ") VALUES(?,?,?,?,'run',1,NULL,NULL,NULL,'reserved',?)",
+                (owner_id, client_id, campaign_id, cell_slot, now),
+            )
+            if token_cap is not None:
+                connection.execute(
+                    "INSERT INTO campaign_capacity("
+                    "owner_id, client_id, campaign_id, cell_slot, kind, units, run_id, "
+                    "attempt_id, session_id, status, created_at"
+                    ") VALUES(?,?,?,?,'tokens',?,NULL,NULL,NULL,'reserved',?)",
+                    (
+                        owner_id,
+                        client_id,
+                        campaign_id,
+                        cell_slot,
+                        int(estimated_tokens),
+                        now,
+                    ),
+                )
+            remaining_runs = int(sealed_policy["max_runs"]) - (run_count + 1)
+            remaining_tokens = (
+                None
+                if token_cap is None
+                else int(token_cap) - int(token_used) - int(estimated_tokens)
+            )
+            return {
+                "campaign_id": campaign_id,
+                "cell_slot": cell_slot,
+                "policy_digest": digest,
+                "policy": sealed_policy,
+                "authorized": {
+                    "runs": int(sealed_policy["max_runs"]),
+                    "sessions": int(sealed_policy["max_physical_sessions"]),
+                    "tokens": token_cap,
+                },
+                "reserved": {
+                    "runs": run_count + 1,
+                    "tokens": int(token_used) + int(estimated_tokens),
+                },
+                "consumed": {"runs": 0, "tokens": int(token_used)},
+                "remaining": {
+                    "runs": remaining_runs,
+                    "tokens": remaining_tokens,
+                },
+            }
+
+    def bind_campaign_cell_run(
+        self,
+        *,
+        owner_id: str,
+        client_id: str,
+        campaign_id: str,
+        cell_slot: str,
+        run_id: str,
+    ) -> None:
+        with self._transaction() as connection:
+            connection.execute(
+                "UPDATE campaign_cells SET run_id=? "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=? AND cell_slot=?",
+                (run_id, owner_id, client_id, campaign_id, cell_slot),
+            )
+            connection.execute(
+                "UPDATE campaign_capacity SET run_id=? "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=? AND cell_slot=? "
+                "AND run_id IS NULL AND status='reserved'",
+                (run_id, owner_id, client_id, campaign_id, cell_slot),
+            )
+
+    def release_campaign_start(
+        self,
+        *,
+        owner_id: str,
+        client_id: str,
+        campaign_id: str,
+        cell_slot: str,
+    ) -> None:
+        with self._transaction() as connection:
+            connection.execute(
+                "DELETE FROM campaign_cells WHERE owner_id=? AND client_id=? "
+                "AND campaign_id=? AND cell_slot=? AND run_id IS NULL",
+                (owner_id, client_id, campaign_id, cell_slot),
+            )
+            connection.execute(
+                "UPDATE campaign_capacity SET status='released' "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=? AND cell_slot=? "
+                "AND run_id IS NULL AND status='reserved'",
+                (owner_id, client_id, campaign_id, cell_slot),
+            )
+
+    def reserve_campaign_session(
+        self,
+        *,
+        owner_id: str,
+        client_id: str,
+        campaign_id: str,
+        session_id: str,
+        attempt_id: str,
+        run_id: str | None = None,
+    ) -> dict[str, Any]:
+        from .campaign_policy import (
+            CAMPAIGN_SESSION_CAP_EXHAUSTED,
+            CAMPAIGN_WALL_EXCEEDED,
+            CampaignReservationError,
+        )
+
+        now = utc_now()
+        with self._transaction() as connection:
+            existing = connection.execute(
+                "SELECT capacity_id, status FROM campaign_capacity "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=? "
+                "AND kind='session' AND session_id=? AND status!='released'",
+                (owner_id, client_id, campaign_id, session_id),
+            ).fetchone()
+            if existing is not None:
+                return {"status": "replay", "session_id": session_id}
+            policy_row = connection.execute(
+                "SELECT policy_json FROM campaign_policies "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=?",
+                (owner_id, client_id, campaign_id),
+            ).fetchone()
+            if policy_row is None:
+                raise CampaignReservationError(
+                    CAMPAIGN_SESSION_CAP_EXHAUSTED,
+                    f"campaign {campaign_id} has no sealed policy",
+                )
+            policy = json.loads(policy_row["policy_json"])
+            wall = int(policy["max_wall_s"])
+            if wall == 0:
+                raise CampaignReservationError(
+                    CAMPAIGN_WALL_EXCEEDED,
+                    f"campaign {campaign_id} max_wall_s=0 is immediate exhaustion, not unlimited",
+                )
+            started = connection.execute(
+                "SELECT created_at FROM campaign_policies "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=?",
+                (owner_id, client_id, campaign_id),
+            ).fetchone()
+            if wall > 0 and started is not None:
+                self._assert_campaign_wall(started["created_at"], wall, campaign_id)
+            used = connection.execute(
+                "SELECT COUNT(*) FROM campaign_capacity "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=? "
+                "AND kind='session' AND status!='released'",
+                (owner_id, client_id, campaign_id),
+            ).fetchone()[0]
+            maximum = int(policy["max_physical_sessions"])
+            if used >= maximum:
+                raise CampaignReservationError(
+                    CAMPAIGN_SESSION_CAP_EXHAUSTED,
+                    f"campaign {campaign_id} session cap {maximum} exhausted",
+                )
+            cell_slot = ""
+            if run_id:
+                cell_row = connection.execute(
+                    "SELECT cell_slot FROM campaign_cells "
+                    "WHERE owner_id=? AND client_id=? AND campaign_id=? AND run_id=?",
+                    (owner_id, client_id, campaign_id, run_id),
+                ).fetchone()
+                if cell_row is not None:
+                    cell_slot = str(cell_row["cell_slot"])
+            if not cell_slot:
+                raise CampaignReservationError(
+                    CAMPAIGN_SESSION_CAP_EXHAUSTED,
+                    f"campaign {campaign_id} session has no bound cell_slot",
+                )
+            connection.execute(
+                "INSERT INTO campaign_capacity("
+                "owner_id, client_id, campaign_id, cell_slot, kind, units, run_id, "
+                "attempt_id, session_id, status, created_at"
+                ") VALUES(?,?,?,?,'session',1,?,?,?,'reserved',?)",
+                (
+                    owner_id,
+                    client_id,
+                    campaign_id,
+                    cell_slot,
+                    run_id,
+                    attempt_id,
+                    session_id,
+                    now,
+                ),
+            )
+            return {
+                "status": "reserved",
+                "session_id": session_id,
+                "remaining": maximum - used - 1,
+            }
+
+    def settle_campaign_run(
+        self,
+        *,
+        owner_id: str,
+        client_id: str,
+        campaign_id: str,
+        cell_slot: str,
+        run_id: str,
+        actual_tokens: int | None,
+        usage_missing: bool,
+    ) -> None:
+        """Replace this cell's token reservation with observed usage.
+
+        Missing usage does not become 0: the reservation stays until a number
+        is observed. Overshoot is stored as consumed units.
+        """
+
+        if usage_missing or actual_tokens is None:
+            return
+        with self._transaction() as connection:
+            connection.execute(
+                "UPDATE campaign_capacity SET units=?, status='consumed', run_id=? "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=? AND cell_slot=? "
+                "AND kind='tokens' AND status!='released'",
+                (
+                    int(actual_tokens),
+                    run_id,
+                    owner_id,
+                    client_id,
+                    campaign_id,
+                    cell_slot,
+                ),
+            )
+            connection.execute(
+                "UPDATE campaign_capacity SET status='consumed', run_id=? "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=? AND cell_slot=? "
+                "AND kind='run' AND status='reserved'",
+                (run_id, owner_id, client_id, campaign_id, cell_slot),
+            )
+
+    def campaign_capacity_snapshot(
+        self,
+        *,
+        owner_id: str,
+        client_id: str,
+        campaign_id: str,
+    ) -> dict[str, Any]:
+        with self._connection() as connection:
+            policy_row = connection.execute(
+                "SELECT policy_json, policy_digest FROM campaign_policies "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=?",
+                (owner_id, client_id, campaign_id),
+            ).fetchone()
+            if policy_row is None:
+                return {}
+            policy = json.loads(policy_row["policy_json"])
+            def _sum(kind: str, statuses: tuple[str, ...]) -> int:
+                placeholders = ",".join("?" * len(statuses))
+                return int(
+                    connection.execute(
+                        f"SELECT COALESCE(SUM(units),0) FROM campaign_capacity "
+                        f"WHERE owner_id=? AND client_id=? AND campaign_id=? "
+                        f"AND kind=? AND status IN ({placeholders})",
+                        (owner_id, client_id, campaign_id, kind, *statuses),
+                    ).fetchone()[0]
+                )
+            reserved_runs = _sum("run", ("reserved", "consumed"))
+            reserved_sessions = _sum("session", ("reserved", "consumed"))
+            reserved_tokens = _sum("tokens", ("reserved", "consumed"))
+            consumed_tokens = _sum("tokens", ("consumed",))
+            token_cap = policy.get("max_total_tokens")
+            return {
+                "policy_digest": policy_row["policy_digest"],
+                "policy": policy,
+                "authorized": {
+                    "runs": int(policy["max_runs"]),
+                    "sessions": int(policy["max_physical_sessions"]),
+                    "tokens": token_cap,
+                },
+                "reserved": {
+                    "runs": reserved_runs,
+                    "sessions": reserved_sessions,
+                    "tokens": reserved_tokens,
+                },
+                "consumed": {"tokens": consumed_tokens},
+                "remaining": {
+                    "runs": int(policy["max_runs"]) - reserved_runs,
+                    "sessions": int(policy["max_physical_sessions"]) - reserved_sessions,
+                    "tokens": (
+                        None
+                        if token_cap is None
+                        else int(token_cap) - reserved_tokens
+                    ),
+                },
+            }
 
     def close(self) -> None:
         """Compatibility hook; connections are already scoped per operation."""
