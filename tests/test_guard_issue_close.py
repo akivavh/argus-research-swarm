@@ -114,7 +114,8 @@ def test_unrelated_bash_is_allowed() -> None:
 def test_permission_deny_covers_the_command_path() -> None:
     config = Path(__file__).resolve().parents[1] / ".grok" / "config.toml"
     text = config.read_text(encoding="utf-8")
-    assert 'Bash(gh issue close:*)' in text
+    assert 'Bash(gh issue close:*)' not in text
+    assert guard.evaluate('gh issue close 33 --reason completed --comment "Verified merged change"') is None
     assert 'Bash(gh issue reopen:*)' in text
 
 

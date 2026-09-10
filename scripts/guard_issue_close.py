@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Hook PreToolUse: impide que un cuerpo de PR cierre un issue.
 
-Cerrar un issue es declarar el problema resuelto, y ese juicio es de Akiva.
-`Bash(gh issue close:*)` cubre el comando. GitHub cierra también al mergear
+Akiva autoriza el cierre explícito por CLI tras verificar el issue completo.
+Este hook conserva la protección contra cierres accidentales al mergear
 si el título, el cuerpo o el mensaje de commit contienen una de sus nueve
 keywords seguida de una referencia — y no lee la negación: `Does not close #33.`
 cerró el #33 (issue #37). Este hook mira el contenido de `gh pr create`,
@@ -71,7 +71,7 @@ def _reject(shown: str) -> str:
     return (
         f"Rechazado: este comando cerraría issue(s) al mergear por keyword "
         f"de GitHub ({shown}).\n\n"
-        "Cerrar un issue es de Akiva: es declarar el problema resuelto. "
+        "Cierra explícitamente con gh issue close tras verificar el issue completo. "
         "GitHub no lee la negación; la frase que dice que no cierra es la que "
         "cierra. Para referenciar sin cerrar usa 'Refs #N' o 'See #N'."
     )
