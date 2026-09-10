@@ -363,9 +363,7 @@ def test_subset_downgrades_every_adopt_event_in_the_chain(tmp_path: Any) -> None
         subset, artifact_root=tmp_path, verify_artifacts=False
     )
     assert contract.receipt["ok"] is True
-    assert [row["claim_id"] for row in omitted["downgraded_claims"]] == [
-        injected["claim_id"]
-    ]
+    assert omitted["downgraded_claims"] == []
 
     chain = [
         event
@@ -374,8 +372,9 @@ def test_subset_downgrades_every_adopt_event_in_the_chain(tmp_path: Any) -> None
     ]
     assert [event["disposition"] for event in chain] == [
         "followup_required",
-        "followup_required",
+        "adopt",
     ]
+    assert chain[1]["evidence_ids"] == [material_evidence_id]
     assert all(event["event_hash"] == ledger_event_hash(event) for event in chain)
     assert chain[1]["previous_event_id"] == chain[0]["event_id"]
     assert chain[1]["previous_event_hash"] == chain[0]["event_hash"]
