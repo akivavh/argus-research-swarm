@@ -29,13 +29,21 @@ from tests.test_client_selected_controller import (
     _orphan_envelope,
     _script_by_branch,
 )
-from tests.test_dynamic_controller import profile_sink, request
+from tests.test_dynamic_controller import artifact, profile_sink, request
 from tests.test_specialist_profiles import profile as candidate_profile
 
 MERGED_BRANCH = "branch:roster:merged"
 MIXED_BRANCH = "branch:roster:mixed"
 EMPTY_BRANCH = "branch:roster:empty"
 ORPHAN_BRANCH = "branch:roster:orphan"
+META_BRANCH = "branch:roster:meta"
+MARKET_BRANCH = "branch:roster:market"
+RULES_BRANCH = "branch:roster:rules"
+CHALLENGE_BRANCH = "branch:roster:challenge"
+
+ARCHIVED_PAYLOAD = (
+    Path(__file__).resolve().parent / "fixtures" / "issue126_archived_payload.json"
+)
 
 TERMINAL_BRANCH_STATES = frozenset(
     {"MERGED", "STOPPED", "BLOCKED", "WAITING_FOR_INPUT"}
@@ -46,6 +54,13 @@ _PANEL_CAPABILITIES = {
     "mixed": "SOURCE_TRACE",
     "empty": "ADVERSARIAL_CHECK",
     "orphan": "PRIMARY_DOC_ANALYSIS",
+}
+
+_ARCHIVED_CAPABILITIES = {
+    "meta": "DOMAIN_ADJUDICATION",
+    "market": "QUANTITATIVE_ANALYSIS",
+    "rules": "PRIMARY_DOC_ANALYSIS",
+    "challenge": "ADVERSARIAL_CHECK",
 }
 
 
@@ -301,3 +316,186 @@ def test_issue_packet_names_the_mixed_chain_branch(tmp_path: Path) -> None:
     assert MIXED_BRANCH in packet
     assert EMPTY_BRANCH in packet
     assert ORPHAN_BRANCH in packet
+
+
+def _load_archived_payload() -> dict[str, Any]:
+    return json.loads(ARCHIVED_PAYLOAD.read_text(encoding="utf-8"))
+
+
+def _envelopes_with_artifacts(raw_envelopes: dict[str, list[dict[str, Any]]]) -> dict[str, list[Any]]:
+    """Attach scripted retention bytes. Merge still uses the worker JSON."""
+
+    script: dict[str, list[Any]] = {}
+    for branch_id, envelopes in raw_envelopes.items():
+        attached: list[Any] = []
+        for envelope in envelopes:
+            item = dict(envelope)
+            output = item.get("output") or {}
+            artifacts = []
+            for source in output.get("sources") or []:
+                if not isinstance(source, dict) or not source.get("source_id"):
+                    continue
+                artifacts.append(
+                    artifact(
+                        str(source["source_id"]),
+                        str(source.get("url") or "https://example.test/archived"),
+                        f"archived payload bytes for {source['source_id']}",
+                    )
+                )
+            if artifacts:
+                item["artifacts"] = artifacts
+            attached.append(item)
+        script[branch_id] = attached
+    return script
+
+
+def _execute_archived_panel(
+    tmp_path: Path,
+    *,
+    suffix: str,
+    run_id: str | None = None,
+    retention_root: Path | None = None,
+) -> tuple[Any, ScriptedProvider, dict[str, Any]]:
+    payload = _load_archived_payload()
+    snapshots = {
+        member_id: candidate_profile(
+            profile_id=f"fixture-{member_id}-{suffix}",
+            capability=capability,
+        )
+        for member_id, capability in _ARCHIVED_CAPABILITIES.items()
+    }
+    roster = build_roster(
+        roster_id=f"offline-archived-{suffix}",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(snapshot, member_id=member_id)
+            for member_id, snapshot in snapshots.items()
+        ],
+        selection_reason="Archived mixed-miss payload re-execution.",
+        panel_non_substitutability_reason=(
+            "Domain adjudication, quantitative analysis, primary-document "
+            "analysis and adversarial check are non-substitutable."
+        ),
+    )
+    provider = ScriptedProvider(
+        _script_by_branch(_envelopes_with_artifacts(payload["envelopes"]))
+    )
+    result = ResearchController(
+        provider,
+        RetentionStore(retention_root if retention_root is not None else tmp_path),
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (snapshot["profile_id"], snapshot["version"]): snapshot
+                for snapshot in snapshots.values()
+            }
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
+    ).execute(
+        payload["request"],
+        run_id or f"run-issue-126-archived-{suffix}",
+        roster=roster,
+    )
+    return result, provider, payload
+
+
+def test_archived_payload_reexecutes_the_failure_cycle(tmp_path: Path) -> None:
+    """Criterion 4: real worker JSON through execute(), not restage-merge.
+
+    ``scripts/replay_sealed_run.py`` re-merges COMPLETED ``attempt_outputs``
+    and can BLOCK ``challenge`` via ``_block_member_merge_failure`` on the
+    first attempt. That is not the stranded-branch cycle: the original miss
+    is ``_fail_initial_phase_empty`` on the retry. This test drives that
+    handler with the archived structuredOutput.
+    """
+
+    result, provider, payload = _execute_archived_panel(tmp_path, suffix="archived")
+
+    assert payload["provenance"]["original_run_id"] == "rs_01M1S3RDX9MS7ZTYS3RCD6GYHA"
+    assert payload["provenance"]["archived_challenge_status"] == "RUNNING"
+    assert result.state == "COMPLETED"
+    assert [attempt.status for attempt in _attempts(result, CHALLENGE_BRANCH)] == [
+        "COMPLETED",
+        "FAILED",
+    ]
+    assert _codes(result, CHALLENGE_BRANCH) == [
+        "SOURCE_PARENT_MISSING",
+        "INITIAL_PHASE_EMPTY",
+    ]
+    assert _branch(result, CHALLENGE_BRANCH).status == "BLOCKED"
+    assert _branch(result, META_BRANCH).status == "MERGED"
+    assert _branch(result, MARKET_BRANCH).status == "MERGED"
+    assert _branch(result, RULES_BRANCH).status == "BLOCKED"
+    failed = {row["branch_id"]: row["code"] for row in result.failed_branches}
+    assert failed[CHALLENGE_BRANCH] == "INITIAL_PHASE_EMPTY"
+    assert failed[RULES_BRANCH] == "INITIAL_PHASE_EMPTY"
+    assert CHALLENGE_BRANCH not in [row["branch_id"] for row in result.summaries]
+    attempts = _attempts(result, CHALLENGE_BRANCH)
+    queue_count = sum(
+        1 for attempt in attempts if ResearchController._is_contract_retry_miss(attempt)
+    )
+    handler_count = ResearchController._contract_retry_miss_count(
+        result, CHALLENGE_BRANCH
+    )
+    assert (handler_count, queue_count) == (2, 2)
+    challenge_invocations = [
+        invocation
+        for invocation in provider.invocations
+        if invocation.branch["branch_id"] == CHALLENGE_BRANCH
+    ]
+    assert len(challenge_invocations) == 2
+    stranded = [
+        branch.branch_id
+        for branch in result.branches
+        if branch.status not in TERMINAL_BRANCH_STATES
+        and not any(
+            attempt.status in {"RUNNING", "PLANNED"}
+            for attempt in _attempts(result, branch.branch_id)
+        )
+    ]
+    assert stranded == []
+
+
+def test_archived_payload_issue_packet_names_challenge(tmp_path: Path) -> None:
+    payload = _load_archived_payload()
+    catalog = Catalog(tmp_path)
+    service = ResearchService(
+        root=tmp_path,
+        owner_id="owner",
+        client_id="codex",
+        catalog=catalog,
+        launcher=lambda _: None,
+    )
+    run = catalog.create_run(payload["request"], owner_id="owner", client_id="codex")
+    result, _provider, _payload = _execute_archived_panel(
+        tmp_path,
+        suffix="archived-packet",
+        run_id=run.run_id,
+        retention_root=tmp_path / "runs" / run.run_id,
+    )
+    lease = catalog.acquire_lease(run.run_id, "test-supervisor")
+    catalog.update_run(
+        run.run_id,
+        state="RUNNING",
+        owner_id="owner",
+        fencing_token=lease.fencing_token,
+        client_id="codex",
+    )
+    service._finalize(run.run_id, result.state, result.to_dict(), lease.fencing_token)
+    packet = base64.b64decode(
+        service.read_artifact(run.run_id, "issue-packet-md")["data_base64"]
+    ).decode("utf-8")
+    sealed_run = catalog.get_run(run.run_id, "owner", "codex")
+    sealed = (
+        sealed_run.result
+        if isinstance(sealed_run.result, dict)
+        else json.loads(sealed_run.result)
+    )
+    assert any(
+        row["branch_id"] == CHALLENGE_BRANCH
+        for row in (sealed.get("failed_branches") or [])
+    )
+    assert CHALLENGE_BRANCH in packet
+    assert RULES_BRANCH in packet
+    assert "INITIAL_PHASE_EMPTY" in packet
