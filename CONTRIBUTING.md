@@ -39,7 +39,7 @@ install leaves the checkout behind `site-packages` on `sys.path`, and
 `scripts.<helper>` imports resolve to the two-file copy the wheel ships instead
 of the checkout; do not remove it.
 
-The repository currently collects 1026 tests. Skip counts differ by platform
+The repository currently collects 1031 tests. Skip counts differ by platform
 because some tests guard
 on symlink creation, on Windows junctions, and on case-sensitive paths. A local
 Windows run without symlink privilege skips more than the runner does. Focused pytest
