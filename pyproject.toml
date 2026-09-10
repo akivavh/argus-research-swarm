@@ -51,3 +51,8 @@ include = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+# The editable install appends the checkout to the end of sys.path, behind a
+# site-packages `scripts` package that force-include ships with only two of its
+# files. Prepending the rootdir makes `scripts.<helper>` resolve to the checkout
+# under bare `pytest` as well as `python -m pytest`. Refs #139.
+pythonpath = ["."]
