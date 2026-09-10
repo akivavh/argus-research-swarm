@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -160,7 +162,12 @@ def test_gh_pr_merge_body_with_keyword_is_denied() -> None:
     assert "fixes #54" in reason.lower()
 
 
-def test_gh_pr_merge_without_keyword_is_allowed() -> None:
+def test_gh_pr_merge_without_keyword_is_allowed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        guard, "_remote_pr_fields", lambda number, cwd: ("title", "Refs #54"), raising=False
+    )
     assert guard.evaluate("gh pr merge 50 --squash") is None
 
 
@@ -262,6 +269,135 @@ def test_mcp_envelope_payload_shape_is_denied() -> None:
     }
     reason = guard.evaluate_payload(payload)
     assert reason is not None
+
+
+# PR #149 (session 01a08c7b): create used an unquoted --body-file; merge was
+# `gh pr merge 149 --merge` with no local body. GitHub honoured
+# `This PR does not close #101` in the remote PR body.
+_PR149_BODY = (
+    "Arm P (PANEL 4/8 on vs off, ~96M tokens) is postponed. "
+    "This PR does not close #101.\n\nRefs #101\n"
+)
+_PR149_CREATE = (
+    "gh pr create --base main --head feat/issue-101-unresolved-role-inherit "
+    '--title "Inherit unresolvable proposal role from the proposer" '
+    "--body-file {body}"
+)
+_PR149_MERGE = "gh pr merge 149 --merge"
+
+
+def _hook_stdin(payload: dict) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(_SCRIPT)],
+        input=json.dumps(payload),
+        text=True,
+        capture_output=True,
+        timeout=20,
+        check=False,
+    )
+
+
+def test_pr149_create_body_file_does_not_close_is_denied(tmp_path: Path) -> None:
+    body = tmp_path / "pr-body.md"
+    body.write_text(_PR149_BODY, encoding="utf-8")
+    reason = guard.evaluate(_PR149_CREATE.format(body=body))
+    assert reason is not None
+    assert "close #101" in reason.lower()
+
+
+def test_pr149_create_unreadable_body_file_is_denied(tmp_path: Path) -> None:
+    missing = tmp_path / "missing-pr-body.md"
+    reason = guard.evaluate(_PR149_CREATE.format(body=missing))
+    assert reason is not None
+    assert "unreadable" in reason.lower()
+
+
+def test_pr149_merge_denies_remote_body_with_does_not_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        guard,
+        "_remote_pr_fields",
+        lambda number, cwd: ("Inherit unresolvable proposal role from the proposer", _PR149_BODY),
+        raising=False,
+    )
+    reason = guard.evaluate(_PR149_MERGE)
+    assert reason is not None
+    assert "close #101" in reason.lower()
+
+
+def test_pr149_merge_denies_when_remote_body_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        guard, "_remote_pr_fields", lambda number, cwd: None, raising=False
+    )
+    reason = guard.evaluate(_PR149_MERGE)
+    assert reason is not None
+    assert "unreadable" in reason.lower()
+
+
+def test_stdin_hook_denies_pr149_create_body_file(tmp_path: Path) -> None:
+    body = tmp_path / "pr-body.md"
+    body.write_text(_PR149_BODY, encoding="utf-8")
+    proc = _hook_stdin(
+        {
+            "hookEventName": "pre_tool_use",
+            "toolName": "run_terminal_command",
+            "toolInput": {
+                "command": _PR149_CREATE.format(body=body),
+                "description": "Create PR for inherit-role change without autoclose",
+            },
+            "cwd": str(tmp_path),
+        }
+    )
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout)
+    assert data["decision"] == "deny"
+    assert "close #101" in data["reason"].lower()
+
+
+def test_stdin_hook_denies_pr149_create_unreadable_body_file(tmp_path: Path) -> None:
+    proc = _hook_stdin(
+        {
+            "hookEventName": "pre_tool_use",
+            "toolName": "run_terminal_command",
+            "toolInput": {
+                "command": _PR149_CREATE.format(body=tmp_path / "missing-pr-body.md"),
+            },
+            "cwd": str(tmp_path),
+        }
+    )
+    assert proc.returncode == 0
+    data = json.loads(proc.stdout or "{}")
+    assert data.get("decision") == "deny"
+    assert "unreadable" in data.get("reason", "").lower()
+
+
+def test_stdin_hook_denies_pr149_merge_remote_does_not_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        guard,
+        "_remote_pr_fields",
+        lambda number, cwd: ("t", _PR149_BODY),
+        raising=False,
+    )
+    payload = {
+        "hookEventName": "pre_tool_use",
+        "toolName": "run_terminal_command",
+        "toolInput": {"command": _PR149_MERGE},
+        "cwd": ".",
+    }
+    reason = guard.evaluate_payload(payload)
+    assert reason is not None
+    assert "close #101" in reason.lower()
+
+
+def test_remaining_experiment_refs_is_allowed() -> None:
+    assert (
+        guard.find_closing_refs("Remaining experiment tracked in Refs #101") == []
+    )
 
 
 def _repo_with_commit(tmp_path: Path, message: str) -> Path:
