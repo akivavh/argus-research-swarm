@@ -147,10 +147,20 @@ non-empty column always wins. A rebuilt index
 it can only read the archive it is meant to check. A digest in the column is
 written once at sealing and a re-seal never overwrites it.
 
+Terminal `get_research` and `continue_research` ingest read
+`final/research-record.v1.json` through `read_path_against_recorded_seal`: the
+manifest is bound to the catalog-recorded digest (PR130), the path must be in
+that inventory, and the hash is of the bytes actually returned. Matching
+`artifacts.sha256` in SQLite is not enough — that column is mutable.
+`search_evidence` is an index. A hit with `index_only=true` is SQLite text, not
+sealed bytes. A hit with `artifact_sha256` was resolved against the anchored
+manifest. Runs with no catalog digest (`UNRECORDED_LEGACY`) never claim sealed
+bytes (`index_only=true`; `parent_seal.seal_digest_state` is
+`UNRECORDED_LEGACY`, never `MATCHED`).
+
 What the seal still does **not** cover: `catalog.sqlite` itself is outside the
-manifest, so an edit that changes both the archive and the recorded digest is
-not caught here, and evidence rows returned from SQLite are not resolved to
-sealed bytes.
+manifest, so an editor who changes **both** the archive **and** the recorded
+catalog digest is not caught here. That residual is the same as PR130.
 
 ```text
 research-swarm verify <run_id>
@@ -785,9 +795,16 @@ The receipt block is present only on continuations:
   "parent_claims": 141,
   "projected_claims": 63,
   "omitted_claims": 78,
-  "projection_tokens": 23982
+  "projection_tokens": 23982,
+  "parent_seal": {
+    "seal_sha256": "<catalog digest of the parent>",
+    "seal_digest_state": "MATCHED"
+  }
 }
 ```
+
+`parent_seal.seal_sha256` is the digest the catalog held for the parent at
+ingest, not the child's own seal and not the copy's self-hashed manifest.
 
 A root run has no `prior_record` key. `prior_projection_tokens` on the
 request must be a positive integer; `0` or a negative value fails intake

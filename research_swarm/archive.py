@@ -519,3 +519,81 @@ class RunArchive:
             checked_files=checked,
             seal_sha256=claimed_seal,
         )
+
+
+def anchored_seal_inventory(
+    archive: RunArchive, recorded_seal_sha256: str
+) -> dict[str, Mapping[str, Any]]:
+    """Bind the on-disk seal manifest to a digest recorded *outside* the archive.
+
+    The copy's own ``seal_sha256`` field is never the trusted input. Callers
+    must pass the catalog column (or ``result.seal.seal_sha256`` fallback).
+    """
+
+    if not isinstance(recorded_seal_sha256, str) or not recorded_seal_sha256.strip():
+        raise ArchiveError(
+            "recorded seal digest is required; refusing to trust the copy manifest"
+        )
+    if not archive.seal_path.is_file():
+        raise ArchiveError("seal-manifest.v1.json is missing")
+    try:
+        seal = json.loads(archive.seal_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ArchiveError(f"seal manifest malformed: {exc}") from exc
+    if not isinstance(seal, dict):
+        raise ArchiveError("seal manifest malformed")
+    claimed = seal.get("seal_sha256")
+    body = {key: value for key, value in seal.items() if key != "seal_sha256"}
+    body_hash = sha256_bytes(canonical_json(body))
+    if body_hash != recorded_seal_sha256:
+        raise ArchiveError(
+            "SEAL_DIGEST_MISMATCH: recomputed seal manifest digest "
+            f"{body_hash} does not match the recorded digest {recorded_seal_sha256}"
+        )
+    if claimed != body_hash:
+        raise ArchiveError("seal manifest hash mismatch")
+    files = body.get("files")
+    if not isinstance(files, list):
+        raise ArchiveError("seal manifest malformed")
+    inventory: dict[str, Mapping[str, Any]] = {}
+    for entry in files:
+        if not isinstance(entry, Mapping) or "path" not in entry:
+            raise ArchiveError("seal manifest malformed")
+        inventory[str(entry["path"])] = entry
+    return inventory
+
+
+def read_inventoried_bytes(
+    archive: RunArchive,
+    relative_path: str,
+    inventory: Mapping[str, Mapping[str, Any]],
+) -> bytes:
+    """Read one path and hash *those same bytes* against an already-anchored inventory."""
+
+    destination = archive._safe_relative(relative_path)
+    relative = destination.relative_to(archive.path).as_posix()
+    entry = inventory.get(relative)
+    if entry is None:
+        raise ArchiveError(f"path is not in the anchored seal inventory: {relative}")
+    content = destination.read_bytes()
+    if sha256_bytes(content) != entry.get("sha256"):
+        raise ArchiveError(f"sealed file hash mismatch: {relative}")
+    expected_size = entry.get("size")
+    if expected_size is not None and len(content) != expected_size:
+        raise ArchiveError(f"sealed file size mismatch: {relative}")
+    return content
+
+
+def read_path_against_recorded_seal(
+    archive: RunArchive,
+    relative_path: str,
+    recorded_seal_sha256: str,
+) -> bytes:
+    """Read one sealed file against a catalog-held digest.
+
+    Requires inventory membership, an external recorded digest, and a hash of
+    the bytes actually returned. Does not call ``verify()`` then re-read.
+    """
+
+    inventory = anchored_seal_inventory(archive, recorded_seal_sha256)
+    return read_inventoried_bytes(archive, relative_path, inventory)
