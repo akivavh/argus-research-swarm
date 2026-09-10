@@ -453,10 +453,9 @@ def test_usage_table_script_reads_synthetic_receipt(tmp_path: Path, capsys: pyte
         ),
         encoding="utf-8",
     )
-    assert table_main(["--run", str(run_dir)]) == 0
-    out = capsys.readouterr().out
-    assert "| 2 |" in out
-    assert "4075" in out
+    assert table_main(["--run", str(run_dir)]) == 2
+    err = capsys.readouterr().err.lower()
+    assert "recorded seal" in err or "unsealed" in err
 
 
 def test_8_member_default_is_under_ceiling() -> None:

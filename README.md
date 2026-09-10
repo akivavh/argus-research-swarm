@@ -198,21 +198,75 @@ Default catalog flow: `get_profile_template` → `create_profile` → `resolve_r
 
 ## Sizing a run
 
-Measured 2026-09-07 from sealed archive CLI-reported usage (cache reads
-included). This is historical. #116 is in `main`; do **not** cite 128-member
-runs as currently zero-retention. The 128 replay that recovered 4075 claims
-is one derivation; another replay of the same archive recovered 4070. Exclusive
-web sources in this table are post-dedup sealed nodes, not the pre-merge
-journal recount and not unique propositions.
+Current table regenerated 2026-09-10 from COMPLETED PANEL runs whose
+catalog-recorded seal matched the copy (`scripts/data/issue138_usage_ids.json`,
+58 runs, widths 4/8/16/32/64/128). Tokens are CLI `stdout.json` usage with
+cache reads included — the same unit the weekly meter counts. Unsigned
+receipts are refused. Partial usage is named incomplete and is not summed as
+exact. The weekly pool default is 1.05 billion CLI-reported tokens, an
+equivalent, not a contract. No currency.
 
-| PANEL members | tokens per run (median) | share of one weekly pool |
-|---|---|---|
-| 4 | 2.5 M | 0.2 % |
-| 8 | 4.5 M | 0.4 % |
-| 16 | 8.6 M | 0.8 % |
-| 32 | 39.7 M | 3.8 % |
-| 64 | 85.7 M | 8.2 % |
-| 128 | 182.7 M | 17.4 % |
+| PANEL members | runs | tokens per run, median | max | share of one weekly pool (median) |
+|---|---|---|---|---|
+| 4 | 46 | 4.4 M | 10.8 M | 0.4 % |
+| 8 | 3 | 11.5 M | 11.8 M | 1.1 % |
+| 16 | 3 | 21.2 M | 30.0 M | 2.0 % |
+| 32 | 2 | 39.7 M | 40.5 M | 3.8 % |
+| 64 | 2 | 85.7 M | 89.7 M | 8.2 % |
+| 128 | 2 | 165.6 M | 189.1 M | 15.8 % |
+
+Per lens (stdout attempt/session, n=947): min ~0, median 1.0 M, p75 1.4 M,
+max 3.2 M. Cache reads are **76 %** of this sealed volume. Historical
+2026-09-07 archive measurement: per-lens median 0.99 M, p75 1.42 M, max
+3.86 M; new (non-cached) tokens median 0.24 M; BATCHES lots 0.20 M median
+per worker; cache reads **69 %**.
+
+Same question (the design-laws audit of #49), regenerated from the original
+seals with post-dedup exclusive web sources
+(`scripts.replay_sealed_run.measure_sources_and_claims`). Retained claims are
+`synthesis.claims` on that seal, not emitted observations and not a later
+derivation.
+
+| members | tokens per run | share of a weekly pool | retained claims | exclusive web sources | claims per M tokens | new sources per M tokens |
+|---|---|---|---|---|---|---|
+| 16 | 21.2 M | 2.0 % | 470 | 107 | 22.2 | 5.1 |
+| 32 | 40.5 M | 3.9 % | 0 | 173 | 0.0 | 4.3 |
+| 64 | 89.7 M | 8.5 % | 0 | 231 | 0.0 | 2.6 |
+| 128 | 189.1 M | 18.0 % | 0 | 383 | 0.0 | 2.0 |
+
+- 16 `rs_01M1MZHEHAM0PN0MNSZJS29H5D` engine `5400e26`, emitted 471, `contract_emitted` true.
+- 32 `rs_01M1N2P5JWNDJDAY7XG05ES05W` engine `5400e26`, emitted 946, synthesis retained 0.
+- 64 `rs_01M1NG1T7JYXH6XVRA5HPWSH73` engine `0cdfe89`, emitted 2142, synthesis retained 0.
+- 128 `rs_01M1PQ49DWKX93QMFKAW2DHCX2` engine `f2952ad`, seal `8100cedb…`, emitted 4075, synthesis retained 0, `contract_emitted` false. A later derivation against the post-#116 compiler recovered 4075 on one replay and 4070 on the PR136 subset compile; those retentions are derivation, never this original seal. #116 is in `main`. Do **not** cite 128-member runs as currently zero-retention.
+
+Why this differs from the 2026-09-07 issue table (kept below, not edited to
+match): that corpus counted 31/61/9/2/2/4 rows and used receipt
+`web.exclusive` (341 at 128) plus emitted-observation counts as "retained
+claims" (954/2128/4075) on runs whose synthesis kept 0. Width 8 in that
+snapshot is not 61 COMPLETED PANEL rows in the catalog today. 32 and 64
+token median/max match the historical table exactly. Exclusive web sources
+here are post-dedup sealed nodes, not the pre-merge journal recount and not
+unique propositions. Usefulness of those claims is #137, not this table.
+
+Historical 2026-09-07 corpus (CLI stdout, cache included):
+
+| PANEL members | runs | tokens per run, median | max | share of one weekly pool (median) |
+|---|---|---|---|---|
+| 4 | 31 | 2.5 M | 7.0 M | 0.2 % |
+| 8 | 61 | 4.5 M | 10.3 M | 0.4 % |
+| 16 | 9 | 8.6 M | 21.4 M | 0.8 % |
+| 32 | 2 | 39.7 M | 40.5 M | 3.8 % |
+| 64 | 2 | 85.7 M | 89.7 M | 8.2 % |
+| 128 | 4 | 182.7 M | 189.1 M | 17.4 % |
+
+Historical 2026-09-07 same-question table:
+
+| members | tokens per run | share of a weekly pool | retained claims | exclusive web sources | claims per M tokens | new sources per M tokens |
+|---|---|---|---|---|---|---|
+| 16 | 20 M | 2 % | 470 | 113 | 23 | 5.7 |
+| 32 | 40 M | 4 % | 954 | 177 | 24 | 4.4 |
+| 64 | 86 M | 8 % | 2 128 | 232 | 25 | 2.7 |
+| 128 | 183 M | 17 % | 4 075 (0 retained, #116) | 341 | 22 | 1.9 |
 
 1. Documented default width is 16 (~20 M, ~2 %). Intake does **not** inject 16 members; an explicit roster wins.
 2. When the topic is not exhausted, run a depth round (`continue_research`) before doubling width.
@@ -221,7 +275,15 @@ journal recount and not unique propositions.
 5. 128 members is not a default. It requires explicit `usage_budget.max_total_tokens` of at least 200 M or intake fails with `USAGE_BUDGET_EXCEEDED`.
 6. The default ceiling of 50 M tokens corresponds to rule 3 (up to 32 members with retries). `research-swarm estimate --request FILE --roster FILE` prints the width this rule recommends for the requested budget.
 
-Regenerate the table from sealed runs with `python scripts/usage_table_from_sealed_runs.py --run DIR`.
+Regenerate from sealed runs (no provider call):
+
+```
+python scripts/usage_table_from_sealed_runs.py --manifest scripts/data/issue138_usage_ids.json --runs-dir %LOCALAPPDATA%/ResearchSwarm/runs --historical
+```
+
+Each `--run` needs `--recorded-seal` (catalog `seal_sha256`, else
+`result.seal.seal_sha256`). The script binds that digest and hashes only the
+files it reads; it does not walk the whole archive.
 
 `research-request.v1` remains accepted input. Intake seals `research-request.v1.1` because `usage_budget` is always materialized. The shared-research-contract stays `v1.2.0`.
 
