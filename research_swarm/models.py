@@ -840,6 +840,8 @@ class RunRecord:
     cancel_requested: bool = False
     external_path: str | None = None
     external_tree_hash: str | None = None
+    seal_sha256: str | None = None
+    seal_engine: Mapping[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -878,6 +880,9 @@ class VerificationResult:
     errors: tuple[str, ...] = field(default_factory=tuple)
     checked_files: int = 0
     seal_sha256: str | None = None
+    # None until a catalog row is consulted: a bare archive verification proves
+    # self-consistency only. MATCHED / MISMATCH / UNRECORDED_LEGACY otherwise.
+    seal_digest_state: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
