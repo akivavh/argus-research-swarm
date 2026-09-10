@@ -984,9 +984,12 @@ matches `citation.artifact_sha256` (when a citation is present) and whose
 `scope` / `authority` equal that source; every remaining follow-up
 references a remaining claim or is a worker-gap; every remaining
 source-graph node whose `kind` is material has a retained artifact in
-this run. Anything that violates the invariant is pruned and listed with
-a reason (`unbound`, `unknown_source`, `citation_artifact_mismatch`,
-`orphan_followup`, `material_source_unretained`).
+this run; and every remaining ledger event with disposition `adopt` is
+supported only by packets bound to `material` / `corroborating` sources. Anything that violates the invariant is pruned
+and listed with a reason (`unbound`, `unknown_source`,
+`citation_artifact_mismatch`, `orphan_followup`,
+`material_source_unretained`); the disposition rule downgrades instead of
+pruning and is listed under `downgraded_claims`.
 
 A worker-minted short id (for example `source:apcacontrast.com-calc`) that is
 neither a registered node (`source:attempt:…` / `source:seed:N`), an alias,
@@ -1039,6 +1042,26 @@ that cite either kind of unretained node (`omitted_sources` /
 `omitted_packets` on the warning and on `final/run-receipt.v1.json`).
 Seeing `material_source_invalid` inside a subset compile after reprocess
 is a compiler bug.
+
+### `adopt_non_material` under `contract_emitted=false`
+
+The frozen contract accepts only `material` / `corroborating` sources as
+support for disposition `adopt`; a `lead`, `signal`, `echo` or
+`contradictory` node under an adopted claim raises `adopt_non_material`
+at `$.ledger_events[N].evidence_ids`. Packet binding, artifact match and
+scope were checked by the subset invariant, the disposition-versus-kind
+pairing was not, so a full 128-member PANEL could still lose the whole
+stamp over a single claim. The schema checks every ledger event, not only
+the latest one, so the subset re-marks each violating event
+`followup_required` in place (a new revision carrying the same packets
+would raise `revision_without_new_evidence`), re-links and rehashes the
+claim's event chain from the first rewritten event on, and adds the
+explicit follow-up the frozen contract requires for that disposition. The claim, its packets and its sources stay on the
+subset; the change is listed as `downgraded_claims`
+(`{claim_id, reason: adopt_non_material_downgraded}`) and as one warning
+per claim, which the stamp carries into `synthesis.limitations`. Seeing
+`adopt_non_material` inside a subset compile after reprocess is a
+compiler bug.
 
 ### worker-gap follow-ups under `contract_emitted=false`
 
