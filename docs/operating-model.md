@@ -126,6 +126,10 @@ is sealed on `final/run-receipt.v1.json` next to `capability_usage`, with
 lens input-token min / median / max from `provider/attempt-*/stdout*.json`
 and `retained_claims`.
 
+Width, token ceilings and `research-swarm estimate` are in README
+[Sizing a run](../README.md#sizing-a-run). `usage_budget` omitted applies
+the documented 50 M default; 128 members still need an explicit 200 M field.
+
 ## Worktrees and the editable install
 
 An editable install (`.pth` into the principal checkout) does not decide which
@@ -330,7 +334,9 @@ a roster):
 
 Honest sentence: PANEL 11 verified completed with claims (10 with a
 contract); 15 only declared. BATCHES 45 verified completed with a contract;
-60 invoked then failed. Wider than that is assumed.
+60 invoked then failed. Wider than that is assumed. Token cost by width is
+the README sizing table (measured 2026-09-07; 128-member zero-retention is
+historical, #116 landed).
 
 Width also has a **convergence** cost, not only a capacity cost. Same
 material, different width, both sealed:

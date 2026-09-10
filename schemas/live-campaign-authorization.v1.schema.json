@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/live-campaign-authorization.v1.schema.json",
+  "title": "live-campaign-authorization.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "authorization_id",
+    "campaign_id",
+    "campaign_version",
+    "campaign_sha256",
+    "manifest_artifact",
+    "alignment",
+    "active_alignment_at_prepare",
+    "archive_root",
+    "owner_id",
+    "runtime",
+    "execution_policy",
+    "authorized_stage_ids",
+    "idempotency_key",
+    "schema_bindings",
+    "created_at",
+    "authorization_sha256"
+  ],
+  "properties": {
+    "schema_version": {"const": "live-campaign-authorization.v1"},
+    "authorization_id": {"type": "string", "minLength": 1},
+    "campaign_id": {"type": "string", "minLength": 1},
+    "campaign_version": {"type": "string"},
+    "campaign_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "manifest_artifact": {"$ref": "#/$defs/artifactRef"},
+    "alignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alignment_id", "canonical_path", "sha256", "size"],
+      "properties": {
+        "alignment_id": {"type": "string"},
+        "canonical_path": {"type": "string"},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "size": {"type": "integer", "minimum": 0}
+      }
+    },
+    "active_alignment_at_prepare": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alignment_id", "schema_version", "canonical_path", "sha256", "size"],
+      "properties": {
+        "alignment_id": {"type": "string"},
+        "schema_version": {"type": "string"},
+        "canonical_path": {"type": "string"},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "size": {"type": "integer", "minimum": 0}
+      }
+    },
+    "archive_root": {"type": "string"},
+    "owner_id": {"type": "string"},
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "distribution_tree_sha256",
+        "distribution_file_count",
+        "distribution_total_bytes",
+        "wheel_sha256",
+        "assurance_mode"
+      ],
+      "properties": {
+        "version": {"type": "string"},
+        "distribution_tree_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "distribution_file_count": {"type": "integer", "minimum": 0},
+        "distribution_total_bytes": {"type": "integer", "minimum": 0},
+        "wheel_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "assurance_mode": {"type": "string", "enum": ["CONTROLLED_REHEARSAL", "LIVE_SEALED"]},
+        "validation_receipt": {"type": ["object", "null"]},
+        "wheel_artifact": {"type": ["object", "null"]}
+      }
+    },
+    "execution_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "requested_model",
+        "expected_backend_model",
+        "allowed_tools",
+        "reasoning_effort",
+        "memory",
+        "subagents",
+        "model_fallback"
+      ],
+      "properties": {
+        "provider": {"type": "string"},
+        "requested_model": {"type": "string"},
+        "expected_backend_model": {"type": "string"},
+        "allowed_tools": {"type": "array", "items": {"type": "string"}},
+        "reasoning_effort": {"type": "string"},
+        "memory": {"type": "boolean"},
+        "subagents": {"type": "boolean"},
+        "model_fallback": {"type": "boolean"}
+      }
+    },
+    "authorized_stage_ids": {"type": "array", "items": {"type": "string"}},
+    "idempotency_key": {"type": "string"},
+    "schema_bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "sha256"],
+        "properties": {
+          "name": {"type": "string"},
+          "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+        }
+      }
+    },
+    "created_at": {"type": "string"},
+    "authorization_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  },
+  "$defs": {
+    "artifactRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "size"],
+      "properties": {
+        "path": {"type": "string"},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "size": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

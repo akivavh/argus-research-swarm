@@ -196,6 +196,37 @@ Default catalog flow: `get_profile_template` → `create_profile` → `resolve_r
 - **Scrapling** — local stealth, but you must maintain browsers. The host fetcher already does DNS/peer/redirects; another Chromium stack does not close the DOI gap.
 - **browser-use / Skyvern / gpt-researcher** — wrong category (browser agents or swarms, not fetchers). They would invent topology and break the seal.
 
+## Sizing a run
+
+Measured 2026-09-07 from sealed archive CLI-reported usage (cache reads
+included). This is historical. #116 is in `main`; do **not** cite 128-member
+runs as currently zero-retention. The 128 replay that recovered 4075 claims
+is one derivation; another replay of the same archive recovered 4070. Exclusive
+web sources in this table are post-dedup sealed nodes, not the pre-merge
+journal recount and not unique propositions.
+
+| PANEL members | tokens per run (median) | share of one weekly pool |
+|---|---|---|
+| 4 | 2.5 M | 0.2 % |
+| 8 | 4.5 M | 0.4 % |
+| 16 | 8.6 M | 0.8 % |
+| 32 | 39.7 M | 3.8 % |
+| 64 | 85.7 M | 8.2 % |
+| 128 | 182.7 M | 17.4 % |
+
+1. Documented default width is 16 (~20 M, ~2 %). Intake does **not** inject 16 members; an explicit roster wins.
+2. When the topic is not exhausted, run a depth round (`continue_research`) before doubling width.
+3. 32 members when broad coverage is wanted from the start (~4 %).
+4. 64 members only when the question demands maximal coverage, and only once #116 and #117 are in `main` (#116 is; #117 is not).
+5. 128 members is not a default. It requires explicit `usage_budget.max_total_tokens` of at least 200 M or intake fails with `USAGE_BUDGET_EXCEEDED`.
+6. The default ceiling of 50 M tokens corresponds to rule 3 (up to 32 members with retries). `research-swarm estimate --request FILE --roster FILE` prints the width this rule recommends for the requested budget.
+
+Regenerate the table from sealed runs with `python scripts/usage_table_from_sealed_runs.py --run DIR`.
+
+`research-request.v1` remains accepted input. Intake seals `research-request.v1.1` because `usage_budget` is always materialized. The shared-research-contract stays `v1.2.0`.
+
+There is no hard token cap inside the current Grok CLI. Runtime cutoff stops **further** attempts and waves after each retrieved attempt; in-flight calls may overshoot.
+
 ## Tests
 
 ```bash

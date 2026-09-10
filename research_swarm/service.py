@@ -227,6 +227,66 @@ def _receipt_branch_budget(request: Mapping[str, Any] | None) -> dict[str, int |
     return effective_branch_budget(raw)
 
 
+def _receipt_usage_budget(
+    run_root: Path, result: Mapping[str, Any]
+) -> dict[str, Any] | None:
+    estimate_path = run_root / "runtime" / "usage-estimate.v1.json"
+    estimate: Mapping[str, Any] = {}
+    if estimate_path.is_file():
+        try:
+            loaded = json.loads(estimate_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            loaded = {}
+        if isinstance(loaded, Mapping):
+            estimate = loaded
+    request = result.get("request") if isinstance(result.get("request"), Mapping) else {}
+    budget = request.get("usage_budget") if isinstance(request, Mapping) else None
+    if not isinstance(budget, Mapping) and not estimate:
+        return None
+    telemetry = result.get("telemetry") if isinstance(result.get("telemetry"), Mapping) else {}
+    actual = telemetry.get("total_tokens")
+    if actual is None:
+        actual = telemetry.get("budget_observed_tokens")
+    missing = bool(telemetry.get("budget_usage_missing"))
+    stop = telemetry.get("budget_stop_reason") or result.get("stop_reason")
+    ceiling = None
+    if isinstance(budget, Mapping):
+        ceiling = budget.get("max_total_tokens")
+    if ceiling is None:
+        ceiling = estimate.get("ceiling")
+    return {
+        "estimate": estimate.get("projected_total"),
+        "ceiling": ceiling,
+        "actual": actual,
+        "usage_missing": missing,
+        "stopped_by_budget": stop == "USAGE_BUDGET_EXHAUSTED",
+        "stop_reason": stop,
+        "history": estimate.get("history"),
+        "measured_on": estimate.get("measured_on"),
+        "recommended_width": estimate.get("recommended_width"),
+    }
+
+
+def _receipt_campaign(
+    run_root: Path, request: Mapping[str, Any] | None
+) -> dict[str, Any] | None:
+    if not isinstance(request, Mapping) or not isinstance(request.get("campaign"), Mapping):
+        return None
+    estimate_path = run_root / "runtime" / "usage-estimate.v1.json"
+    reservation: Mapping[str, Any] = {}
+    if estimate_path.is_file():
+        try:
+            loaded = json.loads(estimate_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            loaded = {}
+        if isinstance(loaded, Mapping) and isinstance(loaded.get("campaign"), Mapping):
+            reservation = loaded["campaign"]
+    block = dict(request["campaign"])
+    if reservation:
+        block.update({key: reservation[key] for key in ("authorized", "reserved", "consumed", "remaining") if key in reservation})
+    return block
+
+
 def _receipt_prior_record(result: Mapping[str, Any]) -> dict[str, Any] | None:
     prior = result.get("prior_research_record")
     if not isinstance(prior, Mapping):
@@ -1005,6 +1065,53 @@ class ResearchService:
                 "TOOL_POLICY_UNKNOWN_MEMBER",
                 f"tool_policy.members names unknown member_id(s): {unknown_members}",
             )
+        from .usage_budget import (
+            USAGE_BUDGET_EXCEEDED,
+            collect_sealed_usage_samples,
+            estimate_usage,
+            reject_width_without_explicit_ceiling,
+            roster_member_count,
+        )
+
+        member_count = roster_member_count(validated_roster)
+        try:
+            reject_width_without_explicit_ceiling(
+                member_count, parsed.usage_budget or {}
+            )
+            estimate = estimate_usage(
+                request=request_dict,
+                roster=validated_roster,
+                samples=collect_sealed_usage_samples(
+                    self.catalog, self.owner_id, self.client_id
+                ),
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        if estimate["exceeds_ceiling"] and not estimate["acknowledge_over_estimate"]:
+            raise ServiceError(
+                USAGE_BUDGET_EXCEEDED,
+                "projected {projected} tokens exceed usage_budget.max_total_tokens "
+                "{ceiling}; set acknowledge_over_estimate true to pass preflight "
+                "(runtime cutoff still applies) or raise max_total_tokens".format(
+                    projected=estimate["projected_total"],
+                    ceiling=estimate["ceiling"],
+                ),
+            )
+        campaign_reservation = None
+        if parsed.campaign:
+            from .campaign_policy import CampaignReservationError
+
+            try:
+                campaign_reservation = self.catalog.reserve_campaign_start(
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                    campaign=parsed.campaign,
+                    member_count=member_count,
+                    estimated_tokens=int(estimate["projected_total"]),
+                    idempotency_key=idempotency_key,
+                )
+            except CampaignReservationError as exc:
+                raise ServiceError(exc.code, exc.message) from exc
         mode_note = self._mode_resolution_note(request_dict, validated_roster)
         local_source_loader = None
         if parsed.local_sources:
@@ -1060,8 +1167,28 @@ class ResearchService:
                 local_source_loader=local_source_loader,
             )
         except Exception as exc:
+            if parsed.campaign:
+                self.catalog.release_campaign_start(
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                    campaign_id=str(parsed.campaign["id"]),
+                    cell_slot=str(parsed.campaign["cell_slot"]),
+                )
             raise self._translate(exc) from exc
+        if parsed.campaign:
+            self.catalog.bind_campaign_cell_run(
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+                campaign_id=str(parsed.campaign["id"]),
+                cell_slot=str(parsed.campaign["cell_slot"]),
+                run_id=record.run_id,
+            )
         self._write_mode_resolution(record.run_id, mode_note)
+        self._write_usage_estimate(
+            record.run_id,
+            estimate,
+            campaign_reservation=campaign_reservation,
+        )
         response = self._run_response(record)
         response["roster_sha256"] = (
             validated_roster["roster_sha256"] if validated_roster is not None else None
@@ -1075,6 +1202,7 @@ class ResearchService:
             self._launcher(response["run_id"])
         response["context_budget"] = self._intake_context_budget(response["run_id"])
         response["retrieval"] = self._retrieval_notice(request)
+        response["usage_estimate"] = estimate
         return response
 
     def get_research(self, run_id: str) -> dict[str, Any]:
@@ -2318,6 +2446,31 @@ class ResearchService:
 
         from .profiles import ProfileRegistry
 
+        def _reserve_session(invocation: Any) -> None:
+            request_payload = {}
+            try:
+                request_payload = json.loads(
+                    (run_root / "request.v1.json").read_text(encoding="utf-8")
+                )
+            except Exception:
+                return
+            campaign = request_payload.get("campaign")
+            if not isinstance(campaign, Mapping):
+                return
+            from .campaign_policy import CampaignReservationError
+
+            try:
+                self.catalog.reserve_campaign_session(
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                    campaign_id=str(campaign["id"]),
+                    session_id=str(invocation.session_id),
+                    attempt_id=str(invocation.attempt_id),
+                    run_id=run_root.name,
+                )
+            except CampaignReservationError:
+                raise
+
         return ResearchController(
             provider,
             retention=RetentionStore(run_root),
@@ -2327,6 +2480,7 @@ class ResearchService:
             profile_registry=ProfileRegistry(self.root / "profile-registry"),
             profile_selection_sink=profile_selection_sink,
             profile_lookup=profile_lookup,
+            campaign_session_reserver=_reserve_session,
         )
 
     def _finalize(
@@ -2719,6 +2873,16 @@ class ResearchService:
             "capability_usage": capability_usage,
             "context_budget": context_budget,
             **(
+                {"usage_budget": usage_budget_block}
+                if (usage_budget_block := _receipt_usage_budget(archive.path, result_dict))
+                else {}
+            ),
+            **(
+                {"campaign": campaign_block}
+                if (campaign_block := _receipt_campaign(archive.path, request_payload))
+                else {}
+            ),
+            **(
                 {"prior_record": prior_record}
                 if (prior_record := _receipt_prior_record(result_dict))
                 else {}
@@ -2731,6 +2895,21 @@ class ResearchService:
                 *(["issue-packet-md"] if issue_packet_written else []),
             ],
         }
+        campaign_block = request_payload.get("campaign") if isinstance(request_payload, Mapping) else None
+        if isinstance(campaign_block, Mapping):
+            telemetry = result_dict.get("telemetry") if isinstance(result_dict.get("telemetry"), Mapping) else {}
+            actual = telemetry.get("total_tokens")
+            if actual is None:
+                actual = telemetry.get("budget_observed_tokens")
+            self.catalog.settle_campaign_run(
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+                campaign_id=str(campaign_block["id"]),
+                cell_slot=str(campaign_block["cell_slot"]),
+                run_id=run_id,
+                actual_tokens=actual if isinstance(actual, int) and not isinstance(actual, bool) else None,
+                usage_missing=bool(telemetry.get("budget_usage_missing")),
+            )
         self.catalog.add_artifact(
             run_id,
             "run-receipt-v1",
@@ -3352,6 +3531,22 @@ class ResearchService:
         if archive.sealed or destination.is_file():
             return
         archive.write_atomic(MODE_RESOLUTION_RELATIVE, dict(note))
+
+    def _write_usage_estimate(
+        self,
+        run_id: str,
+        estimate: Mapping[str, Any],
+        *,
+        campaign_reservation: Mapping[str, Any] | None,
+    ) -> None:
+        archive = self.catalog.archive(run_id)
+        destination = archive.path / "runtime" / "usage-estimate.v1.json"
+        if archive.sealed or destination.is_file():
+            return
+        payload = {"schema_version": "usage-estimate.v1", **dict(estimate)}
+        if campaign_reservation:
+            payload["campaign"] = dict(campaign_reservation)
+        archive.write_atomic("runtime/usage-estimate.v1.json", payload)
 
     def _run_response(
         self,

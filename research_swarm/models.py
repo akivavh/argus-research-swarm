@@ -623,9 +623,14 @@ class ResearchRequest:
     branch_budget: Mapping[str, int | None] | None = None
     # Continuation projection budget in tokens. Omitted uses the host default.
     prior_projection_tokens: int | None = None
+    # Sealed per-run token ceiling. Omitted at intake becomes the documented
+    # 50M default and is always present on the sealed v1.1 request.
+    usage_budget: Mapping[str, Any] | None = None
+    # Optional campaign binding: unique cell slot plus a sealed policy digest.
+    campaign: Mapping[str, Any] | None = None
     mode: ResearchMode = ResearchMode.AUTO
     visibility: Visibility = Visibility.SHARED
-    schema_version: str = "research-request.v1"
+    schema_version: str = "research-request.v1.1"
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "ResearchRequest":
@@ -668,6 +673,13 @@ class ResearchRequest:
             value["branch_budget"] = dict(self.branch_budget)
         if self.prior_projection_tokens is not None:
             value["prior_projection_tokens"] = self.prior_projection_tokens
+        if self.usage_budget:
+            value["usage_budget"] = dict(self.usage_budget)
+        if self.campaign:
+            value["campaign"] = dict(self.campaign)
+            policy = self.campaign.get("policy")
+            if isinstance(policy, Mapping):
+                value["campaign"]["policy"] = dict(policy)
         return value
 
 

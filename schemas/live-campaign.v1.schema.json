@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/live-campaign.v1.schema.json",
+  "title": "live-campaign.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "campaign_id",
+    "version",
+    "campaign_sha256",
+    "owner_outcome_id",
+    "governance_alignment_id",
+    "provider",
+    "requested_model",
+    "expected_backend_model",
+    "config",
+    "offline_evaluation",
+    "stages"
+  ],
+  "properties": {
+    "schema_version": {"const": "live-campaign.v1"},
+    "campaign_id": {"type": "string", "minLength": 1},
+    "version": {"type": "string", "minLength": 1},
+    "campaign_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "owner_outcome_id": {"type": "string", "minLength": 1},
+    "governance_alignment_id": {"type": "string", "minLength": 1},
+    "provider": {"type": "string", "minLength": 1},
+    "requested_model": {"type": "string", "minLength": 1},
+    "expected_backend_model": {"type": "string", "minLength": 1},
+    "max_total_tokens": {"type": "integer", "minimum": 0},
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool_contract",
+        "reasoning_effort",
+        "memory",
+        "subagents",
+        "model_fallback"
+      ],
+      "properties": {
+        "tool_contract": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["allowed_tools"],
+          "properties": {
+            "allowed_tools": {
+              "type": "array",
+              "items": {"type": "string"}
+            }
+          }
+        },
+        "reasoning_effort": {"type": "string"},
+        "memory": {"type": "boolean"},
+        "subagents": {"type": "boolean"},
+        "model_fallback": {"type": "boolean"}
+      }
+    },
+    "offline_evaluation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["judges", "tools", "network", "blinding", "maximum_total_calls"],
+      "properties": {
+        "judges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["judge_id"],
+            "properties": {"judge_id": {"type": "string", "minLength": 1}}
+          }
+        },
+        "tools": {"type": "array", "items": {"type": "string"}},
+        "network": {"type": "boolean"},
+        "blinding": {"type": "boolean"},
+        "maximum_total_calls": {"type": "integer", "minimum": 0}
+      }
+    },
+    "stages": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": {"$ref": "#/$defs/stage"}
+    }
+  },
+  "$defs": {
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage_id",
+        "kind",
+        "depends_on",
+        "minimum_provider_sessions",
+        "maximum_provider_sessions",
+        "acceptance_criteria",
+        "allowed_terminal_statuses",
+        "required_tools",
+        "input"
+      ],
+      "properties": {
+        "stage_id": {"type": "string", "enum": ["C0", "C1", "CAPACITY", "C2", "C3"]},
+        "kind": {"type": "string"},
+        "depends_on": {"type": "array", "items": {"type": "string"}},
+        "minimum_provider_sessions": {"type": "integer", "minimum": 0},
+        "maximum_provider_sessions": {"type": ["integer", "null"]},
+        "acceptance_criteria": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["criterion_id"],
+            "properties": {"criterion_id": {"type": "string", "minLength": 1}}
+          }
+        },
+        "allowed_terminal_statuses": {
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "required_tools": {"type": "array", "items": {"type": "string"}},
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "request": {"type": "object"},
+            "reserve_requests": {"type": "array", "items": {"type": "object"}},
+            "benchmark_pack": {"type": "object"}
+          }
+        }
+      }
+    }
+  }
+}

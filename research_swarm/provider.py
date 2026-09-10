@@ -1568,6 +1568,33 @@ class ScriptedProvider:
             num_turns=num_turns,
             **extra,
         )
+        if envelope.get("usage_unobserved") is True:
+            receipt = replace(
+                receipt,
+                usage_missing_reason="USAGE_UNOBSERVED",
+                input_tokens=None,
+                output_tokens=None,
+                total_tokens=None,
+            )
+        usage = envelope.get("usage")
+        if isinstance(usage, Mapping) and envelope.get("usage_unobserved") is not True:
+            def _token(name: str) -> int | None:
+                raw = usage.get(name)
+                if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+                    return None
+                return raw
+
+            input_tokens = _token("input_tokens")
+            output_tokens = _token("output_tokens")
+            total_tokens = _token("total_tokens")
+            if total_tokens is not None or input_tokens is not None or output_tokens is not None:
+                receipt = replace(
+                    receipt,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    total_tokens=total_tokens,
+                    usage_missing_reason=None,
+                )
         self.receipts[invocation.session_id] = receipt
         return ProviderResult(output, receipt, artifacts, json.dumps(output.to_dict()))
 

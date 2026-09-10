@@ -1115,14 +1115,35 @@ differs from `v1.1.0` in one field: `budget.authorized` may be `null`.
 
 `null` on a budget block means **no authorization ceiling was declared** for
 that unit. It is not "unlimited" and it is not zero: it is the absence of a
-declaration. The engine has no attempt-authorization source yet, so every
-block the compiler emits carries `authorized: null` plus an `audit.warnings`
-line saying so. Before `v1.2.0` the compiler wrote `authorized = used`, so
+declaration. When the request has no campaign policy, the compiler emits
+`authorized: null` plus a derived `audit.warnings` line saying so. When a
+sealed campaign policy is present, `authorized` is
+`policy.max_physical_sessions` (unit `provider_attempts`) and that warning
+is omitted. Before `v1.2.0` the compiler wrote `authorized = used`, so
 the frozen validator's `used <= authorized` check could never fail and a
 green contract said nothing about spend. The check now runs whenever a
 number is present and is skipped, not faked, when it is `null`. Sealed
 `v1.0.0`/`v1.1.0` contracts keep their numeric field and their own schema
 file.
+
+### USAGE_BUDGET_EXCEEDED / USAGE_BUDGET_EXHAUSTED
+
+`USAGE_BUDGET_EXCEEDED` is intake/preflight: the estimate exceeds
+`usage_budget.max_total_tokens` without `acknowledge_over_estimate`, or a
+128-member roster lacks an explicit ceiling of at least 200 M. No run
+directory is created and the provider is not called.
+
+`USAGE_BUDGET_EXHAUSTED` is runtime: after an attempt is retrieved, remaining
+queued work and new retries are not dispatched. Attempts already in flight
+may finish and overshoot. This is not a Grok CLI hard cap; the CLI does not
+expose one. `acknowledge_over_estimate` does not disable the runtime cutoff.
+Missing live usage is not treated as zero consumed: new spend stops with
+`USAGE_UNOBSERVED` and `actual` is left unset.
+
+Campaign cell/run/session refusals: `CAMPAIGN_CELL_SLOT_USED`,
+`CAMPAIGN_RUN_CAP_EXHAUSTED`, `CAMPAIGN_SESSION_CAP_EXHAUSTED`,
+`CAMPAIGN_WALL_EXCEEDED`, `CAMPAIGN_POLICY_MISMATCH`,
+`CAMPAIGN_TOKEN_CEILING_EXCEEDED`.
 
 ## Failed-branch surface
 

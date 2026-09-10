@@ -1,0 +1,342 @@
+"""Sealed per-run usage budget: defaults, estimate, and width rules.
+
+research-request.v1 remains accepted input. Intake seals research-request.v1.1
+because usage_budget is always materialized. The shared-research-contract
+stays v1.2.0.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from .models import IntakeError
+
+
+REQUEST_SCHEMA_V1 = "research-request.v1"
+REQUEST_SCHEMA_V1_1 = "research-request.v1.1"
+ACCEPTED_REQUEST_SCHEMAS = frozenset({REQUEST_SCHEMA_V1, REQUEST_SCHEMA_V1_1})
+
+DEFAULT_USAGE_CEILING_TOKENS = 50_000_000
+EXPLICIT_128_MIN_TOKENS = 200_000_000
+DEFAULT_WEEKLY_POOL_TOKENS = 1_050_000_000
+WEEKLY_POOL_ENV = "RESEARCH_SWARM_WEEKLY_POOL_TOKENS"
+SIZING_WIDTHS = (4, 8, 16, 32, 64, 128)
+
+# Labeled 2026-09-07 archive table. Used only when sealed history is absent.
+# Not a live measurement and not a silent stand-in for one.
+HISTORICAL_FALLBACK_MEASURED_ON = "2026-09-07"
+HISTORICAL_PER_LENS_MEDIAN = {
+    "PANEL": 990_000,
+    "SINGLE": 990_000,
+    "BATCH": 200_000,
+    "BATCHES": 200_000,
+    "AUTO": 990_000,
+}
+
+USAGE_BUDGET_EXCEEDED = "USAGE_BUDGET_EXCEEDED"
+USAGE_BUDGET_EXHAUSTED = "USAGE_BUDGET_EXHAUSTED"
+USAGE_UNOBSERVED = "USAGE_UNOBSERVED"
+USAGE_ESTIMATE_ROSTER_REQUIRED = "USAGE_ESTIMATE_ROSTER_REQUIRED"
+
+
+def weekly_pool_tokens(env: Mapping[str, str] | None = None) -> int:
+    import os
+
+    source = env if env is not None else os.environ
+    raw = str(source.get(WEEKLY_POOL_ENV, "")).strip()
+    if not raw:
+        return DEFAULT_WEEKLY_POOL_TOKENS
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise IntakeError(
+            f"{WEEKLY_POOL_ENV} must be a positive integer",
+            code="INVALID_WEEKLY_POOL",
+        ) from exc
+    if value < 1:
+        raise IntakeError(
+            f"{WEEKLY_POOL_ENV} must be a positive integer",
+            code="INVALID_WEEKLY_POOL",
+        )
+    return value
+
+
+def normalize_usage_budget(value: Any) -> dict[str, Any]:
+    """Seal a usage_budget object. Omitted means the documented 50M default."""
+
+    if value is None:
+        return {
+            "max_total_tokens": DEFAULT_USAGE_CEILING_TOKENS,
+            "acknowledge_over_estimate": False,
+            "ceiling_source": "default",
+        }
+    if not isinstance(value, Mapping):
+        raise IntakeError("usage_budget must be an object")
+    allowed = {"max_total_tokens", "acknowledge_over_estimate", "ceiling_source"}
+    unknown = set(value) - allowed
+    if unknown:
+        raise IntakeError(
+            f"usage_budget contains unsupported fields: {sorted(unknown)}"
+        )
+    if "max_total_tokens" not in value:
+        raise IntakeError(
+            "usage_budget.max_total_tokens is required when usage_budget is present; "
+            "omit the block to use the documented 50M default"
+        )
+    raw = value.get("max_total_tokens")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise IntakeError("usage_budget.max_total_tokens must be a positive integer")
+    ack = value.get("acknowledge_over_estimate", False)
+    if not isinstance(ack, bool):
+        raise IntakeError("usage_budget.acknowledge_over_estimate must be a boolean")
+    source = value.get("ceiling_source")
+    if source is not None and source not in {"default", "explicit"}:
+        raise IntakeError("usage_budget.ceiling_source must be 'default' or 'explicit'")
+    # A sealed default round-trips as the same default. A caller who sets
+    # max_total_tokens without this marker made a conscious explicit choice,
+    # even if the number equals the documented default.
+    if source == "default" and raw == DEFAULT_USAGE_CEILING_TOKENS:
+        sealed_source = "default"
+    else:
+        sealed_source = "explicit"
+    return {
+        "max_total_tokens": raw,
+        "acknowledge_over_estimate": ack,
+        "ceiling_source": sealed_source,
+    }
+
+
+def recommended_width(max_total_tokens: int) -> int:
+    """Documented sizing rule mapped to a width, never a runtime roster default."""
+
+    if max_total_tokens >= EXPLICIT_128_MIN_TOKENS:
+        return 128
+    if max_total_tokens >= 86_000_000:
+        return 64
+    if max_total_tokens >= 40_000_000:
+        return 32
+    if max_total_tokens >= 20_000_000:
+        return 16
+    if max_total_tokens >= 8_000_000:
+        return 8
+    return 4
+
+
+def roster_member_count(roster: Mapping[str, Any] | None) -> int:
+    if not isinstance(roster, Mapping):
+        return 0
+    members = roster.get("members")
+    if not isinstance(members, Sequence) or isinstance(members, (str, bytes)):
+        return 0
+    return len(members)
+
+
+def nearest_sizing_width(member_count: int) -> int:
+    if member_count <= 0:
+        return 4
+    for width in SIZING_WIDTHS:
+        if member_count <= width:
+            return width
+    return 128
+
+
+def reject_width_without_explicit_ceiling(
+    member_count: int, budget: Mapping[str, Any]
+) -> None:
+    """128 members require an explicit ceiling of at least 200M."""
+
+    if member_count < 128:
+        return
+    if (
+        budget.get("ceiling_source") == "explicit"
+        and int(budget["max_total_tokens"]) >= EXPLICIT_128_MIN_TOKENS
+    ):
+        return
+    raise IntakeError(
+        "a 128-member roster requires usage_budget.max_total_tokens of at least "
+        f"{EXPLICIT_128_MIN_TOKENS} (sizing rule measured 2026-09-07); "
+        "omit this width or set the field explicitly",
+        code=USAGE_BUDGET_EXCEEDED,
+    )
+
+
+def _median(values: Sequence[int]) -> int:
+    ordered = sorted(int(item) for item in values)
+    if not ordered:
+        return 0
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) // 2
+
+
+def _mode_key(mode: str) -> str:
+    text = str(mode or "AUTO").upper()
+    if text == "BATCH":
+        return "BATCHES"
+    return text
+
+
+def estimate_usage(
+    *,
+    request: Mapping[str, Any],
+    roster: Mapping[str, Any] | None,
+    samples: Sequence[Mapping[str, Any]] | None = None,
+    weekly_pool: int | None = None,
+) -> dict[str, Any]:
+    """Project token use from sealed samples. No provider call.
+
+    ``samples`` must already be filtered to sealed, digest-matched history.
+    When none match, the 2026-09-07 table is used and labeled as absent history.
+    """
+
+    if roster is None:
+        raise IntakeError(
+            "estimate requires an explicit roster; width is not defaulted to 16",
+            code=USAGE_ESTIMATE_ROSTER_REQUIRED,
+        )
+    budget = request.get("usage_budget")
+    if not isinstance(budget, Mapping):
+        budget = normalize_usage_budget(None)
+    member_count = roster_member_count(roster)
+    mode = _mode_key(str(request.get("mode", "AUTO")))
+    pool = weekly_pool if weekly_pool is not None else weekly_pool_tokens()
+    mode_rows: list[tuple[int, int]] = []
+    for row in samples or ():
+        if not isinstance(row, Mapping) or row.get("sealed") is not True:
+            continue
+        if _mode_key(str(row.get("mode", ""))) != mode:
+            continue
+        sample_width = int(row.get("width") or 0)
+        tokens = row.get("total_tokens")
+        if sample_width < 1:
+            continue
+        if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0:
+            mode_rows.append((sample_width, tokens))
+    matched: list[tuple[int, int]] = []
+    width = member_count if member_count > 0 else nearest_sizing_width(member_count)
+    if mode_rows:
+        nearest = min(
+            (abs(sample_width - member_count), sample_width)
+            for sample_width, _ in mode_rows
+        )[1]
+        matched = [row for row in mode_rows if row[0] == nearest]
+        width = nearest
+    if matched:
+        per_lens_values = [max(1, tokens // max(sample_width, 1)) for sample_width, tokens in matched]
+        history = "sealed"
+        measured_on = None
+        per_lens = {
+            "n": len(per_lens_values),
+            "min": min(per_lens_values),
+            "median": _median(per_lens_values),
+            "max": max(per_lens_values),
+        }
+    else:
+        history = "absent"
+        measured_on = HISTORICAL_FALLBACK_MEASURED_ON
+        median = HISTORICAL_PER_LENS_MEDIAN.get(mode, HISTORICAL_PER_LENS_MEDIAN["PANEL"])
+        per_lens = {"n": 0, "min": median, "median": median, "max": median}
+        width = nearest_sizing_width(member_count)
+    retry_allowance = int(per_lens["median"])
+    projected_total = int(per_lens["median"]) * max(member_count, 1) + retry_allowance
+    ceiling = int(budget["max_total_tokens"])
+    exceeds = projected_total > ceiling
+    return {
+        "mode": mode,
+        "member_count": member_count,
+        "nearest_width": width,
+        "per_lens": per_lens,
+        "projected_total": projected_total,
+        "retry_allowance": retry_allowance,
+        "ceiling": ceiling,
+        "weekly_pool": pool,
+        "weekly_share": projected_total / pool if pool else 0.0,
+        "recommended_width": recommended_width(ceiling),
+        "acknowledge_over_estimate": bool(budget.get("acknowledge_over_estimate")),
+        "exceeds_ceiling": exceeds,
+        "history": history,
+        "measured_on": measured_on,
+    }
+
+
+def collect_sealed_usage_samples(catalog: Any, owner_id: str, client_id: str) -> list[dict[str, Any]]:
+    """Read COMPLETED runs that already carry a catalog seal digest.
+
+    Does not walk whole archives. Mode comes from the catalog request row;
+    width and tokens come from the receipt file only.
+    """
+
+    import json
+
+    samples: list[dict[str, Any]] = []
+    try:
+        records = catalog.list_runs(owner_id=owner_id, client_id=client_id, limit=1000)
+    except Exception:
+        return samples
+    for record in records:
+        state = getattr(record, "state", None)
+        state_value = getattr(state, "value", state)
+        if str(state_value) != "COMPLETED":
+            continue
+        digest = getattr(record, "seal_sha256", None)
+        if not isinstance(digest, str) or not digest:
+            continue
+        request = record.request if isinstance(record.request, Mapping) else {}
+        receipt_path = catalog.archive(record.run_id).path / "final" / "run-receipt.v1.json"
+        try:
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        rows = receipt.get("provider_receipts") or []
+        totals = [
+            int(row["total_tokens"])
+            for row in rows
+            if isinstance(row, Mapping)
+            and isinstance(row.get("total_tokens"), int)
+            and not isinstance(row.get("total_tokens"), bool)
+        ]
+        if totals:
+            total = sum(totals)
+        else:
+            telemetry = receipt.get("telemetry") if isinstance(receipt.get("telemetry"), Mapping) else {}
+            total = telemetry.get("total_tokens")
+            if not isinstance(total, int) or isinstance(total, bool):
+                continue
+        members = receipt.get("roster_members") or []
+        width = len(members) if isinstance(members, list) and members else 0
+        if width < 1:
+            continue
+        samples.append(
+            {
+                "mode": request.get("mode", "AUTO"),
+                "width": width,
+                "total_tokens": total,
+                "sealed": True,
+                "run_id": record.run_id,
+            }
+        )
+    return samples
+
+
+def refuse_cells_exceeding_remaining_tokens(
+    *,
+    remaining: int,
+    estimates: Sequence[Mapping[str, Any]],
+) -> None:
+    from .campaign_policy import (
+        CAMPAIGN_TOKEN_CEILING_EXCEEDED,
+        CampaignReservationError,
+    )
+
+    left = int(remaining)
+    for row in estimates:
+        name = str(row.get("cell_slot") or row.get("stage_id") or "cell")
+        projected = int(row.get("projected_total") or 0)
+        if projected > left:
+            raise CampaignReservationError(
+                CAMPAIGN_TOKEN_CEILING_EXCEEDED,
+                f"{name} estimate {projected} exceeds remaining campaign tokens {left}",
+            )
+        left -= projected
