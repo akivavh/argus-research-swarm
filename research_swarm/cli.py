@@ -170,6 +170,8 @@ def _request_from_args(args: argparse.Namespace) -> dict[str, Any]:
         "mode": args.mode,
         "visibility": args.visibility,
     }
+    if args.retrieval is not None:
+        request["retrieval"] = args.retrieval
     if args.social_scope:
         request["social_scope"] = args.social_scope
     if args.time_window:
@@ -204,6 +206,7 @@ def _add_request_arguments(parser: argparse.ArgumentParser) -> None:
         default="AUTO",
     )
     parser.add_argument("--visibility", choices=("shared", "private"), default="shared")
+    parser.add_argument("--retrieval", choices=("web", "none"), default=None)
 
 
 def build_parser() -> argparse.ArgumentParser:

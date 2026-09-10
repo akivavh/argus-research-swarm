@@ -1,8 +1,9 @@
-"""Issue #121 / #124: docs state the replay derivation and the offline inference.
+"""Issue #121 / #124: docs state the replay derivation and declared offline intent.
 
 Both entries make a claim about code that lives outside docs/. Each prose
 assertion is paired with the behaviour it describes, so the documentation
-cannot drift away from the engine without a red test.
+cannot drift away from the engine without a red test. PR127 documented the
+pre-#124 attachment inference; these assertions pin the replacement contract.
 """
 
 from __future__ import annotations
@@ -53,13 +54,23 @@ def test_request_template_states_the_attachment_offline_rule() -> None:
     guide = TEMPLATE_MD.read_text(encoding="utf-8")
     assert "seed_urls" in guide
     assert "NONE" in guide
-    assert "research_swarm/controller.py:1576" in guide
+    assert "retrieval" in guide
+    assert "--retrieval" in guide
+    assert "research_swarm/controller.py:1584" in guide
     assert "#124" in guide
+    # PR127 documented the pre-#124 inference as current. The engine no
+    # longer infers NONE from attachments outside BATCHES.
+    assert "is forced onto the `NONE` tool contract" not in guide
 
 
 def test_operating_model_scopes_the_none_inference_beyond_batches() -> None:
     guide = OPERATING_MODEL.read_text(encoding="utf-8")
-    assert "research_swarm/controller.py:1576" in guide
+    assert "research_swarm/controller.py:1584" in guide
+    assert "retrieval" in guide
+    assert "applied_native_tools" in guide
+    # BATCHES still infers NONE per lot; outside BATCHES the dispatch is
+    # declared. The old citation (controller.py:1576) named the inference.
+    assert "is forced onto `NONE`" not in guide
 
 
 def test_tool_policy_allow_cannot_restore_search_on_the_none_contract() -> None:
@@ -70,6 +81,13 @@ def test_tool_policy_allow_cannot_restore_search_on_the_none_contract() -> None:
     assert resolve_allowed_native_tools("WEB", policy) == frozenset(
         {"WebSearch", "WebFetch", "XSearch"}
     )
-    # The receipt field is computed against WEB, so it can name tools a
-    # NONE-contract run never received.
-    assert applied_native_tools(policy) == ["WebSearch", "WebFetch", "XSearch"]
+    # Observed regression: applied_native_tools(policy) with no receipts
+    # used to assume WEB and name tools a NONE run never received.
+    assert applied_native_tools(policy) == []
+    assert (
+        applied_native_tools(policy, provider_receipts=[{"tool_contract": "NONE"}])
+        == []
+    )
+    assert applied_native_tools(
+        policy, provider_receipts=[{"tool_contract": "WEB"}]
+    ) == ["WebSearch", "WebFetch", "XSearch"]
