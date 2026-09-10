@@ -152,11 +152,16 @@ Terminal `get_research` and `continue_research` ingest read
 manifest is bound to the catalog-recorded digest (PR130), the path must be in
 that inventory, and the hash is of the bytes actually returned. Matching
 `artifacts.sha256` in SQLite is not enough — that column is mutable.
-`search_evidence` is an index. A hit with `index_only=true` is SQLite text, not
-sealed bytes. A hit with `artifact_sha256` was resolved against the anchored
-manifest. Runs with no catalog digest (`UNRECORDED_LEGACY`) never claim sealed
-bytes (`index_only=true`; `parent_seal.seal_digest_state` is
-`UNRECORDED_LEGACY`, never `MATCHED`).
+`search_evidence` is an index. A hit with `index_only=true` is SQLite
+`text`/`source_uri`/`payload`, not sealed bytes. A hit with
+`index_only=false` took those three fields from the durable evidence file
+after the anchored read; rank stays an index score. Runs with no catalog
+digest (`UNRECORDED_LEGACY`) never claim sealed bytes (`index_only=true`;
+`parent_seal.seal_digest_state` and `get_research`'s `record_seal` are
+`UNRECORDED_LEGACY`, never `MATCHED`). A terminal run whose seal inventory
+does not list `final/research-record.v1.json` is served without
+`research_record`. An inventoried record that is missing or drifted raises
+`ARCHIVE_ERROR`.
 
 What the seal still does **not** cover: `catalog.sqlite` itself is outside the
 manifest, so an editor who changes **both** the archive **and** the recorded

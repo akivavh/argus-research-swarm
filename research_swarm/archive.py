@@ -575,7 +575,10 @@ def read_inventoried_bytes(
     entry = inventory.get(relative)
     if entry is None:
         raise ArchiveError(f"path is not in the anchored seal inventory: {relative}")
-    content = destination.read_bytes()
+    try:
+        content = destination.read_bytes()
+    except FileNotFoundError as exc:
+        raise ArchiveError(f"sealed file missing: {relative}") from exc
     if sha256_bytes(content) != entry.get("sha256"):
         raise ArchiveError(f"sealed file hash mismatch: {relative}")
     expected_size = entry.get("size")

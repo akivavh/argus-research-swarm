@@ -1088,7 +1088,6 @@ class ResearchService:
         catalog, record, satellite = self._resolve_run(run_id)
         response = self._run_response(record, catalog=catalog, satellite=satellite)
         if response["state"] in TERMINAL_STATES:
-            from .archive import read_path_against_recorded_seal
             from .catalog import Catalog
             from .models import CatalogError
             from .research_record import (
@@ -1101,12 +1100,25 @@ class ResearchService:
             try:
                 recorded = Catalog._recorded_seal_digest(record)
                 if recorded:
-                    raw = read_path_against_recorded_seal(
-                        catalog.archive(run_id),
-                        RECORD_RELATIVE_PATH,
-                        recorded,
+                    from .archive import (
+                        anchored_seal_inventory,
+                        read_inventoried_bytes,
                     )
-                    response["research_record"] = parse_canonical_record(raw)
+
+                    inventory = anchored_seal_inventory(
+                        catalog.archive(run_id), recorded
+                    )
+                    if RECORD_RELATIVE_PATH in inventory:
+                        raw = read_inventoried_bytes(
+                            catalog.archive(run_id),
+                            RECORD_RELATIVE_PATH,
+                            inventory,
+                        )
+                        response["research_record"] = parse_canonical_record(raw)
+                        response["record_seal"] = {
+                            "seal_sha256": recorded,
+                            "seal_digest_state": "MATCHED",
+                        }
                 else:
                     try:
                         artifact = catalog.read_artifact(
@@ -1121,6 +1133,10 @@ class ResearchService:
                         response["research_record"] = parse_canonical_record(
                             artifact["content"]
                         )
+                        response["record_seal"] = {
+                            "seal_sha256": None,
+                            "seal_digest_state": "UNRECORDED_LEGACY",
+                        }
             except Exception as exc:
                 raise self._translate(exc) from exc
         if response["state"] not in TERMINAL_STATES:
@@ -1412,8 +1428,13 @@ class ResearchService:
         except json.JSONDecodeError:
             value["index_only"] = True
             return value
-        if isinstance(durable, Mapping) and isinstance(durable.get("text"), str):
-            value["text"] = durable["text"]
+        if not isinstance(durable, Mapping) or not isinstance(durable.get("text"), str):
+            value["index_only"] = True
+            return value
+        value["text"] = durable["text"]
+        value["source_uri"] = durable.get("source_uri")
+        payload = durable.get("payload")
+        value["payload"] = dict(payload) if isinstance(payload, Mapping) else payload
         value["index_only"] = False
         value["artifact_sha256"] = sha256_bytes(raw)
         return value

@@ -12,6 +12,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from research_swarm.archive import sha256_bytes
 from research_swarm.models import ArchiveError
 from research_swarm.provider import ProviderArtifact, ScriptedProvider
@@ -245,16 +247,47 @@ def test_search_evidence_resolves_anchored_bytes_not_sqlite_text(tmp_path: Path)
     row = matches[0]
     assert row["index_only"] is False
     assert row["artifact_sha256"]
+    sealed_text = row["text"]
+    sealed_uri = row["source_uri"]
+    sealed_payload = row["payload"]
     with sqlite3.connect(service.catalog.db_path) as connection:
         connection.execute(
-            "UPDATE evidence SET text=? WHERE run_id=? AND evidence_id=?",
-            ("sqlite-only rewrite", run_id, row["evidence_id"]),
+            "UPDATE evidence SET text=?, source_uri=?, payload_json=? "
+            "WHERE run_id=? AND evidence_id=?",
+            (
+                "sqlite-only rewrite",
+                "https://sqlite.example/tamper",
+                json.dumps({"tampered": True}),
+                run_id,
+                row["evidence_id"],
+            ),
         )
     again = service.search_evidence("retained", run_id=run_id)["matches"]
     sealed = next(item for item in again if item["evidence_id"] == row["evidence_id"])
     assert sealed["index_only"] is False
+    assert sealed["text"] == sealed_text
     assert sealed["text"] != "sqlite-only rewrite"
+    assert sealed["source_uri"] == sealed_uri
+    assert sealed["source_uri"] != "https://sqlite.example/tamper"
+    assert sealed["payload"] == sealed_payload
+    assert sealed["payload"] != {"tampered": True}
     assert sealed["artifact_sha256"] == row["artifact_sha256"]
+
+
+def test_search_evidence_invalid_durable_shape_is_never_sealed(tmp_path: Path) -> None:
+    service, run_id, _roster = _completed_parent(tmp_path)
+    first = service.search_evidence("retained", run_id=run_id)["matches"][0]
+    from research_swarm.catalog import _storage_name
+
+    relative = f"runtime/evidence/{_storage_name(first['evidence_id'], 'evidence')}"
+    path = service.catalog.archive(run_id).path / relative
+    original = json.loads(path.read_text(encoding="utf-8"))
+    original.pop("text", None)
+    # The file is sealed; rewriting it must fail the hash and stay index-only.
+    path.write_bytes(json.dumps(["not", "a", "mapping"]).encode("utf-8"))
+    flagged = service.search_evidence("retained", run_id=run_id)["matches"][0]
+    assert flagged["index_only"] is True
+    assert "artifact_sha256" not in flagged
 
 
 def test_search_evidence_does_not_seal_bytes_that_only_match_sqlite_artifact_index(
@@ -299,6 +332,58 @@ def test_search_evidence_without_catalog_anchor_is_never_sealed(tmp_path: Path) 
     flagged = service.search_evidence("retained", run_id=run_id)["matches"][0]
     assert flagged["index_only"] is True
     assert "artifact_sha256" not in flagged
+
+
+def test_get_research_matched_record_exposes_record_seal(tmp_path: Path) -> None:
+    service, run_id, _roster = _completed_parent(tmp_path)
+    got = service.get_research(run_id)
+    parent = service.catalog.get_run(run_id)
+    assert got["record_seal"]["seal_digest_state"] == "MATCHED"
+    assert got["record_seal"]["seal_sha256"] == parent.seal_sha256
+    assert got["research_record"]["schema_version"] == "research-record.v1"
+
+
+def test_get_research_legacy_without_anchor_flags_unrecorded_legacy(
+    tmp_path: Path,
+) -> None:
+    service, run_id, _roster = _completed_parent(tmp_path)
+    _clear_recorded_digest(service.catalog, run_id)
+    got = service.get_research(run_id)
+    assert "research_record" in got
+    assert got["record_seal"]["seal_digest_state"] == "UNRECORDED_LEGACY"
+    assert got["record_seal"]["seal_sha256"] is None
+
+
+def test_get_research_terminal_without_inventoried_record_keeps_state(
+    tmp_path: Path,
+) -> None:
+    """A sealed run that never wrote research-record.v1 is not a drift error."""
+
+    from tests.test_issue_118_seal_digest_in_catalog import _sealed_run
+
+    catalog, run_id = _sealed_run(tmp_path / "store")
+    service = ResearchService(
+        root=tmp_path / "store",
+        owner_id="owner",
+        client_id="client",
+        catalog=catalog,
+        launcher=lambda _: None,
+    )
+    got = service.get_research(run_id)
+    assert got["state"] == "COMPLETED"
+    assert "research_record" not in got
+
+
+def test_get_research_refuses_an_inventoried_record_that_is_gone(
+    tmp_path: Path,
+) -> None:
+    service, run_id, _roster = _completed_parent(tmp_path)
+    target = service.catalog.archive(run_id).path / RECORD_RELATIVE_PATH
+    assert target.is_file()
+    target.unlink()
+    with pytest.raises(ServiceError) as caught:
+        service.get_research(run_id)
+    assert caught.value.code == "ARCHIVE_ERROR"
 
 
 def test_read_path_against_recorded_seal_rejects_uninventoried_path(
