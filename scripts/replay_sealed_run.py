@@ -696,6 +696,8 @@ def replay_sealed_run(
         inaccessible_audit_notice="",
         derived_from_seal=derived if isinstance(derived, Mapping) else None,
     )
+    from research_swarm.proposition_identity import propositions_block
+
     receipt = {
         "schema_version": "run-receipt.v1",
         "run_id": result.run_id,
@@ -706,6 +708,7 @@ def replay_sealed_run(
         "omitted_claims": list(omitted.get("omitted_claims") or []),
         "omitted_packets": list(omitted.get("omitted_packets") or []),
         "downgraded_claims": list(omitted.get("downgraded_claims") or []),
+        "propositions": propositions_block(result),
     }
     (dest / "research-record.v1.json").write_text(
         json.dumps(record, ensure_ascii=False, indent=2) + "\n",
