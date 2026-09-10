@@ -7,8 +7,10 @@ si el título, el cuerpo o el mensaje de commit contienen una de sus nueve
 keywords seguida de una referencia — y no lee la negación: `Does not close #33.`
 cerró el #33 (issue #37). Este hook mira el contenido de `gh pr create`,
 `gh pr edit`, `gh pr merge` y `git commit`. Con `--fill`, lee
-`git log <base>..HEAD --format=%B`. También mira MCP `issue_write` (cierre
-y reapertura), `create_pull_request` / `update_pull_request` (cuerpo) y
+`git log <base>..HEAD --format=%B`. Un `--body-file` ilegible se rechaza.
+`gh pr merge N` lee título y cuerpo remotos (GitHub cierra por el cuerpo
+del PR). También mira MCP `issue_write` (cierre y reapertura),
+`create_pull_request` / `update_pull_request` (cuerpo) y
 `merge_pull_request` (mensaje de commit).
 
 Uso desde .grok/hooks/workflow.json. Matcher Bash|run_terminal_command más
@@ -50,6 +52,7 @@ _CLOSING_REF = re.compile(
 
 _PR_WRITE = re.compile(r"\bgh(?:\.exe)?\s+pr\s+(?:create|edit|merge)\b", re.I)
 _PR_CREATE = re.compile(r"\bgh(?:\.exe)?\s+pr\s+create\b", re.I)
+_PR_MERGE_NUM = re.compile(r"\bgh(?:\.exe)?\s+pr\s+merge\s+(\d+)\b", re.I)
 _GIT_COMMIT = re.compile(r"\bgit(?:\.exe)?\s+commit\b", re.I)
 _FILL = re.compile(r"(?:^|\s)--fill(?:-first|-verbose)?(?:\s|=|$)", re.I)
 _BASE = re.compile(r"(?:^|\s)--base(?:\s+|=)(\S+)", re.I)
@@ -93,6 +96,34 @@ def _body_files(command: str) -> list[str]:
         if path and path != "-":
             paths.append(path)
     return paths
+
+
+def _merge_pr_number(command: str) -> str | None:
+    match = _PR_MERGE_NUM.search(command or "")
+    return match.group(1) if match else None
+
+
+def _remote_pr_fields(number: str, cwd: Path) -> tuple[str, str] | None:
+    """Title and body of a numbered PR, or None if they cannot be read."""
+    try:
+        proc = subprocess.run(
+            ["gh", "pr", "view", number, "--json", "title,body"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        data = json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    return str(data.get("title") or ""), str(data.get("body") or "")
 
 
 def _fill_messages(command: str, cwd: Path) -> list[str]:
@@ -142,6 +173,7 @@ def evaluate(command: str, cwd: str | Path | None = None) -> str | None:
 
     texts = [command]
     root = Path(cwd) if cwd else Path.cwd()
+    unread: list[str] = []
     for raw in _body_files(command):
         path = Path(raw)
         if not path.is_absolute():
@@ -149,9 +181,20 @@ def evaluate(command: str, cwd: str | Path | None = None) -> str | None:
         try:
             texts.append(path.read_text(encoding="utf-8"))
         except OSError:
-            continue
+            unread.append(str(path))
+    if unread:
+        return _reject("unreadable --body-file " + ", ".join(unread))
     texts.extend(_fill_messages(command, root))
-    return _hits_reason(texts)
+    local = _hits_reason(texts)
+    if local:
+        return local
+    number = _merge_pr_number(command)
+    if not number:
+        return None
+    fields = _remote_pr_fields(number, root)
+    if fields is None:
+        return _reject(f"unreadable remote PR #{number} body")
+    return _hits_reason([fields[0], fields[1]])
 
 
 def evaluate_mcp(tool_name: str, tool_input: dict | None = None) -> str | None:
