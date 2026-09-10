@@ -395,7 +395,7 @@ def test_signal_lead_primary_material_is_dynamic_and_compiles_frozen_contract(
     assert contract.receipt["ok"] is True
     assert contract.document["schema_version"] == "shared-research-contract.v1.2.0"
     assert contract.document["ledger_events"][0]["disposition"] == "adopt"
-    assert contract.document["audit"]["adapters"][0]["transform_version"] == "lane-v2-to-shared-v1"
+    assert contract.document["audit"]["adapters"][0]["transform_version"] == "dynamic-compiler-v1"
     assert [item["kind"] for item in contract.document["router_decision"]["composition"]] == [
         "principal",
         "scout",
@@ -1798,7 +1798,7 @@ def test_panel_adjudicates_same_root_claim_and_compiler_uses_latest_revision(
     )
     assert synthesis["disposition"] == "unknown"
     assert contract.document["synthesis"]["ledger_event_ids"] == [revisions[-1]["event_id"]]
-    assert len(contract.document["audit"]["adapters"]) == 3
+    assert len(contract.document["audit"]["adapters"]) == 1
     generic_members = [
         item
         for item in contract.document["router_decision"]["composition"]

@@ -7,7 +7,7 @@ from the document's `schema_version`. The compiler emits the current
 CONTRACT_VERSION. This module owns cross-object references, lineage,
 evidence/disposition rules, append-only ledger semantics, anti-bypass
 synthesis checks, deterministic hashes, and explicit adapters for the five
-pinned legacy boundaries.
+pinned legacy boundaries plus the native compiler publication pair.
 """
 
 from __future__ import annotations
@@ -48,6 +48,9 @@ ADAPTER_VERSIONS = {
     ("p8-1-lane-response.v2", CONTRACT_V1_0_0): "lane-v2-to-shared-v1",
     ("p8-1-lane-response.v2", CONTRACT_V1_1_0): "lane-v2-to-shared-v1",
     ("p8-1-lane-response.v2", CONTRACT_V1_2_0): "lane-v2-to-shared-v1",
+    ("dynamic-controller-result.v1", CONTRACT_V1_0_0): "dynamic-compiler-v1",
+    ("dynamic-controller-result.v1", CONTRACT_V1_1_0): "dynamic-compiler-v1",
+    ("dynamic-controller-result.v1", CONTRACT_V1_2_0): "dynamic-compiler-v1",
     ("evidence-packet.v0", CONTRACT_V1_0_0): "evidence-v0-to-shared-v1",
     ("evidence-packet.v0", CONTRACT_V1_1_0): "evidence-v0-to-shared-v1",
     ("evidence-packet.v0", CONTRACT_V1_2_0): "evidence-v0-to-shared-v1",
