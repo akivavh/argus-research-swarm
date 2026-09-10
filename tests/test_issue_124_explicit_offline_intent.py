@@ -17,7 +17,7 @@ import pytest
 
 from research_swarm.cli import main
 from research_swarm.controller import ControllerError, ResearchController
-from research_swarm.intake import validate_research_request
+from research_swarm.intake import retrieval_intake_notice, validate_research_request
 from research_swarm.models import IntakeError
 from research_swarm.provider import (
     ProviderInvocation,
@@ -499,13 +499,15 @@ def _cli_start_argv(*extra: str) -> list[str]:
 
 
 def test_cli_retrieval_none_flag_is_copied_into_the_request(
-    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     service = _CliStartService()
     code = main(
         _cli_start_argv(
             "--question",
             "Digest the attached brief.",
+            "--local-source",
+            _attached(tmp_path),
             "--retrieval",
             "none",
         ),
@@ -514,21 +516,64 @@ def test_cli_retrieval_none_flag_is_copied_into_the_request(
     captured = capsys.readouterr()
     assert code == 0
     assert captured.err == ""
-    assert service.requests[0]["retrieval"] == "none"
+    request = service.requests[0]
+    assert request["retrieval"] == "none"
+    notice = retrieval_intake_notice(request)
+    assert notice["declared"] is True
+    assert notice["effective"] == "none"
+    assert notice["warned"] is False
 
 
-def test_cli_retrieval_defaults_to_web_on_a_flags_built_request(
-    capsys: pytest.CaptureFixture[str],
+def test_cli_omitted_retrieval_is_undeclared_normalized_web_and_warned(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     service = _CliStartService()
     code = main(
-        _cli_start_argv("--question", "What did the vendor publish?"),
+        _cli_start_argv(
+            "--question",
+            "Research the vendor with the attached brief as context.",
+            "--local-source",
+            _attached(tmp_path),
+        ),
         service=service,  # type: ignore[arg-type]
     )
     captured = capsys.readouterr()
     assert code == 0
     assert captured.err == ""
-    assert service.requests[0]["retrieval"] == "web"
+    request = service.requests[0]
+    assert "retrieval" not in request
+    notice = retrieval_intake_notice(request)
+    assert notice["declared"] is False
+    assert notice["effective"] == "web"
+    assert notice["warned"] is True
+    assert "retrieval" in notice["warning"]
+    assert validate_research_request(request).retrieval == "web"
+
+
+def test_cli_explicit_retrieval_web_is_declared_and_not_warned(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    service = _CliStartService()
+    code = main(
+        _cli_start_argv(
+            "--question",
+            "Research the vendor with the attached brief as context.",
+            "--local-source",
+            _attached(tmp_path),
+            "--retrieval",
+            "web",
+        ),
+        service=service,  # type: ignore[arg-type]
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert captured.err == ""
+    request = service.requests[0]
+    assert request["retrieval"] == "web"
+    notice = retrieval_intake_notice(request)
+    assert notice["declared"] is True
+    assert notice["effective"] == "web"
+    assert notice["warned"] is False
 
 
 def test_cli_request_json_keeps_declared_retrieval_when_flags_default_to_web(
