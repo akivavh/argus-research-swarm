@@ -12,6 +12,8 @@ In the example: ship-or-wait this quarter, and the two conditions that would mak
 
 Attach only what is own and central: proprietary documents, decisions already taken, current internal state — material the lenses cannot find outside. Each attachment needs its host-projected size and a one-line reason. Public pages and research already on the web go in `seed_urls`; they are discovered, not attached.
 
+**Attaching documents with an empty `seed_urls` turns discovery off.** Outside BATCHES, a request that carries `local_sources` and no seed URL is forced onto the `NONE` tool contract (`research_swarm/controller.py:1576-1580`), so the worker session starts with an empty tool list (`research_swarm/provider.py:2048`) and the run becomes an offline digest of the attachments. `tool_policy` cannot undo it: `allow` is intersected with the contract, and the intersection with `NONE` is empty (`research_swarm/tool_policy.py:114-134`). The receipt does not catch it either — `applied_native_tools` is computed against WEB (`research_swarm/tool_policy.py:138-143`), so it can name tools the run never received. To research *with* attached context, give at least one `seed_urls` entry; leave `seed_urls` empty only when an offline digest of the attachments is the deliverable. #124 proposes declaring that intent explicitly on the request instead of inferring it from the attachment.
+
 Campaign G arm K (width 4, n=2, same question) measured the class:
 
 - The two owner law documents paid: **+70 %** retained claims versus no attachments.
