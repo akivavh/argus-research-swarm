@@ -24,6 +24,36 @@ from tests.test_source_graph_issue85 import _attempt, _branch
 FIXTURE = Path(__file__).parent / "fixtures" / "issue85_zhou_staged.json"
 
 
+def _anchor_run_dir(run_dir: Path) -> str:
+    from research_swarm.archive import CANONICALIZATION, canonical_json, sha256_bytes
+
+    files = []
+    for path in sorted(run_dir.rglob("*")):
+        if not path.is_file() or path.name in {"seal-manifest.v1.json", ".archive.lock"}:
+            continue
+        content = path.read_bytes()
+        files.append(
+            {
+                "path": path.relative_to(run_dir).as_posix(),
+                "size": len(content),
+                "sha256": sha256_bytes(content),
+            }
+        )
+    files.sort(key=lambda entry: entry["path"])
+    body = {
+        "schema_version": "seal-manifest.v1",
+        "run_id": run_dir.name,
+        "sealed_at": "2026-01-01T00:00:00Z",
+        "canonicalization": CANONICALIZATION,
+        "files": files,
+    }
+    digest = sha256_bytes(canonical_json(body))
+    seal = dict(body)
+    seal["seal_sha256"] = digest
+    (run_dir / "seal-manifest.v1.json").write_bytes(canonical_json(seal) + b"\n")
+    return digest
+
+
 def _seed_row(source_id: str, url: str) -> dict[str, Any]:
     return {
         "source_id": source_id,
@@ -274,6 +304,7 @@ def test_replay_restages_issue85_fixture_without_self_parent_or_cycle(
         json.dumps(request_payload, ensure_ascii=False),
         encoding="utf-8",
     )
+    recorded = _anchor_run_dir(run_dir)
 
     loaded = ControllerResult.from_sealed_payload(sealed.to_dict())
     rebuild_premerge_ledger(loaded, request_payload)
@@ -285,7 +316,7 @@ def test_replay_restages_issue85_fixture_without_self_parent_or_cycle(
     report = replay_sealed_run(
         run_dir,
         verify_artifacts=False,
-        recorded_seal_sha256="ab" * 32,
+        recorded_seal_sha256=recorded,
     )
     assert report["self_parents"] == 0
     assert report["failed_branches"].get("SOURCE_GRAPH_CYCLE", 0) == 0

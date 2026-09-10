@@ -179,6 +179,33 @@ class RunArchive:
         self.seal_path = self.path / "seal-manifest.v1.json"
         self._lock_path = self.path / ".archive.lock"
 
+    @classmethod
+    def from_run_dir(cls, run_dir: str | os.PathLike[str]) -> "RunArchive":
+        """Wrap an existing run directory, including a copy outside ``root/runs``.
+
+        Catalog archives live at ``<root>/runs/<run_id>``. Offline replay copies
+        are often a flat directory of the same files; the read helpers still
+        need a ``RunArchive`` whose ``path`` and ``seal_path`` point at that copy.
+        """
+
+        path = Path(run_dir).expanduser().resolve()
+        if path.parent.name == "runs":
+            return cls(path.parent.parent, path.name)
+        run_id = path.name
+        if not run_id or any(
+            char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-"
+            for char in run_id
+        ):
+            raise ArchiveError(f"unsafe run_id: {run_id!r}")
+        archive = cls.__new__(cls)
+        archive.root = path.parent
+        archive.run_id = run_id
+        archive.path = path
+        archive.events_path = path / "runtime" / "events.v1.jsonl"
+        archive.seal_path = path / "seal-manifest.v1.json"
+        archive._lock_path = path / ".archive.lock"
+        return archive
+
     @property
     def uri(self) -> str:
         return f"research://runs/{self.run_id}"

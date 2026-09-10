@@ -49,25 +49,130 @@ PROVIDER_FAIL_CODES = frozenset(
     }
 )
 MEMBER_BRANCH_RE = re.compile(r"^branch:roster:(m\d+)$")
+CHECKPOINT_RELATIVE = "runtime/checkpoint.v1.json"
+REQUEST_RELATIVE = "request.v1.json"
+_PROTECTED_RUN_TREES = frozenset(
+    {
+        "final",
+        "inputs",
+        "runtime",
+        "provider",
+        "sources",
+        "artifacts",
+        "profiles",
+    }
+)
+_PROTECTED_RUN_FILES = frozenset(
+    {
+        "request.v1.json",
+        "roster.v1.json",
+        "manifest.v1.json",
+        "seal-manifest.v1.json",
+    }
+)
 
 
-def load_checkpoint_payload(run_dir: Path) -> dict[str, Any]:
-    path = run_dir / "runtime" / "checkpoint.v1.json"
-    wrapper = json.loads(path.read_text(encoding="utf-8"))
-    if isinstance(wrapper, dict) and isinstance(wrapper.get("checkpoint"), dict):
+def _archive_for_run_dir(run_dir: Path):
+    from research_swarm.archive import RunArchive
+
+    return RunArchive.from_run_dir(run_dir)
+
+
+def _decode_json_object(raw: bytes, *, label: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{label} is not valid JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError(f"{label} is not an object")
+    return payload
+
+
+def load_checkpoint_payload(
+    run_dir: Path,
+    *,
+    recorded_seal_sha256: str | None = None,
+    inventory: Mapping[str, Mapping[str, Any]] | None = None,
+    archive: Any | None = None,
+) -> dict[str, Any]:
+    if recorded_seal_sha256:
+        from research_swarm.archive import (
+            anchored_seal_inventory,
+            read_inventoried_bytes,
+        )
+
+        bound = archive or _archive_for_run_dir(run_dir)
+        files = inventory if inventory is not None else anchored_seal_inventory(
+            bound, recorded_seal_sha256
+        )
+        raw = read_inventoried_bytes(bound, CHECKPOINT_RELATIVE, files)
+        wrapper = _decode_json_object(raw, label=CHECKPOINT_RELATIVE)
+    else:
+        path = run_dir / "runtime" / "checkpoint.v1.json"
+        wrapper = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(wrapper, dict):
+            raise ValueError(f"checkpoint is not an object: {path}")
+    if isinstance(wrapper.get("checkpoint"), dict):
         return wrapper["checkpoint"]
-    if not isinstance(wrapper, dict):
-        raise ValueError(f"checkpoint is not an object: {path}")
     return wrapper
 
 
-def load_request(run_dir: Path, result: ControllerResult) -> dict[str, Any]:
+def load_request(
+    run_dir: Path,
+    result: ControllerResult,
+    *,
+    recorded_seal_sha256: str | None = None,
+    inventory: Mapping[str, Mapping[str, Any]] | None = None,
+    archive: Any | None = None,
+) -> dict[str, Any]:
+    if recorded_seal_sha256:
+        from research_swarm.archive import (
+            anchored_seal_inventory,
+            read_inventoried_bytes,
+        )
+
+        bound = archive or _archive_for_run_dir(run_dir)
+        files = inventory if inventory is not None else anchored_seal_inventory(
+            bound, recorded_seal_sha256
+        )
+        if REQUEST_RELATIVE in files:
+            raw = read_inventoried_bytes(bound, REQUEST_RELATIVE, files)
+            payload = _decode_json_object(raw, label=REQUEST_RELATIVE)
+            return payload
+        return dict(result.request)
     path = run_dir / "request.v1.json"
     if path.is_file():
         payload = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(payload, dict):
             return payload
     return dict(result.request)
+
+
+def assert_replay_destination_safe(run_dir: Path, dest: Path) -> None:
+    """Refuse an out_dir that would overwrite inventoried sealed files."""
+
+    run_dir = run_dir.expanduser().resolve()
+    dest = dest.expanduser().resolve()
+    if dest == run_dir:
+        raise ValueError(
+            "out_dir cannot be the sealed run directory; it would overwrite inventoried files"
+        )
+    try:
+        relative = dest.relative_to(run_dir)
+    except ValueError:
+        return
+    parts = relative.parts
+    if not parts:
+        raise ValueError(
+            "out_dir cannot be the sealed run directory; it would overwrite inventoried files"
+        )
+    if parts[0] in _PROTECTED_RUN_TREES:
+        raise ValueError(
+            f"out_dir cannot overwrite sealed tree {parts[0]!r} "
+            "(final/inputs/runtime/provider/sources/artifacts/profiles)"
+        )
+    if len(parts) == 1 and parts[0] in _PROTECTED_RUN_FILES:
+        raise ValueError(f"out_dir cannot overwrite sealed file {parts[0]!r}")
 
 
 def _seed_rows(request: dict[str, Any], *, observed_at: str, branch_id: str) -> list[dict[str, Any]]:
@@ -510,9 +615,26 @@ def replay_sealed_run(
         origin_kind="catalog_matched",
     )
     run_dir = run_dir.expanduser().resolve()
-    payload = load_checkpoint_payload(run_dir)
+    dest = (out_dir or (run_dir / "replay")).expanduser().resolve()
+    assert_replay_destination_safe(run_dir, dest)
+    from research_swarm.archive import anchored_seal_inventory
+
+    archive = _archive_for_run_dir(run_dir)
+    inventory = anchored_seal_inventory(archive, recorded_seal_sha256)
+    payload = load_checkpoint_payload(
+        run_dir,
+        recorded_seal_sha256=recorded_seal_sha256,
+        inventory=inventory,
+        archive=archive,
+    )
     result = ControllerResult.from_sealed_payload(payload)
-    request = load_request(run_dir, result)
+    request = load_request(
+        run_dir,
+        result,
+        recorded_seal_sha256=recorded_seal_sha256,
+        inventory=inventory,
+        archive=archive,
+    )
     premerge = rebuild_premerge_ledger(result, request)
     staged = restage_attempt_outputs(result)
     merge_restaged(result, run_dir, verify_artifacts=verify_artifacts)
@@ -539,7 +661,6 @@ def replay_sealed_run(
         "derived_from_seal": compiled.get("derived_from_seal"),
         **metrics,
     }
-    dest = (out_dir or (run_dir / "replay")).expanduser().resolve()
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "controller-result.v1.json").write_text(
         json.dumps(result.to_dict(), ensure_ascii=False, indent=2) + "\n",

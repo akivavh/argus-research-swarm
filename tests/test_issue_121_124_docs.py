@@ -27,10 +27,12 @@ def test_troubleshooting_documents_replay_as_a_derivation() -> None:
     )[1].split("\n## ", 1)[0]
     assert "publish_controller_result" in section
     assert "research_swarm/publication.py:147" in section
-    assert "research_swarm/service.py:2372" in section
-    assert "scripts/replay_sealed_run.py:383" in section
+    assert "research_swarm/service.py:2512" in section
+    assert "scripts/replay_sealed_run.py:479" in section
     assert "mark_unfrozen_packets" in section
-    assert "scripts/replay_sealed_run.py:280" in section
+    assert "scripts/replay_sealed_run.py:385" in section
+    assert "read_path_against_recorded_seal" in section
+    assert "anchored_seal_inventory" in section
     assert "derivation" in section.casefold()
 
 

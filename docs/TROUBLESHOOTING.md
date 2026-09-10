@@ -150,7 +150,10 @@ written once at sealing and a re-seal never overwrites it.
 Terminal `get_research` and `continue_research` ingest read
 `final/research-record.v1.json` through `read_path_against_recorded_seal`: the
 manifest is bound to the catalog-recorded digest (PR130), the path must be in
-that inventory, and the hash is of the bytes actually returned. Matching
+that inventory, and the hash is of the bytes actually returned. Replay input
+(`runtime/checkpoint.v1.json`, `request.v1.json`) uses the same helper with
+the caller-supplied catalog digest; it never trusts a copy's recomputed
+manifest. Matching
 `artifacts.sha256` in SQLite is not enough — that column is mutable.
 `search_evidence` is an index. A hit with `index_only=true` is SQLite
 `text`/`source_uri`/`payload`, not sealed bytes. A hit with
@@ -1209,15 +1212,15 @@ and they do not replace it — the script never writes back into `final/`.
 
 **Live finalization and replay share one publication function.**
 `research_swarm.publication.publish_controller_result` (`research_swarm/publication.py:147`)
-is called from live `_finalize` (`research_swarm/service.py:2372`) and from
-`compile_replayed` (`scripts/replay_sealed_run.py:383`). The steps are the same:
+is called from live `_finalize` (`research_swarm/service.py:2512`) and from
+`compile_replayed` (`scripts/replay_sealed_run.py:479`). The steps are the same:
 
 | Step | Where |
 |---|---|
 | Full compile | `publish_controller_result` |
 | Representable subset | same, on `CLIENT_SELECTED` |
 | Subset compile | same |
-| Unbind citation mismatches | `unbind_citation_mismatches` / script wrapper `mark_unfrozen_packets` at `scripts/replay_sealed_run.py:280` |
+| Unbind citation mismatches | `unbind_citation_mismatches` / script wrapper `mark_unfrozen_packets` at `scripts/replay_sealed_run.py:385` |
 | Compile a tighter subset | same function, not a script-only extra |
 
 Adopt-on-non-material and `historical_unknown` are no longer a publication-only
@@ -1230,8 +1233,15 @@ Compare it to live only after both went through `publish_controller_result`.
 
 `--recorded-seal-sha256` is required. It must be the catalog-recorded digest of
 the original run. Do not hash the copy's `seal-manifest.v1.json` and pass that
-back in. Wiring that read through `read_path_against_recorded_seal` (#118) is
-not in this change; the digest is still an external argument.
+back in. Replay binds that digest with `anchored_seal_inventory` and reads
+`runtime/checkpoint.v1.json` and `request.v1.json` through
+`read_inventoried_bytes` / `read_path_against_recorded_seal` (#118): membership
+in the anchored inventory and the hash of the bytes actually returned. A
+tampered copy that then reseals itself still fails — the expected digest is
+the catalog's, not the copy's new manifest. `--out` (default `<run>/replay/`)
+is rejected when it would overwrite sealed trees (`final`, `inputs`,
+`runtime`, `provider`, `sources`, `artifacts`, `profiles`) or the run
+directory itself.
 
 ### How to read `derived_from_seal`
 
