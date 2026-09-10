@@ -1107,6 +1107,72 @@ Single-attempt claim-merge replay (older path) still works:
 python scripts/reprocess_reference_run.py --run-dir <path-to-run-dir> --raw-json <worker.json> --attempt-id <id>
 ```
 
+## Replay output is a derivation, not the original retention
+
+`scripts/replay_sealed_run.py` writes `controller-result.v1.json`,
+`shared-research-contract.v1.json` and `metrics.json` into `--out` (default
+`<run>/replay/`). Those files are a **derivation**: the sealed
+`attempt_outputs` re-merged and re-compiled under the engine checked out now.
+They are not the retention the run sealed, and they do not replace it — the
+script never writes back into `final/`.
+
+**Replay repairs more than live finalization does.** Both begin with the full
+`compile_shared_contract` and then fall back to the representable subset on a
+`CLIENT_SELECTED` run. From there the two paths diverge:
+
+| Step | Live finalization | `replay_sealed_run.py` |
+|---|---|---|
+| Full compile | `research_swarm/service.py:2341` | `scripts/replay_sealed_run.py:449` |
+| Representable subset | `research_swarm/service.py:2352` | `scripts/replay_sealed_run.py:471` |
+| Subset compile | `research_swarm/service.py:2391` — **stops here** | `scripts/replay_sealed_run.py:476` |
+| Unbind packets the subset still cannot stamp | not available | `mark_unfrozen_packets`, called at `scripts/replay_sealed_run.py:492` |
+| Compile a tighter subset | not available | `scripts/replay_sealed_run.py:494`, compiled at `:500` |
+
+`mark_unfrozen_packets` unbinds packets whose `citation.artifact_sha256` no
+longer matches the surviving node, and packets whose `adopt` disposition points
+at a source that is not `material` or `corroborating`. The subset machinery
+then omits those claims instead of failing the stamp. That function is defined
+only in the script (`scripts/replay_sealed_run.py:280`): there is no
+definition under `research_swarm/`.
+
+**Consequence.** The same sealed outputs can yield a contract in replay and no
+contract in production. A "retention recovered by replay" figure is evidence of
+what reprocessing can stamp today, **not** evidence of what the live finalizer
+retains. Do not quote a replay claim count as a production retention number.
+#121 tracks collapsing both paths onto one publication function, with the same
+repair steps and the same per-claim omission reasons, so the two stop
+disagreeing.
+
+### How to read `derived_from_seal`
+
+**Not implemented today.** `derived_from_seal` is the marker specified by
+expected behavior 2 of #121: a replay derivation should be bound to the digest
+of the seal it came from and to the engine identity that recompiled it. No
+such field is produced anywhere in the engine: it is neither written nor read
+under `research_swarm/` or `scripts/` (this section is the only place the name
+occurs outside the tests), and none of the three files `replay_sealed_run.py`
+writes carries the key. `metrics.json` records `run_id`, `state`,
+`selection_mode`, `contract_emitted`, `contract_kind`, `schema_version`, the
+compile errors, the subset omissions and the merge/source counts — nothing that
+binds the output to a seal digest or to an engine build. Treat any replay
+output produced before that field ships as unlabelled: its origin is whatever
+directory it was copied from.
+
+Until the field exists, bind a derivation to its origin by hand and record both
+values next to the replay output:
+
+```text
+python -c "import json;print(json.load(open('seal-manifest.v1.json',encoding='utf-8'))['seal_sha256'])"
+python -c "import json;print(json.load(open('runtime/engine-identity.v1.json',encoding='utf-8')))"
+```
+
+The first is the seal the derivation was built from (`seal-manifest.v1.json`,
+written by `research_swarm/archive.py:475-483`). The second is the engine
+identity captured at run **creation**, which is not the engine that ran the
+replay — so also record the checkout you replayed with. When #121 lands, that
+pairing becomes a field on the replayed record and its receipt, and this
+section should describe it as present instead of absent.
+
 ## Quick worker health check
 
 ```

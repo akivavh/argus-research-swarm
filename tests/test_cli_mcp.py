@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -13,7 +15,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import IO, Any, Iterator
 
 import pytest
 
@@ -52,6 +54,12 @@ def _wire_test_entrypoint() -> tuple[str, list[str]]:
     Prefer ``python -m research_swarm`` so a stale global/console script cannot
     shadow dirty-tree MCP tools. RESEARCH_SWARM_TEST_ENTRYPOINT still overrides
     with a direct executable that already accepts ``mcp`` as argv[1].
+
+    ``sys.executable`` is used unresolved. On POSIX a virtual environment's
+    ``bin/python`` is a symlink to the base interpreter, so resolving it hands
+    the child an interpreter outside the environment, without the runtime's
+    declared dependencies. On Windows that link is a real file, which is why
+    the difference was invisible there.
     """
 
     override = os.environ.get("RESEARCH_SWARM_TEST_ENTRYPOINT")
@@ -62,7 +70,51 @@ def _wire_test_entrypoint() -> tuple[str, list[str]]:
                 f"RESEARCH_SWARM_TEST_ENTRYPOINT does not name a file: {candidate}"
             )
         return str(candidate), []
-    return str(Path(sys.executable).resolve()), ["-m", "research_swarm"]
+    return sys.executable, ["-m", "research_swarm"]
+
+
+@contextlib.contextmanager
+def _mcp_server_stderr() -> Iterator[IO[str]]:
+    """Capture the stdio server's stderr and attach it to any failure.
+
+    ``stdio_client`` reports a server that died during startup only as
+    ``Connection closed``; without the child's stderr the cause is invisible in
+    a CI log.
+    """
+
+    with tempfile.TemporaryFile(mode="w+") as errors:
+        try:
+            yield errors
+        except BaseException as exc:
+            errors.seek(0)
+            captured = errors.read().strip()
+            exc.add_note("MCP server stderr:" + os.linesep + (captured or "(empty)"))
+            raise
+
+
+def test_wire_entrypoint_stays_inside_the_active_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The spawned MCP server must see the runtime's declared dependencies.
+
+    ``_wire_test_entrypoint`` used to resolve ``sys.executable``. On POSIX that
+    follows ``.venv/bin/python`` to the base interpreter, so the child started
+    outside the environment and died at import with
+    ``ModuleNotFoundError: No module named 'jsonschema'``; ``stdio_client``
+    reported only ``Connection closed``. Refs #139.
+    """
+
+    monkeypatch.delenv("RESEARCH_SWARM_TEST_ENTRYPOINT", raising=False)
+    executable, entry_prefix = _wire_test_entrypoint()
+    assert entry_prefix == ["-m", "research_swarm"]
+    probe = subprocess.run(
+        [executable, "-c", "import sys, jsonschema; print(sys.prefix)"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert probe.returncode == 0, probe.stderr
+    assert probe.stdout.strip() == sys.prefix
 
 
 def _input_gate_output() -> dict[str, Any]:
@@ -2218,7 +2270,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
             args=[*entry_prefix, "mcp"],
             env={**base_env, "RESEARCH_SWARM_CLIENT_ID": "cursor"},
         )
-        with tempfile.TemporaryFile(mode="w+") as errors:
+        with _mcp_server_stderr() as errors:
             async with stdio_client(params, errlog=errors) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
@@ -2294,7 +2346,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
             args=[*entry_prefix, "mcp"],
             env={**base_env, "RESEARCH_SWARM_CLIENT_ID": "codex"},
         )
-        with tempfile.TemporaryFile(mode="w+") as errors:
+        with _mcp_server_stderr() as errors:
             async with stdio_client(params, errlog=errors) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
@@ -2341,7 +2393,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
             args=[*entry_prefix, "mcp"],
             env={**base_env, "RESEARCH_SWARM_CLIENT_ID": "claude-desktop"},
         )
-        with tempfile.TemporaryFile(mode="w+") as errors:
+        with _mcp_server_stderr() as errors:
             async with stdio_client(params, errlog=errors) as (read, write):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
