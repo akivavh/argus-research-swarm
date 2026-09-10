@@ -120,6 +120,42 @@ in the future. `QUEUED`/`RUNNING` with a null or expired lease are ignored
 orphans: they do not raise `REGISTRY_ACTIVE_RUNS`, and `--dry-run` (and a
 real normalize) lists each as `ignored orphan: <run_id>=<state> lease_expires_at=...`.
 
+### `SEAL_DIGEST_MISMATCH`
+
+`verify_run` recomputed the seal manifest and its digest differs from the
+digest the catalog recorded when the run was sealed. The archive may be
+internally consistent — the manifest lists what is on disk and hashes itself —
+and still be a rewrite: `seal-manifest.v1.json` lives inside the run directory,
+so whoever can edit a retained file can also re-derive the manifest. The
+catalog row is the only copy the archive cannot rewrite.
+
+`verify_run` reports the comparison in `seal_digest_state`:
+
+| value | meaning |
+| --- | --- |
+| `MATCHED` | Recomputed manifest digest equals the digest recorded at sealing. |
+| `MISMATCH` | They differ. `valid` is `false` and `errors` carries `SEAL_DIGEST_MISMATCH` with both digests. |
+| `UNRECORDED_LEGACY` | No digest in the catalog column and none in `result.seal.seal_sha256`. |
+
+`UNRECORDED_LEGACY` is unverifiable, not tampered. Native runs sealed before
+the catalog kept a column already stored the digest on
+`result_json.seal.seal_sha256` (237 of 237 COMPLETED native rows on a
+2026-09-07 copy of the production catalog; that copy was not re-measured
+here). `verify_run` falls back to that value when the column is empty; a
+non-empty column always wins. A rebuilt index
+(`Catalog.rebuild_from_archives`) still has nothing to compare against because
+it can only read the archive it is meant to check. A digest in the column is
+written once at sealing and a re-seal never overwrites it.
+
+What the seal still does **not** cover: `catalog.sqlite` itself is outside the
+manifest, so an edit that changes both the archive and the recorded digest is
+not caught here, and evidence rows returned from SQLite are not resolved to
+sealed bytes.
+
+```text
+research-swarm verify <run_id>
+```
+
 ### `MISSING_ISOLATION_CONFIG`
 
 Intake refused to create a run because `RESEARCH_SWARM_GROK_ISOLATION_ROOT`
