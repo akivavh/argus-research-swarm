@@ -26,10 +26,19 @@ RUN_AFFECTING_ROOT = "research_swarm/"
 RUN_OUTPUT_INNOCUOUS = frozenset(
     {
         "research_swarm/self_loop.py",
+        "research_swarm/eval_gate.py",
         "research_swarm/__init__.py",
         "research_swarm/__main__.py",
     }
 )
+OFFLINE_EVALUABLE = frozenset(
+    {
+        "research_swarm/publication.py",
+        "research_swarm/research_record.py",
+        "research_swarm/proposition_identity.py",
+    }
+)
+OFFLINE_EVALUABLE_PREFIXES = ("research_swarm/contracts/",)
 GATE_RECEIPT = ".grok/gate-last.json"
 
 TERMINAL_STATES = frozenset({"awaiting_akiva", "blocked_instrument"})
@@ -102,6 +111,20 @@ def _posix(path: str) -> str:
 
 
 def affects_run_output(paths: Sequence[str]) -> bool:
+    return measurement_for_paths(paths) != "none"
+
+
+def _is_offline_evaluable(posix: str) -> bool:
+    if posix in OFFLINE_EVALUABLE:
+        return True
+    return any(posix.startswith(prefix) for prefix in OFFLINE_EVALUABLE_PREFIXES)
+
+
+def measurement_for_paths(paths: Sequence[str]) -> str:
+    """Which expensive measurement a turn needs: live, offline, or none."""
+
+    live = False
+    offline = False
     for raw in paths:
         posix = _posix(raw).lstrip("./")
         if posix.startswith("tests/"):
@@ -109,8 +132,15 @@ def affects_run_output(paths: Sequence[str]) -> bool:
         if posix == RUN_AFFECTING_ROOT.rstrip("/") or posix.startswith(RUN_AFFECTING_ROOT):
             if posix in RUN_OUTPUT_INNOCUOUS:
                 continue
-            return True
-    return False
+            if _is_offline_evaluable(posix):
+                offline = True
+            else:
+                live = True
+    if live:
+        return "live"
+    if offline:
+        return "offline"
+    return "none"
 
 
 def record_turn(
@@ -125,12 +155,18 @@ def record_turn(
     hypothesis_fingerprint: str | None = None,
     terminal: str | None = None,
     ceded: bool = False,
+    measurement: str | None = None,
+    verdict: str | None = None,
+    metrics: Mapping[str, Any] | None = None,
+    baseline: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     value = json.loads(json.dumps(ledger))
     paths = [str(item) for item in paths]
     required = affects_run_output(paths)
     if required and expensive_gate == "not_required":
         expensive_gate = "required_not_run"
+    if measurement is None:
+        measurement = measurement_for_paths(paths)
     turn = {
         "index": len(value["turns"]) + 1,
         "issue": int(issue),
@@ -140,6 +176,10 @@ def record_turn(
         "cheap_gate": cheap_gate,
         "expensive_gate": expensive_gate,
         "affects_run_output": required,
+        "measurement": measurement,
+        "verdict": verdict,
+        "metrics": None if metrics is None else dict(metrics),
+        "baseline": None if baseline is None else dict(baseline),
         "hypothesis_fingerprint": hypothesis_fingerprint,
         "ceded": bool(ceded),
         "terminal": terminal,
@@ -180,6 +220,11 @@ def _objective(issue: Mapping[str, Any], kind: str) -> str:
     if kind == "canary":
         return (
             f"{heading}\nRun the live canary. Tests you write are not a substitute. "
+            "Do not close the issue."
+        )
+    if kind == "eval":
+        return (
+            f"{heading}\nRun the offline evaluation against the frozen manifest. "
             "Do not close the issue."
         )
     body = str(issue.get("body") or "")
@@ -227,8 +272,12 @@ def plan_next(ledger: Mapping[str, Any]) -> LoopDecision:
     if len(recent) >= stagnation_k and all(
         row.get("expensive_gate") == "fail" for row in recent
     ):
-        if any(row.get("kind") == "canary" for row in recent):
+        if any(row.get("kind") in {"canary", "eval"} for row in recent):
             return LoopDecision(action="stop", stop_reason="stagnation")
+    if len(recent) >= stagnation_k and all(
+        row.get("verdict") == "unchanged" for row in recent
+    ):
+        return LoopDecision(action="stop", stop_reason="stagnation")
     if turns:
         last = turns[-1]
         if last.get("ceded") and int(last["issue"]) in pickable:
@@ -244,11 +293,15 @@ def plan_next(ledger: Mapping[str, Any]) -> LoopDecision:
             and int(last["issue"]) in pickable
         ):
             issue = _issue(ledger, int(last["issue"]))
+            measurement = last.get("measurement")
+            if measurement is None:
+                measurement = measurement_for_paths(list(last.get("paths") or []))
+            kind = "eval" if measurement == "offline" else "canary"
             return LoopDecision(
                 action="turn",
                 issue=int(issue["number"]),
-                kind="canary",
-                objective=_objective(issue, "canary"),
+                kind=kind,
+                objective=_objective(issue, kind),
             )
     issue = _issue(ledger, pickable[0])
     return LoopDecision(
@@ -307,6 +360,7 @@ def run_loop(
     stagnation_k: int = 2,
     work_dir: Path | None = None,
     runner: str | Callable[..., dict[str, Any]] = "demo",
+    eval_manifest: Path | None = None,
 ) -> dict[str, Any]:
     if ledger_path.exists():
         ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
@@ -314,7 +368,11 @@ def run_loop(
     else:
         ledger = new_ledger(issues=issues, max_turns=max_turns, stagnation_k=stagnation_k)
     work = work_dir or ledger_path.parent / "loop-work"
-    execute = runner if callable(runner) else _bound_runner(str(runner), work)
+    execute = (
+        runner
+        if callable(runner)
+        else _bound_runner(str(runner), work, eval_manifest=eval_manifest)
+    )
     while True:
         decision = plan_next(ledger)
         if decision.action == "stop":
@@ -341,6 +399,10 @@ def run_loop(
             hypothesis_fingerprint=outcome.get("hypothesis_fingerprint"),
             terminal=outcome.get("terminal"),
             ceded=bool(outcome.get("ceded")),
+            measurement=outcome.get("measurement"),
+            verdict=outcome.get("verdict"),
+            metrics=outcome.get("metrics"),
+            baseline=outcome.get("baseline"),
         )
         _write_ledger(ledger_path, ledger)
 
@@ -515,12 +577,14 @@ def collect_turn_outcome(
     else:
         cheap = "fail"
     required = affects_run_output(paths)
+    measurement = measurement_for_paths(paths)
     return {
         "session_id": payload.get("sessionId") or payload.get("session_id"),
         "stop_reason": stop or None,
         "ceded": ceded,
         "cheap_gate": cheap,
         "expensive_gate": "required" if required else "not_required",
+        "measurement": measurement,
         "paths": paths,
         "text": payload.get("text"),
         "hypothesis_fingerprint": None,
@@ -659,9 +723,7 @@ def _default_list_runs(started_at: str) -> list[dict[str, Any]]:
     return listed
 
 
-def _default_suite_receipt(cwd: Path, started_at: str) -> Mapping[str, Any] | None:
-    """Host lookup of the cheap gate. Missing or stale is not a pass."""
-
+def _read_gate_receipt(cwd: Path) -> Mapping[str, Any] | None:
     path = cwd / GATE_RECEIPT
     if not path.is_file():
         return None
@@ -670,6 +732,15 @@ def _default_suite_receipt(cwd: Path, started_at: str) -> Mapping[str, Any] | No
     except (OSError, json.JSONDecodeError):
         return None
     if not isinstance(data, dict) or "passed" not in data:
+        return None
+    return data
+
+
+def _default_suite_receipt(cwd: Path, started_at: str) -> Mapping[str, Any] | None:
+    """Host lookup of the cheap gate. Missing or stale is not a pass."""
+
+    data = _read_gate_receipt(cwd)
+    if data is None:
         return None
     at = _as_utc_stamp(str(data.get("at") or ""))
     start = _as_utc_stamp(started_at)
@@ -693,12 +764,22 @@ def grok_runner(
     session_id: str | None = None,
     max_turns: int | None = None,
     objective: str | None = None,
+    eval_manifest: Path | None = None,
+    eval_fn: Callable[[], Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Launch one Grok turn in a new session. Never continues the parent."""
 
     del turn_index
     work_dir.mkdir(parents=True, exist_ok=True)
     root = cwd or Path.cwd()
+    if str(kind) == "eval":
+        return _run_offline_eval(
+            work_dir=work_dir,
+            root=root,
+            suite_fn=suite_fn,
+            eval_manifest=eval_manifest,
+            eval_fn=eval_fn,
+        )
     sid = session_id or str(uuid.uuid4())
     prompt = objective or (
         f"Issue #{issue.get('number')}: {issue.get('title')}\n\n"
@@ -746,8 +827,15 @@ def grok_runner(
         outcome["expensive_gate"] = verdict["expensive_gate"]
         outcome["canary_run_id"] = verdict.get("run_id")
         outcome["canary_reason"] = verdict.get("reason")
+        if eval_fn is not None and verdict["expensive_gate"] == "pass":
+            measured = dict(eval_fn())
+            outcome["verdict"] = measured.get("verdict")
+            outcome["metrics"] = measured.get("metrics")
+            outcome["baseline"] = measured.get("baseline")
+            if measured.get("expensive_gate"):
+                outcome["expensive_gate"] = measured["expensive_gate"]
         if (
-            verdict["expensive_gate"] == "pass"
+            outcome["expensive_gate"] == "pass"
             and not outcome["ceded"]
             and outcome["cheap_gate"] == "pass"
         ):
@@ -762,12 +850,68 @@ def grok_runner(
     return outcome
 
 
-def _bound_runner(name: str, work: Path) -> Callable[..., dict[str, Any]]:
+def _run_offline_eval(
+    *,
+    work_dir: Path,
+    root: Path,
+    suite_fn: Callable[[], Mapping[str, Any] | None] | None,
+    eval_manifest: Path | None,
+    eval_fn: Callable[[], Mapping[str, Any]] | None,
+) -> dict[str, Any]:
+    from .eval_gate import expensive_gate_for_verdict
+
+    receipt = suite_fn() if suite_fn is not None else _read_gate_receipt(root)
+    cheap = "pass" if receipt is not None and bool(receipt.get("passed")) else "fail"
+    measured: Mapping[str, Any]
+    if eval_fn is not None:
+        measured = eval_fn()
+    elif eval_manifest is not None:
+        from scripts.eval_frozen_manifest import evaluate
+
+        measured = evaluate(
+            Path(eval_manifest),
+            runs_dir=root / "runs",
+            out_root=work_dir / "eval-out",
+        )
+    else:
+        measured = {
+            "verdict": "not_measured",
+            "expensive_gate": "required_not_run",
+            "metrics": None,
+            "baseline": None,
+        }
+    verdict = str(measured.get("verdict") or "not_measured")
+    expensive = str(measured.get("expensive_gate") or expensive_gate_for_verdict(verdict))
+    terminal = None
+    if cheap == "pass" and expensive == "pass":
+        terminal = "awaiting_akiva"
+    return {
+        "paths": [],
+        "cheap_gate": cheap,
+        "expensive_gate": expensive,
+        "measurement": "offline",
+        "verdict": verdict,
+        "metrics": measured.get("aggregate") or measured.get("metrics"),
+        "baseline": measured.get("aggregate_baseline") or measured.get("baseline"),
+        "ceded": False,
+        "terminal": terminal,
+        "hypothesis_fingerprint": None,
+    }
+
+
+def _bound_runner(
+    name: str,
+    work: Path,
+    eval_manifest: Path | None = None,
+) -> Callable[..., dict[str, Any]]:
     if name == "demo":
         return lambda **kwargs: demo_runner(**kwargs)
     if name == "grok":
-        return lambda **kwargs: grok_runner(**kwargs)
-    raise LoopError("UNKNOWN_RUNNER", name)
+        return lambda **kwargs: grok_runner(
+            eval_manifest=eval_manifest,
+            **kwargs,
+        )
+    raise LoopError("UNKNOWN_RUNNER", f"unknown runner {name}")
 
 
 def _write_ledger(path: Path, ledger: Mapping[str, Any]) -> None:

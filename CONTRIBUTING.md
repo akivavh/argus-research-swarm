@@ -9,6 +9,10 @@ preserve its central contract:
 That applies to code, documentation, bug reports, and tests. If something was
 not verified, describe the gap instead of presenting an inference as fact.
 
+The self-improvement loop (`research-swarm loop`) and its offline/live metric
+gate are documented in
+[docs/operating-model.md](docs/operating-model.md#self-improvement-loop).
+
 ## Set up the repository
 
 You need Python 3.11–3.14 and
