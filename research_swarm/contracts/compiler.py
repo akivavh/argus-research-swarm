@@ -437,6 +437,7 @@ def _downgrade_adopt_on_non_material(
     followups: list[dict[str, Any]],
     claims_by_id: Mapping[str, Mapping[str, Any]],
     sources_by_id: Mapping[str, Mapping[str, Any]],
+    remaining_evidence_ids: set[Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Mark ``adopt`` unrepresentable when its support is not material.
 
@@ -451,105 +452,16 @@ def _downgrade_adopt_on_non_material(
     follow-up the frozen contract demands for that disposition.
     """
 
-    packets_by_id = {
-        str(packet["evidence_id"]): packet
-        for packet in evidence
-        if isinstance(packet, Mapping) and packet.get("evidence_id")
-    }
-    packets_by_claim: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
-    for packet in evidence:
-        if isinstance(packet, Mapping) and isinstance(packet.get("claim_id"), str):
-            packets_by_claim[str(packet["claim_id"])].append(packet)
-    events_by_claim: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    for event in ledger:
-        if isinstance(event, dict) and isinstance(event.get("claim_id"), str):
-            events_by_claim[str(event["claim_id"])].append(event)
-    covered = {
-        str(item.get("claim_id"))
-        for item in followups
-        if isinstance(item, Mapping) and item.get("claim_id")
-    }
+    from .eligibility import rewrite_ledger_dependencies
 
-    def adopt_is_representable(event: Mapping[str, Any]) -> bool:
-        supporting = [
-            packet
-            for evidence_id in event.get("evidence_ids") or []
-            if (packet := packets_by_id.get(str(evidence_id))) is not None
-            and packet.get("evidence_relation") == "supports"
-        ]
-        if not supporting:
-            return True
-        return all(
-            (sources_by_id.get(str(packet.get("source_id"))) or {}).get("kind")
-            in _ADOPT_SUPPORT_SOURCE_KINDS
-            for packet in supporting
-        )
-
-    downgraded: list[dict[str, Any]] = []
-    for claim_id, events in events_by_claim.items():
-        first_rewritten: int | None = None
-        for position, event in enumerate(events):
-            if event.get("disposition") != "adopt":
-                continue
-            if adopt_is_representable(event):
-                continue
-            event["disposition"] = "followup_required"
-            event["reason"] = (
-                "Adopt support binds a source the frozen contract does not "
-                "accept as material; the representable subset marks the claim "
-                "followup_required."
-            )
-            if first_rewritten is None:
-                first_rewritten = position
-        if first_rewritten is None:
-            continue
-        for position in range(first_rewritten, len(events)):
-            if position:
-                events[position]["previous_event_hash"] = events[position - 1][
-                    "event_hash"
-                ]
-            events[position]["event_hash"] = ledger_event_hash(events[position])
-        downgraded.append(
-            {"claim_id": claim_id, "reason": _ADOPT_NON_MATERIAL_REASON}
-        )
-        if claim_id in covered:
-            continue
-        claim = claims_by_id.get(claim_id) or {}
-        claim_packets = packets_by_claim.get(claim_id) or []
-        source_ids: list[str] = []
-        for packet in claim_packets:
-            source_id = packet.get("source_id")
-            if isinstance(source_id, str) and source_id not in source_ids:
-                source_ids.append(source_id)
-        followups.append(
-            {
-                "followup_id": safe_id("followup", f"adopt-non-material:{claim_id}"),
-                "claim_id": claim_id,
-                "gap": (
-                    "The adopted disposition rests on evidence bound to a "
-                    "non-material source kind."
-                ),
-                "exact_action": (
-                    "Retrieve and cite a material or corroborating source for "
-                    "this claim, or keep followup_required."
-                ),
-                "decision_change": (
-                    "A material or corroborating citation can restore the "
-                    "adopt disposition for this claim."
-                ),
-                "owner_branch_id": claim.get("owner_branch_id"),
-                "state": "requested",
-                "evidence_ids": [
-                    str(packet["evidence_id"])
-                    for packet in claim_packets
-                    if packet.get("evidence_id")
-                ],
-                "source_ids": source_ids,
-            }
-        )
-        covered.add(claim_id)
-    downgraded.sort(key=lambda row: str(row.get("claim_id") or ""))
-    return downgraded
+    return rewrite_ledger_dependencies(
+        ledger,
+        evidence,
+        sources_by_id,
+        followups,
+        claims_by_id,
+        remaining_evidence_ids=remaining_evidence_ids,
+    )
 
 
 def client_selected_representable_result(
@@ -776,16 +688,17 @@ def client_selected_representable_result(
         if item.get("claim_id") in remaining_ids
         or (not item.get("claim_id") and _is_worker_gap_followup(item))
     ]
+    remaining_evidence_ids = {
+        packet.get("evidence_id") for packet in remaining_evidence
+    }
     downgraded_claim_rows = _downgrade_adopt_on_non_material(
         remaining_ledger,
         remaining_evidence,
         remaining_followups,
         {str(claim.get("claim_id")): claim for claim in remaining_claims},
         sources_by_id,
+        remaining_evidence_ids=remaining_evidence_ids,
     )
-    remaining_evidence_ids = {
-        packet.get("evidence_id") for packet in remaining_evidence
-    }
     remaining_followup_ids = {
         item.get("followup_id") for item in remaining_followups
     }

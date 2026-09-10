@@ -25,28 +25,26 @@ def test_troubleshooting_documents_replay_as_a_derivation() -> None:
     section = guide.split(
         "## Replay output is a derivation, not the original retention", 1
     )[1].split("\n## ", 1)[0]
-    # The extra repair step that only the script has.
+    assert "publish_controller_result" in section
+    assert "research_swarm/publication.py:147" in section
+    assert "research_swarm/service.py:2512" in section
+    assert "scripts/replay_sealed_run.py:479" in section
     assert "mark_unfrozen_packets" in section
-    assert "scripts/replay_sealed_run.py:280" in section
-    assert "scripts/replay_sealed_run.py:492" in section
-    # The live finalizer that stops one step earlier.
-    assert "research_swarm/service.py:2391" in section
-    # The honest consequence.
-    assert "reprocessing" in section.casefold()
+    assert "scripts/replay_sealed_run.py:385" in section
+    assert "read_path_against_recorded_seal" in section
+    assert "anchored_seal_inventory" in section
+    assert "derivation" in section.casefold()
 
 
-def test_troubleshooting_marks_derived_from_seal_as_not_implemented() -> None:
+def test_troubleshooting_describes_derived_from_seal_as_implemented() -> None:
     guide = TROUBLESHOOTING.read_text(encoding="utf-8")
     section = guide.split(
         "## Replay output is a derivation, not the original retention", 1
     )[1].split("\n## ", 1)[0]
     assert "derived_from_seal" in section
-    # Honesty guard: the field is expected behaviour from #121, not shipped code.
-    # If it ever lands, this section must stop calling it absent.
-    assert "derived_from_seal" not in REPLAY_SCRIPT.read_text(encoding="utf-8"), (
-        "derived_from_seal now exists in the replay script; rewrite the "
-        "TROUBLESHOOTING section to describe it as implemented."
-    )
+    assert "Not implemented today" not in section
+    assert "derived_from_seal" in REPLAY_SCRIPT.read_text(encoding="utf-8")
+    assert "catalog_matched" in section
     assert "#121" in section
 
 

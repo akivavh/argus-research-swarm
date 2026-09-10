@@ -481,7 +481,20 @@ def append_ledger_revision(
     *,
     reason: str | None = None,
 ) -> dict[str, Any] | None:
+    from .contracts.eligibility import (
+        apply_packet_eligibility,
+        packet_supports_adopt,
+        packet_supports_reject,
+    )
+
     packets = [row for row in result.evidence if row["claim_id"] == claim_id]
+    sources_by_id = {
+        str(row["source_id"]): row
+        for row in result.sources
+        if isinstance(row, dict) and row.get("source_id")
+    }
+    for row in packets:
+        apply_packet_eligibility(row, sources_by_id.get(str(row.get("source_id"))))
     decisive = {row["disposition"] for row in packets}
     if "adopt" in decisive and "reject" in decisive:
         disposition = (
@@ -504,7 +517,45 @@ def append_ledger_revision(
         (row for row in reversed(result.ledger_revisions) if row["claim_id"] == claim_id),
         None,
     )
-    evidence_ids = sorted(row["evidence_id"] for row in packets)
+    def _source_for(packet: Mapping[str, Any]) -> dict[str, Any] | None:
+        return sources_by_id.get(str(packet.get("source_id")))
+
+    if disposition == "adopt":
+        eligible_support = [
+            row["evidence_id"]
+            for row in packets
+            if row.get("evidence_relation") == "supports"
+            and packet_supports_adopt(row, _source_for(row)).eligible
+        ]
+        if not eligible_support:
+            disposition = "followup_required"
+            evidence_ids = sorted(row["evidence_id"] for row in packets)
+        else:
+            evidence_ids = sorted(
+                row["evidence_id"]
+                for row in packets
+                if row.get("evidence_relation") != "supports"
+                or packet_supports_adopt(row, _source_for(row)).eligible
+            )
+    elif disposition == "reject":
+        eligible_contra = [
+            row["evidence_id"]
+            for row in packets
+            if row.get("evidence_relation") == "contradicts"
+            and packet_supports_reject(row, _source_for(row)).eligible
+        ]
+        if not eligible_contra:
+            disposition = "followup_required"
+            evidence_ids = sorted(row["evidence_id"] for row in packets)
+        else:
+            evidence_ids = sorted(
+                row["evidence_id"]
+                for row in packets
+                if row.get("evidence_relation") != "contradicts"
+                or packet_supports_reject(row, _source_for(row)).eligible
+            )
+    else:
+        evidence_ids = sorted(row["evidence_id"] for row in packets)
     if (
         previous
         and previous["evidence_ids"] == evidence_ids
@@ -4467,6 +4518,9 @@ class ResearchController:
                     "semantic_rationale": proposed.get("semantic_rationale"),
                     "limitation_scope": proposed.get("limitation_scope"),
                 }
+            from .contracts.eligibility import apply_packet_eligibility
+
+            apply_packet_eligibility(packet, source)
             if not any(row["evidence_id"] == evidence_id for row in result.evidence):
                 result.evidence.append(packet)
                 self._link_counterevidence(result, packet)

@@ -49,25 +49,130 @@ PROVIDER_FAIL_CODES = frozenset(
     }
 )
 MEMBER_BRANCH_RE = re.compile(r"^branch:roster:(m\d+)$")
+CHECKPOINT_RELATIVE = "runtime/checkpoint.v1.json"
+REQUEST_RELATIVE = "request.v1.json"
+_PROTECTED_RUN_TREES = frozenset(
+    {
+        "final",
+        "inputs",
+        "runtime",
+        "provider",
+        "sources",
+        "artifacts",
+        "profiles",
+    }
+)
+_PROTECTED_RUN_FILES = frozenset(
+    {
+        "request.v1.json",
+        "roster.v1.json",
+        "manifest.v1.json",
+        "seal-manifest.v1.json",
+    }
+)
 
 
-def load_checkpoint_payload(run_dir: Path) -> dict[str, Any]:
-    path = run_dir / "runtime" / "checkpoint.v1.json"
-    wrapper = json.loads(path.read_text(encoding="utf-8"))
-    if isinstance(wrapper, dict) and isinstance(wrapper.get("checkpoint"), dict):
+def _archive_for_run_dir(run_dir: Path):
+    from research_swarm.archive import RunArchive
+
+    return RunArchive.from_run_dir(run_dir)
+
+
+def _decode_json_object(raw: bytes, *, label: str) -> dict[str, Any]:
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{label} is not valid JSON: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError(f"{label} is not an object")
+    return payload
+
+
+def load_checkpoint_payload(
+    run_dir: Path,
+    *,
+    recorded_seal_sha256: str | None = None,
+    inventory: Mapping[str, Mapping[str, Any]] | None = None,
+    archive: Any | None = None,
+) -> dict[str, Any]:
+    if recorded_seal_sha256:
+        from research_swarm.archive import (
+            anchored_seal_inventory,
+            read_inventoried_bytes,
+        )
+
+        bound = archive or _archive_for_run_dir(run_dir)
+        files = inventory if inventory is not None else anchored_seal_inventory(
+            bound, recorded_seal_sha256
+        )
+        raw = read_inventoried_bytes(bound, CHECKPOINT_RELATIVE, files)
+        wrapper = _decode_json_object(raw, label=CHECKPOINT_RELATIVE)
+    else:
+        path = run_dir / "runtime" / "checkpoint.v1.json"
+        wrapper = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(wrapper, dict):
+            raise ValueError(f"checkpoint is not an object: {path}")
+    if isinstance(wrapper.get("checkpoint"), dict):
         return wrapper["checkpoint"]
-    if not isinstance(wrapper, dict):
-        raise ValueError(f"checkpoint is not an object: {path}")
     return wrapper
 
 
-def load_request(run_dir: Path, result: ControllerResult) -> dict[str, Any]:
+def load_request(
+    run_dir: Path,
+    result: ControllerResult,
+    *,
+    recorded_seal_sha256: str | None = None,
+    inventory: Mapping[str, Mapping[str, Any]] | None = None,
+    archive: Any | None = None,
+) -> dict[str, Any]:
+    if recorded_seal_sha256:
+        from research_swarm.archive import (
+            anchored_seal_inventory,
+            read_inventoried_bytes,
+        )
+
+        bound = archive or _archive_for_run_dir(run_dir)
+        files = inventory if inventory is not None else anchored_seal_inventory(
+            bound, recorded_seal_sha256
+        )
+        if REQUEST_RELATIVE in files:
+            raw = read_inventoried_bytes(bound, REQUEST_RELATIVE, files)
+            payload = _decode_json_object(raw, label=REQUEST_RELATIVE)
+            return payload
+        return dict(result.request)
     path = run_dir / "request.v1.json"
     if path.is_file():
         payload = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(payload, dict):
             return payload
     return dict(result.request)
+
+
+def assert_replay_destination_safe(run_dir: Path, dest: Path) -> None:
+    """Refuse an out_dir that would overwrite inventoried sealed files."""
+
+    run_dir = run_dir.expanduser().resolve()
+    dest = dest.expanduser().resolve()
+    if dest == run_dir:
+        raise ValueError(
+            "out_dir cannot be the sealed run directory; it would overwrite inventoried files"
+        )
+    try:
+        relative = dest.relative_to(run_dir)
+    except ValueError:
+        return
+    parts = relative.parts
+    if not parts:
+        raise ValueError(
+            "out_dir cannot be the sealed run directory; it would overwrite inventoried files"
+        )
+    if parts[0] in _PROTECTED_RUN_TREES:
+        raise ValueError(
+            f"out_dir cannot overwrite sealed tree {parts[0]!r} "
+            "(final/inputs/runtime/provider/sources/artifacts/profiles)"
+        )
+    if len(parts) == 1 and parts[0] in _PROTECTED_RUN_FILES:
+        raise ValueError(f"out_dir cannot overwrite sealed file {parts[0]!r}")
 
 
 def _seed_rows(request: dict[str, Any], *, observed_at: str, branch_id: str) -> list[dict[str, Any]]:
@@ -278,69 +383,16 @@ def merge_restaged(
 
 
 def mark_unfrozen_packets(result: ControllerResult) -> list[str]:
-    """Unbind packets the frozen contract still cannot stamp after alias rewrite.
+    """Unbind packets whose citation sha no longer matches the surviving node.
 
-    Citation hashes and adopt-on-non-material are properties of the surviving
-    node, not of the worker id. The official representable subset does not
-    drop them; this pass marks those packets unbound so the same subset
-    machinery omits the claim.
+    Kind/temporal adopt eligibility lives in the engine. This wrapper keeps the
+    historical name used by docs tests while delegating to the publication
+    helper.
     """
 
-    sources = {
-        str(row["source_id"]): row
-        for row in result.sources
-        if isinstance(row, dict) and row.get("source_id")
-    }
-    packets_by_id = {
-        str(packet["evidence_id"]): packet
-        for packet in result.evidence
-        if isinstance(packet, dict) and packet.get("evidence_id")
-    }
-    dropped: list[str] = []
+    from research_swarm.publication import unbind_citation_mismatches
 
-    def _unbind(packet: dict[str, Any]) -> None:
-        claim_id = packet.get("claim_id")
-        packet["source_id"] = None
-        if isinstance(claim_id, str):
-            dropped.append(claim_id)
-
-    for packet in result.evidence:
-        if not isinstance(packet, dict) or packet.get("source_id") is None:
-            continue
-        source = sources.get(str(packet["source_id"]))
-        citation = packet.get("citation")
-        if isinstance(citation, dict):
-            artifact = source.get("artifact_ref") if source else None
-            cited = citation.get("artifact_sha256")
-            actual = artifact.get("sha256") if isinstance(artifact, dict) else None
-            if cited and cited != actual:
-                _unbind(packet)
-                continue
-        if (
-            source is not None
-            and packet.get("disposition") == "adopt"
-            and source.get("kind") not in {"material", "corroborating"}
-        ):
-            _unbind(packet)
-
-    latest: dict[str, dict[str, Any]] = {}
-    for event in result.ledger_revisions:
-        if isinstance(event, dict) and isinstance(event.get("claim_id"), str):
-            latest[str(event["claim_id"])] = event
-    for event in latest.values():
-        if event.get("disposition") != "adopt":
-            continue
-        for evidence_id in event.get("evidence_ids") or []:
-            packet = packets_by_id.get(str(evidence_id))
-            if not isinstance(packet, dict) or packet.get("source_id") is None:
-                continue
-            source = sources.get(str(packet["source_id"]))
-            if source is not None and source.get("kind") not in {
-                "material",
-                "corroborating",
-            }:
-                _unbind(packet)
-    return dropped
+    return unbind_citation_mismatches(result)
 
 
 def _omission_record(omitted: Any) -> dict[str, list[Any]]:
@@ -429,101 +481,28 @@ def compile_replayed(
     run_dir: Path,
     *,
     verify_artifacts: bool = True,
+    origin: Any | None = None,
 ) -> dict[str, Any]:
-    report: dict[str, Any] = {
-        "contract_emitted": False,
-        "contract_kind": None,
-        "schema_version": None,
-        "synthesis_claims": 0,
-        "full_compile_error": None,
-        "subset_omitted": {
-            "omitted_claims": [],
-            "omitted_packets": [],
-            "omitted_sources": [],
-            "rebound_packets": [],
-        },
-        "subset_compile_error": None,
-        "document": None,
+    from research_swarm.publication import publish_controller_result
+
+    published = publish_controller_result(
+        result,
+        artifact_root=run_dir,
+        verify_artifacts=verify_artifacts,
+        origin=origin,
+    )
+    document = published.contract_document
+    return {
+        "contract_emitted": document is not None,
+        "contract_kind": published.contract_kind,
+        "schema_version": (document or {}).get("schema_version"),
+        "synthesis_claims": published.synthesis_claims,
+        "full_compile_error": published.full_compile_error,
+        "subset_omitted": published.omitted,
+        "subset_compile_error": published.subset_compile_error,
+        "document": document,
+        "derived_from_seal": published.derived_from_seal,
     }
-    try:
-        contract = compile_shared_contract(
-            result, artifact_root=run_dir, verify_artifacts=verify_artifacts
-        )
-        document = contract.document
-        report.update(
-            {
-                "contract_emitted": True,
-                "contract_kind": "full",
-                "schema_version": document.get("schema_version"),
-                "synthesis_claims": len((document.get("synthesis") or {}).get("claims") or []),
-                "document": document,
-            }
-        )
-        return report
-    except Exception as exc:  # noqa: BLE001
-        report["full_compile_error"] = {
-            "type": type(exc).__name__,
-            "code": str(getattr(exc, "code", type(exc).__name__)),
-            "message": str(exc)[:800],
-        }
-        if result.selection_mode != "CLIENT_SELECTED":
-            return report
-        subset, omitted = client_selected_representable_result(result)
-        report["subset_omitted"] = _omission_record(omitted)
-        if subset is None:
-            return report
-        try:
-            contract = compile_shared_contract(
-                subset, artifact_root=run_dir, verify_artifacts=verify_artifacts
-            )
-            document = contract.document
-            report.update(
-                {
-                    "contract_emitted": True,
-                    "contract_kind": "subset",
-                    "schema_version": document.get("schema_version"),
-                    "synthesis_claims": len(
-                        (document.get("synthesis") or {}).get("claims") or []
-                    ),
-                    "document": document,
-                }
-            )
-        except Exception as subset_exc:  # noqa: BLE001
-            extra = mark_unfrozen_packets(subset)
-            if extra:
-                tighter, extra_omitted = client_selected_representable_result(subset)
-                report["subset_omitted"] = _merge_omissions(
-                    omitted, extra_omitted, extra
-                )
-                if tighter is not None:
-                    try:
-                        contract = compile_shared_contract(
-                            tighter,
-                            artifact_root=run_dir,
-                            verify_artifacts=verify_artifacts,
-                        )
-                        document = contract.document
-                        report.update(
-                            {
-                                "contract_emitted": True,
-                                "contract_kind": "subset",
-                                "schema_version": document.get("schema_version"),
-                                "synthesis_claims": len(
-                                    (document.get("synthesis") or {}).get("claims") or []
-                                ),
-                                "document": document,
-                                "subset_compile_error": None,
-                            }
-                        )
-                        return report
-                    except Exception as tighter_exc:  # noqa: BLE001
-                        subset_exc = tighter_exc
-            report["subset_compile_error"] = {
-                "type": type(subset_exc).__name__,
-                "code": str(getattr(subset_exc, "code", type(subset_exc).__name__)),
-                "message": str(subset_exc)[:800],
-            }
-        return report
 
 
 def _canon_url(url: str) -> str:
@@ -623,16 +602,44 @@ def replay_sealed_run(
     *,
     out_dir: Path | None = None,
     verify_artifacts: bool = True,
+    recorded_seal_sha256: str | None = None,
 ) -> dict[str, Any]:
+    if not recorded_seal_sha256:
+        raise ValueError(
+            "recorded_seal_sha256 is required and must come from outside the archive copy"
+        )
+    from research_swarm.publication import VerifiedReplayOrigin
+
+    origin = VerifiedReplayOrigin(
+        seal_sha256=recorded_seal_sha256,
+        origin_kind="catalog_matched",
+    )
     run_dir = run_dir.expanduser().resolve()
-    payload = load_checkpoint_payload(run_dir)
+    dest = (out_dir or (run_dir / "replay")).expanduser().resolve()
+    assert_replay_destination_safe(run_dir, dest)
+    from research_swarm.archive import anchored_seal_inventory
+
+    archive = _archive_for_run_dir(run_dir)
+    inventory = anchored_seal_inventory(archive, recorded_seal_sha256)
+    payload = load_checkpoint_payload(
+        run_dir,
+        recorded_seal_sha256=recorded_seal_sha256,
+        inventory=inventory,
+        archive=archive,
+    )
     result = ControllerResult.from_sealed_payload(payload)
-    request = load_request(run_dir, result)
+    request = load_request(
+        run_dir,
+        result,
+        recorded_seal_sha256=recorded_seal_sha256,
+        inventory=inventory,
+        archive=archive,
+    )
     premerge = rebuild_premerge_ledger(result, request)
     staged = restage_attempt_outputs(result)
     merge_restaged(result, run_dir, verify_artifacts=verify_artifacts)
     compiled = compile_replayed(
-        result, run_dir, verify_artifacts=verify_artifacts
+        result, run_dir, verify_artifacts=verify_artifacts, origin=origin
     )
     metrics = measure_sources_and_claims(
         result, synthesis_claims=int(compiled["synthesis_claims"])
@@ -651,9 +658,9 @@ def replay_sealed_run(
         "full_compile_error": compiled["full_compile_error"],
         "subset_omitted": compiled["subset_omitted"],
         "subset_compile_error": compiled["subset_compile_error"],
+        "derived_from_seal": compiled.get("derived_from_seal"),
         **metrics,
     }
-    dest = (out_dir or (run_dir / "replay")).expanduser().resolve()
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "controller-result.v1.json").write_text(
         json.dumps(result.to_dict(), ensure_ascii=False, indent=2) + "\n",
@@ -673,6 +680,39 @@ def replay_sealed_run(
     serialisable["exclusive_urls"] = report["exclusive_urls"]
     (dest / "metrics.json").write_text(
         json.dumps(serialisable, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    derived = compiled.get("derived_from_seal")
+    from research_swarm.engine_identity import capture_engine_identity, receipt_engine
+    from research_swarm.research_record import build_research_record
+
+    engine = receipt_engine(capture_engine_identity())
+    omitted = compiled.get("subset_omitted") or {}
+    record = build_research_record(
+        result.to_dict(),
+        state=result.state,
+        contract_document=document,
+        failure_notice="",
+        inaccessible_audit_notice="",
+        derived_from_seal=derived if isinstance(derived, Mapping) else None,
+    )
+    receipt = {
+        "schema_version": "run-receipt.v1",
+        "run_id": result.run_id,
+        "state": result.state,
+        "engine": engine,
+        "contract_emitted": compiled["contract_emitted"],
+        "derived_from_seal": derived,
+        "omitted_claims": list(omitted.get("omitted_claims") or []),
+        "omitted_packets": list(omitted.get("omitted_packets") or []),
+        "downgraded_claims": list(omitted.get("downgraded_claims") or []),
+    }
+    (dest / "research-record.v1.json").write_text(
+        json.dumps(record, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (dest / "run-receipt.v1.json").write_text(
+        json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     report["out_dir"] = str(dest)
@@ -697,11 +737,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="skip retained-artifact byte checks (tests only)",
     )
+    parser.add_argument(
+        "--recorded-seal-sha256",
+        required=True,
+        help="catalog-recorded seal digest of the original run; never hashed from this copy",
+    )
     args = parser.parse_args(argv)
     report = replay_sealed_run(
         args.run,
         out_dir=args.out,
         verify_artifacts=not args.no_verify_artifacts,
+        recorded_seal_sha256=args.recorded_seal_sha256,
     )
     printable = {
         key: value
