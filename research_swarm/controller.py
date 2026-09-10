@@ -67,6 +67,7 @@ from .source_origin import (
     sources_by_id,
     summarize_sources_by_origin,
     tool_call_counts,
+    web_url_discovery_metrics,
     verification_class_from_profile,
 )
 from .tool_policy import (
@@ -398,6 +399,26 @@ def _canonical_locator(url: str | None) -> str | None:
         return canonical_url(url)
     except PolicyViolation:
         return url.strip()
+
+
+def _member_id_for_branch(result: ControllerResult, branch: DynamicBranch) -> str | None:
+    binding = result.roster_bindings.get(branch.branch_id)
+    if isinstance(binding, Mapping) and binding.get("member_id"):
+        return str(binding["member_id"])
+    return None
+
+
+def _record_discovered_by(node: dict[str, Any], member_id: str | None) -> None:
+    """Append a discovering member on the canonical node. Unknown stays empty."""
+
+    if not member_id:
+        return
+    current = node.get("discovered_by")
+    if not isinstance(current, list):
+        current = []
+    if member_id not in current:
+        current.append(member_id)
+    node["discovered_by"] = current
 
 
 def bind_discovered_via(
@@ -3023,6 +3044,7 @@ class ResearchController:
                     "origin_event_id": None,
                     "declared_audit_source": True,
                     "declaration_kind": "seed_url",
+                    "discovered_by": [],
                 }
             )
             source_event_id = self._emit(
@@ -3090,6 +3112,7 @@ class ResearchController:
                 "declaration_kind": "local_source",
                 "local_source_sha256": row["source_sha256"],
                 "local_source_captured_at": row["captured_at"],
+                "discovered_by": [],
             }
             result.retained_artifacts.append(retained)
             result.sources.append(source)
@@ -3156,6 +3179,11 @@ class ResearchController:
                     "origin_event_id": None,
                     "declared_audit_source": False,
                     "declaration_kind": "prior_source",
+                    "discovered_by": [
+                        str(item)
+                        for item in (row.get("discovered_by") or [])
+                        if isinstance(item, str) and item
+                    ],
                 }
             )
             existing.add(source_id)
@@ -3308,6 +3336,7 @@ class ResearchController:
                     "origin_event_id": None,
                     "declared_audit_source": True,
                     "declaration_kind": "seed_url",
+                    "discovered_by": [],
                 }
             )
             source_event_id = self._emit(
@@ -4148,6 +4177,7 @@ class ResearchController:
         batch_ids: set[str],
     ) -> list[dict[str, Any]]:
         added: list[dict[str, Any]] = []
+        member_id = _member_id_for_branch(result, branch)
         for proposed in sources:
             source_id = str(proposed["source_id"])
             parent = proposed.get("parent_source_id")
@@ -4235,6 +4265,7 @@ class ResearchController:
             else:
                 duplicate = duplicate or content_duplicate
             if duplicate is not None:
+                _record_discovered_by(duplicate, member_id)
                 if source_id != duplicate["source_id"]:
                     result.source_aliases[source_id] = duplicate["source_id"]
                 if (
@@ -4314,6 +4345,9 @@ class ResearchController:
                             None,
                         )
                         if prior_url_node is not None:
+                            for item in prior_url_node.get("discovered_by") or []:
+                                if isinstance(item, str) and item:
+                                    _record_discovered_by(duplicate, item)
                             result.sources.remove(prior_url_node)
                             source_index.pop(prior_url_node["source_id"], None)
                             result.source_aliases[prior_url_node["source_id"]] = duplicate["source_id"]
@@ -4363,6 +4397,7 @@ class ResearchController:
                 "origin_event_id": None,
                 "observed_urls": [url] if url else [],
                 "version_of_source_id": version_of_source_id,
+                "discovered_by": [member_id] if member_id else [],
             }
             if source["kind"] in {"signal", "lead", "echo"} and not source.get("exact_gap"):
                 source["exact_gap"] = "Source is discovery lineage, not retained decision material."
@@ -4933,6 +4968,7 @@ class ResearchController:
             counts[row["state"]] += 1
         ResearchController._prepare_lineage(result)
         annotate_coverage_origins(result.coverage)
+        discovery = web_url_discovery_metrics(result.sources)
         result.coverage_manifest = {
             "bounded_to": "provider_visible_result_set",
             "completeness_claim": False,
@@ -4950,6 +4986,8 @@ class ResearchController:
                 evidence=result.evidence,
                 claims=result.claims,
             ),
+            "n_web_exclusive": discovery["n_web_exclusive"],
+            "shared_urls": discovery["shared_urls"],
         }
 
     @staticmethod

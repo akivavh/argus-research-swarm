@@ -346,10 +346,10 @@ def test_ledger_with_x_web_and_local_sources_reports_origin(
         assert row.get("origin") in {"x", "web", "local"}
     summary = result.coverage_manifest["sources_by_origin"]
     assert summary["x"]["retained"] == 1
-    assert summary["x"]["exclusive"] == 1
+    assert summary["x"]["single_origin"] == 1
     assert summary["web"]["retained"] >= 1
     assert summary["local"]["retained"] == 1
-    assert summary["local"]["exclusive"] == 1
+    assert summary["local"]["single_origin"] == 1
     assert summary["tool_calls"]["XSearch"] >= 1
     assert summary["tool_calls"]["WebFetch"] >= 1
     record = build_research_record(
@@ -411,9 +411,9 @@ def test_summarize_sources_by_origin_counts_exclusive_mixed_locators() -> None:
         "supporting_claims": 0,
         "contradicting_claims": 0,
     }
-    assert summary["x"] == {"retained": 2, "exclusive": 1, **zeros}
-    assert summary["web"] == {"retained": 1, "exclusive": 1, **zeros}
-    assert summary["local"] == {"retained": 1, "exclusive": 1, **zeros}
+    assert summary["x"] == {"retained": 2, "single_origin": 1, **zeros}
+    assert summary["web"] == {"retained": 1, "single_origin": 1, **zeros}
+    assert summary["local"] == {"retained": 1, "single_origin": 1, **zeros}
     assert summary["tool_calls"] == {
         "XSearch": 2,
         "WebSearch": 1,

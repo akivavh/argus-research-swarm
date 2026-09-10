@@ -13,9 +13,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
@@ -48,7 +47,6 @@ PROVIDER_FAIL_CODES = frozenset(
         "WORKER_CANCELLED",
     }
 )
-MEMBER_BRANCH_RE = re.compile(r"^branch:roster:(m\d+)$")
 CHECKPOINT_RELATIVE = "runtime/checkpoint.v1.json"
 REQUEST_RELATIVE = "request.v1.json"
 _PROTECTED_RUN_TREES = frozenset(
@@ -536,19 +534,11 @@ def measure_sources_and_claims(
     *,
     synthesis_claims: int,
 ) -> dict[str, Any]:
-    unique: set[str] = set()
-    url_branches: dict[str, set[str]] = defaultdict(set)
-    for src in result.sources:
-        if not isinstance(src, dict):
-            continue
-        url = _source_http_url(src)
-        if not url:
-            continue
-        unique.add(url)
-        match = MEMBER_BRANCH_RE.match(str(src.get("branch_id") or ""))
-        if match:
-            url_branches[url].add(match.group(1))
-    exclusive = {url for url, members in url_branches.items() if len(members) == 1}
+    from research_swarm.source_origin import web_url_discovery_metrics
+
+    discovery = web_url_discovery_metrics(
+        [src for src in result.sources if isinstance(src, dict)]
+    )
     failed = Counter(str(row.get("code") or "") for row in result.failed_branches)
     origin = {}
     manifest = result.coverage_manifest if isinstance(result.coverage_manifest, dict) else {}
@@ -572,10 +562,11 @@ def measure_sources_and_claims(
         and row.get("discovered_via") != row.get("source_id")
     )
     return {
-        "n_web_unique": len(unique),
-        "n_web_exclusive": len(exclusive),
-        "unique_urls": sorted(unique),
-        "exclusive_urls": sorted(exclusive),
+        "n_web_unique": discovery["n_web_unique"],
+        "n_web_exclusive": discovery["n_web_exclusive"],
+        "shared_urls": discovery["shared_urls"],
+        "unique_urls": discovery["unique_urls"],
+        "exclusive_urls": discovery["exclusive_urls"],
         "n_claims_emitted": len(result.claims),
         "n_synthesis_claims": synthesis_claims,
         "n_sources": len(result.sources),

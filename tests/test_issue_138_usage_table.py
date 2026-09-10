@@ -157,6 +157,7 @@ def test_corpus_table_columns_and_counts_from_sealed_stdout(
                 "source_id": "s1",
                 "url": "https://example.com/a",
                 "branch_id": "branch:roster:m1",
+                "discovered_by": ["m1"],
             }
         ],
         synthesis_claims=[{"claim_id": "c1"}],
@@ -180,6 +181,7 @@ def test_corpus_table_columns_and_counts_from_sealed_stdout(
                 "source_id": "s2",
                 "url": "https://example.com/b",
                 "branch_id": "branch:roster:m1",
+                "discovered_by": ["m1"],
             }
         ],
         synthesis_claims=[{"claim_id": "c2"}],
@@ -193,7 +195,7 @@ def test_corpus_table_columns_and_counts_from_sealed_stdout(
     assert "cache" in out.lower()
 
 
-def test_question_series_uses_post_dedup_exclusivity_and_does_not_treat_partial_as_exact(
+def test_question_series_uses_discovered_by_exclusivity_and_does_not_treat_partial_as_exact(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     complete, complete_digest = _sealed_panel(
@@ -218,21 +220,19 @@ def test_question_series_uses_post_dedup_exclusivity_and_does_not_treat_partial_
                 "source_id": "s1",
                 "url": "https://example.com/only-m1",
                 "branch_id": "branch:roster:m1",
+                "discovered_by": ["m1"],
             },
             {
                 "source_id": "s2",
                 "url": "https://example.com/only-m2",
                 "branch_id": "branch:roster:m2",
+                "discovered_by": ["m2"],
             },
             {
                 "source_id": "s3",
                 "url": "https://example.com/shared",
                 "branch_id": "branch:roster:m1",
-            },
-            {
-                "source_id": "s4",
-                "url": "https://example.com/shared",
-                "branch_id": "branch:roster:m2",
+                "discovered_by": ["m1", "m2"],
             },
         ],
         synthesis_claims=[{"claim_id": "c1"}],

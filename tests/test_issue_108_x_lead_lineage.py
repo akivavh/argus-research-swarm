@@ -110,7 +110,7 @@ def test_x_lead_then_web_fetch_binds_discovered_via_and_counters(tmp_path: Path)
     assert summary["web"]["retained"] == 2
     assert summary["x"]["retained"] == 0
     for origin in ("x", "web", "local"):
-        for key in ("leads", "verified_via", "supporting_claims", "retained", "exclusive"):
+        for key in ("leads", "verified_via", "supporting_claims", "retained", "single_origin"):
             assert key in summary[origin]
 
     verified = next(item for item in result.claims if item["claim_id"].endswith("verified"))
