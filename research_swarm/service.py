@@ -1078,13 +1078,21 @@ class ResearchService:
             reject_width_without_explicit_ceiling(
                 member_count, parsed.usage_budget or {}
             )
+            estimate_roster = validated_roster
+            if estimate_roster is None:
+                # AUTO + allow_controller_owned_topology may start without a
+                # client roster. Width is 1 (not the documented 16 default).
+                estimate_roster = {"members": [{}]}
             estimate = estimate_usage(
                 request=request_dict,
-                roster=validated_roster,
+                roster=estimate_roster,
                 samples=collect_sealed_usage_samples(
                     self.catalog, self.owner_id, self.client_id
                 ),
             )
+            if validated_roster is None:
+                estimate["member_count"] = 0
+                estimate["roster_absent"] = True
         except Exception as exc:
             raise self._translate(exc) from exc
         if estimate["exceeds_ceiling"] and not estimate["acknowledge_over_estimate"]:
