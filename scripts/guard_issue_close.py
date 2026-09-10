@@ -20,6 +20,7 @@ no como `use_tool`.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -60,6 +61,7 @@ _FILE_FLAG = re.compile(
     r"""(?:--body-file|--file|-F)(?:\s*=\s*|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))""",
     re.I,
 )
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 _MCP_PR_TOOLS = frozenset(
     {"create_pull_request", "update_pull_request", "merge_pull_request"}
 )
@@ -103,8 +105,21 @@ def _merge_pr_number(command: str) -> str | None:
     return match.group(1) if match else None
 
 
+def _parse_pr_view_stdout(raw: str) -> tuple[str, str] | None:
+    """Parse `gh pr view --json title,body`, including ANSI-colored stdout."""
+    cleaned = _ANSI.sub("", raw or "")
+    try:
+        data = json.loads(cleaned)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    return str(data.get("title") or ""), str(data.get("body") or "")
+
+
 def _remote_pr_fields(number: str, cwd: Path) -> tuple[str, str] | None:
     """Title and body of a numbered PR, or None if they cannot be read."""
+    env = {**os.environ, "NO_COLOR": "1", "CLICOLOR": "0"}
     try:
         proc = subprocess.run(
             ["gh", "pr", "view", number, "--json", "title,body"],
@@ -112,18 +127,13 @@ def _remote_pr_fields(number: str, cwd: Path) -> tuple[str, str] | None:
             capture_output=True,
             text=True,
             timeout=10,
+            env=env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
     if proc.returncode != 0:
         return None
-    try:
-        data = json.loads(proc.stdout or "{}")
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    return str(data.get("title") or ""), str(data.get("body") or "")
+    return _parse_pr_view_stdout(proc.stdout or "")
 
 
 def _fill_messages(command: str, cwd: Path) -> list[str]:
