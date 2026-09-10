@@ -224,8 +224,10 @@ max 3.2 M. Cache reads are **76 %** of this sealed volume. Historical
 per worker; cache reads **69 %**.
 
 Same question (the design-laws audit of #49), regenerated from the original
-seals with post-dedup exclusive web sources
-(`scripts.replay_sealed_run.measure_sources_and_claims`). Retained claims are
+seals with exclusive web sources from `discovered_by` on the canonical node
+(`scripts.replay_sealed_run.measure_sources_and_claims`; unknown attribution
+is not exclusive). Historical rows below were measured under the post-dedup
+branch-id rule and are not rewritten here. Retained claims are
 `synthesis.claims` on that seal, not emitted observations and not a later
 derivation.
 

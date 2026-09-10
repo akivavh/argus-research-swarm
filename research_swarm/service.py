@@ -2949,6 +2949,7 @@ class ResearchService:
             annotate_source_origins,
             summarize_sources_by_origin,
             tool_call_counts,
+            web_url_discovery_metrics,
             with_published_claim_contributions,
         )
         from .tool_policy import receipt_tool_policy
@@ -2962,7 +2963,12 @@ class ResearchService:
         annotate_source_origins(
             [row for row in sources if isinstance(row, Mapping)]
         )
+        discovery_metrics = web_url_discovery_metrics(
+            [row for row in sources if isinstance(row, Mapping)]
+        )
         manifest = dict(result_dict.get("coverage_manifest") or {})
+        manifest["n_web_exclusive"] = discovery_metrics["n_web_exclusive"]
+        manifest["shared_urls"] = discovery_metrics["shared_urls"]
         origin_summary = manifest.get("sources_by_origin")
         if not isinstance(origin_summary, Mapping):
             origin_summary = summarize_sources_by_origin(
@@ -3089,6 +3095,8 @@ class ResearchService:
             ),
             "coverage_manifest": manifest,
             "sources_by_origin": dict(origin_summary),
+            "n_web_exclusive": discovery_metrics["n_web_exclusive"],
+            "shared_urls": discovery_metrics["shared_urls"],
             **({"tool_policy": echoed_policy} if echoed_policy else {}),
             "branch_budget": _receipt_branch_budget(
                 request_payload if isinstance(request_payload, Mapping) else None

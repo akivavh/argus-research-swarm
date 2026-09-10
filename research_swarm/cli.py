@@ -414,6 +414,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="catalog filter: exclusive created_at upper bound (ISO-8601)",
     )
     campaign_audit.add_argument("--limit", type=int, default=200)
+    campaign_excl = campaign_sub.add_parser(
+        "audit-exclusivity",
+        help="cross-arm URL exclusivity from two explicit run-id lists",
+    )
+    campaign_excl.add_argument(
+        "--left",
+        nargs="+",
+        required=True,
+        metavar="RUN_ID",
+        help="run ids in the first set",
+    )
+    campaign_excl.add_argument(
+        "--right",
+        nargs="+",
+        required=True,
+        metavar="RUN_ID",
+        help="run ids in the second set",
+    )
 
     interface_verification = sub.add_parser(
         "interface-verification",
@@ -704,6 +722,49 @@ def _dispatch_live_campaign(
         raise ServiceError(exc.code, exc.message) from exc
 
 
+def _http_urls_for_run(catalogs: Sequence[Any], run_id: str) -> set[str]:
+    from .source_origin import web_url_discovery_metrics
+
+    for catalog in catalogs:
+        archive = catalog.archive(run_id)
+        path = archive.path / "final" / "controller-result.v1.json"
+        if not path.is_file():
+            continue
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            continue
+        sources = [
+            row for row in (payload.get("sources") or []) if isinstance(row, Mapping)
+        ]
+        return set(web_url_discovery_metrics(sources)["unique_urls"])
+    raise ServiceError("AUDIT_RUN_MISSING", f"no controller-result for {run_id}")
+
+
+def _audit_paired_url_exclusivity(
+    catalogs: Sequence[Any],
+    *,
+    left_ids: Sequence[str],
+    right_ids: Sequence[str],
+) -> dict[str, Any]:
+    from .source_origin import paired_url_exclusivity
+
+    if not left_ids or not right_ids:
+        raise ServiceError(
+            "AUDIT_PAIRED_SETS_REQUIRED",
+            "audit-exclusivity requires --left and --right run id lists",
+        )
+    left_urls: set[str] = set()
+    right_urls: set[str] = set()
+    for run_id in left_ids:
+        left_urls |= _http_urls_for_run(catalogs, run_id)
+    for run_id in right_ids:
+        right_urls |= _http_urls_for_run(catalogs, run_id)
+    payload = paired_url_exclusivity(sorted(left_urls), sorted(right_urls))
+    payload["left_run_ids"] = list(left_ids)
+    payload["right_run_ids"] = list(right_ids)
+    return payload
+
+
 def _dispatch_campaign(
     args: argparse.Namespace,
     *,
@@ -729,6 +790,12 @@ def _dispatch_campaign(
                 since=args.since,
                 until=args.until,
                 limit=args.limit,
+            )
+        if command == "audit-exclusivity":
+            return _audit_paired_url_exclusivity(
+                catalogs,
+                left_ids=list(args.left or ()),
+                right_ids=list(args.right or ()),
             )
         raise AssertionError(f"unhandled campaign command: {command}")
     except CapabilityAuditError as exc:

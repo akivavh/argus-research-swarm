@@ -262,9 +262,9 @@ def test_audit_derives_capability_usage_from_events_when_receipt_lacks_block(
         "schema_version": "run-receipt.v1",
         "run_id": run_id,
         "sources_by_origin": {
-            "x": {"retained": 0, "exclusive": 0},
-            "web": {"retained": 1, "exclusive": 1},
-            "local": {"retained": 0, "exclusive": 0},
+            "x": {"retained": 0, "single_origin": 0},
+            "web": {"retained": 1, "single_origin": 1},
+            "local": {"retained": 0, "single_origin": 0},
             "tool_calls": {"XSearch": 0, "WebSearch": 2, "WebFetch": 1},
         },
     }
@@ -318,9 +318,9 @@ def test_audit_derives_capability_usage_from_events_when_receipt_lacks_block(
 
 def test_derive_reuses_sources_by_origin_tool_calls_without_recounting() -> None:
     origin = {
-        "x": {"retained": 0, "exclusive": 0},
-        "web": {"retained": 1, "exclusive": 1},
-        "local": {"retained": 0, "exclusive": 0},
+        "x": {"retained": 0, "single_origin": 0},
+        "web": {"retained": 1, "single_origin": 1},
+        "local": {"retained": 0, "single_origin": 0},
         "tool_calls": {"XSearch": 9, "WebSearch": 4, "WebFetch": 7},
     }
     block = derive_capability_usage(
