@@ -262,13 +262,17 @@ def estimate_usage(
 
 
 def collect_sealed_usage_samples(catalog: Any, owner_id: str, client_id: str) -> list[dict[str, Any]]:
-    """Read COMPLETED runs that already carry a catalog seal digest.
+    """Read COMPLETED runs against the catalog-anchored seal, not mutable SQLite.
 
-    Does not walk whole archives. Mode comes from the catalog request row;
-    width and tokens come from the receipt file only.
+    Uses ``Catalog._recorded_seal_digest`` (column, else ``result.seal``) and
+    ``read_path_against_recorded_seal`` so drifted receipt bytes that only
+    match ``artifacts.sha256`` are skipped. Does not call ``verify_run``.
     """
 
     import json
+
+    from .archive import ArchiveError, read_path_against_recorded_seal
+    from .catalog import Catalog
 
     samples: list[dict[str, Any]] = []
     try:
@@ -280,37 +284,56 @@ def collect_sealed_usage_samples(catalog: Any, owner_id: str, client_id: str) ->
         state_value = getattr(state, "value", state)
         if str(state_value) != "COMPLETED":
             continue
-        digest = getattr(record, "seal_sha256", None)
+        digest = Catalog._recorded_seal_digest(record)
         if not isinstance(digest, str) or not digest:
             continue
-        request = record.request if isinstance(record.request, Mapping) else {}
-        receipt_path = catalog.archive(record.run_id).path / "final" / "run-receipt.v1.json"
         try:
-            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-        except Exception:
+            archive = catalog.archive(record.run_id)
+            receipt = json.loads(
+                read_path_against_recorded_seal(
+                    archive, "final/run-receipt.v1.json", digest
+                )
+            )
+        except (ArchiveError, OSError, json.JSONDecodeError, UnicodeError):
             continue
+        mode = None
+        mode_source = "receipt"
+        try:
+            request_doc = json.loads(
+                read_path_against_recorded_seal(archive, "request.v1.json", digest)
+            )
+            if isinstance(request_doc, Mapping):
+                mode = request_doc.get("mode")
+                mode_source = "anchored_request"
+        except (ArchiveError, OSError, json.JSONDecodeError, UnicodeError):
+            mode_source = "catalog_index_unverified"
+            request_doc = record.request if isinstance(record.request, Mapping) else {}
+            mode = request_doc.get("mode") if isinstance(request_doc, Mapping) else None
         rows = receipt.get("provider_receipts") or []
-        totals = [
-            int(row["total_tokens"])
-            for row in rows
-            if isinstance(row, Mapping)
-            and isinstance(row.get("total_tokens"), int)
-            and not isinstance(row.get("total_tokens"), bool)
-        ]
-        if totals:
-            total = sum(totals)
-        else:
-            telemetry = receipt.get("telemetry") if isinstance(receipt.get("telemetry"), Mapping) else {}
-            total = telemetry.get("total_tokens")
-            if not isinstance(total, int) or isinstance(total, bool):
-                continue
+        known: list[int] = []
+        missing = False
+        if isinstance(rows, list) and rows:
+            for row in rows:
+                if not isinstance(row, Mapping):
+                    missing = True
+                    continue
+                tokens = row.get("total_tokens")
+                if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0:
+                    known.append(tokens)
+                else:
+                    missing = True
+        if missing or not known:
+            # Partial usage is not an exact total; skip rather than under-count.
+            continue
+        total = sum(known)
         members = receipt.get("roster_members") or []
         width = len(members) if isinstance(members, list) and members else 0
         if width < 1:
             continue
         samples.append(
             {
-                "mode": request.get("mode", "AUTO"),
+                "mode": mode or "AUTO",
+                "mode_source": mode_source,
                 "width": width,
                 "total_tokens": total,
                 "sealed": True,

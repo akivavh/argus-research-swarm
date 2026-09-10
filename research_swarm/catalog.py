@@ -607,6 +607,78 @@ class Catalog:
         if capacity_cols and "cell_slot" not in capacity_cols:
             connection.execute("ALTER TABLE campaign_capacity ADD COLUMN cell_slot TEXT")
 
+    @staticmethod
+    def _assert_campaign_wall(started_at: str, wall: int, campaign_id: str) -> None:
+        from datetime import datetime as dt
+
+        from .campaign_policy import CAMPAIGN_WALL_EXCEEDED, CampaignReservationError
+
+        try:
+            origin = dt.fromisoformat(str(started_at).replace("Z", "+00:00"))
+            now = dt.fromisoformat(utc_now().replace("Z", "+00:00"))
+        except Exception as exc:
+            raise CampaignReservationError(
+                CAMPAIGN_WALL_EXCEEDED,
+                f"campaign {campaign_id} wall clock cannot be read",
+            ) from exc
+        if (now - origin).total_seconds() > wall:
+            raise CampaignReservationError(
+                CAMPAIGN_WALL_EXCEEDED,
+                f"campaign {campaign_id} exceeded max_wall_s={wall}",
+            )
+
+    @staticmethod
+    def _campaign_snapshot_from_connection(
+        connection: sqlite3.Connection,
+        *,
+        owner_id: str,
+        client_id: str,
+        campaign_id: str,
+        cell_slot: str,
+        digest: str,
+        policy: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        def _sum(kind: str, statuses: tuple[str, ...]) -> int:
+            placeholders = ",".join("?" * len(statuses))
+            return int(
+                connection.execute(
+                    "SELECT COALESCE(SUM(units),0) FROM campaign_capacity "
+                    "WHERE owner_id=? AND client_id=? AND campaign_id=? "
+                    f"AND kind=? AND status IN ({placeholders})",
+                    (owner_id, client_id, campaign_id, kind, *statuses),
+                ).fetchone()[0]
+            )
+
+        token_cap = policy.get("max_total_tokens")
+        reserved_runs = _sum("run", ("reserved", "consumed"))
+        reserved_sessions = _sum("session", ("reserved", "consumed"))
+        reserved_tokens = _sum("tokens", ("reserved", "consumed"))
+        consumed_tokens = _sum("tokens", ("consumed",))
+        return {
+            "campaign_id": campaign_id,
+            "cell_slot": cell_slot,
+            "policy_digest": digest,
+            "policy": dict(policy),
+            "authorized": {
+                "runs": int(policy["max_runs"]),
+                "sessions": int(policy["max_physical_sessions"]),
+                "tokens": token_cap,
+            },
+            "reserved": {
+                "runs": reserved_runs,
+                "sessions": reserved_sessions,
+                "tokens": reserved_tokens,
+            },
+            "consumed": {"tokens": consumed_tokens},
+            "remaining": {
+                "runs": int(policy["max_runs"]) - reserved_runs,
+                "sessions": int(policy["max_physical_sessions"]) - reserved_sessions,
+                "tokens": (
+                    None if token_cap is None else int(token_cap) - reserved_tokens
+                ),
+            },
+        }
+
     def reserve_campaign_start(
         self,
         *,
@@ -682,20 +754,27 @@ class Catalog:
                     f"campaign {campaign_id} max_wall_s=0 is immediate exhaustion, not unlimited",
                 )
             if wall > 0:
-                from datetime import datetime as dt
-
-                try:
-                    origin = dt.fromisoformat(str(started_at).replace("Z", "+00:00"))
-                except Exception as exc:
+                self._assert_campaign_wall(started_at, wall, campaign_id)
+            existing_cell = connection.execute(
+                "SELECT idempotency_key, run_id FROM campaign_cells "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=? AND cell_slot=?",
+                (owner_id, client_id, campaign_id, cell_slot),
+            ).fetchone()
+            if existing_cell is not None:
+                if str(existing_cell["idempotency_key"]) != idempotency_key:
                     raise CampaignReservationError(
-                        CAMPAIGN_WALL_EXCEEDED,
-                        f"campaign {campaign_id} wall clock cannot be read",
-                    ) from exc
-                if (dt.now(origin.tzinfo) - origin).total_seconds() > wall:
-                    raise CampaignReservationError(
-                        CAMPAIGN_WALL_EXCEEDED,
-                        f"campaign {campaign_id} exceeded max_wall_s={wall}",
+                        CAMPAIGN_CELL_SLOT_USED,
+                        f"campaign {campaign_id} cell_slot {cell_slot!r} is already used",
                     )
+                return self._campaign_snapshot_from_connection(
+                    connection,
+                    owner_id=owner_id,
+                    client_id=client_id,
+                    campaign_id=campaign_id,
+                    cell_slot=cell_slot,
+                    digest=digest,
+                    policy=sealed_policy,
+                )
             try:
                 connection.execute(
                     "INSERT INTO campaign_cells("
@@ -880,6 +959,13 @@ class Catalog:
                     CAMPAIGN_WALL_EXCEEDED,
                     f"campaign {campaign_id} max_wall_s=0 is immediate exhaustion, not unlimited",
                 )
+            started = connection.execute(
+                "SELECT created_at FROM campaign_policies "
+                "WHERE owner_id=? AND client_id=? AND campaign_id=?",
+                (owner_id, client_id, campaign_id),
+            ).fetchone()
+            if wall > 0 and started is not None:
+                self._assert_campaign_wall(started["created_at"], wall, campaign_id)
             used = connection.execute(
                 "SELECT COUNT(*) FROM campaign_capacity "
                 "WHERE owner_id=? AND client_id=? AND campaign_id=? "

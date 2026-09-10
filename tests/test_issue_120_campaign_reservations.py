@@ -13,6 +13,8 @@ from research_swarm.campaign_policy import (
     CAMPAIGN_CELL_SLOT_USED,
     CAMPAIGN_POLICY_MISMATCH,
     CAMPAIGN_RUN_CAP_EXHAUSTED,
+    CAMPAIGN_SESSION_CAP_EXHAUSTED,
+    CAMPAIGN_WALL_EXCEEDED,
     CampaignReservationError,
     campaign_policy_digest,
     normalize_campaign,
@@ -382,3 +384,154 @@ def test_contract_authorized_from_campaign_policy(tmp_path: Path) -> None:
     assert document["audit"]["budget"]["authorized"] == 8
     warning = "budget.authorized is null"
     assert warning not in " ".join(document["audit"]["warnings"])
+
+
+def test_identical_start_key_replays_without_second_reservation(tmp_path: Path) -> None:
+    catalog = Catalog(tmp_path)
+    campaign = normalize_campaign(_campaign(_policy(), cell_slot="cell-03"))
+    assert campaign is not None
+    first = catalog.reserve_campaign_start(
+        owner_id="owner",
+        client_id="codex",
+        campaign=campaign,
+        member_count=1,
+        estimated_tokens=10,
+        idempotency_key="same-key",
+    )
+    replay = catalog.reserve_campaign_start(
+        owner_id="owner",
+        client_id="codex",
+        campaign=campaign,
+        member_count=1,
+        estimated_tokens=10,
+        idempotency_key="same-key",
+    )
+    assert first["reserved"]["runs"] == replay["reserved"]["runs"] == 1
+    rows = _capacity_rows(catalog)
+    run_rows = [row for row in rows if row["kind"] == "run" and row["status"] != "released"]
+    assert len(run_rows) == 1
+
+
+def test_physical_sessions_count_retries_and_refuse_before_third(
+    tmp_path: Path,
+) -> None:
+    catalog = Catalog(tmp_path)
+    policy = _policy(max_physical_sessions=2)
+    campaign = normalize_campaign(_campaign(policy, cell_slot="cell-03"))
+    assert campaign is not None
+    catalog.reserve_campaign_start(
+        owner_id="owner",
+        client_id="codex",
+        campaign=campaign,
+        member_count=1,
+        estimated_tokens=10,
+        idempotency_key="sess",
+    )
+    catalog.bind_campaign_cell_run(
+        owner_id="owner",
+        client_id="codex",
+        campaign_id="cmp_example",
+        cell_slot="cell-03",
+        run_id="run-A",
+    )
+    catalog.reserve_campaign_session(
+        owner_id="owner",
+        client_id="codex",
+        campaign_id="cmp_example",
+        session_id="s1",
+        attempt_id="a1",
+        run_id="run-A",
+    )
+    catalog.reserve_campaign_session(
+        owner_id="owner",
+        client_id="codex",
+        campaign_id="cmp_example",
+        session_id="s2",
+        attempt_id="a2",
+        run_id="run-A",
+    )
+    with pytest.raises(CampaignReservationError) as raised:
+        catalog.reserve_campaign_session(
+            owner_id="owner",
+            client_id="codex",
+            campaign_id="cmp_example",
+            session_id="s3",
+            attempt_id="a3",
+            run_id="run-A",
+        )
+    assert raised.value.code == CAMPAIGN_SESSION_CAP_EXHAUSTED
+    replay = catalog.reserve_campaign_session(
+        owner_id="owner",
+        client_id="codex",
+        campaign_id="cmp_example",
+        session_id="s1",
+        attempt_id="a1",
+        run_id="run-A",
+    )
+    assert replay["status"] == "replay"
+
+
+def test_wall_clock_checked_before_session_with_advanced_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = Catalog(tmp_path)
+    campaign = normalize_campaign(_campaign(_policy(max_wall_s=5), cell_slot="cell-03"))
+    assert campaign is not None
+    monkeypatch.setattr(
+        "research_swarm.catalog.utc_now",
+        lambda: "2026-09-10T00:00:00.000000Z",
+    )
+    catalog.reserve_campaign_start(
+        owner_id="owner",
+        client_id="codex",
+        campaign=campaign,
+        member_count=1,
+        estimated_tokens=10,
+        idempotency_key="wall",
+    )
+    catalog.bind_campaign_cell_run(
+        owner_id="owner",
+        client_id="codex",
+        campaign_id="cmp_example",
+        cell_slot="cell-03",
+        run_id="run-A",
+    )
+    monkeypatch.setattr(
+        "research_swarm.catalog.utc_now",
+        lambda: "2026-09-10T00:00:06.000000Z",
+    )
+    with pytest.raises(CampaignReservationError) as raised:
+        catalog.reserve_campaign_session(
+            owner_id="owner",
+            client_id="codex",
+            campaign_id="cmp_example",
+            session_id="late",
+            attempt_id="a1",
+            run_id="run-A",
+        )
+    assert raised.value.code == CAMPAIGN_WALL_EXCEEDED
+
+
+def test_branch_budget_null_rejected_inside_campaign() -> None:
+    policy = _policy()
+    with pytest.raises(IntakeError, match="unbounded"):
+        validate_research_request(
+            {
+                "question": "q",
+                "deliverable": "d",
+                "campaign": _campaign(policy),
+                "branch_budget": {"max_per_lens": None, "max_total": 0, "max_waves": 0},
+            }
+        )
+
+
+def test_branch_budget_null_still_unbounded_without_campaign() -> None:
+    sealed = validate_research_request(
+        {
+            "question": "q",
+            "deliverable": "d",
+            "branch_budget": {"max_per_lens": None, "max_total": 1, "max_waves": 0},
+        }
+    )
+    assert sealed.branch_budget is not None
+    assert sealed.branch_budget["max_per_lens"] is None

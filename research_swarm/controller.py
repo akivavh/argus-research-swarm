@@ -1055,7 +1055,14 @@ class ResearchController:
 
         try:
             self._recover_checkpoint(result, branch_index)
+            self._restore_observed_budget(result)
             if result.state == "BLOCKED":
+                self._checkpoint(result)
+                return result
+            if self._budget_halt_reason(result):
+                result.telemetry["budget_stop_reason"] = self._budget_halt_reason(result)
+                result.stop_reason = str(result.telemetry["budget_stop_reason"])
+                result.state = "COMPLETED"
                 self._checkpoint(result)
                 return result
             self._merge_staged_results(
@@ -1813,8 +1820,15 @@ class ResearchController:
         return None
 
     def _note_retrieved_usage(
-        self, result: ControllerResult, outcome: ProviderResult | ProviderError
+        self,
+        result: ControllerResult,
+        outcome: ProviderResult | ProviderError,
+        *,
+        attempt_id: str | None = None,
     ) -> None:
+        counted = result.telemetry.setdefault("budget_counted_attempt_ids", [])
+        if attempt_id and attempt_id in counted:
+            return
         tokens = self._receipt_total_tokens(outcome)
         observed = result.telemetry.setdefault("budget_observed_tokens", 0)
         if tokens is None:
@@ -1825,8 +1839,30 @@ class ResearchController:
                 "Scripted provider has no authoritative token or cost telemetry."
             ):
                 result.telemetry["budget_usage_missing"] = True
+            if attempt_id:
+                counted.append(attempt_id)
             return
         result.telemetry["budget_observed_tokens"] = int(observed) + int(tokens)
+        if attempt_id:
+            counted.append(attempt_id)
+
+    def _restore_observed_budget(self, result: ControllerResult) -> None:
+        """Re-apply tokens from checkpointed receipts without double-counting."""
+
+        counted = result.telemetry.setdefault("budget_counted_attempt_ids", [])
+        observed = int(result.telemetry.get("budget_observed_tokens") or 0)
+        for attempt in result.attempts:
+            if attempt.attempt_id in counted:
+                continue
+            receipt = attempt.receipt
+            if not isinstance(receipt, Mapping):
+                continue
+            raw = receipt.get("total_tokens")
+            if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+                observed += raw
+                counted.append(attempt.attempt_id)
+        result.telemetry["budget_observed_tokens"] = observed
+        result.telemetry["budget_counted_attempt_ids"] = counted
 
     def _budget_halt_reason(self, result: ControllerResult) -> str | None:
         ceiling = self._usage_ceiling(result)
@@ -1900,7 +1936,9 @@ class ResearchController:
                         outcomes[attempt_id] = ProviderError(
                             "PROVIDER_INVOCATION_FAILED", str(exc), ambiguous=True
                         )
-                    self._note_retrieved_usage(result, outcomes[attempt_id])
+                    self._note_retrieved_usage(
+                        result, outcomes[attempt_id], attempt_id=attempt_id
+                    )
                     halt = self._budget_halt_reason(result)
                     if halt:
                         result.telemetry["budget_stop_reason"] = halt
@@ -4862,6 +4900,7 @@ class ResearchController:
                 "budget_usage_missing",
                 "budget_stop_reason",
                 "stopped_by_budget",
+                "budget_counted_attempt_ids",
             )
             if isinstance(result.telemetry, Mapping) and key in result.telemetry
         }

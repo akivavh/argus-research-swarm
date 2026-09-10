@@ -254,6 +254,8 @@ def _receipt_usage_budget(
         ceiling = budget.get("max_total_tokens")
     if ceiling is None:
         ceiling = estimate.get("ceiling")
+    if missing:
+        actual = None
     return {
         "estimate": estimate.get("projected_total"),
         "ceiling": ceiling,
@@ -268,22 +270,19 @@ def _receipt_usage_budget(
 
 
 def _receipt_campaign(
-    run_root: Path, request: Mapping[str, Any] | None
+    request: Mapping[str, Any] | None,
+    snapshot: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     if not isinstance(request, Mapping) or not isinstance(request.get("campaign"), Mapping):
         return None
-    estimate_path = run_root / "runtime" / "usage-estimate.v1.json"
-    reservation: Mapping[str, Any] = {}
-    if estimate_path.is_file():
-        try:
-            loaded = json.loads(estimate_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            loaded = {}
-        if isinstance(loaded, Mapping) and isinstance(loaded.get("campaign"), Mapping):
-            reservation = loaded["campaign"]
     block = dict(request["campaign"])
-    if reservation:
-        block.update({key: reservation[key] for key in ("authorized", "reserved", "consumed", "remaining") if key in reservation})
+    policy = block.get("policy")
+    if isinstance(policy, Mapping):
+        block["policy"] = dict(policy)
+    if isinstance(snapshot, Mapping):
+        for key in ("authorized", "reserved", "consumed", "remaining"):
+            if key in snapshot:
+                block[key] = snapshot[key]
     return block
 
 
@@ -1042,6 +1041,154 @@ class ResearchService:
             },
         }
 
+    def _start_attachment_loader(
+        self, parsed: Any, validated_roster: Mapping[str, Any] | None
+    ) -> Callable[[], Any] | None:
+        if not parsed.local_sources:
+            from .lots import assign_lots_to_members
+            from .models import is_batch_mode
+
+            topology = (
+                str(validated_roster.get("topology"))
+                if validated_roster is not None
+                else parsed.mode.value
+            )
+            if parsed.lots and not is_batch_mode(topology):
+                raise ServiceError(
+                    "LOTS_ONLY_FOR_BATCHES",
+                    "lots are only valid for BATCHES; PANEL replicates the full corpus",
+                )
+            if is_batch_mode(topology) and not parsed.lots:
+                raise ServiceError(
+                    "LOTS_REQUIRED",
+                    "BATCHES requires declared lots so each causal group stays whole.",
+                )
+            return None
+        from .local_sources import MAX_LOCAL_SOURCE_TOTAL_BYTES, freeze_local_sources
+        from .lots import assign_lots_to_members, reject_lots_over_budget
+        from .models import is_batch_mode
+
+        topology = (
+            str(validated_roster.get("topology"))
+            if validated_roster is not None
+            else parsed.mode.value
+        )
+        if parsed.lots and not is_batch_mode(topology):
+            raise ServiceError(
+                "LOTS_ONLY_FOR_BATCHES",
+                "lots are only valid for BATCHES; PANEL replicates the full corpus",
+            )
+        if is_batch_mode(topology) and not parsed.lots:
+            raise ServiceError(
+                "LOTS_REQUIRED",
+                "BATCHES requires declared lots so each causal group stays whole.",
+            )
+        max_total = MAX_LOCAL_SOURCE_TOTAL_BYTES
+        if parsed.lots:
+            max_total = len(parsed.lots) * MAX_LOCAL_SOURCE_TOTAL_BYTES
+            if validated_roster is not None:
+                assign_lots_to_members(
+                    parsed.lots, validated_roster.get("members") or []
+                )
+
+        def load_local_sources() -> Any:
+            frozen = freeze_local_sources(
+                parsed.local_sources, max_total_bytes=max_total
+            )
+            if parsed.lots and frozen is not None:
+                reject_lots_over_budget(
+                    parsed.lots,
+                    {
+                        item.request_path: item.canonical_byte_count
+                        for item in frozen.sources
+                    },
+                )
+            return frozen
+
+        return load_local_sources
+
+    def _preflight_usage_and_campaign(
+        self,
+        parsed: Any,
+        request_dict: Mapping[str, Any],
+        validated_roster: Mapping[str, Any] | None,
+        *,
+        idempotency_key: str,
+        prior_campaign: Mapping[str, Any] | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        from .usage_budget import (
+            USAGE_BUDGET_EXCEEDED,
+            collect_sealed_usage_samples,
+            estimate_usage,
+            reject_width_without_explicit_ceiling,
+            roster_member_count,
+        )
+
+        campaign = parsed.campaign
+        if prior_campaign and not campaign:
+            raise ServiceError(
+                "CAMPAIGN_REQUIRED_FOR_CONTINUATION",
+                "the prior run is campaign-bound; continue_research must declare "
+                "the same campaign id/digest and a new cell_slot",
+            )
+        if prior_campaign and campaign:
+            if str(campaign.get("id")) != str(prior_campaign.get("id")):
+                raise ServiceError(
+                    "CAMPAIGN_POLICY_MISMATCH",
+                    "continue_research cannot switch campaign id",
+                )
+            if str(campaign.get("policy_digest")) != str(prior_campaign.get("policy_digest")):
+                raise ServiceError(
+                    "CAMPAIGN_POLICY_MISMATCH",
+                    "continue_research must echo the sealed campaign policy_digest",
+                )
+        member_count = roster_member_count(validated_roster)
+        try:
+            reject_width_without_explicit_ceiling(
+                member_count, parsed.usage_budget or {}
+            )
+            estimate_roster = validated_roster
+            if estimate_roster is None:
+                estimate_roster = {"members": [{}]}
+            estimate = estimate_usage(
+                request=request_dict,
+                roster=estimate_roster,
+                samples=collect_sealed_usage_samples(
+                    self.catalog, self.owner_id, self.client_id
+                ),
+            )
+            if validated_roster is None:
+                estimate["member_count"] = 0
+                estimate["roster_absent"] = True
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        if estimate["exceeds_ceiling"] and not estimate["acknowledge_over_estimate"]:
+            raise ServiceError(
+                USAGE_BUDGET_EXCEEDED,
+                "projected {projected} tokens exceed usage_budget.max_total_tokens "
+                "{ceiling}; set acknowledge_over_estimate true to pass preflight "
+                "(runtime cutoff still applies) or raise max_total_tokens".format(
+                    projected=estimate["projected_total"],
+                    ceiling=estimate["ceiling"],
+                ),
+            )
+        campaign_reservation = None
+        if campaign:
+            from .campaign_policy import CampaignReservationError
+
+            try:
+                campaign_reservation = self.catalog.reserve_campaign_start(
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                    campaign=campaign,
+                    member_count=member_count,
+                    estimated_tokens=int(estimate["projected_total"]),
+                    idempotency_key=idempotency_key,
+                )
+            except CampaignReservationError as exc:
+                raise ServiceError(exc.code, exc.message) from exc
+        return estimate, campaign_reservation
+
     def start_research(
         self,
         request: Mapping[str, Any],
@@ -1072,106 +1219,16 @@ class ResearchService:
                 "TOOL_POLICY_UNKNOWN_MEMBER",
                 f"tool_policy.members names unknown member_id(s): {unknown_members}",
             )
-        from .usage_budget import (
-            USAGE_BUDGET_EXCEEDED,
-            collect_sealed_usage_samples,
-            estimate_usage,
-            reject_width_without_explicit_ceiling,
-            roster_member_count,
+        local_source_loader = self._start_attachment_loader(
+            parsed, validated_roster
         )
-
-        member_count = roster_member_count(validated_roster)
-        try:
-            reject_width_without_explicit_ceiling(
-                member_count, parsed.usage_budget or {}
-            )
-            estimate_roster = validated_roster
-            if estimate_roster is None:
-                # AUTO + allow_controller_owned_topology may start without a
-                # client roster. Width is 1 (not the documented 16 default).
-                estimate_roster = {"members": [{}]}
-            estimate = estimate_usage(
-                request=request_dict,
-                roster=estimate_roster,
-                samples=collect_sealed_usage_samples(
-                    self.catalog, self.owner_id, self.client_id
-                ),
-            )
-            if validated_roster is None:
-                estimate["member_count"] = 0
-                estimate["roster_absent"] = True
-        except Exception as exc:
-            raise self._translate(exc) from exc
-        if estimate["exceeds_ceiling"] and not estimate["acknowledge_over_estimate"]:
-            raise ServiceError(
-                USAGE_BUDGET_EXCEEDED,
-                "projected {projected} tokens exceed usage_budget.max_total_tokens "
-                "{ceiling}; set acknowledge_over_estimate true to pass preflight "
-                "(runtime cutoff still applies) or raise max_total_tokens".format(
-                    projected=estimate["projected_total"],
-                    ceiling=estimate["ceiling"],
-                ),
-            )
-        campaign_reservation = None
-        if parsed.campaign:
-            from .campaign_policy import CampaignReservationError
-
-            try:
-                campaign_reservation = self.catalog.reserve_campaign_start(
-                    owner_id=self.owner_id,
-                    client_id=self.client_id,
-                    campaign=parsed.campaign,
-                    member_count=member_count,
-                    estimated_tokens=int(estimate["projected_total"]),
-                    idempotency_key=idempotency_key,
-                )
-            except CampaignReservationError as exc:
-                raise ServiceError(exc.code, exc.message) from exc
+        estimate, campaign_reservation = self._preflight_usage_and_campaign(
+            parsed,
+            request_dict,
+            validated_roster,
+            idempotency_key=idempotency_key,
+        )
         mode_note = self._mode_resolution_note(request_dict, validated_roster)
-        local_source_loader = None
-        if parsed.local_sources:
-            from .local_sources import MAX_LOCAL_SOURCE_TOTAL_BYTES, freeze_local_sources
-            from .lots import assign_lots_to_members, reject_lots_over_budget
-            from .models import is_batch_mode
-
-            topology = (
-                str(validated_roster.get("topology"))
-                if validated_roster is not None
-                else parsed.mode.value
-            )
-            if parsed.lots and not is_batch_mode(topology):
-                raise ServiceError(
-                    "LOTS_ONLY_FOR_BATCHES",
-                    "lots are only valid for BATCHES; PANEL replicates the full corpus",
-                )
-            if is_batch_mode(topology) and not parsed.lots:
-                raise ServiceError(
-                    "LOTS_REQUIRED",
-                    "BATCHES requires declared lots so each causal group stays whole.",
-                )
-            max_total = MAX_LOCAL_SOURCE_TOTAL_BYTES
-            if parsed.lots:
-                max_total = len(parsed.lots) * MAX_LOCAL_SOURCE_TOTAL_BYTES
-                if validated_roster is not None:
-                    assign_lots_to_members(
-                        parsed.lots, validated_roster.get("members") or []
-                    )
-
-            def load_local_sources() -> Any:
-                frozen = freeze_local_sources(
-                    parsed.local_sources, max_total_bytes=max_total
-                )
-                if parsed.lots and frozen is not None:
-                    reject_lots_over_budget(
-                        parsed.lots,
-                        {
-                            item.request_path: item.canonical_byte_count
-                            for item in frozen.sources
-                        },
-                    )
-                return frozen
-
-            local_source_loader = load_local_sources
         try:
             record = self.catalog.start_run(
                 request_dict,
@@ -1381,11 +1438,6 @@ class ResearchService:
     ) -> dict[str, Any]:
         prior_run = self._get(run_id)
         parsed = _request(request)
-        local_source_loader = None
-        if parsed.local_sources:
-            from .local_sources import freeze_local_sources
-
-            local_source_loader = lambda: freeze_local_sources(parsed.local_sources)
         try:
             prior = self.catalog.load_roster(run_id)
         except Exception as exc:
@@ -1411,6 +1463,18 @@ class ResearchService:
                 + ROSTER_REQUIRED_GUIDANCE,
             )
         request_dict = _request_dict(parsed)
+        prior_campaign = None
+        prior_request = prior_run.request if isinstance(getattr(prior_run, "request", None), Mapping) else {}
+        if isinstance(prior_request, Mapping) and isinstance(prior_request.get("campaign"), Mapping):
+            prior_campaign = prior_request["campaign"]
+        local_source_loader = self._start_attachment_loader(parsed, validated_roster)
+        estimate, campaign_reservation = self._preflight_usage_and_campaign(
+            parsed,
+            request_dict,
+            validated_roster,
+            idempotency_key=idempotency_key,
+            prior_campaign=prior_campaign,
+        )
         mode_note = self._mode_resolution_note(request_dict, validated_roster)
         try:
             record = self.catalog.continue_run(
@@ -1423,8 +1487,28 @@ class ResearchService:
                 local_source_loader=local_source_loader,
             )
         except Exception as exc:
+            if parsed.campaign:
+                self.catalog.release_campaign_start(
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                    campaign_id=str(parsed.campaign["id"]),
+                    cell_slot=str(parsed.campaign["cell_slot"]),
+                )
             raise self._translate(exc) from exc
+        if parsed.campaign:
+            self.catalog.bind_campaign_cell_run(
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+                campaign_id=str(parsed.campaign["id"]),
+                cell_slot=str(parsed.campaign["cell_slot"]),
+                run_id=record.run_id,
+            )
         self._write_mode_resolution(record.run_id, mode_note)
+        self._write_usage_estimate(
+            record.run_id,
+            estimate,
+            campaign_reservation=campaign_reservation,
+        )
         response = self._run_response(record)
         response["roster_sha256"] = validated_roster["roster_sha256"]
         response["selection_mode"] = validated_roster["selection_mode"]
@@ -1446,6 +1530,7 @@ class ResearchService:
             self._launcher(response["run_id"])
         response["context_budget"] = self._intake_context_budget(response["run_id"])
         response["retrieval"] = self._retrieval_notice(request)
+        response["usage_estimate"] = estimate
         return response
 
     def cancel_research(self, run_id: str, *, idempotency_key: str) -> dict[str, Any]:
@@ -2866,6 +2951,36 @@ class ResearchService:
                 client_id=self.client_id,
             )
             issue_packet_written = True
+        request_payload = result_dict.get("request")
+        campaign_binding = (
+            request_payload.get("campaign")
+            if isinstance(request_payload, Mapping)
+            else None
+        )
+        campaign_snapshot = None
+        if isinstance(campaign_binding, Mapping):
+            telemetry = result_dict.get("telemetry") if isinstance(result_dict.get("telemetry"), Mapping) else {}
+            actual = telemetry.get("total_tokens")
+            if actual is None:
+                actual = telemetry.get("budget_observed_tokens")
+            self.catalog.settle_campaign_run(
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+                campaign_id=str(campaign_binding["id"]),
+                cell_slot=str(campaign_binding["cell_slot"]),
+                run_id=run_id,
+                actual_tokens=actual if isinstance(actual, int) and not isinstance(actual, bool) else None,
+                usage_missing=bool(telemetry.get("budget_usage_missing")),
+            )
+            campaign_snapshot = self.catalog.campaign_capacity_snapshot(
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+                campaign_id=str(campaign_binding["id"]),
+            )
+        campaign_receipt = _receipt_campaign(
+            request_payload if isinstance(request_payload, Mapping) else None,
+            campaign_snapshot,
+        )
         profile_selections = self.catalog.list_profile_selections(
             run_id,
             self.owner_id,
@@ -3026,8 +3141,8 @@ class ResearchService:
                 else {}
             ),
             **(
-                {"campaign": campaign_block}
-                if (campaign_block := _receipt_campaign(archive.path, request_payload))
+                {"campaign": campaign_receipt}
+                if campaign_receipt
                 else {}
             ),
             **(
@@ -3043,21 +3158,6 @@ class ResearchService:
                 *(["issue-packet-md"] if issue_packet_written else []),
             ],
         }
-        campaign_block = request_payload.get("campaign") if isinstance(request_payload, Mapping) else None
-        if isinstance(campaign_block, Mapping):
-            telemetry = result_dict.get("telemetry") if isinstance(result_dict.get("telemetry"), Mapping) else {}
-            actual = telemetry.get("total_tokens")
-            if actual is None:
-                actual = telemetry.get("budget_observed_tokens")
-            self.catalog.settle_campaign_run(
-                owner_id=self.owner_id,
-                client_id=self.client_id,
-                campaign_id=str(campaign_block["id"]),
-                cell_slot=str(campaign_block["cell_slot"]),
-                run_id=run_id,
-                actual_tokens=actual if isinstance(actual, int) and not isinstance(actual, bool) else None,
-                usage_missing=bool(telemetry.get("budget_usage_missing")),
-            )
         self.catalog.add_artifact(
             run_id,
             "run-receipt-v1",

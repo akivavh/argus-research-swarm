@@ -465,3 +465,164 @@ def test_8_member_default_is_under_ceiling() -> None:
     estimate = estimate_usage(request=request, roster=roster, samples=None)
     assert estimate["exceeds_ceiling"] is False
     assert estimate["projected_total"] < DEFAULT_USAGE_CEILING_TOKENS
+
+
+def _usage_envelope() -> dict[str, Any]:
+    envelope = _librarian_envelope(
+        "https://example.test/primary",
+        "Primary names the pipeline.",
+    )
+    envelope["usage"] = {"input_tokens": 90, "output_tokens": 10, "total_tokens": 100}
+    return envelope
+
+
+def test_collect_samples_rejects_receipt_that_only_matches_sqlite(
+    tmp_path: Path,
+) -> None:
+    from research_swarm.usage_budget import collect_sealed_usage_samples
+    from tests.test_issue_118_verified_reads import (
+        _rewrite_file_and_artifact_index,
+        _service,
+    )
+
+    def script(_invocation):
+        return _usage_envelope()
+
+    service, roster = _service(tmp_path, script)
+    started = service.start_research(
+        _base_request(),
+        idempotency_key="sample-parent",
+        roster=roster,
+    )
+    service.supervise(started["run_id"])
+    terminal = service.get_research(started["run_id"])
+    assert terminal["state"] == "COMPLETED"
+    before = collect_sealed_usage_samples(service.catalog, "owner", "client")
+    assert any(row["run_id"] == started["run_id"] for row in before)
+    _rewrite_file_and_artifact_index(
+        service, started["run_id"], "final/run-receipt.v1.json", "run-receipt-v1"
+    )
+    after = collect_sealed_usage_samples(service.catalog, "owner", "client")
+    assert all(row["run_id"] != started["run_id"] for row in after)
+
+
+def test_continue_over_budget_creates_no_child_run(tmp_path: Path) -> None:
+    ensure_minimal_roster_profile(tmp_path)
+    roster = minimal_qualified_roster(roster_id="cont-roster")
+    service = ResearchService(
+        root=tmp_path, owner_id="owner", client_id="codex", launcher=lambda _: None
+    )
+    started = service.start_research(
+        _base_request(usage_budget={"max_total_tokens": 1, "acknowledge_over_estimate": True}),
+        idempotency_key="cont-parent",
+        roster=roster,
+    )
+    with pytest.raises(ServiceError) as raised:
+        service.continue_research(
+            started["run_id"],
+            _base_request(usage_budget={"max_total_tokens": 1}),
+            idempotency_key="cont-child",
+            roster=roster,
+        )
+    assert raised.value.code == USAGE_BUDGET_EXCEEDED
+    child_dirs = [path for path in tmp_path.glob("rs_*") if path.name != started["run_id"]]
+    assert child_dirs == []
+
+
+def test_checkpoint_restore_includes_stored_tokens_and_halts(
+    tmp_path: Path,
+) -> None:
+    from research_swarm.controller import ControlledCrash
+
+    checkpoints: list[dict[str, Any]] = []
+    crashed = False
+
+    snapshots = [
+        candidate_profile(profile_id="restore-a", capability="DISCOVERY"),
+        candidate_profile(profile_id="restore-b", capability="ADVERSARIAL_CHECK"),
+    ]
+    roster = build_roster(
+        roster_id="offline-restore",
+        topology="PANEL",
+        selecting_client={"client_kind": "CLI", "client_name": "offline-test"},
+        members=[
+            _member_from_snapshot(item, member_id=f"member-{index}")
+            for index, item in enumerate(snapshots)
+        ],
+        selection_reason="Recovery budget fixture.",
+        panel_non_substitutability_reason="Two members.",
+    )
+    payload = validate_research_request(
+        {**dyn_request(mode="PANEL"), "usage_budget": {"max_total_tokens": 100}}
+    ).to_dict()
+    lookup = {(item["profile_id"], item["version"]): item for item in snapshots}
+
+    def script(invocation: ProviderInvocation) -> dict[str, Any]:
+        envelope = _librarian_envelope(
+            f"https://example.test/{invocation.attempt_id}",
+            "Primary names the pipeline.",
+            source_id=invocation.attempt_id,
+            claim_id=invocation.attempt_id,
+        )
+        envelope["usage"] = {"input_tokens": 99, "output_tokens": 1, "total_tokens": 100}
+        return envelope
+
+    def crash(point: str, _: dict[str, Any]) -> None:
+        nonlocal crashed
+        if point == "after_retrieval_before_merge" and not crashed:
+            crashed = True
+            raise ControlledCrash(point)
+
+    with pytest.raises(ControlledCrash):
+        ResearchController(
+            ScriptedProvider(script),
+            RetentionStore(tmp_path),
+            profile_selection_sink=profile_sink,
+            profile_lookup=lambda pid, ver, sha: lookup[(pid, ver)],
+            capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
+            checkpoint_sink=lambda value: checkpoints.append(dict(value)),
+            fault_injector=crash,
+        ).execute(payload, "run-restore", roster=roster)
+    provider = ScriptedProvider(script)
+    result = ResearchController(
+        provider,
+        RetentionStore(tmp_path),
+        profile_selection_sink=profile_sink,
+        profile_lookup=lambda pid, ver, sha: lookup[(pid, ver)],
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
+    ).execute(payload, "run-restore", roster=roster, checkpoint=checkpoints[-1])
+    assert result.stop_reason == "USAGE_BUDGET_EXHAUSTED"
+    assert provider.invocations == []
+    assert int(result.telemetry.get("budget_observed_tokens") or 0) >= 100
+
+
+def test_identical_start_research_replays_same_run(tmp_path: Path) -> None:
+    from research_swarm.campaign_policy import campaign_policy_digest
+
+    ensure_minimal_roster_profile(tmp_path)
+    roster = minimal_qualified_roster(roster_id="idemp-roster")
+    policy = {
+        "max_runs": 8,
+        "max_members_per_run": 16,
+        "max_physical_sessions": 24,
+        "max_wall_s": 3600,
+        "max_total_tokens": 50_000_000,
+    }
+    request = _base_request(
+        campaign={
+            "id": "cmp_idemp",
+            "cell_slot": "cell-1",
+            "policy": policy,
+            "policy_digest": campaign_policy_digest(policy),
+        }
+    )
+    service = ResearchService(
+        root=tmp_path, owner_id="owner", client_id="codex", launcher=lambda _: None
+    )
+    first = service.start_research(request, idempotency_key="same-start", roster=roster)
+    second = service.start_research(request, idempotency_key="same-start", roster=roster)
+    assert first["run_id"] == second["run_id"]
+    snap = service.catalog.campaign_capacity_snapshot(
+        owner_id="owner", client_id="codex", campaign_id="cmp_idemp"
+    )
+    assert snap["reserved"]["runs"] == 1
