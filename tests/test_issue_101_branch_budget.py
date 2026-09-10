@@ -11,7 +11,11 @@ from research_swarm.contracts.compiler import compile_shared_contract
 from research_swarm.controller import ResearchController
 from research_swarm.intake import validate_research_request
 from research_swarm.models import IntakeError
-from research_swarm.provider import ProviderInvocation, ScriptedProvider
+from research_swarm.provider import (
+    WORKER_OUTPUT_SCHEMA,
+    ProviderInvocation,
+    ScriptedProvider,
+)
 from research_swarm.retention import RetentionStore
 from research_swarm.roster import build_roster
 from tests.test_client_selected_controller import (
@@ -168,6 +172,22 @@ def _proposal_attempts(result) -> list[Any]:
             branch.branch_id == attempt.branch_id and getattr(branch, "proposed_by", None)
             for branch in result.branches
         )
+    ]
+
+
+def _planned_payloads(result) -> list[dict[str, Any]]:
+    return [
+        event["payload"]
+        for event in result.journal_events
+        if event.get("event_type") == "branch_proposal_planned"
+    ]
+
+
+def _skip_reasons(result) -> list[str]:
+    return [
+        event["payload"]["reason"]
+        for event in result.journal_events
+        if event.get("event_type") == "branch_proposal_skipped"
     ]
 
 
@@ -424,6 +444,13 @@ def test_named_role_inherits_that_roster_profile(tmp_path: Path) -> None:
     proposal_attempts = _proposal_attempts(result)
     assert len(proposal_attempts) == 1
     assert proposal_attempts[0].profile_ref["profile_id"] == tracer["profile_id"]
+    planned = _planned_payloads(result)
+    assert len(planned) == 1
+    assert planned[0]["requested_role"] == "tracer"
+    assert planned[0]["role_binding"] == "named"
+    assert planned[0]["bound_member_id"] == "tracer"
+    assert planned[0]["bound_profile_id"] == tracer["profile_id"]
+    assert "unknown_role" not in _skip_reasons(result)
 
 
 def test_receipt_echoes_branch_budget_and_proposals(tmp_path: Path) -> None:
@@ -450,3 +477,81 @@ def test_receipt_echoes_branch_budget_and_proposals(tmp_path: Path) -> None:
     for row in receipt["branch_genealogy"]:
         if row.get("proposed_by"):
             assert row["proposed_by"].startswith("attempt:")
+
+
+def test_omitted_role_records_inherited_binding(tmp_path: Path) -> None:
+    result, _provider = _execute_single(
+        tmp_path,
+        run_id="run-budget-omitted-role",
+        payload=request(
+            mode="AUTO",
+            branch_budget={"max_per_lens": 2, "max_total": 8, "max_waves": 1},
+        ),
+        script=_script_lens_then_siblings(_lens_with_proposals()),
+    )
+    assert result.state == "COMPLETED"
+    planned = _planned_payloads(result)
+    assert len(planned) == 2
+    for payload in planned:
+        assert payload["requested_role"] is None
+        assert payload["role_binding"] == "inherited"
+        assert payload["bound_member_id"] == "principal"
+        assert payload["bound_profile_id"] == "fixture-budget-lens"
+    assert "unknown_role" not in _skip_reasons(result)
+
+
+def test_prose_role_inherits_proposer_and_records_fallback_binding(
+    tmp_path: Path,
+) -> None:
+    prose = "a specialist who can chase the uncovered official tables"
+    result, provider = _execute_single(
+        tmp_path,
+        run_id="run-budget-prose-role",
+        payload=request(
+            mode="AUTO",
+            branch_budget={"max_per_lens": 2, "max_total": 8, "max_waves": 1},
+        ),
+        script=_script_lens_then_siblings(
+            _lens_with_proposals(proposals=_three_proposals(role=prose))
+        ),
+    )
+    assert result.state == "COMPLETED"
+    assert "unknown_role" not in _skip_reasons(result)
+    proposal_attempts = _proposal_attempts(result)
+    assert len(proposal_attempts) == 2
+    assert len(provider.invocations) == 3
+    proposer = next(
+        attempt
+        for attempt in result.attempts
+        if attempt.branch_id == "branch:roster:principal"
+    )
+    for attempt in proposal_attempts:
+        assert attempt.profile_ref["profile_id"] == proposer.profile_ref["profile_id"]
+    planned = _planned_payloads(result)
+    fallback = [
+        payload
+        for payload in planned
+        if payload.get("role_binding") == "unresolved_role_inherited"
+    ]
+    inherited = [
+        payload for payload in planned if payload.get("role_binding") == "inherited"
+    ]
+    assert len(fallback) == 1
+    assert fallback[0]["requested_role"] == prose
+    assert fallback[0]["bound_member_id"] == "principal"
+    assert fallback[0]["bound_profile_id"] == proposer.profile_ref["profile_id"]
+    assert len(inherited) == 1
+    assert inherited[0]["requested_role"] is None
+    leftover = [item for item in result.followups if item.get("kind") == "branch-proposal"]
+    assert len(leftover) == 1
+    assert leftover[0].get("skip_reason") != "unknown_role"
+
+
+def test_worker_schema_describes_role_accepted_values() -> None:
+    role = WORKER_OUTPUT_SCHEMA["properties"]["branch_proposals"]["items"]["properties"][
+        "role"
+    ]
+    description = str(role.get("description") or "")
+    assert "member_id" in description
+    assert "profile_id" in description
+    assert "omit" in description.lower() or "null" in description.lower()

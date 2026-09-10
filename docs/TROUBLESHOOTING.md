@@ -428,8 +428,12 @@ proposal rows in `attempt_outputs`. `executed` is
 `branch_proposal_planned` events (sibling attempts that ran).
 `skipped_by_reason` groups `branch_proposal_skipped` (`over_per_lens`,
 `over_total`, `over_waves`, `duplicate_target`, `duplicate_branch`,
-`duplicate_source`, `unknown_role`). `branch_budget` on the same receipt
-is the sealed request (zeros when omitted).
+`duplicate_source`, `unknown_role`). `unknown_role` means the proposer
+had no roster member to inherit; prose in `role` does not skip.
+`branch_proposal_planned` payloads include `requested_role`,
+`role_binding` (`named` / `inherited` / `unresolved_role_inherited`),
+`bound_member_id`, and `bound_profile_id`. `branch_budget` on the same
+receipt is the sealed request (zeros when omitted).
 
 ```text
 python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('branch_budget')); print(r.get('proposals'))"

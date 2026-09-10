@@ -5383,10 +5383,6 @@ class ResearchController:
             )
             if same_spawn is not None:
                 return "duplicate_source"
-        role = proposed.get("role")
-        if isinstance(role, str) and role.strip():
-            if self._roster_member_for_role(result, role.strip()) is None:
-                return "unknown_role"
         if executed_for_lens >= max_per_lens:
             return "over_per_lens"
         if executed_total >= max_total:
@@ -5457,16 +5453,21 @@ class ResearchController:
         *,
         wave_index: int,
     ) -> DynamicBranch | None:
-        member = result.roster_bindings.get(parent.branch_id)
-        role = proposed.get("role")
-        if isinstance(role, str) and role.strip():
-            named = self._roster_member_for_role(result, role.strip())
-            if named is None:
-                self._skip_branch_proposal(
-                    result, proposed, parent, attempt, "unknown_role"
-                )
-                return None
-            member = named
+        proposer = result.roster_bindings.get(parent.branch_id)
+        requested_role = proposed.get("role")
+        if isinstance(requested_role, str):
+            requested_role = requested_role.strip() or None
+        else:
+            requested_role = None
+        role_binding = "inherited"
+        member = proposer
+        if requested_role is not None:
+            named = self._roster_member_for_role(result, requested_role)
+            if named is not None:
+                member = named
+                role_binding = "named"
+            else:
+                role_binding = "unresolved_role_inherited"
         if member is None:
             self._skip_branch_proposal(
                 result, proposed, parent, attempt, "unknown_role"
@@ -5512,6 +5513,10 @@ class ResearchController:
             "wave_index": wave_index,
             "objective": child.objective,
             "role": binding.get("member_id"),
+            "requested_role": requested_role,
+            "role_binding": role_binding,
+            "bound_member_id": binding.get("member_id"),
+            "bound_profile_id": binding.get("profile_id"),
         }
         child.origin_event_id = self._emit("branch_proposal_planned", planned_event)
         self._emit("branch_created", child.to_dict())
