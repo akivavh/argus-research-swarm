@@ -1179,68 +1179,49 @@ python scripts/reprocess_reference_run.py --run-dir <path-to-run-dir> --raw-json
 ## Replay output is a derivation, not the original retention
 
 `scripts/replay_sealed_run.py` writes `controller-result.v1.json`,
-`shared-research-contract.v1.json` and `metrics.json` into `--out` (default
-`<run>/replay/`). Those files are a **derivation**: the sealed
-`attempt_outputs` re-merged and re-compiled under the engine checked out now.
-They are not the retention the run sealed, and they do not replace it — the
-script never writes back into `final/`.
+`shared-research-contract.v1.json`, `metrics.json`, `research-record.v1.json`
+and `run-receipt.v1.json` into `--out` (default `<run>/replay/`). Those files
+are a **derivation**: the sealed `attempt_outputs` re-merged and re-compiled
+under the engine checked out now. They are not the retention the run sealed,
+and they do not replace it — the script never writes back into `final/`.
 
-**Replay repairs more than live finalization does.** Both begin with the full
-`compile_shared_contract` and then fall back to the representable subset on a
-`CLIENT_SELECTED` run. From there the two paths diverge:
+**Live finalization and replay share one publication function.**
+`research_swarm.publication.publish_controller_result` (`research_swarm/publication.py:147`)
+is called from live `_finalize` (`research_swarm/service.py:2372`) and from
+`compile_replayed` (`scripts/replay_sealed_run.py:383`). The steps are the same:
 
-| Step | Live finalization | `replay_sealed_run.py` |
-|---|---|---|
-| Full compile | `research_swarm/service.py:2341` | `scripts/replay_sealed_run.py:449` |
-| Representable subset | `research_swarm/service.py:2352` | `scripts/replay_sealed_run.py:471` |
-| Subset compile | `research_swarm/service.py:2391` — **stops here** | `scripts/replay_sealed_run.py:476` |
-| Unbind packets the subset still cannot stamp | not available | `mark_unfrozen_packets`, called at `scripts/replay_sealed_run.py:492` |
-| Compile a tighter subset | not available | `scripts/replay_sealed_run.py:494`, compiled at `:500` |
+| Step | Where |
+|---|---|
+| Full compile | `publish_controller_result` |
+| Representable subset | same, on `CLIENT_SELECTED` |
+| Subset compile | same |
+| Unbind citation mismatches | `unbind_citation_mismatches` / script wrapper `mark_unfrozen_packets` at `scripts/replay_sealed_run.py:280` |
+| Compile a tighter subset | same function, not a script-only extra |
 
-`mark_unfrozen_packets` unbinds packets whose `citation.artifact_sha256` no
-longer matches the surviving node, and packets whose `adopt` disposition points
-at a source that is not `material` or `corroborating`. The subset machinery
-then omits those claims instead of failing the stamp. That function is defined
-only in the script (`scripts/replay_sealed_run.py:280`): there is no
-definition under `research_swarm/`.
+Adopt-on-non-material and `historical_unknown` are no longer a publication-only
+repair: merge, ledger revision and the subset pruner use
+`research_swarm.contracts.eligibility` so those claims never reach compile as
+`adopt`. `mark_unfrozen_packets` only unbinds citation sha mismatches.
 
-**Consequence.** The same sealed outputs can yield a contract in replay and no
-contract in production. A "retention recovered by replay" figure is evidence of
-what reprocessing can stamp today, **not** evidence of what the live finalizer
-retains. Do not quote a replay claim count as a production retention number.
-#121 tracks collapsing both paths onto one publication function, with the same
-repair steps and the same per-claim omission reasons, so the two stop
-disagreeing.
+A replay claim count is still a derivation count, not the original retention.
+Compare it to live only after both went through `publish_controller_result`.
+
+`--recorded-seal-sha256` is required. It must be the catalog-recorded digest of
+the original run. Do not hash the copy's `seal-manifest.v1.json` and pass that
+back in. Wiring that read through `read_path_against_recorded_seal` (#118) is
+not in this change; the digest is still an external argument.
 
 ### How to read `derived_from_seal`
 
-**Not implemented today.** `derived_from_seal` is the marker specified by
-expected behavior 2 of #121: a replay derivation should be bound to the digest
-of the seal it came from and to the engine identity that recompiled it. No
-such field is produced anywhere in the engine: it is neither written nor read
-under `research_swarm/` or `scripts/` (this section is the only place the name
-occurs outside the tests), and none of the three files `replay_sealed_run.py`
-writes carries the key. `metrics.json` records `run_id`, `state`,
-`selection_mode`, `contract_emitted`, `contract_kind`, `schema_version`, the
-compile errors, the subset omissions and the merge/source counts — nothing that
-binds the output to a seal digest or to an engine build. Treat any replay
-output produced before that field ships as unlabelled: its origin is whatever
-directory it was copied from.
+Replay record and receipt carry `derived_from_seal`:
 
-Until the field exists, bind a derivation to its origin by hand and record both
-values next to the replay output:
+- `seal_sha256`: the caller-supplied recorded digest of the original seal
+- `origin_kind`: `catalog_matched` when the digest came from the catalog column
+  (or `result.seal.seal_sha256` fallback already stored at sealing)
+- `engine`: `receipt_engine` of the checkout that ran the derivation
 
-```text
-python -c "import json;print(json.load(open('seal-manifest.v1.json',encoding='utf-8'))['seal_sha256'])"
-python -c "import json;print(json.load(open('runtime/engine-identity.v1.json',encoding='utf-8')))"
-```
-
-The first is the seal the derivation was built from (`seal-manifest.v1.json`,
-written by `research_swarm/archive.py:475-483`). The second is the engine
-identity captured at run **creation**, which is not the engine that ran the
-replay — so also record the checkout you replayed with. When #121 lands, that
-pairing becomes a field on the replayed record and its receipt, and this
-section should describe it as present instead of absent.
+Live `final/run-receipt.v1.json` has `engine` and does **not** have
+`derived_from_seal`: it is the original, not a derivation. #121.
 
 ## Quick worker health check
 

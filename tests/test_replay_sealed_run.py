@@ -282,7 +282,11 @@ def test_replay_restages_issue85_fixture_without_self_parent_or_cycle(
     assert staged == len(fixture["members"])
     assert loaded.staged_results
 
-    report = replay_sealed_run(run_dir, verify_artifacts=False)
+    report = replay_sealed_run(
+        run_dir,
+        verify_artifacts=False,
+        recorded_seal_sha256="ab" * 32,
+    )
     assert report["self_parents"] == 0
     assert report["failed_branches"].get("SOURCE_GRAPH_CYCLE", 0) == 0
     assert report["n_claims_emitted"] >= 2

@@ -42,6 +42,7 @@ def build_research_record(
     contract_document: Mapping[str, Any] | None,
     failure_notice: str,
     inaccessible_audit_notice: str,
+    derived_from_seal: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     claims = [
         deepcopy(dict(row))
@@ -153,6 +154,11 @@ def build_research_record(
         else result.get("error"),
         "stop_reason": result.get("stop_reason"),
         "reason": result.get("reason"),
+        **(
+            {"derived_from_seal": deepcopy(dict(derived_from_seal))}
+            if isinstance(derived_from_seal, Mapping)
+            else {}
+        ),
     }
 
 

@@ -2364,125 +2364,88 @@ class ResearchService:
                 "message": str(exc),
             }
         if state == "COMPLETED":
-            from .contracts.compiler import (
-                client_selected_representable_result,
-                compile_shared_contract,
-            )
             from .controller import ControllerResult
+            from .publication import publish_controller_result
 
             controller_result = ControllerResult.from_checkpoint(result_dict)
             if controller_result.contract_ready:
-                try:
-                    contract = compile_shared_contract(controller_result, artifact_root=archive.path)
-                    contract_document = contract.to_dict()
-                except Exception as exc:
-                    if result_dict.get("selection_mode") != "CLIENT_SELECTED":
-                        state = "FAILED"
-                        result_dict["state"] = state
-                        result_dict["error"] = {
-                            "code": str(getattr(exc, "code", "CONTRACT_COMPILATION_FAILED")),
-                            "message": str(exc),
-                        }
-                    else:
-                        subset, omitted = client_selected_representable_result(
-                            controller_result
+                published = publish_controller_result(
+                    controller_result,
+                    artifact_root=archive.path,
+                    verify_artifacts=True,
+                )
+                omitted = published.omitted
+                omitted_claims = list(omitted.get("omitted_claims") or [])
+                omitted_packets = list(omitted.get("omitted_packets") or [])
+                omitted_sources = list(omitted.get("omitted_sources") or [])
+                rebound_packets = list(omitted.get("rebound_packets") or [])
+                downgraded_claims = list(omitted.get("downgraded_claims") or [])
+                if (
+                    omitted_claims
+                    or omitted_packets
+                    or omitted_sources
+                    or rebound_packets
+                    or downgraded_claims
+                ):
+                    result_dict["omitted_claims"] = omitted_claims
+                    result_dict["omitted_packets"] = omitted_packets
+                    result_dict["omitted_sources"] = omitted_sources
+                    result_dict["rebound_packets"] = rebound_packets
+                    result_dict["downgraded_claims"] = downgraded_claims
+                omission_blob = (
+                    f" omitted_claims={omitted_claims} "
+                    f"omitted_packets={omitted_packets} "
+                    f"omitted_sources={omitted_sources} "
+                    f"rebound_packets={rebound_packets}"
+                    if omitted_claims
+                    or omitted_packets
+                    or omitted_sources
+                    or rebound_packets
+                    else ""
+                )
+                if published.contract_document is not None:
+                    contract_document = published.contract_document
+                    warnings = result_dict.get("warnings")
+                    if not isinstance(warnings, list):
+                        warnings = []
+                        result_dict["warnings"] = warnings
+                    if published.contract_kind == "subset" and omission_blob:
+                        warnings.append(
+                            "Frozen contract emitted as representable subset."
+                            + omission_blob
                         )
-                        if not isinstance(omitted, dict):
-                            omitted = {
-                                "omitted_claims": list(omitted or []),
-                                "omitted_packets": [],
-                                "omitted_sources": [],
-                                "rebound_packets": [],
-                            }
-                        omitted_claims = list(omitted.get("omitted_claims") or [])
-                        omitted_packets = list(omitted.get("omitted_packets") or [])
-                        omitted_sources = list(omitted.get("omitted_sources") or [])
-                        rebound_packets = list(omitted.get("rebound_packets") or [])
-                        if (
-                            omitted_claims
-                            or omitted_packets
-                            or omitted_sources
-                            or rebound_packets
-                        ):
-                            result_dict["omitted_claims"] = omitted_claims
-                            result_dict["omitted_packets"] = omitted_packets
-                            result_dict["omitted_sources"] = omitted_sources
-                            result_dict["rebound_packets"] = rebound_packets
-                        omission_blob = (
-                            f" omitted_claims={omitted_claims} "
-                            f"omitted_packets={omitted_packets} "
-                            f"omitted_sources={omitted_sources} "
-                            f"rebound_packets={rebound_packets}"
-                            if omitted_claims
-                            or omitted_packets
-                            or omitted_sources
-                            or rebound_packets
-                            else ""
+                elif result_dict.get("selection_mode") != "CLIENT_SELECTED":
+                    state = "FAILED"
+                    result_dict["state"] = state
+                    err = published.full_compile_error or {}
+                    result_dict["error"] = {
+                        "code": err.get("code") or "CONTRACT_COMPILATION_FAILED",
+                        "message": err.get("message") or "contract compilation failed",
+                    }
+                else:
+                    warnings = result_dict.get("warnings")
+                    if not isinstance(warnings, list):
+                        warnings = []
+                        result_dict["warnings"] = warnings
+                    err = published.full_compile_error or {}
+                    code = err.get("code") or "CONTRACT_COMPILATION_FAILED"
+                    warning = (
+                        "Frozen contract not emitted; bound sibling evidence was "
+                        f"preserved. {code}: {err.get('message') or ''}"
+                    )
+                    if published.contract_fallback_error is not None:
+                        result_dict["contract_fallback_error"] = (
+                            published.contract_fallback_error
                         )
-                        subset_error: Exception | None = None
-                        subset_failed = subset is None
-                        if subset is not None:
-                            try:
-                                contract = compile_shared_contract(
-                                    subset, artifact_root=archive.path
-                                )
-                                contract_document = contract.to_dict()
-                            except Exception as subset_exc:
-                                subset_error = subset_exc
-                                subset_failed = True
-                        warnings = result_dict.get("warnings")
-                        if not isinstance(warnings, list):
-                            warnings = []
-                            result_dict["warnings"] = warnings
-                        if contract_document is None:
-                            code = str(getattr(exc, "code", type(exc).__name__))
-                            warning = (
-                                "Frozen contract not emitted; bound sibling evidence was "
-                                f"preserved. {code}: {exc}"
-                            )
-                            if subset_failed:
-                                fallback: dict[str, Any] = {
-                                    "full_compile": {
-                                        "code": code,
-                                        "message": str(exc),
-                                    }
-                                }
-                                if subset_error is not None:
-                                    subset_code = str(
-                                        getattr(
-                                            subset_error,
-                                            "code",
-                                            type(subset_error).__name__,
-                                        )
-                                    )
-                                    warning += (
-                                        f" Fallback also failed: {subset_code}: "
-                                        f"{subset_error}"
-                                    )
-                                    fallback["subset_compile"] = {
-                                        "code": subset_code,
-                                        "message": str(subset_error),
-                                    }
-                                else:
-                                    warning += (
-                                        " Fallback also failed: representable subset "
-                                        "was empty or not contract-ready."
-                                    )
-                                    fallback["subset_compile"] = {
-                                        "code": "REPRESENTABLE_SUBSET_EMPTY",
-                                        "message": (
-                                            "representable subset was empty or not "
-                                            "contract-ready"
-                                        ),
-                                    }
-                                result_dict["contract_fallback_error"] = fallback
-                            warning += omission_blob
-                            warnings.append(warning)
-                        elif omission_blob:
-                            warnings.append(
-                                "Frozen contract emitted as representable subset."
-                                + omission_blob
-                            )
+                        subset_info = published.contract_fallback_error.get(
+                            "subset_compile"
+                        ) or {}
+                        warning += (
+                            f" Fallback also failed: {subset_info.get('code')}: "
+                            f"{subset_info.get('message')}"
+                        )
+                    warning += omission_blob
+                    warnings.append(warning)
         failed_rows = _failed_branch_rows(result_dict)
         failure_notice = _failed_branch_notice(failed_rows)
         inaccessible_audit_sources = _inaccessible_audit_source_rows(result_dict)
@@ -2685,6 +2648,13 @@ class ResearchService:
                             "rebound_packets": result_dict["rebound_packets"],
                         }
                         if isinstance(result_dict.get("rebound_packets"), list)
+                        else {}
+                    ),
+                    **(
+                        {
+                            "downgraded_claims": result_dict["downgraded_claims"],
+                        }
+                        if isinstance(result_dict.get("downgraded_claims"), list)
                         else {}
                     ),
                 }
