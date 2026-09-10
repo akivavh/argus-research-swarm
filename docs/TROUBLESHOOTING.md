@@ -1151,6 +1151,14 @@ number is present and is skipped, not faked, when it is `null`. Sealed
 `v1.0.0`/`v1.1.0` contracts keep their numeric field and their own schema
 file.
 
+### router_decision.discarded_alternatives
+
+Unchosen frozen modes are listed with the selection evidence the run actually
+has. `CLIENT_SELECTED` pins a topology: the other modes were not requested
+and were not evaluated against routing invariants. AUTO/legacy routing
+reports the selected topology and `route_reason`. The compiler does not
+write that an unchosen mode "failed invariants" after the fact.
+
 ### USAGE_BUDGET_EXCEEDED / USAGE_BUDGET_EXHAUSTED
 
 `USAGE_BUDGET_EXCEEDED` is intake/preflight: the estimate exceeds
