@@ -442,6 +442,39 @@ def _claim_evidence_packet(
     return None
 
 
+def _published_claim_rows(
+    contract_document: Mapping[str, Any],
+) -> list[Mapping[str, Any]]:
+    """Claims the frozen contract actually carries, in contract order."""
+
+    return [
+        row
+        for row in (contract_document.get("claims") or [])
+        if isinstance(row, Mapping) and isinstance(row.get("claim_id"), str)
+    ]
+
+
+def _published_evidence_rows(
+    contract_document: Mapping[str, Any],
+    result: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Published packets, with the disposition the ledger recorded for each."""
+
+    dispositions = {
+        row["evidence_id"]: row.get("disposition")
+        for row in (result.get("evidence") or [])
+        if isinstance(row, Mapping) and isinstance(row.get("evidence_id"), str)
+    }
+    published: list[dict[str, Any]] = []
+    for row in contract_document.get("evidence_packets") or []:
+        if not isinstance(row, Mapping):
+            continue
+        packet = dict(row)
+        packet["disposition"] = dispositions.get(str(packet.get("evidence_id")))
+        published.append(packet)
+    return published
+
+
 def _claim_declared_status_lines(
     result: Mapping[str, Any], claim_id: str
 ) -> list[str]:
@@ -2545,6 +2578,7 @@ class ResearchService:
             annotate_source_origins,
             summarize_sources_by_origin,
             tool_call_counts,
+            with_published_claim_contributions,
         )
         from .tool_policy import receipt_tool_policy
 
@@ -2576,6 +2610,18 @@ class ResearchService:
                     for row in (result_dict.get("claims") or [])
                     if isinstance(row, Mapping)
                 ],
+            )
+            manifest["sources_by_origin"] = origin_summary
+        if isinstance(contract_document, Mapping) and isinstance(
+            origin_summary, Mapping
+        ):
+            # The claim counters describe what the run published, so they are
+            # recomputed on the emitted subset rather than the pre-compile ledger.
+            origin_summary = with_published_claim_contributions(
+                origin_summary,
+                claims=_published_claim_rows(contract_document),
+                evidence=_published_evidence_rows(contract_document, result_dict),
+                sources=[row for row in sources if isinstance(row, Mapping)],
             )
             manifest["sources_by_origin"] = origin_summary
         request_payload = result_dict.get("request")

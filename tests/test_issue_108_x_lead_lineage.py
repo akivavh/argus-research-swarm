@@ -273,7 +273,17 @@ def test_summarize_sources_by_origin_includes_contribution_counters() -> None:
             {
                 "claim_id": "claim:verified",
                 "source_id": web_id,
+                # Issue #119: support is a qualifying packet, not a retrieval
+                # flag, so the fixture carries relation, citation and disposition.
+                "evidence_relation": "supports",
                 "retrieved": True,
+                "citation": {
+                    "source_id": web_id,
+                    "artifact_sha256": "c" * 64,
+                    "locator": {"char_start": 0, "char_end": 8},
+                    "quote": WEB_QUOTE,
+                },
+                "disposition": "adopt",
             }
         ],
         claims=[{"claim_id": "claim:verified"}],
@@ -281,11 +291,13 @@ def test_summarize_sources_by_origin_includes_contribution_counters() -> None:
     assert summary["x"]["leads"] == 1
     assert summary["x"]["verified_via"] == 1
     assert summary["x"]["supporting_claims"] == 1
+    assert summary["x"]["contradicting_claims"] == 0
     assert summary["x"]["retained"] == 0
     assert summary["web"]["retained"] == 1
     assert summary["web"]["leads"] == 0
     assert summary["web"]["verified_via"] == 0
     assert summary["web"]["supporting_claims"] == 1
+    assert summary["web"]["contradicting_claims"] == 0
 
 
 def test_worker_prompt_requires_web_packet_or_followup_on_x_claims(

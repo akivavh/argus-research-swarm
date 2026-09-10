@@ -61,10 +61,13 @@ from .source_origin import (
     DISCOVERY_KINDS,
     annotate_coverage_origins,
     annotate_source_origins,
-    claim_verification_class,
+    claim_evidence_profile,
+    discovery_origin_from_profile,
     origin_for_source,
+    sources_by_id,
     summarize_sources_by_origin,
     tool_call_counts,
+    verification_class_from_profile,
 )
 from .tool_policy import (
     RETRIEVAL_NONE,
@@ -544,14 +547,17 @@ def apply_only_x_claim_followup(result: ControllerResult) -> list[str]:
         if isinstance(item, Mapping) and item.get("claim_id")
     }
     default_branch = result.branches[0].branch_id if result.branches else None
+    by_source_id = sources_by_id(result.sources)
     for claim in result.claims:
         claim_id = str(claim.get("claim_id") or "")
         if not claim_id:
             continue
-        klass = claim_verification_class(
-            claim_id, evidence=result.evidence, sources=result.sources
+        profile = claim_evidence_profile(
+            claim_id, evidence=result.evidence, sources=by_source_id
         )
+        klass = verification_class_from_profile(profile)
         claim["verification_class"] = klass
+        claim["discovery_origin"] = discovery_origin_from_profile(profile)
         if klass != "only_x":
             continue
         latest = next(
@@ -562,6 +568,17 @@ def apply_only_x_claim_followup(result: ControllerResult) -> list[str]:
             ),
             None,
         )
+        if (
+            latest is not None
+            and latest.get("disposition") == "reject"
+            and "web" in profile.contradicting_packet_origins
+        ):
+            # Qualifying contradicting web evidence settled this only_x claim.
+            # Own packet origin, not lineage: a web ancestor of an X/local
+            # packet does not skip followup. Isolated adopt/reject without
+            # that evidence also does not: only_x is not evadable by ledger
+            # disposition alone.
+            continue
         already = latest is not None and latest.get("disposition") == "followup_required"
         if not already:
             for packet in result.evidence:

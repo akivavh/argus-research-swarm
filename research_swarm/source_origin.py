@@ -3,11 +3,18 @@
 Derived from locators the run already stored. x.com, twitter.com, and t.co
 (including a resolved t.co final URL) are `x`. Owner-provided local files are
 `local`. Everything else with an HTTP(S) locator is `web`.
+
+Lineage and evidence quality are separate readings of the same graph.
+`discovery_origin` says which host class a claim came from; `verification_class`
+says what the retained evidence actually does for it. Only a packet that was
+retrieved, cited against a retained artifact, not rejected, and related to the
+claim as support can verify it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -17,12 +24,19 @@ ORIGIN_CLASSES = ("x", "web", "local")
 NATIVE_TOOL_CALL_ORDER = ("XSearch", "WebSearch", "WebFetch")
 DISCOVERY_KINDS = frozenset({"lead", "signal", "echo"})
 VERIFICATION_CLASSES = ("only_x", "x_verified_web", "only_web")
+SUPPORTING_RELATIONS = frozenset({"supports"})
+CONTRADICTING_RELATIONS = frozenset({"contradicts"})
+NON_VERIFYING_DISPOSITIONS = frozenset({"reject"})
+DECISIVE_DISPOSITIONS = frozenset({"adopt", "reject"})
+CLAIM_BASIS_LEDGER = "ledger"
+CLAIM_BASIS_PUBLISHED = "published_contract"
+CLAIM_CONTRIBUTION_KEYS = ("supporting_claims", "contradicting_claims")
 ORIGIN_CONTRIBUTION_KEYS = (
     "retained",
     "exclusive",
     "leads",
     "verified_via",
-    "supporting_claims",
+    *CLAIM_CONTRIBUTION_KEYS,
 )
 
 
@@ -187,17 +201,85 @@ def discovered_via_nodes(
     return nodes
 
 
-def claim_origin_sets(
+def packet_relation(packet: Mapping[str, Any]) -> str:
+    value = packet.get("evidence_relation")
+    if not isinstance(value, str):
+        value = packet.get("relation")
+    return value.casefold() if isinstance(value, str) else ""
+
+
+def packet_disposition(packet: Mapping[str, Any]) -> str:
+    value = packet.get("disposition")
+    return value.casefold() if isinstance(value, str) else ""
+
+
+def packet_is_retrieved(
+    packet: Mapping[str, Any], source: Mapping[str, Any] | None
+) -> bool:
+    if packet.get("retrieved") is True:
+        return True
+    return source is not None and source.get("access_state") == "retrieved"
+
+
+def packet_citation_is_bound(packet: Mapping[str, Any]) -> bool:
+    """A citation counts only when it names the retained artifact it read."""
+
+    citation = packet.get("citation")
+    if not isinstance(citation, Mapping):
+        return False
+    digest = citation.get("artifact_sha256")
+    return isinstance(digest, str) and bool(digest.strip())
+
+
+def packet_supports_claim(
+    packet: Mapping[str, Any], source: Mapping[str, Any] | None
+) -> bool:
+    """Retrieved, cited to a retained artifact, not rejected, relation supports."""
+
+    return (
+        packet_relation(packet) in SUPPORTING_RELATIONS
+        and packet_is_retrieved(packet, source)
+        and packet_citation_is_bound(packet)
+        and packet_disposition(packet) not in NON_VERIFYING_DISPOSITIONS
+    )
+
+
+def packet_contradicts_claim(
+    packet: Mapping[str, Any], source: Mapping[str, Any] | None
+) -> bool:
+    return (
+        packet_relation(packet) in CONTRADICTING_RELATIONS
+        and packet_is_retrieved(packet, source)
+        and packet_citation_is_bound(packet)
+    )
+
+
+@dataclass(frozen=True)
+class ClaimEvidenceProfile:
+    """Lineage sets and evidence-quality sets for one claim."""
+
+    packet_origins: frozenset[str]
+    chain_origins: frozenset[str]
+    retrieved: bool
+    supporting_packet_origins: frozenset[str]
+    supporting_origins: frozenset[str]
+    contradicting_packet_origins: frozenset[str]
+    contradicting_origins: frozenset[str]
+
+
+def claim_evidence_profile(
     claim_id: str,
     *,
     evidence: Sequence[Mapping[str, Any]],
     sources: Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]],
-) -> tuple[set[str], set[str], bool]:
-    """Packet origins, chain origins (packet + discovered_via), and retrieved-packet flag."""
-
+) -> ClaimEvidenceProfile:
     by_id = sources if isinstance(sources, Mapping) else sources_by_id(sources)
     packet_origins: set[str] = set()
     chain_origins: set[str] = set()
+    supporting_packet_origins: set[str] = set()
+    supporting_origins: set[str] = set()
+    contradicting_packet_origins: set[str] = set()
+    contradicting_origins: set[str] = set()
     retrieved = False
     for packet in evidence:
         if not isinstance(packet, Mapping) or packet.get("claim_id") != claim_id:
@@ -207,13 +289,72 @@ def claim_origin_sets(
         if src is None:
             continue
         origin = _origin_of(src)
+        lineage = {origin} | {
+            _origin_of(node) for node in discovered_via_nodes(src, by_id)
+        }
         packet_origins.add(origin)
-        chain_origins.add(origin)
-        if packet.get("retrieved") is True or src.get("access_state") == "retrieved":
+        chain_origins |= lineage
+        if packet_is_retrieved(packet, src):
             retrieved = True
-        for node in discovered_via_nodes(src, by_id):
-            chain_origins.add(_origin_of(node))
-    return packet_origins, chain_origins, retrieved
+        if packet_supports_claim(packet, src):
+            supporting_packet_origins.add(origin)
+            supporting_origins |= lineage
+        elif packet_contradicts_claim(packet, src):
+            contradicting_packet_origins.add(origin)
+            contradicting_origins |= lineage
+    return ClaimEvidenceProfile(
+        packet_origins=frozenset(packet_origins),
+        chain_origins=frozenset(chain_origins),
+        retrieved=retrieved,
+        supporting_packet_origins=frozenset(supporting_packet_origins),
+        supporting_origins=frozenset(supporting_origins),
+        contradicting_packet_origins=frozenset(contradicting_packet_origins),
+        contradicting_origins=frozenset(contradicting_origins),
+    )
+
+
+def claim_origin_sets(
+    claim_id: str,
+    *,
+    evidence: Sequence[Mapping[str, Any]],
+    sources: Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]],
+) -> tuple[set[str], set[str], bool]:
+    """Packet origins, chain origins (packet + discovered_via), and retrieved-packet flag."""
+
+    profile = claim_evidence_profile(claim_id, evidence=evidence, sources=sources)
+    return set(profile.packet_origins), set(profile.chain_origins), profile.retrieved
+
+
+def discovery_origin_from_profile(profile: ClaimEvidenceProfile) -> str | None:
+    """Host class the claim was discovered through, x before web before local."""
+
+    for origin in ORIGIN_CLASSES:
+        if origin in profile.chain_origins:
+            return origin
+    return None
+
+
+def verification_class_from_profile(profile: ClaimEvidenceProfile) -> str | None:
+    """What the retained evidence does for the claim, not where it came from."""
+
+    if "x" in profile.chain_origins:
+        if "web" in profile.supporting_packet_origins:
+            return "x_verified_web"
+        return "only_x"
+    if "web" in profile.supporting_packet_origins:
+        return "only_web"
+    return None
+
+
+def claim_discovery_origin(
+    claim_id: str,
+    *,
+    evidence: Sequence[Mapping[str, Any]],
+    sources: Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]],
+) -> str | None:
+    return discovery_origin_from_profile(
+        claim_evidence_profile(claim_id, evidence=evidence, sources=sources)
+    )
 
 
 def claim_verification_class(
@@ -222,18 +363,83 @@ def claim_verification_class(
     evidence: Sequence[Mapping[str, Any]],
     sources: Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]],
 ) -> str | None:
-    packet_origins, chain_origins, _retrieved = claim_origin_sets(
-        claim_id, evidence=evidence, sources=sources
+    return verification_class_from_profile(
+        claim_evidence_profile(claim_id, evidence=evidence, sources=sources)
     )
-    has_web_packet = "web" in packet_origins
-    has_x = "x" in packet_origins or "x" in chain_origins
-    if has_x and has_web_packet:
-        return "x_verified_web"
-    if has_x:
-        return "only_x"
-    if has_web_packet:
-        return "only_web"
-    return None
+
+
+def _claim_ids(
+    claims: Sequence[Mapping[str, Any]],
+    evidence: Sequence[Mapping[str, Any]],
+) -> list[str]:
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for row in claims:
+        if not isinstance(row, Mapping):
+            continue
+        claim_id = row.get("claim_id")
+        if isinstance(claim_id, str) and claim_id and claim_id not in seen:
+            seen.add(claim_id)
+            ordered.append(claim_id)
+    if ordered:
+        return ordered
+    for packet in evidence:
+        if not isinstance(packet, Mapping):
+            continue
+        claim_id = packet.get("claim_id")
+        if isinstance(claim_id, str) and claim_id and claim_id not in seen:
+            seen.add(claim_id)
+            ordered.append(claim_id)
+    return ordered
+
+
+def claim_origin_contributions(
+    claims: Sequence[Mapping[str, Any]],
+    *,
+    evidence: Sequence[Mapping[str, Any]],
+    sources: Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]],
+) -> dict[str, dict[str, int]]:
+    """Supporting and contradicting claim counts per origin, counted apart."""
+
+    by_id = sources if isinstance(sources, Mapping) else sources_by_id(sources)
+    counters = {
+        origin: {key: 0 for key in CLAIM_CONTRIBUTION_KEYS}
+        for origin in ORIGIN_CLASSES
+    }
+    for claim_id in _claim_ids(claims, evidence):
+        profile = claim_evidence_profile(claim_id, evidence=evidence, sources=by_id)
+        for origin in profile.supporting_origins:
+            if origin in ORIGIN_CLASSES:
+                counters[origin]["supporting_claims"] += 1
+        for origin in profile.contradicting_origins:
+            if origin in ORIGIN_CLASSES:
+                counters[origin]["contradicting_claims"] += 1
+    return counters
+
+
+def with_published_claim_contributions(
+    summary: Mapping[str, Any],
+    *,
+    claims: Sequence[Mapping[str, Any]],
+    evidence: Sequence[Mapping[str, Any]],
+    sources: Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Restate the claim counters over the claims a run actually published."""
+
+    updated: dict[str, Any] = {
+        key: (dict(value) if isinstance(value, Mapping) else value)
+        for key, value in summary.items()
+    }
+    for origin, counters in claim_origin_contributions(
+        claims, evidence=evidence, sources=sources
+    ).items():
+        row = updated.get(origin)
+        if isinstance(row, dict):
+            row.update(counters)
+        else:
+            updated[origin] = dict(counters)
+    updated["claims_basis"] = CLAIM_BASIS_PUBLISHED
+    return updated
 
 
 def summarize_sources_by_origin(
@@ -244,13 +450,7 @@ def summarize_sources_by_origin(
     claims: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     summary: dict[str, Any] = {
-        origin: {
-            "retained": 0,
-            "exclusive": 0,
-            "leads": 0,
-            "verified_via": 0,
-            "supporting_claims": 0,
-        }
+        origin: {key: 0 for key in ORIGIN_CONTRIBUTION_KEYS}
         for origin in ORIGIN_CLASSES
     }
     counts = {name: int((tool_calls or {}).get(name) or 0) for name in NATIVE_TOOL_CALL_ORDER}
@@ -285,30 +485,11 @@ def summarize_sources_by_origin(
             summary[via_origin]["verified_via"] += 1
     for origin, ids in lead_ids.items():
         summary[origin]["leads"] = len(ids)
-    claim_rows = [
-        row
-        for row in claims
-        if isinstance(row, Mapping) and isinstance(row.get("claim_id"), str)
-    ]
-    if not claim_rows:
-        seen_ids: set[str] = set()
-        for packet in evidence:
-            if not isinstance(packet, Mapping):
-                continue
-            claim_id = packet.get("claim_id")
-            if isinstance(claim_id, str) and claim_id not in seen_ids:
-                seen_ids.add(claim_id)
-                claim_rows.append({"claim_id": claim_id})
-    for claim in claim_rows:
-        claim_id = str(claim["claim_id"])
-        _packet_origins, chain_origins, retrieved = claim_origin_sets(
-            claim_id, evidence=evidence, sources=by_id
-        )
-        if not retrieved:
-            continue
-        for origin in chain_origins:
-            if origin in ORIGIN_CLASSES:
-                summary[origin]["supporting_claims"] += 1
+    for origin, counters in claim_origin_contributions(
+        claims, evidence=evidence, sources=by_id
+    ).items():
+        summary[origin].update(counters)
+    summary["claims_basis"] = CLAIM_BASIS_LEDGER
     return summary
 
 
