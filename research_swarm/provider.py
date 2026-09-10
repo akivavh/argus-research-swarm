@@ -638,7 +638,14 @@ WORKER_OUTPUT_SCHEMA: dict[str, Any] = {
                         "items": {"type": "string", "minLength": 1},
                     },
                     "root_claim_id": {"type": ["string", "null"]},
-                    "role": {"type": ["string", "null"]},
+                    "role": {
+                        "type": ["string", "null"],
+                        "description": (
+                            "Roster member_id or profile_id to bind. "
+                            "Omit or null to inherit the proposing lens. "
+                            "Prose is not a role."
+                        ),
+                    },
                 },
             },
         },

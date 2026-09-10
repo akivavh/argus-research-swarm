@@ -593,7 +593,11 @@ When any field is non-zero or `null`, after a wave merges the controller ranks t
 merged proposals (dedup by question; drop duplicates of an existing branch),
 and plans up to the budget as sibling attempts in a **new** wave. Each
 inherits the proposing lens's profile unless the proposal names a roster
-`role` (`member_id` or `profile_id`). `focus` is the proposal objective.
+`role` (`member_id` or `profile_id`). A sentence in `role` is not a roster
+id: the planner inherits the proposer and records
+`role_binding: unresolved_role_inherited` on `branch_proposal_planned`.
+`unknown_role` remains only when the proposer itself has no roster binding.
+`focus` is the proposal objective.
 The branch genealogy carries `proposed_by: <attempt_id>`. Proposals beyond
 the budget are followups with `kind: branch-proposal`. Events:
 `branch_proposal_planned` / `branch_proposal_skipped`. The receipt echoes
