@@ -1054,15 +1054,31 @@ class ResearchController:
         self._active_lot_by_member = lot_by_member
 
         try:
-            self._recover_checkpoint(result, branch_index)
             self._restore_observed_budget(result)
-            if result.state == "BLOCKED":
+            halt = self._budget_halt_reason(result)
+            if halt:
+                result.telemetry["budget_stop_reason"] = halt
+                result.telemetry["stopped_by_budget"] = halt == "USAGE_BUDGET_EXHAUSTED"
+                result.stop_reason = str(halt)
+                now = _utc_now()
+                for attempt in result.attempts:
+                    if attempt.status == "RUNNING":
+                        attempt.status = "CANCELLED"
+                        attempt.finished_at = now
+                        attempt.outcome = {
+                            "code": str(halt),
+                            "message": "usage budget halted recovered in-flight work",
+                        }
+                for branch in result.branches:
+                    if branch.status in {"LEASED", "RUNNING"}:
+                        branch.status = "STOPPED"
+                        branch.stop_reason = str(halt)
+                        branch.updated_at = now
+                result.state = "COMPLETED"
                 self._checkpoint(result)
                 return result
-            if self._budget_halt_reason(result):
-                result.telemetry["budget_stop_reason"] = self._budget_halt_reason(result)
-                result.stop_reason = str(result.telemetry["budget_stop_reason"])
-                result.state = "COMPLETED"
+            self._recover_checkpoint(result, branch_index)
+            if result.state == "BLOCKED":
                 self._checkpoint(result)
                 return result
             self._merge_staged_results(
