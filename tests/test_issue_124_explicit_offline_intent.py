@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from research_swarm.cli import main
 from research_swarm.controller import ControllerError, ResearchController
 from research_swarm.intake import validate_research_request
 from research_swarm.models import IntakeError
@@ -475,3 +476,97 @@ def test_start_rejects_retrieval_none_with_seed_urls(tmp_path: Path) -> None:
             roster=minimal_qualified_roster(),
         )
     assert "retrieval" in str(excinfo.value)
+
+
+class _CliStartService:
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+
+    def start_research(self, request: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        self.requests.append(request)
+        return {"run_id": "rs_test", "state": "QUEUED", "poll_after_ms": 1000}
+
+
+def _cli_start_argv(*extra: str) -> list[str]:
+    return [
+        "start",
+        *extra,
+        "--idempotency-key",
+        "issue124-cli",
+        "--roster",
+        json.dumps(minimal_qualified_roster()),
+    ]
+
+
+def test_cli_retrieval_none_flag_is_copied_into_the_request(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    service = _CliStartService()
+    code = main(
+        _cli_start_argv(
+            "--question",
+            "Digest the attached brief.",
+            "--retrieval",
+            "none",
+        ),
+        service=service,  # type: ignore[arg-type]
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert captured.err == ""
+    assert service.requests[0]["retrieval"] == "none"
+
+
+def test_cli_retrieval_defaults_to_web_on_a_flags_built_request(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    service = _CliStartService()
+    code = main(
+        _cli_start_argv("--question", "What did the vendor publish?"),
+        service=service,  # type: ignore[arg-type]
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert captured.err == ""
+    assert service.requests[0]["retrieval"] == "web"
+
+
+def test_cli_request_json_keeps_declared_retrieval_when_flags_default_to_web(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    service = _CliStartService()
+    payload = {
+        "question": "Digest the attached brief.",
+        "deliverable": "Digest.",
+        "retrieval": "none",
+    }
+    code = main(
+        _cli_start_argv("--request", json.dumps(payload)),
+        service=service,  # type: ignore[arg-type]
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert captured.err == ""
+    assert service.requests[0]["retrieval"] == "none"
+    assert "question" in service.requests[0]
+
+
+def test_cli_retrieval_none_with_seed_url_is_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(
+        _cli_start_argv(
+            "--question",
+            "Digest the attached brief.",
+            "--retrieval",
+            "none",
+            "--seed-url",
+            "https://example.com/a",
+        ),
+        service=_service(tmp_path),
+    )
+    error = json.loads(capsys.readouterr().out)["error"]
+    assert code == 2
+    assert error["code"] == "INVALID_RESEARCH_REQUEST"
+    assert "retrieval" in error["message"]
+    assert "seed_urls" in error["message"]
