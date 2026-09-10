@@ -1045,24 +1045,6 @@ class ResearchService:
         self, parsed: Any, validated_roster: Mapping[str, Any] | None
     ) -> Callable[[], Any] | None:
         if not parsed.local_sources:
-            from .lots import assign_lots_to_members
-            from .models import is_batch_mode
-
-            topology = (
-                str(validated_roster.get("topology"))
-                if validated_roster is not None
-                else parsed.mode.value
-            )
-            if parsed.lots and not is_batch_mode(topology):
-                raise ServiceError(
-                    "LOTS_ONLY_FOR_BATCHES",
-                    "lots are only valid for BATCHES; PANEL replicates the full corpus",
-                )
-            if is_batch_mode(topology) and not parsed.lots:
-                raise ServiceError(
-                    "LOTS_REQUIRED",
-                    "BATCHES requires declared lots so each causal group stays whole.",
-                )
             return None
         from .local_sources import MAX_LOCAL_SOURCE_TOTAL_BYTES, freeze_local_sources
         from .lots import assign_lots_to_members, reject_lots_over_budget
