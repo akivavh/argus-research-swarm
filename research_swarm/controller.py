@@ -58,7 +58,6 @@ from .provider import (
     WorkerOutput,
 )
 from .source_origin import (
-    DECISIVE_DISPOSITIONS,
     DISCOVERY_KINDS,
     annotate_coverage_origins,
     annotate_source_origins,
@@ -543,9 +542,16 @@ def apply_only_x_claim_followup(result: ControllerResult) -> list[str]:
             ),
             None,
         )
-        if latest is not None and latest.get("disposition") in DECISIVE_DISPOSITIONS:
-            # Host-validated evidence already decided this claim. An only_x
-            # claim refuted by a cited web packet is not an open X-only gap.
+        if (
+            latest is not None
+            and latest.get("disposition") == "reject"
+            and "web" in profile.contradicting_packet_origins
+        ):
+            # Qualifying contradicting web evidence settled this only_x claim.
+            # Own packet origin, not lineage: a web ancestor of an X/local
+            # packet does not skip followup. Isolated adopt/reject without
+            # that evidence also does not: only_x is not evadable by ledger
+            # disposition alone.
             continue
         already = latest is not None and latest.get("disposition") == "followup_required"
         if not already:

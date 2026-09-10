@@ -578,7 +578,7 @@ def measure_sources_and_claims(
         origin = {
             key: deepcopy(value)
             for key, value in raw_origin.items()
-            if key in {"x", "web", "local", "tool_calls"}
+            if key in {"x", "web", "local", "tool_calls", "claims_basis"}
         }
     classes = Counter(
         str(row.get("verification_class") or "")

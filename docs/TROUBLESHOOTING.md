@@ -434,13 +434,18 @@ before `web` before `local`) and, in the contract synthesis notes too, a
   artifact, disposition not `reject`, relation `supports`. A web fetch that
   failed, was never cited, was rejected, or contradicts the claim leaves it
   `only_x`.
-- `only_web`: a web-origin packet and no x packet or x lead in the chain.
+- `only_web`: at least one qualifying web packet and no x packet or x lead
+  in the chain. A failed fetch, an uncited packet, a rejected packet, or a
+  contradicting packet is not `only_web`.
 
 An `only_x` claim without an explicit `followup_required` mark is marked
-`followup_required` by the compiler (and recorded in warnings). A claim the
-ledger already decided `adopt` or `reject` is left as it stands: host-validated
-evidence settled it, so it is not an open X-only gap. Workers must cite the web
-source they verified against in the same claim, or mark the claim themselves.
+`followup_required` by the compiler (and recorded in warnings). A `reject`
+backed by a qualifying contradicting web packet (the packet's own origin,
+not a web ancestor in lineage) is left as it stands: host-validated
+contradiction settled it. An isolated `adopt` or `reject` without that
+evidence does not evade the only_x follow-up. Workers must cite
+the web source they verified against in the same claim, or mark the claim
+themselves.
 
 The frozen SharedResearchContract schema is unchanged; origin,
 `discovered_via`, and verification class are artifact / notes fields, not

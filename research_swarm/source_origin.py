@@ -263,6 +263,7 @@ class ClaimEvidenceProfile:
     retrieved: bool
     supporting_packet_origins: frozenset[str]
     supporting_origins: frozenset[str]
+    contradicting_packet_origins: frozenset[str]
     contradicting_origins: frozenset[str]
 
 
@@ -277,6 +278,7 @@ def claim_evidence_profile(
     chain_origins: set[str] = set()
     supporting_packet_origins: set[str] = set()
     supporting_origins: set[str] = set()
+    contradicting_packet_origins: set[str] = set()
     contradicting_origins: set[str] = set()
     retrieved = False
     for packet in evidence:
@@ -298,6 +300,7 @@ def claim_evidence_profile(
             supporting_packet_origins.add(origin)
             supporting_origins |= lineage
         elif packet_contradicts_claim(packet, src):
+            contradicting_packet_origins.add(origin)
             contradicting_origins |= lineage
     return ClaimEvidenceProfile(
         packet_origins=frozenset(packet_origins),
@@ -305,6 +308,7 @@ def claim_evidence_profile(
         retrieved=retrieved,
         supporting_packet_origins=frozenset(supporting_packet_origins),
         supporting_origins=frozenset(supporting_origins),
+        contradicting_packet_origins=frozenset(contradicting_packet_origins),
         contradicting_origins=frozenset(contradicting_origins),
     )
 
@@ -337,7 +341,7 @@ def verification_class_from_profile(profile: ClaimEvidenceProfile) -> str | None
         if "web" in profile.supporting_packet_origins:
             return "x_verified_web"
         return "only_x"
-    if "web" in profile.packet_origins:
+    if "web" in profile.supporting_packet_origins:
         return "only_web"
     return None
 

@@ -12,6 +12,7 @@ from research_swarm.controller import (
     DynamicBranch,
 )
 from scripts.replay_sealed_run import (
+    measure_sources_and_claims,
     rebuild_premerge_ledger,
     replay_sealed_run,
     restage_attempt_outputs,
@@ -288,3 +289,50 @@ def test_replay_restages_issue85_fixture_without_self_parent_or_cycle(
     assert "9367723" in " ".join(report["unique_urls"])
     assert any("w3.org/TR/WCAG22" in url for url in report["unique_urls"])
     assert (run_dir / "replay" / "metrics.json").is_file()
+
+
+def test_measure_sources_and_claims_preserves_claims_basis(tmp_path: Path) -> None:
+    result = ControllerResult(
+        run_id="run-claims-basis-replay",
+        request=request(),
+        sources=[
+            {
+                "source_id": "source:page",
+                "url": "https://example.com/verified-doc",
+                "branch_id": "branch:roster:m1",
+            }
+        ],
+        claims=[{"claim_id": "claim:1", "verification_class": "only_web"}],
+        coverage_manifest={
+            "sources_by_origin": {
+                "x": {"supporting_claims": 0, "contradicting_claims": 0},
+                "web": {"supporting_claims": 1, "contradicting_claims": 0},
+                "local": {"supporting_claims": 0, "contradicting_claims": 0},
+                "tool_calls": {"XSearch": 0, "WebSearch": 1, "WebFetch": 1},
+                "claims_basis": "published_contract",
+            }
+        },
+    )
+    metrics = measure_sources_and_claims(result, synthesis_claims=1)
+    origin = metrics["sources_by_origin"]
+    assert origin["claims_basis"] == "published_contract"
+    assert origin["web"]["supporting_claims"] == 1
+    assert origin["tool_calls"]["WebFetch"] == 1
+
+    dest = tmp_path / "replay"
+    dest.mkdir()
+    serialisable = {
+        key: value
+        for key, value in {"run_id": result.run_id, **metrics}.items()
+        if key not in {"unique_urls", "exclusive_urls"}
+    }
+    serialisable["unique_urls"] = metrics["unique_urls"]
+    serialisable["exclusive_urls"] = metrics["exclusive_urls"]
+    published = dest / "metrics.json"
+    published.write_text(
+        json.dumps(serialisable, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    loaded = json.loads(published.read_text(encoding="utf-8"))
+    assert loaded["sources_by_origin"]["claims_basis"] == "published_contract"
+    assert loaded["sources_by_origin"]["web"]["supporting_claims"] == 1
