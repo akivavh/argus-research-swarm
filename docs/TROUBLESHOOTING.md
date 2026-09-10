@@ -135,14 +135,17 @@ catalog row is the only copy the archive cannot rewrite.
 | --- | --- |
 | `MATCHED` | Recomputed manifest digest equals the digest recorded at sealing. |
 | `MISMATCH` | They differ. `valid` is `false` and `errors` carries `SEAL_DIGEST_MISMATCH` with both digests. |
-| `UNRECORDED_LEGACY` | The row has no recorded digest, so there is nothing to compare against. |
+| `UNRECORDED_LEGACY` | No digest in the catalog column and none in `result.seal.seal_sha256`. |
 
-`UNRECORDED_LEGACY` is unverifiable, not tampered. Runs sealed before the
-catalog kept a digest (and runs whose index was rebuilt with
-`Catalog.rebuild_from_archives`, which can only read the archive it is meant to
-check) have a null `seal_sha256`; their verification still proves the archive
-is self-consistent and nothing more. A digest is written once at sealing and a
-re-seal never overwrites it.
+`UNRECORDED_LEGACY` is unverifiable, not tampered. Native runs sealed before
+the catalog kept a column already stored the digest on
+`result_json.seal.seal_sha256` (237 of 237 COMPLETED native rows on a
+2026-09-07 copy of the production catalog; that copy was not re-measured
+here). `verify_run` falls back to that value when the column is empty; a
+non-empty column always wins. A rebuilt index
+(`Catalog.rebuild_from_archives`) still has nothing to compare against because
+it can only read the archive it is meant to check. A digest in the column is
+written once at sealing and a re-seal never overwrites it.
 
 What the seal still does **not** cover: `catalog.sqlite` itself is outside the
 manifest, so an edit that changes both the archive and the recorded digest is

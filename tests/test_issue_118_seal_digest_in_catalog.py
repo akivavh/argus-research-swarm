@@ -37,6 +37,29 @@ def _sealed_run(root: Path) -> tuple[Catalog, str]:
     return catalog, run.run_id
 
 
+def _set_result_seal(store: Path, run_id: str, seal: object) -> None:
+    """Plant ``result_json.seal`` the way a native finalize writes it."""
+
+    with sqlite3.connect(store / "catalog.sqlite") as connection:
+        raw = connection.execute(
+            "SELECT result_json FROM runs WHERE run_id=?", (run_id,)
+        ).fetchone()[0]
+        result = json.loads(raw) if raw else {}
+        result["seal"] = seal
+        connection.execute(
+            "UPDATE runs SET result_json=? WHERE run_id=?",
+            (json.dumps(result), run_id),
+        )
+
+
+def _clear_catalog_digest(store: Path, run_id: str) -> None:
+    with sqlite3.connect(store / "catalog.sqlite") as connection:
+        connection.execute(
+            "UPDATE runs SET seal_sha256=NULL,seal_engine_json=NULL WHERE run_id=?",
+            (run_id,),
+        )
+
+
 def _recompute_manifest_after_tamper(catalog: Catalog, run_id: str) -> None:
     """Rewrite one retained file and re-derive a self-consistent seal manifest."""
 
@@ -131,3 +154,80 @@ def test_rebuilt_index_has_no_digest_to_compare_against(tmp_path):
     verification = Catalog.rebuild_from_archives(store).verify_run(run_id)
     assert verification.valid is True
     assert verification.seal_digest_state == "UNRECORDED_LEGACY"
+
+
+def test_legacy_result_digest_matches_when_column_is_empty(tmp_path):
+    """Native finalize already stored the digest on result_json.seal."""
+
+    store = tmp_path / "store"
+    catalog, run_id = _sealed_run(store)
+    digest = catalog.get_run(run_id).seal_sha256
+    assert digest
+
+    _set_result_seal(store, run_id, {"seal_sha256": digest})
+    _clear_catalog_digest(store, run_id)
+
+    record = Catalog(store).get_run(run_id)
+    assert record.seal_sha256 is None
+    verification = Catalog(store).verify_run(run_id)
+    assert verification.valid is True
+    assert verification.errors == ()
+    assert verification.seal_digest_state == "MATCHED"
+
+
+def test_legacy_result_digest_mismatch_is_rejected(tmp_path):
+    store = tmp_path / "store"
+    catalog, run_id = _sealed_run(store)
+    digest = catalog.get_run(run_id).seal_sha256
+    wrong = "0" * 64
+    assert digest and digest != wrong
+
+    _set_result_seal(store, run_id, {"seal_sha256": wrong})
+    _clear_catalog_digest(store, run_id)
+
+    verification = Catalog(store).verify_run(run_id)
+    assert verification.valid is False
+    assert any("SEAL_DIGEST_MISMATCH" in error for error in verification.errors)
+    assert verification.seal_digest_state == "MISMATCH"
+
+
+def test_catalog_column_digest_takes_precedence_over_result_json(tmp_path):
+    store = tmp_path / "store"
+    catalog, run_id = _sealed_run(store)
+    recorded = catalog.get_run(run_id).seal_sha256
+    wrong = "0" * 64
+    assert recorded and recorded != wrong
+
+    _set_result_seal(store, run_id, {"seal_sha256": wrong})
+    verification = Catalog(store).verify_run(run_id)
+    assert verification.valid is True
+    assert verification.seal_digest_state == "MATCHED"
+
+    with sqlite3.connect(store / "catalog.sqlite") as connection:
+        connection.execute(
+            "UPDATE runs SET seal_sha256=? WHERE run_id=?",
+            (wrong, run_id),
+        )
+    _set_result_seal(store, run_id, {"seal_sha256": recorded})
+    verification = Catalog(store).verify_run(run_id)
+    assert verification.valid is False
+    assert verification.seal_digest_state == "MISMATCH"
+
+
+def test_malformed_result_seal_is_ignored_when_column_is_empty(tmp_path):
+    store = tmp_path / "store"
+    catalog, run_id = _sealed_run(store)
+    assert catalog.get_run(run_id).seal_sha256
+
+    for seal in (
+        "not-a-mapping",
+        ["seal_sha256"],
+        {"seal_sha256": 12},
+        {"seal_sha256": ""},
+        {"other": "field"},
+    ):
+        _set_result_seal(store, run_id, seal)
+        _clear_catalog_digest(store, run_id)
+        verification = Catalog(store).verify_run(run_id)
+        assert verification.valid is True
+        assert verification.seal_digest_state == "UNRECORDED_LEGACY"

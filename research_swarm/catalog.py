@@ -2853,19 +2853,45 @@ class Catalog:
         return self._verified_against_record(self.archive(run_id).verify(), record)
 
     @staticmethod
+    def _recorded_seal_digest(record: RunRecord) -> str | None:
+        """Trusted digest for comparison: catalog column, else result.seal.
+
+        The column is write-once at sealing and cannot be rewritten by the
+        archive. Native runs sealed before that column existed already stored
+        the same digest on ``result.seal.seal_sha256``. A non-empty column
+        always wins; the fallback only applies when the column is empty.
+        """
+
+        column = record.seal_sha256
+        if isinstance(column, str) and column:
+            return column
+        result = record.result
+        if not isinstance(result, Mapping):
+            return None
+        seal = result.get("seal")
+        if not isinstance(seal, Mapping):
+            return None
+        digest = seal.get("seal_sha256")
+        if isinstance(digest, str) and digest:
+            return digest
+        return None
+
+    @staticmethod
     def _verified_against_record(
         verified: VerificationResult, record: RunRecord
     ) -> VerificationResult:
         """Compare the recomputed manifest digest with the one held at sealing.
 
-        Runs sealed before the catalog kept a digest have nothing to compare
-        against. That is reported as unverifiable, not as a mismatch: absence of
-        a recorded digest is not evidence of tampering.
+        Runs with no digest in the catalog column and none on
+        ``result.seal.seal_sha256`` have nothing to compare against. That is
+        reported as unverifiable, not as a mismatch: absence of a recorded
+        digest is not evidence of tampering.
         """
 
-        if not record.seal_sha256:
+        recorded = Catalog._recorded_seal_digest(record)
+        if not recorded:
             return replace(verified, seal_digest_state="UNRECORDED_LEGACY")
-        if verified.seal_sha256 == record.seal_sha256:
+        if verified.seal_sha256 == recorded:
             return replace(verified, seal_digest_state="MATCHED")
         return replace(
             verified,
@@ -2874,7 +2900,7 @@ class Catalog:
                 *verified.errors,
                 "SEAL_DIGEST_MISMATCH: recomputed seal manifest digest "
                 f"{verified.seal_sha256} does not match the digest recorded at "
-                f"sealing time {record.seal_sha256}",
+                f"sealing time {recorded}",
             ),
             seal_digest_state="MISMATCH",
         )
