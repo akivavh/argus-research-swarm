@@ -12,8 +12,19 @@ import pytest
 from research_swarm.contracts.compiler import compile_shared_contract
 from research_swarm.intake import effective_branch_budget, validate_research_request
 from scripts.shared_research_contract import ContractValidationError, validate_contract
+from tests.test_client_selected_controller import (
+    _execute_two_member_panel,
+    _librarian_envelope,
+    artifact,
+    claim,
+    output,
+    source,
+)
 from tests.test_dynamic_controller import request
-from tests.test_issue_87_contract_compiler import _two_member_clean_result
+from tests.test_issue_87_contract_compiler import (
+    _as_v1_0_0,
+    _two_member_clean_result,
+)
 from tests.test_issue_101_branch_budget import (
     _execute_single,
     _lens_with_proposals,
@@ -147,6 +158,99 @@ def test_contract_budget_does_not_copy_authorized_from_used(tmp_path: Path) -> N
     assert document["lane_exchanges"]
     for lane in document["lane_exchanges"]:
         assert lane["budget"]["authorized"] is None
+    for row in document["followups"]:
+        assert row["budget"]["authorized"] is None
+
+
+def _two_member_result_with_followup(tmp_path: Path, *, suffix: str) -> Any:
+    """Two-member panel whose librarian emits one actionable worker-gap follow-up."""
+
+    url = f"https://example.test/{suffix}-policy"
+    quote = "The official policy names the current pipeline architecture."
+    sibling_url = f"https://example.test/{suffix}-sibling"
+    sibling_quote = "Sibling paper remains the official policy."
+    result, _ = _execute_two_member_panel(
+        tmp_path,
+        suffix=suffix,
+        script={
+            "branch:roster:librarian": [
+                {
+                    "output": output(
+                        sources=[
+                            source(
+                                "official",
+                                url,
+                                kind="material",
+                                authority="primary_publisher",
+                                scope="about_the_world",
+                                access_state="retrieved",
+                            )
+                        ],
+                        claims=[claim("policy", "official", quote, quote)],
+                        gaps=[
+                            {
+                                "gap_id": f"gap-{suffix}",
+                                "claim_id": None,
+                                "source_ids": ["official"],
+                                "cause": "Primary body not retained this hop.",
+                                "exact_action": "Obtain the missing primary.",
+                                "decision_change": "Could change disposition.",
+                                "actionable": True,
+                            }
+                        ],
+                    ),
+                    "artifacts": [artifact("official", url, quote)],
+                    "num_turns": 2,
+                }
+            ],
+            "branch:roster:red-team": [
+                _librarian_envelope(
+                    sibling_url,
+                    sibling_quote,
+                    source_id="sibling",
+                    claim_id="sibling-claim",
+                )
+            ],
+        },
+    )
+    return result
+
+
+def test_followup_budget_authorized_is_null(tmp_path: Path) -> None:
+    """The omitted follow-up ceiling is null, like the other three budget blocks.
+
+    A numeric `1` here is fabricated authorization: the follow-up is unused
+    (`used: 0`) and no attempt ceiling exists to authorize one hop.
+    """
+
+    result = _two_member_result_with_followup(tmp_path, suffix="issue120-followup")
+    assert result.followups
+    contract = compile_shared_contract(
+        result, artifact_root=tmp_path, verify_artifacts=False
+    )
+    document = contract.document
+    assert document["schema_version"] == CONTRACT_V1_2_0
+    assert document["followups"]
+    for row in document["followups"]:
+        assert row["budget"]["authorized"] is None
+        assert row["budget"]["proposed"] == 1
+        assert row["budget"]["used"] == 0
+    assert document["router_decision"]["budget"]["authorized"] is None
+    assert document["audit"]["budget"]["authorized"] is None
+    for lane in document["lane_exchanges"]:
+        assert lane["budget"]["authorized"] is None
+    validate_contract(document, artifact_root=tmp_path, verify_artifacts=False)
+
+    v110 = _as_v1_1_0(document)
+    for row in v110["followups"]:
+        assert row["budget"]["authorized"] == row["budget"]["used"]
+    validate_contract(v110, artifact_root=tmp_path, verify_artifacts=False)
+
+    v100 = _as_v1_0_0(document)
+    for row in v100["followups"]:
+        assert row["budget"]["authorized"] == row["budget"]["used"]
+    for row in document["followups"]:
+        assert row["budget"]["authorized"] is None
 
 
 def test_declared_authorization_ceiling_can_fail_the_validator(tmp_path: Path) -> None:

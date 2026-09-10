@@ -1152,7 +1152,7 @@ def compile_shared_contract(
             "budget": {
                 "unit": "provider_attempts",
                 "proposed": 1,
-                "authorized": 1,
+                "authorized": None,
                 "used": 0,
             },
             "state": item["state"],
