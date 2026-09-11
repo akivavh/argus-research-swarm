@@ -202,7 +202,7 @@ def _add_request_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--mode",
-        choices=("AUTO", "SINGLE", "BATCH", "BATCHES", "PANEL"),
+        choices=("AUTO", "SINGLE", "BATCH", "BATCHES", "PANEL", "TEAM"),
         default="AUTO",
     )
     parser.add_argument("--visibility", choices=("shared", "private"), default="shared")

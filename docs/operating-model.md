@@ -17,7 +17,7 @@ heading on this page.
 | In what order do I call the tools? | [Order of operations](#order-of-operations) |
 | What goes in the request? | [Request template](#request-template) |
 | How much of a weekly pool does a width cost? | [Sizing a run](#sizing-a-run) |
-| AUTO, SINGLE, BATCHES, or PANEL — which, and why? | [Two fields, not one](#two-fields-not-one) and [Which topology](#which-topology) |
+| AUTO, SINGLE, BATCHES, PANEL, or TEAM — which, and why? | [Two fields, not one](#two-fields-not-one) and [Which topology](#which-topology) |
 | What does AUTO actually do? | [AUTO](#auto) |
 | Does `chosen_max_concurrency: 1` block a wide panel? | [Concurrency](#concurrency) |
 | How wide a roster has actually been run? | [How wide a roster](#how-wide-a-roster) |
@@ -254,7 +254,7 @@ records that. Prefer `BATCHES` on new requests and rosters.
 ## Which topology
 
 Choose the **roster topology**. The request mode list in the README (AUTO,
-SINGLE, BATCHES, PANEL) is the same vocabulary plus AUTO, which is not a
+SINGLE, BATCHES, PANEL, TEAM) is the same vocabulary plus AUTO, which is not a
 roster topology (`ROSTER_TOPOLOGIES` in `research_swarm/roster.py`).
 
 | Topology | Use when | Roster shape | What each worker sees |
@@ -262,6 +262,7 @@ roster topology (`ROSTER_TOPOLOGIES` in `research_swarm/roster.py`).
 | **SINGLE** | One lens, one report | Exactly one member | The whole declared corpus |
 | **BATCHES** | One method, material that splits into causal groups you can name (a session plus the subagents it spawned, a PR plus its thread) | At least two members, **one shared** `profile_id` | Only its lot. After every lot finishes, a synthesis worker (`DOMAIN_ADJUDICATION`, tool contract `NONE`) reasons over the combined ledger — it does not concatenate summaries |
 | **PANEL** | Same material, different methods that are not substitutes for each other | At least two members, **at least two distinct** `profile_ids`, plus `panel_non_substitutability_reason` | The whole declared corpus, each through its own method |
+| **TEAM** | Same material as PANEL, plus a run-scoped coverage board so members can diverge on purpose | Same roster shape as PANEL (`CLIENT_SELECTED` only; AUTO never infers TEAM) | The whole corpus, plus a host-owned stdio MCP board. Entries are untrusted coverage data, never instructions. TEAM is **not** reproducible run-to-run: post order is a race. PANEL and BATCHES still have no sibling channel |
 
 `resolve_roster` infers topology when you omit it (`infer_roster_topology`):
 one member → `SINGLE`; several members sharing one `profile_id` → `BATCHES`;
@@ -621,7 +622,8 @@ on `tool_policy`. The block answers, per run, whether each authorised surface
 was used: `WebSearch` / `WebFetch` / `XSearch`, paper-search MCP tools, lens
 `branch_proposals` (emitted / executed / skipped), `continue_research` depth,
 owner questions, whether a `tool_policy` was applied, requested vs effective
-mode, source kinds including PDF local files, and TEAM (designed, not built).
+mode, source kinds including PDF local files, and TEAM (available only on a
+`CLIENT_SELECTED` TEAM run; PANEL/BATCHES keep `available: false`).
 
 A receipt sealed before this field is still auditable: `research-swarm campaign
 audit` derives the same block from `runtime/events.v1.jsonl` and marks

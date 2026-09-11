@@ -1796,6 +1796,8 @@ class ResearchController:
                 else None
             ),
             prior_research_record=result.prior_research_record,
+            topology=str(result.executed_topology or ""),
+            host_member_id=str(member_id or ""),
         )
 
     def _maybe_plan_intra_wave_retry(
@@ -3381,7 +3383,7 @@ class ResearchController:
                     f"Client-selected roster member {member['member_id']} "
                     f"({member['profile_id']}@{member['profile_version']})."
                 ),
-                why_non_substitutable=non_sub if topology == "PANEL" else None,
+                why_non_substitutable=non_sub if topology in {"PANEL", "TEAM"} else None,
                 origin_event_id=None,
                 idempotency_key=_safe_id(
                     "branch-key", f"{run_id}:roster:{member['member_id']}"
@@ -5633,7 +5635,7 @@ class ResearchController:
         ):
             result.route_decisions.append(record)
             self._emit("route_decided", record)
-        strength = {"SINGLE": 1, "BATCH": 2, "BATCHES": 2, "PANEL": 3}
+        strength = {"SINGLE": 1, "BATCH": 2, "BATCHES": 2, "PANEL": 3, "TEAM": 3}
         if strength[selected] > strength[result.executed_topology]:
             result.executed_topology = selected
         # Once a physical topology has been used, a one-item tail wave cannot

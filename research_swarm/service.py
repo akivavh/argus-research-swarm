@@ -983,7 +983,7 @@ class ResearchService:
             "observed_backend_model_policy": "grok-4.6-build",
             "model_fallback": False,
             "reasoning_effort": "provider_default",
-            "modes": ["AUTO", "SINGLE", "BATCHES", "PANEL"],
+            "modes": ["AUTO", "SINGLE", "BATCHES", "PANEL", "TEAM"],
             "mode_aliases": {"BATCH": "BATCHES"},
             "capabilities": [
                 "DISCOVERY",
@@ -2659,10 +2659,20 @@ class ResearchService:
                 provider_workspace = (
                     self.root / "provider-runtime" / "workspaces" / run_id
                 )
+                team_board_path = None
+                roster = self.catalog.load_roster(run_id)
+                if isinstance(roster, Mapping) and str(roster.get("topology") or "").upper() == "TEAM":
+                    from .team_board_mcp_server import TEAM_BOARD_RELATIVE_PATH
+
+                    team_board_path = archive.path / TEAM_BOARD_RELATIVE_PATH
+                    team_board_path.parent.mkdir(parents=True, exist_ok=True)
+                    if not team_board_path.exists():
+                        team_board_path.touch()
                 provider = GrokCLIProvider(
                     cwd=provider_workspace,
                     timeout_seconds=None,
                     artifact_fetcher=HostSourceFetcher(),
+                    team_board_path=team_board_path,
                 )
 
         from .profiles import ProfileRegistry

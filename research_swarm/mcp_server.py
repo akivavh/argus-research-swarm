@@ -20,7 +20,7 @@ from .models import Capability
 from .service import ResearchService
 
 ClientKind = Literal["CODEX", "CLAUDE", "CURSOR", "CLI", "OTHER"]
-RosterTopology = Literal["SINGLE", "BATCH", "BATCHES", "PANEL"]
+RosterTopology = Literal["SINGLE", "BATCH", "BATCHES", "PANEL", "TEAM"]
 
 
 class SelectingClient(TypedDict):
@@ -339,7 +339,7 @@ def create_server(
         sharpened. A lens with participations 0 is still selectable; the
         notice says it has no sealed runs. No acknowledgement is required.
 
-        topology, when set, must be one of SINGLE, BATCH, BATCHES, PANEL.
+        topology, when set, must be one of SINGLE, BATCH, BATCHES, PANEL, TEAM.
         """
 
         return current_service().resolve_roster(

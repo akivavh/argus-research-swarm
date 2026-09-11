@@ -258,13 +258,13 @@ def test_invalid_topology_names_allowed_values() -> None:
     with pytest.raises(RouteValidationError) as exc:
         build_roster(
             roster_id="bad-topo",
-            topology="TEAM",
+            topology="HEAVY",
             selecting_client={"client_kind": "OTHER", "client_name": "hermes"},
             members=[_member("only", "p1")],
             selection_reason="guessed topology",
         )
     message = str(exc.value)
-    for topology in ("SINGLE", "BATCH", "BATCHES", "PANEL"):
+    for topology in ("SINGLE", "BATCH", "BATCHES", "PANEL", "TEAM"):
         assert topology in message
 
 

@@ -30,6 +30,7 @@ from .provider import (
     PAPER_SEARCH_MCP_ALLOW,
     PAPER_SEARCH_MCP_DENY,
     REQUESTED_MODEL,
+    TEAM_BOARD_MCP_ALLOW,
     WEB_TOOLS,
     GrokCLIProvider,
     ProviderError,
@@ -173,7 +174,10 @@ def _verify_command_contract(path: Path) -> None:
         for index, item in enumerate(command[:-1])
         if item == "--deny"
     ]
-    if allowed != ["WebSearch", "WebFetch", "XSearch", *PAPER_SEARCH_MCP_ALLOW]:
+    expected_allow = ["WebSearch", "WebFetch", "XSearch", *PAPER_SEARCH_MCP_ALLOW]
+    if any(item.startswith("MCPTool(team-board__") for item in allowed):
+        expected_allow = [*expected_allow, *TEAM_BOARD_MCP_ALLOW]
+    if allowed != expected_allow:
         raise CapacityLiveError("retained provider command changes web permission rules")
     if denied != list(PAPER_SEARCH_MCP_DENY):
         raise CapacityLiveError("retained provider command changes web permission rules")
