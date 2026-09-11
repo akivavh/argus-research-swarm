@@ -130,6 +130,7 @@ def output(
     coverage: list[dict[str, Any]] | None = None,
     summary: str = "fixture result",
     stop_reason: str = "No novel useful next action remains.",
+    verification_results: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     source_rows = list(sources or [])
     gap_rows = list(gaps or [])
@@ -146,7 +147,7 @@ def output(
         ]
     else:
         claim_rows = list(claims)
-    return {
+    payload = {
         "summary": summary,
         "sources": source_rows,
         "claims": claim_rows,
@@ -155,6 +156,9 @@ def output(
         "coverage": coverage or [],
         "stop_reason": stop_reason,
     }
+    if verification_results is not None:
+        payload["verification_results"] = list(verification_results)
+    return payload
 
 
 def qualified_profile(

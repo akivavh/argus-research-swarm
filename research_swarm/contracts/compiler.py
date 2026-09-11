@@ -34,6 +34,29 @@ class CompilationError(ValueError):
         super().__init__(f"{code}: {message}")
 
 
+def _adversarial_limitation_notes(result: ControllerResult) -> list[str]:
+    from ..adversarial_verification import survival_block, verdict_notes
+
+    block = getattr(result, "verification", None)
+    if not isinstance(block, Mapping) or block.get("mode") != "adversarial":
+        return []
+    verdicts = block.get("verdicts") or []
+    if not isinstance(verdicts, list) or not verdicts:
+        return []
+    survival = block.get("survival")
+    if not isinstance(survival, Mapping):
+        survival = survival_block(
+            verdicts, retained=int(block.get("sample", {}).get("universe_size") or 0)
+        )
+    confirmed = survival.get("confirmed")
+    retained = survival.get("retained")
+    notes = []
+    if isinstance(confirmed, int) and isinstance(retained, int):
+        notes.append(f"Adversarial survival: {confirmed}/{retained}.")
+    notes.extend(verdict_notes(verdicts))
+    return notes
+
+
 def _attempt_budget(used: int, authorized: int | None) -> dict[str, Any]:
     return {
         "unit": "provider_attempts",
@@ -1331,6 +1354,7 @@ def compile_shared_contract(
                     else []
                 ),
                 *class_notes,
+                *(_adversarial_limitation_notes(result)),
                 *(result.warnings or []),
             ],
             "open_followup_ids": open_followups,

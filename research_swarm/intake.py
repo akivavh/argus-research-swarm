@@ -57,6 +57,7 @@ ALLOWED_FIELDS = frozenset(
         "tool_policy",
         "context_budget",
         "branch_budget",
+        "verification",
         "usage_budget",
         "campaign",
         "prior_projection_tokens",
@@ -414,7 +415,10 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     )
     require_isolation_config()
 
+    from .adversarial_verification import normalize_verification
+
     branch_budget = normalize_branch_budget(value.get("branch_budget"))
+    verification = normalize_verification(value.get("verification"))
     campaign = normalize_campaign(value.get("campaign"))
     if campaign and branch_budget:
         unbounded = [key for key, raw in branch_budget.items() if raw is None]
@@ -438,6 +442,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         tool_policy=normalize_tool_policy(value.get("tool_policy")),
         context_budget=normalize_context_budget(value.get("context_budget")),
         branch_budget=branch_budget,
+        verification=verification,
         usage_budget=normalize_usage_budget(value.get("usage_budget")),
         campaign=campaign,
         prior_projection_tokens=normalize_prior_projection_tokens(

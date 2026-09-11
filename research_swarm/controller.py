@@ -33,6 +33,17 @@ from .contracts.policy import (
     unresolved_claim_search_breadth,
     validate_request_mapping,
 )
+from .adversarial_verification import (
+    chunk_batches,
+    map_verdicts,
+    normalize_verification as normalize_verification_block,
+    pack_batch_objective,
+    request_verification_enabled,
+    results_by_claim_from_output,
+    sample_propositions,
+    survival_block,
+    verification_branch_id,
+)
 from .intake import effective_branch_budget
 from .contracts.shared_v1 import ledger_event_hash
 from .lots import (
@@ -168,7 +179,7 @@ def _worker_output_fails_contract(
 
     claims = output.get("claims") or []
     gaps = output.get("gaps") or []
-    if claims or gaps:
+    if claims or gaps or output.get("verification_results"):
         return False
     if assigned_local_documents:
         return True
@@ -293,6 +304,14 @@ def _request_mapping(request: Any) -> dict[str, Any]:
         payload["retrieval"] = normalize_retrieval(payload.get("retrieval"))
     except IntakeError as exc:
         raise ControllerError("INVALID_RESEARCH_REQUEST", str(exc)) from exc
+    try:
+        verification = normalize_verification_block(payload.get("verification"))
+    except IntakeError as err:
+        raise ControllerError("INVALID_RESEARCH_REQUEST", str(err)) from err
+    if verification is not None:
+        payload["verification"] = verification
+    else:
+        payload.pop("verification", None)
     return payload
 
 
@@ -826,6 +845,7 @@ class ControllerResult:
     created_at: str = field(default_factory=_utc_now)
     completed_at: str | None = None
     prior_research_record: dict[str, Any] | None = None
+    verification: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -875,6 +895,7 @@ class ControllerResult:
             "created_at": self.created_at,
             "completed_at": self.completed_at,
             "prior_research_record": deepcopy(self.prior_research_record),
+            "verification": deepcopy(self.verification),
         }
 
     def checkpoint(self) -> dict[str, Any]:
@@ -887,6 +908,7 @@ class ControllerResult:
         payload.setdefault("roster_sha256", None)
         payload.setdefault("local_source_bundle_sha256", None)
         payload.setdefault("prior_research_record", None)
+        payload.setdefault("verification", None)
         payload.setdefault("roster_bindings", {})
         payload.setdefault("cleared_parent_links", [])
         branches = []
@@ -928,6 +950,7 @@ class ControllerResult:
         payload.setdefault("selection_mode", "LEGACY_DYNAMIC")
         payload.setdefault("roster_sha256", None)
         payload.setdefault("prior_research_record", None)
+        payload.setdefault("verification", None)
         payload.setdefault("roster_bindings", {})
         payload.setdefault("cleared_parent_links", [])
         branches = []
@@ -1164,6 +1187,9 @@ class ResearchController:
             self._maybe_plan_branch_proposal_wave(
                 result, branch_index, source_index, retained_index
             )
+            self._maybe_plan_verification_wave(
+                result, branch_index, source_index
+            )
             self._update_route(result)
             queue = deque(
                 branch.branch_id
@@ -1280,6 +1306,9 @@ class ResearchController:
                         retained_index,
                         wave_attempts=tuple(attempt for _, attempt, _ in wave),
                     )
+                    self._maybe_plan_verification_wave(
+                        result, branch_index, source_index
+                    )
                     for branch in result.branches:
                         if (
                             self._branch_is_runnable(result, branch)
@@ -1389,6 +1418,7 @@ class ResearchController:
                         )
                     result.completed_at = _utc_now()
                     self._finalize_coverage(result)
+                    self._finalize_verification(result)
                     self._finalize_branch_genealogy(result)
                     self._aggregate_telemetry(result)
                     self._checkpoint(result)
@@ -2172,6 +2202,8 @@ class ResearchController:
         The principal keeps its fail-closed behaviour.
         """
 
+        if verification_branch_id(branch.branch_id):
+            return False
         if result.selection_mode == "CLIENT_SELECTED":
             return True
         return branch.parent_branch_id is not None
@@ -2692,6 +2724,16 @@ class ResearchController:
                 row["parent_source_id"] = local_source_map.get(
                     str(parent), self._known_source_ref(result, branch, parent)
                 )
+        for row in output.get("verification_results") or []:
+            if not isinstance(row, dict):
+                continue
+            ids = row.get("source_ids") or []
+            if isinstance(ids, list):
+                row["source_ids"] = [
+                    local_source_map.get(str(item), str(item))
+                    for item in ids
+                    if str(item)
+                ]
 
         local_claim_map: dict[str, str] = {}
         known_claim_ids = {str(claim["claim_id"]) for claim in result.claims}
@@ -2883,7 +2925,11 @@ class ResearchController:
                 new_sources = self._merge_sources(
                     tuple(output["sources"]), branch, result, source_index
                 )
-                self._merge_claims(
+                if verification_branch_id(branch.branch_id):
+                    added = []
+                    input_requests = []
+                else:
+                    self._merge_claims(
                     tuple(output["claims"]),
                     branch,
                     result,
@@ -2891,7 +2937,7 @@ class ResearchController:
                     source_index,
                     retained_index,
                 )
-                input_requests = self._merge_gaps(
+                    input_requests = self._merge_gaps(
                     tuple(output["gaps"]),
                     branch,
                     attempt,
@@ -2899,11 +2945,11 @@ class ResearchController:
                     claim_index,
                     source_index,
                 )
-                self._reconcile_actionable_gap_followups(result, branch)
-                self._merge_coverage(tuple(output["coverage"]), result)
-                self._project_absence_ledger(result)
-                self._challenge_thin_searches(result)
-                added = self._merge_branch_proposals(
+                    self._reconcile_actionable_gap_followups(result, branch)
+                    self._merge_coverage(tuple(output["coverage"]), result)
+                    self._project_absence_ledger(result)
+                    self._challenge_thin_searches(result)
+                    added = self._merge_branch_proposals(
                     tuple(output["branch_proposals"]),
                     branch,
                     result,
@@ -4871,6 +4917,11 @@ class ResearchController:
                     if branch.proposed_by
                     else {}
                 ),
+                **(
+                    {"verification_of": result.run_id}
+                    if verification_branch_id(branch.branch_id)
+                    else {}
+                ),
                 "new_source_ids": [
                     str(item["source_id"])
                     for item in sources_by_branch.get(branch.branch_id, [])
@@ -5524,6 +5575,261 @@ class ResearchController:
         branch_index[branch_id] = child
         result.roster_bindings[branch_id] = binding
         return child
+
+    def _verification_pre_snapshot(self, result: ControllerResult) -> dict[str, Any]:
+        from .eval_gate import metrics_from_parts
+        from .proposition_identity import summarize_propositions
+        from .source_origin import web_url_discovery_metrics
+
+        claim_ids = [
+            str(row.get("claim_id"))
+            for row in result.claims
+            if isinstance(row, Mapping) and row.get("claim_id")
+        ]
+        metrics = metrics_from_parts(
+            contract_emitted=True,
+            claims=result.claims,
+            evidence=result.evidence,
+            sources=result.sources,
+            published_claim_ids=claim_ids,
+            ledger_revisions=result.ledger_revisions,
+            unique_propositions=int(
+                summarize_propositions(result).get("unique_propositions") or 0
+            ),
+        )
+        discovery = web_url_discovery_metrics(result.sources)
+        metrics["n_web_exclusive"] = int(discovery.get("n_web_exclusive") or 0)
+        return metrics
+
+    def _maybe_plan_verification_wave(
+        self,
+        result: ControllerResult,
+        branch_index: dict[str, DynamicBranch],
+        source_index: dict[str, dict[str, Any]],
+    ) -> None:
+        if result.selection_mode != "CLIENT_SELECTED":
+            return
+        if not request_verification_enabled(result.request):
+            return
+        block = result.verification
+        if isinstance(block, Mapping) and block.get("planned"):
+            return
+        pending = [
+            branch
+            for branch in result.branches
+            if self._branch_is_runnable(result, branch)
+            and not verification_branch_id(branch.branch_id)
+        ]
+        if pending:
+            return
+        pin = result.request.get("verification")
+        if not isinstance(pin, Mapping):
+            return
+        discovery_profiles = {
+            str(member.get("profile_id") or "")
+            for member_id, member in result.roster_bindings.items()
+            if not verification_branch_id(member_id)
+            and isinstance(member, Mapping)
+        }
+        if str(pin.get("profile_id") or "") in discovery_profiles:
+            raise ControllerError(
+                "VERIFIER_PROFILE_NOT_DISTINCT",
+                "verification.profile_id must differ from discovery roster profiles",
+            )
+        member = {
+            "member_id": "verifier",
+            "profile_id": pin["profile_id"],
+            "profile_version": pin["profile_version"],
+            "profile_content_sha256": pin["profile_content_sha256"],
+        }
+        snapshot = self._resolve_roster_snapshot(member)
+        sample = sample_propositions(
+            result.claims,
+            result.evidence,
+            max_claims=int(pin["sample"]["max_claims"]),
+        )
+        chunked = chunk_batches(
+            sample["selected"],
+            max_claims_per_attempt=int(pin["budget"]["max_claims_per_attempt"]),
+            max_attempts=int(pin["budget"]["max_attempts"]),
+        )
+        skipped: dict[str, int] = {}
+        if sample["unsampled"]:
+            skipped["over_sample"] = len(sample["unsampled"])
+        if chunked["over_budget"]:
+            skipped["over_budget"] = len(chunked["over_budget"])
+        planned_rows: list[dict[str, Any]] = []
+        batches_meta: list[dict[str, Any]] = []
+        for index, batch in enumerate(chunked["batches"]):
+            child = self._plan_verification_branch(
+                result, branch_index, snapshot, batch, index
+            )
+            claim_ids = [str(row["claim_id"]) for row in batch]
+            batches_meta.append({"branch_id": child.branch_id, "claim_ids": claim_ids})
+            planned_rows.extend(dict(row) for row in batch)
+            self._emit(
+                "verification_planned",
+                {
+                    "branch_id": child.branch_id,
+                    "claim_ids": claim_ids,
+                    "wave_index": index,
+                },
+            )
+        if not chunked["batches"]:
+            self._emit("verification_skipped", {"reason": "empty_sample"})
+        unsampled_ids = list(sample["unsampled_claim_ids"]) + list(
+            chunked["over_budget_claim_ids"]
+        )
+        result.verification = {
+            "mode": "adversarial",
+            "algorithm": sample["algorithm"],
+            "planned": True,
+            "profile_id": pin["profile_id"],
+            "sample": {
+                "max_claims": sample["max_claims"],
+                "universe_size": sample["universe_size"],
+                "selected_claim_ids": [row["claim_id"] for row in planned_rows],
+                "selected_proposition_ids": [
+                    row["proposition_id"] for row in planned_rows
+                ],
+                "unsampled_claim_ids": unsampled_ids,
+            },
+            "budget": dict(pin["budget"]),
+            "batches": batches_meta,
+            "pre_verification": self._verification_pre_snapshot(result),
+            "attempts": {
+                "planned": len(chunked["batches"]),
+                "executed": 0,
+                "skipped_by_reason": skipped,
+            },
+            "sampled_rows": planned_rows,
+        }
+
+    def _plan_verification_branch(
+        self,
+        result: ControllerResult,
+        branch_index: dict[str, DynamicBranch],
+        snapshot: Mapping[str, Any],
+        batch: Sequence[Mapping[str, Any]],
+        index: int,
+    ) -> DynamicBranch:
+        branch_id = _safe_id("branch", f"verification:{result.run_id}:{index}")
+        objective = pack_batch_objective(batch)
+        binding = {
+            "member_id": f"verifier-{index}",
+            "profile_id": snapshot["profile_id"],
+            "profile_version": snapshot["version"],
+            "profile_content_sha256": snapshot["content_sha256"],
+            "mission": snapshot["mission"],
+            "focus": objective,
+            "starter_queries": ["refute retained claims against sources"],
+            "lens_origin": "verification",
+            "sharpened": True,
+        }
+        parent = next(
+            branch
+            for branch in result.branches
+            if branch.branch_id == ROSTER_ROOT_BRANCH_ID
+        )
+        child = DynamicBranch(
+            branch_id=branch_id,
+            parent_branch_id=parent.branch_id,
+            capability=str(snapshot["capability"]),
+            objective=objective,
+            status="PENDING",
+            source_ids=tuple(parent.source_ids),
+            rationale="Optional adversarial verification wave.",
+            idempotency_key=_safe_id("branch-key", f"{result.run_id}:{branch_id}"),
+        )
+        result.branches.append(child)
+        branch_index[branch_id] = child
+        result.roster_bindings[branch_id] = binding
+        self._emit("branch_created", child.to_dict())
+        return child
+
+    def _finalize_verification(self, result: ControllerResult) -> None:
+        if not request_verification_enabled(result.request):
+            result.verification = {"mode": "off"}
+            return
+        block = result.verification
+        if not isinstance(block, Mapping) or not block.get("planned"):
+            result.verification = {
+                "mode": "adversarial",
+                "planned": False,
+                "verdicts": [],
+                "survival": survival_block([], retained=len(result.claims)),
+                "attempts": {
+                    "planned": 0,
+                    "executed": 0,
+                    "skipped_by_reason": {"not_planned": 1},
+                },
+            }
+            return
+        rows_by_id = {
+            str(row["claim_id"]): dict(row)
+            for row in (block.get("sampled_rows") or [])
+            if isinstance(row, Mapping) and row.get("claim_id")
+        }
+        results_by_claim: dict[str, dict[str, Any]] = {}
+        known_source_ids: set[str] = set()
+        failed: list[str] = []
+        failed_reason = "verifier_attempt_failed"
+        executed = 0
+        for meta in block.get("batches") or []:
+            if not isinstance(meta, Mapping):
+                continue
+            branch_id = str(meta.get("branch_id") or "")
+            claim_ids = [str(item) for item in (meta.get("claim_ids") or [])]
+            attempts = [
+                attempt for attempt in result.attempts if attempt.branch_id == branch_id
+            ]
+            if not attempts:
+                failed.extend(claim_ids)
+                continue
+            attempt = attempts[-1]
+            if attempt.status == "COMPLETED":
+                executed += 1
+                output = result.attempt_outputs.get(attempt.attempt_id) or {}
+                results_by_claim.update(results_by_claim_from_output(output))
+                if isinstance(output, Mapping):
+                    for source in output.get("sources") or []:
+                        if not isinstance(source, Mapping) or not source.get("source_id"):
+                            continue
+                        if source.get("access_state") == "retrieved":
+                            known_source_ids.add(str(source["source_id"]))
+            else:
+                failed.extend(claim_ids)
+                code = (attempt.outcome or {}).get("code")
+                if code == TOOL_POLICY_VIOLATION:
+                    failed_reason = "verifier_tool_policy"
+        sampled = []
+        for meta in block.get("batches") or []:
+            if not isinstance(meta, Mapping):
+                continue
+            for claim_id in meta.get("claim_ids") or []:
+                row = rows_by_id.get(str(claim_id))
+                if row is not None:
+                    sampled.append(row)
+        verdicts = map_verdicts(
+            sampled,
+            results_by_claim=results_by_claim,
+            failed_claim_ids=failed,
+            failed_reason=failed_reason,
+            known_source_ids=known_source_ids,
+        )
+        retained = int(
+            (block.get("sample") or {}).get("universe_size") or len(result.claims)
+        )
+        unsampled = len((block.get("sample") or {}).get("unsampled_claim_ids") or [])
+        mutable = dict(block)
+        mutable["verdicts"] = verdicts
+        mutable["survival"] = survival_block(
+            verdicts, retained=retained, unsampled=unsampled
+        )
+        mutable["attempts"] = dict(mutable.get("attempts") or {})
+        mutable["attempts"]["executed"] = executed
+        mutable.pop("sampled_rows", None)
+        result.verification = mutable
 
     @staticmethod
     def _branch_signature(capability: str, objective: str, source_ids: tuple[str, ...]) -> str:
