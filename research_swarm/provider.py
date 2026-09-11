@@ -22,7 +22,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol, runtime_checkable
@@ -1367,6 +1367,226 @@ class ProviderReceipt:
         value["provider_artifact_paths"] = deepcopy(self.provider_artifact_paths)
         value["cli_stop_reasons"] = list(self.cli_stop_reasons)
         return value
+
+    @classmethod
+    def from_mapping(cls, payload: Mapping[str, Any]) -> "ProviderReceipt":
+        if not isinstance(payload, Mapping):
+            raise TypeError("provider receipt must be an object")
+        allowed = {item.name for item in fields(cls)}
+        data: dict[str, Any] = {
+            key: value for key, value in payload.items() if key in allowed
+        }
+        names = data.get("tool_names")
+        if names is not None:
+            if not isinstance(names, (list, tuple)):
+                raise TypeError("tool_names must be a sequence")
+            data["tool_names"] = tuple(str(item) for item in names)
+        receipts = data.get("tool_receipts")
+        if receipts is not None:
+            if not isinstance(receipts, (list, tuple)):
+                raise TypeError("tool_receipts must be a sequence")
+            parsed = tuple(
+                dict(item) for item in receipts if isinstance(item, Mapping)
+            )
+            if len(parsed) != len(receipts):
+                raise TypeError("tool_receipts must be objects")
+            data["tool_receipts"] = parsed
+        stops = data.get("cli_stop_reasons")
+        if stops is not None:
+            if not isinstance(stops, (list, tuple)):
+                raise TypeError("cli_stop_reasons must be a sequence")
+            data["cli_stop_reasons"] = tuple(str(item) for item in stops)
+        paths = data.get("provider_artifact_paths")
+        if paths is None:
+            data["provider_artifact_paths"] = {}
+        elif isinstance(paths, Mapping):
+            data["provider_artifact_paths"] = {
+                str(key): str(value) for key, value in paths.items()
+            }
+        else:
+            raise TypeError("provider_artifact_paths must be an object")
+        return cls(**data)
+
+
+_SHA256_HEX = re.compile(r"^[a-f0-9]{64}$")
+_ZERO_SHA256 = "0" * 64
+
+
+def _is_hex_sha256(value: Any) -> bool:
+    return isinstance(value, str) and _SHA256_HEX.fullmatch(value) is not None
+
+
+def _file_inside_archive(path: Path, archive_root: Path) -> Path | None:
+    try:
+        resolved = path.resolve()
+        resolved.relative_to(archive_root)
+    except (OSError, ValueError):
+        return None
+    if not resolved.is_file():
+        return None
+    return resolved
+
+
+def _read_json_object(path: Path) -> dict[str, Any] | None:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _allowed_tools_for_contract(tool_contract: str) -> frozenset[str]:
+    if tool_contract == TOOL_CONTRACT_WEB:
+        return WEB_TOOLS
+    if tool_contract == TOOL_CONTRACT_ASSIGNED:
+        return ASSIGNED_TOOLS
+    return frozenset()
+
+
+def load_durable_completed_attempt(
+    *,
+    archive_root: Path,
+    run_id: str,
+    attempt_id: str,
+    session_id: str,
+) -> ProviderResult | None:
+    """Adopt a completed provider attempt from archive bytes only.
+
+    Proofs: identity (run/attempt/session), archive scope, model, invocation
+    hashes, stdout/terminal format and digests, original tool contract, and
+    ``end_turn``. Missing or mismatched evidence returns None; this function
+    never invokes the provider. Absolute ``provider_artifact_paths`` are
+    ignored so a copied archive cannot read files outside itself.
+    """
+
+    try:
+        root = archive_root.resolve()
+    except OSError:
+        return None
+    slug = physical_attempt_slug(attempt_id)
+    provider_dir = root / "provider" / slug
+    try:
+        resolved_dir = provider_dir.resolve()
+        resolved_dir.relative_to(root)
+    except (OSError, ValueError):
+        return None
+    if resolved_dir.name != slug or not resolved_dir.is_dir():
+        return None
+    required = {
+        "receipt": resolved_dir / "receipt.json",
+        "stdout": resolved_dir / "stdout.json",
+        "terminal": resolved_dir / "terminal.json",
+        "session_binding": resolved_dir / "session-binding.json",
+        "prompt": resolved_dir / "prompt.md",
+        "schema": resolved_dir / "schema.json",
+        "command": resolved_dir / "command.json",
+    }
+    files: dict[str, Path] = {}
+    for name, path in required.items():
+        inside = _file_inside_archive(path, root)
+        if inside is None:
+            return None
+        files[name] = inside
+    raw_receipt = _read_json_object(files["receipt"])
+    binding = _read_json_object(files["session_binding"])
+    terminal = _read_json_object(files["terminal"])
+    if raw_receipt is None or binding is None or terminal is None:
+        return None
+    if (
+        binding.get("run_id") != run_id
+        or binding.get("attempt_id") != attempt_id
+        or binding.get("session_id") != session_id
+    ):
+        return None
+    try:
+        receipt = ProviderReceipt.from_mapping(raw_receipt)
+    except (TypeError, ValueError, ProviderError):
+        return None
+    if (
+        receipt.session_id != session_id
+        or receipt.attempt_id != attempt_id
+        or receipt.requested_model != REQUESTED_MODEL
+        or receipt.resolved_model != REQUESTED_MODEL
+        or receipt.tool_contract not in TOOL_CONTRACTS
+    ):
+        return None
+    if receipt.physical_attempt_slug not in {None, slug}:
+        return None
+    if "end_turn" not in receipt.cli_stop_reasons:
+        return None
+    if terminal.get("state") != "completed" or terminal.get("exit_code") != 0:
+        return None
+    if receipt.exit_code != 0:
+        return None
+    if set(receipt.tool_names) - _allowed_tools_for_contract(receipt.tool_contract):
+        return None
+    if receipt.tool_contract == TOOL_CONTRACT_NONE and receipt.tool_receipts:
+        return None
+    hash_files = {
+        "prompt_sha256": files["prompt"],
+        "schema_sha256": files["schema"],
+        "command_sha256": files["command"],
+        "stdout_sha256": files["stdout"],
+        "terminal_sha256": files["terminal"],
+    }
+    if receipt.stderr_sha256:
+        stderr = _file_inside_archive(resolved_dir / "stderr.txt", root)
+        if stderr is None:
+            return None
+        hash_files["stderr_sha256"] = stderr
+    if receipt.provider == "grok-cli":
+        preflight_path = _file_inside_archive(resolved_dir / "preflight.json", root)
+        if preflight_path is None:
+            return None
+        preflight_document = _read_json_object(preflight_path)
+        if preflight_document is None:
+            return None
+        try:
+            verify_grok_provider_preflight_receipt(preflight_document)
+        except ProviderError:
+            return None
+        if preflight_document.get("sha256") != receipt.preflight_sha256:
+            return None
+        if not _is_hex_sha256(receipt.preflight_sha256) or receipt.preflight_sha256 == _ZERO_SHA256:
+            return None
+        trace_path = _file_inside_archive(resolved_dir / "trace.tar.gz", root)
+        if trace_path is None:
+            return None
+        hash_files["trace_sha256"] = trace_path
+        authorization_path = _file_inside_archive(
+            resolved_dir / "authorization.json", root
+        )
+        if authorization_path is None:
+            return None
+        authorization = _read_json_object(authorization_path)
+        if authorization is None:
+            return None
+        if authorization.get("session_id") not in {None, session_id}:
+            return None
+        if authorization.get("attempt_id") not in {None, attempt_id}:
+            return None
+        if authorization.get("run_id") not in {None, run_id}:
+            return None
+        if authorization.get("requested_model") not in {None, REQUESTED_MODEL}:
+            return None
+        if authorization.get("tool_contract") not in {None, receipt.tool_contract}:
+            return None
+    for field_name, path in hash_files.items():
+        claimed = getattr(receipt, field_name)
+        if not _is_hex_sha256(claimed) or claimed == _ZERO_SHA256:
+            return None
+        try:
+            actual = _sha256_bytes(path.read_bytes())
+        except OSError:
+            return None
+        if actual != claimed:
+            return None
+    try:
+        stdout_text = files["stdout"].read_text(encoding="utf-8")
+        output = WorkerOutput.from_mapping(_parse_worker_output(stdout_text))
+    except (OSError, UnicodeDecodeError, ProviderError):
+        return None
+    return ProviderResult(output, receipt, (), stdout_text)
 
 
 @dataclass(frozen=True)
@@ -5918,6 +6138,7 @@ __all__ = [
     "REQUESTED_MODEL",
     "ResourceEnvelope",
     "physical_attempt_slug",
+    "load_durable_completed_attempt",
     "ScriptedProvider",
     "TOOL_CONTRACT_ASSIGNED",
     "TOOL_CONTRACT_NONE",

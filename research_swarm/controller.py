@@ -69,6 +69,7 @@ from .provider import (
     TOOL_CONTRACT_WEB,
     WEB_TOOLS,
     WorkerOutput,
+    load_durable_completed_attempt,
 )
 from .source_origin import (
     DISCOVERY_KINDS,
@@ -1633,6 +1634,8 @@ class ResearchController:
                 if branch.status != "RUNNING":
                     branch.status = "LEASED"
             elif attempt.status == "RUNNING":
+                if self._adopt_durable_disk_attempt(result, branch, attempt):
+                    continue
                 receipt = self.provider.reconcile(
                     attempt.session_id, trace_dir=self._trace_dir()
                 )
@@ -1666,6 +1669,49 @@ class ResearchController:
                 self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
                 self._emit("run_blocked", result.error)
                 return
+
+    def _adopt_durable_disk_attempt(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+    ) -> bool:
+        """Stage a RUNNING attempt whose stdout/terminal/receipt already exist.
+
+        Returns True only after the attempt is terminal from archive bytes.
+        Failures leave the attempt RUNNING so the caller can keep the
+        AMBIGUOUS block. Never calls the provider.
+        """
+
+        if self.retention is None:
+            return False
+        loaded = load_durable_completed_attempt(
+            archive_root=self.retention.root,
+            run_id=result.run_id,
+            attempt_id=attempt.attempt_id,
+            session_id=attempt.session_id,
+        )
+        if loaded is None:
+            return False
+        retained_index = {
+            str(artifact["source_id"]): artifact
+            for artifact in result.retained_artifacts
+            if isinstance(artifact, Mapping) and artifact.get("source_id")
+        }
+        try:
+            self._stage_provider_result(
+                result, branch, attempt, loaded, retained_index
+            )
+            self._note_retrieved_usage(
+                result, loaded, attempt_id=attempt.attempt_id
+            )
+        except (ControllerError, ProviderError, RetentionError):
+            return False
+        if attempt.status not in {"COMPLETED", "FAILED"}:
+            return False
+        if branch.status != "BLOCKED":
+            branch.status = "RUNNING"
+        return True
 
     def _planned_attempt(
         self, result: ControllerResult, branch: DynamicBranch
