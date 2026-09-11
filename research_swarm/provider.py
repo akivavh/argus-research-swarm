@@ -612,6 +612,25 @@ WORKER_OUTPUT_SCHEMA: dict[str, Any] = {
                 },
             },
         },
+        "verification_results": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["claim_id", "verdict", "reason", "source_ids"],
+                "properties": {
+                    "claim_id": {"type": "string", "minLength": 1},
+                    "verdict": {
+                        "enum": ["confirmed", "refuted", "unverifiable"]
+                    },
+                    "reason": {"type": "string", "minLength": 1},
+                    "source_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                },
+            },
+        },
         "branch_proposals": {
             "type": "array",
             "items": {
@@ -1034,6 +1053,7 @@ class WorkerOutput:
     gaps: tuple[dict[str, Any], ...] = ()
     coverage: tuple[dict[str, Any], ...] = ()
     stop_reason: str = "No useful next action was identified."
+    verification_results: tuple[dict[str, Any], ...] = ()
 
     @classmethod
     def from_mapping(cls, payload: Mapping[str, Any]) -> "WorkerOutput":
@@ -1079,6 +1099,7 @@ class WorkerOutput:
         unique(candidate["claims"], "claim_id")
         unique(candidate["branch_proposals"], "branch_id")
         unique(candidate["gaps"], "gap_id")
+        results = candidate.get("verification_results") or []
         return cls(
             summary=candidate["summary"],
             sources=tuple(candidate["sources"]),
@@ -1087,6 +1108,7 @@ class WorkerOutput:
             gaps=tuple(candidate["gaps"]),
             coverage=tuple(candidate["coverage"]),
             stop_reason=candidate["stop_reason"],
+            verification_results=tuple(results),
         )
 
     @classmethod
@@ -1094,7 +1116,7 @@ class WorkerOutput:
         return cls(summary="", stop_reason=reason)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        value = {
             "summary": self.summary,
             "sources": deepcopy(list(self.sources)),
             "claims": deepcopy(list(self.claims)),
@@ -1103,6 +1125,9 @@ class WorkerOutput:
             "coverage": deepcopy(list(self.coverage)),
             "stop_reason": self.stop_reason,
         }
+        if self.verification_results:
+            value["verification_results"] = deepcopy(list(self.verification_results))
+        return value
 
 
 @dataclass(frozen=True)

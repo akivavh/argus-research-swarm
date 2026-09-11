@@ -576,3 +576,25 @@ def evaluate_reports(
         "expensive_gate": expensive_gate_for_verdict(verdict),
         "exit_code": exit_code_for_verdict(verdict),
     }
+
+
+def survival_from_receipt(receipt: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """Adversarial survival from a run receipt. Not part of METRIC_KEYS."""
+
+    if not isinstance(receipt, Mapping):
+        return None
+    block = receipt.get("verification")
+    if not isinstance(block, Mapping) or block.get("mode") != "adversarial":
+        return None
+    survival = block.get("survival")
+    if not isinstance(survival, Mapping):
+        return None
+    confirmed = survival.get("confirmed")
+    retained = survival.get("retained")
+    if not isinstance(confirmed, int) or isinstance(confirmed, bool):
+        return None
+    if not isinstance(retained, int) or isinstance(retained, bool):
+        return None
+    if confirmed < 0 or retained < 0:
+        return None
+    return dict(survival)

@@ -621,6 +621,9 @@ class ResearchRequest:
     # topology client-owned: worker branch_proposals are ignored. `None` on an
     # axis is the explicit "no cap" declaration; `0` is a cap of zero.
     branch_budget: Mapping[str, int | None] | None = None
+    # Optional post-merge adversarial verification wave. Omitted or mode off
+    # leaves current behaviour. Does not change the frozen contract schema.
+    verification: Mapping[str, Any] | None = None
     # Continuation projection budget in tokens. Omitted uses the host default.
     prior_projection_tokens: int | None = None
     # Sealed per-run token ceiling. Omitted at intake becomes the documented
@@ -671,6 +674,8 @@ class ResearchRequest:
         value["context_budget"] = {"warn_threshold": threshold}
         if self.branch_budget:
             value["branch_budget"] = dict(self.branch_budget)
+        if self.verification:
+            value["verification"] = dict(self.verification)
         if self.prior_projection_tokens is not None:
             value["prior_projection_tokens"] = self.prior_projection_tokens
         if self.usage_budget:

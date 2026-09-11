@@ -27,6 +27,7 @@ heading on this page.
 | What does the usage ledger measure? | [Usage ledger](#usage-ledger) |
 | How do I restrict WebSearch / WebFetch / XSearch for a run? | [Tool policy](#tool-policy) |
 | How do lens-proposed branches run without CLI sub-agents? | [Branch budget](#branch-budget) |
+| How does optional adversarial verification work? | [Adversarial verification](#adversarial-verification) |
 | What did this campaign actually use? | [Capability usage](#capability-usage) |
 | How does a campaign close? | [Campaign closing](#campaign-closing) |
 | Where does the swarm ask about itself? | [Self-question arm](#self-question-arm) |
@@ -611,6 +612,35 @@ spelled out as `null` (`{max_per_lens: null, max_total: 8, max_waves: 1}`
 plans up to eight in total, with no per-lens ceiling). A key left out of the
 budget object defaults to `0`, so a partial budget is fail-closed. All zeros
 remains off, and the receipt echoes `null` where a cap was declared absent.
+
+## Adversarial verification
+
+Omitted `verification` is off. `mode: adversarial` is an optional post-merge
+wave: sampled unique propositions (#125), packed into a few verifier attempts
+(not one call per claim). The verifier profile is pinned on the request and
+must differ from discovery roster profiles; it does not change panel width.
+
+Receipt layers stay separate. `pre_verification` is the #137 vector plus
+`n_web_exclusive` from before the wave. `verification.survival` reports
+confirmed/refuted/unverifiable **among sampled claims**. Unsamped claims are
+coverage (`unsampled`, `coverage`), not refuted. `confirmed` and `refuted`
+require a retrieved source on the verifier attempt; otherwise the host records
+`unverifiable`. `verification_class` (`only_x` / `x_verified_web` / `only_web`)
+is a reporting stratum, not a truth proxy. The frozen contract schema is
+unchanged: verdicts are strings in `synthesis.limitations`.
+
+```json
+{
+  "verification": {
+    "mode": "adversarial",
+    "sample": {"max_claims": 8},
+    "budget": {"max_attempts": 2, "max_claims_per_attempt": 4},
+    "profile_id": "verifier-profile",
+    "profile_version": "1.0.0",
+    "profile_content_sha256": "<64-hex>"
+  }
+}
+```
 
 ## Capability usage
 

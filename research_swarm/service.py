@@ -226,6 +226,28 @@ def _receipt_propositions(result: Mapping[str, Any]) -> dict[str, Any]:
     return propositions_block(result)
 
 
+def _receipt_verification(result: Mapping[str, Any]) -> dict[str, Any]:
+    block = result.get("verification")
+    if isinstance(block, Mapping) and block.get("mode"):
+        return dict(block)
+    request = result.get("request") if isinstance(result.get("request"), Mapping) else {}
+    from .adversarial_verification import effective_verification
+
+    return effective_verification(
+        request.get("verification") if isinstance(request, Mapping) else None
+    )
+
+
+def _receipt_pre_verification(result: Mapping[str, Any]) -> dict[str, Any] | None:
+    block = result.get("verification")
+    if not isinstance(block, Mapping):
+        return None
+    snapshot = block.get("pre_verification")
+    if isinstance(snapshot, Mapping) and snapshot:
+        return dict(snapshot)
+    return None
+
+
 def _receipt_branch_budget(request: Mapping[str, Any] | None) -> dict[str, int | None]:
     from .intake import effective_branch_budget
 
@@ -3102,6 +3124,14 @@ class ResearchService:
                 request_payload if isinstance(request_payload, Mapping) else None
             ),
             "proposals": _receipt_proposals(result_dict),
+            "verification": _receipt_verification(result_dict),
+            **(
+                {"pre_verification": pre_verification}
+                if (
+                    pre_verification := _receipt_pre_verification(result_dict)
+                )
+                else {}
+            ),
             "capability_usage": capability_usage,
             "context_budget": context_budget,
             "propositions": _receipt_propositions(result_dict),
