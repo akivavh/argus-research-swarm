@@ -12,7 +12,7 @@ from typing import Any
 
 from .models import IntakeError
 from .proposition_identity import proposition_id_for_key, proposition_key
-from .source_origin import VERIFICATION_CLASSES
+from .source_origin import VERIFICATION_CLASSES, claim_verification_class
 
 MODE_OFF = "off"
 MODE_ADVERSARIAL = "adversarial"
@@ -177,9 +177,26 @@ def _bound_source_ids(
     return ids
 
 
+def _class_for_claim(
+    claim_id: str,
+    claim: Mapping[str, Any],
+    *,
+    evidence: Sequence[Mapping[str, Any]],
+    sources: Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]] = (),
+) -> str | None:
+    stamped = claim.get("verification_class")
+    if stamped in VERIFICATION_CLASSES:
+        return str(stamped)
+    if not sources:
+        return None
+    return claim_verification_class(claim_id, evidence=evidence, sources=sources)
+
+
 def representative_rows(
     claims: Sequence[Mapping[str, Any]],
     evidence: Sequence[Mapping[str, Any]] = (),
+    *,
+    sources: Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]] = (),
 ) -> list[dict[str, Any]]:
     """One row per unique proposition, representative = min(claim_id)."""
 
@@ -204,7 +221,9 @@ def representative_rows(
                 "quote": _bound_quote(claim, bound),
                 "source_id": (_bound_source_ids(claim, bound) or [None])[0],
                 "source_ids": _bound_source_ids(claim, bound),
-                "verification_class": claim.get("verification_class"),
+                "verification_class": _class_for_claim(
+                    claim_id, claim, evidence=evidence, sources=sources
+                ),
             }
     return sorted(
         grouped.values(),
@@ -217,8 +236,9 @@ def sample_propositions(
     evidence: Sequence[Mapping[str, Any]] = (),
     *,
     max_claims: int,
+    sources: Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
-    universe = representative_rows(claims, evidence)
+    universe = representative_rows(claims, evidence, sources=sources)
     selected = universe[: max(0, int(max_claims))]
     unsampled = universe[len(selected) :]
     return {
@@ -284,6 +304,27 @@ def _class_of(row: Mapping[str, Any]) -> str | None:
     if klass in VERIFICATION_CLASSES:
         return str(klass)
     return None
+
+
+def attach_verification_classes(
+    verdicts: Sequence[Mapping[str, Any]],
+    *,
+    evidence: Sequence[Mapping[str, Any]],
+    sources: Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Stamp source_origin class onto verdict rows. Never changes verdict."""
+
+    attached: list[dict[str, Any]] = []
+    for row in verdicts:
+        item = dict(row)
+        claim_id = str(item.get("claim_id") or "")
+        item["verification_class"] = (
+            claim_verification_class(claim_id, evidence=evidence, sources=sources)
+            if claim_id
+            else None
+        )
+        attached.append(item)
+    return attached
 
 
 def map_verdicts(
