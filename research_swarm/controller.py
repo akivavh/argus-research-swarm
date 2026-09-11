@@ -34,6 +34,7 @@ from .contracts.policy import (
     validate_request_mapping,
 )
 from .adversarial_verification import (
+    attach_verification_classes,
     chunk_batches,
     map_verdicts,
     normalize_verification as normalize_verification_block,
@@ -5646,6 +5647,7 @@ class ResearchController:
         sample = sample_propositions(
             result.claims,
             result.evidence,
+            sources=result.sources,
             max_claims=int(pin["sample"]["max_claims"]),
         )
         chunked = chunk_batches(
@@ -5810,12 +5812,16 @@ class ResearchController:
                 row = rows_by_id.get(str(claim_id))
                 if row is not None:
                     sampled.append(row)
-        verdicts = map_verdicts(
-            sampled,
-            results_by_claim=results_by_claim,
-            failed_claim_ids=failed,
-            failed_reason=failed_reason,
-            known_source_ids=known_source_ids,
+        verdicts = attach_verification_classes(
+            map_verdicts(
+                sampled,
+                results_by_claim=results_by_claim,
+                failed_claim_ids=failed,
+                failed_reason=failed_reason,
+                known_source_ids=known_source_ids,
+            ),
+            evidence=result.evidence,
+            sources=result.sources,
         )
         retained = int(
             (block.get("sample") or {}).get("universe_size") or len(result.claims)

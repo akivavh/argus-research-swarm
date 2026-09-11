@@ -9,6 +9,7 @@ import pytest
 
 from research_swarm.adversarial_verification import (
     SAMPLE_ALGORITHM,
+    attach_verification_classes,
     chunk_batches,
     map_verdicts,
     pack_batch_objective,
@@ -224,6 +225,143 @@ def _verification_attempts(result) -> list[Any]:
         for attempt in result.attempts
         if str(attempt.branch_id).startswith("branch:verification:")
     ]
+
+
+def _support_packet(claim_id: str, source_id: str, quote: str = "quoted") -> dict[str, Any]:
+    return {
+        "claim_id": claim_id,
+        "source_id": source_id,
+        "evidence_relation": "supports",
+        "retrieved": True,
+        "disposition": "adopt",
+        "quote": quote,
+        "citation": {
+            "source_id": source_id,
+            "artifact_sha256": "b" * 64,
+            "quote": quote,
+        },
+    }
+
+
+def test_survival_reports_only_web_from_evidence_not_claim_stamp() -> None:
+    claims = [
+        {
+            "claim_id": "claim:web",
+            "text": "The official page states the patch.",
+            "claim_type": "material",
+        }
+    ]
+    sources = [
+        {
+            "source_id": "source:page",
+            "url": "https://example.com/downloads",
+            "access_state": "retrieved",
+            "kind": "material",
+        }
+    ]
+    evidence = [_support_packet("claim:web", "source:page", "Python 3.13.15")]
+    sampled = sample_propositions(claims, evidence, sources=sources, max_claims=1)
+    assert sampled["selected"][0].get("verification_class") == "only_web"
+    verdicts = map_verdicts(
+        sampled["selected"],
+        results_by_claim={
+            "claim:web": {
+                "claim_id": "claim:web",
+                "verdict": "confirmed",
+                "reason": "Official downloads page quotes 3.13.15.",
+                "source_ids": ["src-1"],
+            }
+        },
+        known_source_ids=["src-1"],
+    )
+    assert verdicts[0]["verdict"] == "confirmed"
+    attached = attach_verification_classes(
+        verdicts, evidence=evidence, sources=sources
+    )
+    assert attached[0]["verdict"] == "confirmed"
+    assert attached[0]["verification_class"] == "only_web"
+    block = survival_block(attached, retained=1)
+    assert block["by_verification_class"]["only_web"]["sampled"] == 1
+    assert block["by_verification_class"]["only_web"]["confirmed"] == 1
+    assert block["by_verification_class"]["only_web"]["rate"] == 1.0
+    assert block["by_verification_class"]["only_x"]["rate"] == "not_measured"
+    assert block["by_verification_class"]["x_verified_web"]["rate"] == "not_measured"
+
+
+def test_scripted_x_classes_do_not_become_verdicts() -> None:
+    claims = [
+        {"claim_id": "claim:x", "text": "Heard on X.", "claim_type": "material"},
+        {
+            "claim_id": "claim:xv",
+            "text": "X lead verified on the web.",
+            "claim_type": "material",
+        },
+    ]
+    sources = [
+        {
+            "source_id": "source:x",
+            "url": "https://x.com/a/status/1",
+            "access_state": "observed",
+            "kind": "signal",
+        },
+        {
+            "source_id": "source:web",
+            "url": "https://example.com/doc",
+            "access_state": "retrieved",
+            "kind": "material",
+            "discovered_via": "source:x",
+        },
+    ]
+    evidence = [
+        {
+            "claim_id": "claim:x",
+            "source_id": "source:x",
+            "evidence_relation": "supports",
+            "retrieved": False,
+            "disposition": "unknown",
+        },
+        _support_packet("claim:xv", "source:web"),
+        {
+            "claim_id": "claim:xv",
+            "source_id": "source:x",
+            "evidence_relation": "supports",
+            "retrieved": False,
+            "disposition": "unknown",
+        },
+    ]
+    sampled = sample_propositions(claims, evidence, sources=sources, max_claims=2)
+    by_id = {row["claim_id"]: row["verification_class"] for row in sampled["selected"]}
+    assert by_id["claim:x"] == "only_x"
+    assert by_id["claim:xv"] == "x_verified_web"
+    verdicts = map_verdicts(
+        sampled["selected"],
+        results_by_claim={
+            "claim:x": {
+                "claim_id": "claim:x",
+                "verdict": "refuted",
+                "reason": "No official page matches the post.",
+                "source_ids": ["src-w"],
+            },
+            "claim:xv": {
+                "claim_id": "claim:xv",
+                "verdict": "confirmed",
+                "reason": "Official page restates the fact.",
+                "source_ids": ["src-w"],
+            },
+        },
+        known_source_ids=["src-w"],
+    )
+    attached = attach_verification_classes(
+        verdicts, evidence=evidence, sources=sources
+    )
+    assert attached[0]["verdict"] == "refuted"
+    assert attached[0]["verification_class"] == "only_x"
+    assert attached[1]["verdict"] == "confirmed"
+    assert attached[1]["verification_class"] == "x_verified_web"
+    block = survival_block(attached, retained=2)
+    assert block["by_verification_class"]["only_x"]["refuted"] == 1
+    assert block["by_verification_class"]["x_verified_web"]["confirmed"] == 1
+    assert block["by_verification_class"]["only_web"]["rate"] == "not_measured"
 
 
 def test_overlay_uses_bound_evidence_when_claim_has_no_quote() -> None:
@@ -535,6 +673,9 @@ def test_batched_wave_two_attempts_not_one_per_claim(tmp_path: Path) -> None:
     assert block["survival"]["sampled"] == 4
     assert block["survival"]["unsampled"] == 2
     assert block["survival"]["confirmed"] == 2
+    web_class = block["survival"]["by_verification_class"]["only_web"]
+    assert web_class["sampled"] >= 1
+    assert web_class["rate"] != "not_measured"
     sampled_ids = {row["claim_id"] for row in block["verdicts"]}
     for claim_id in block["sample"]["unsampled_claim_ids"]:
         assert claim_id not in sampled_ids
