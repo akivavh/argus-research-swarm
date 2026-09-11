@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import tarfile
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -49,6 +51,8 @@ def _write_durable_attempt(
     total_tokens: int | None = 154724,
     prompt_sha256: str | None = None,
     include_grok_cli_files: bool = False,
+    trace_bytes: bytes | None = None,
+    tool_names: tuple[str, ...] = (),
 ) -> Path:
     payload = output if output is not None else _empty_output()
     directory = run_root / "provider" / physical_attempt_slug(attempt_id)
@@ -97,9 +101,9 @@ def _write_durable_attempt(
         prompt_bytes=len(prompt_bytes),
         schema_sha256=_sha256(schema_bytes),
         command_sha256=_sha256(command_bytes),
-        tool_names=(),
+        tool_names=tool_names,
         tool_receipts=(),
-        trace_sha256=_sha256(b""),
+        trace_sha256=_sha256(trace_bytes or b""),
         preflight_sha256=_sha256(b"scripted-preflight"),
         tool_contract=TOOL_CONTRACT_WEB,
         duration_ms=1000,
@@ -114,7 +118,7 @@ def _write_durable_attempt(
     )
     if include_grok_cli_files:
         preflight_bytes = b"{}"
-        trace_bytes = b"trace"
+        grok_trace_bytes = b"trace"
         authorization = {
             "run_id": run_id,
             "attempt_id": attempt_id,
@@ -124,16 +128,81 @@ def _write_durable_attempt(
             "authorization_state": None,
         }
         (directory / "preflight.json").write_bytes(preflight_bytes)
-        (directory / "trace.tar.gz").write_bytes(trace_bytes)
+        (directory / "trace.tar.gz").write_bytes(grok_trace_bytes)
         (directory / "authorization.json").write_bytes(_canonical_bytes(authorization))
         receipt = replace(
             receipt,
             provider="grok-cli",
             preflight_sha256=_sha256(preflight_bytes),
-            trace_sha256=_sha256(trace_bytes),
+            trace_sha256=_sha256(grok_trace_bytes),
         )
+    if trace_bytes is not None:
+        (directory / "trace.tar.gz").write_bytes(trace_bytes)
+        receipt = replace(receipt, trace_sha256=_sha256(trace_bytes))
     (directory / "receipt.json").write_bytes(_canonical_bytes(receipt.to_dict()))
     return directory
+
+
+QUOTE = "The retained document states the finding."
+SOURCE_URL = "https://example.test/policy"
+
+
+def _material_output() -> dict[str, Any]:
+    payload = _empty_output()
+    payload["sources"] = [
+        {
+            "source_id": "official",
+            "parent_source_id": None,
+            "kind": "material",
+            "url": SOURCE_URL,
+            "title": "Policy",
+            "publisher": "Example",
+            "authority": "primary_publisher",
+            "scope": "about_the_world",
+            "observed_at": "2026-08-13",
+            "access_state": "retrieved",
+            "exact_gap": None,
+        }
+    ]
+    payload["claims"] = [
+        {
+            "claim_id": "finding",
+            "parent_claim_id": None,
+            "text": QUOTE,
+            "claim_type": "material",
+            "source_id": "official",
+            "relation": "supports",
+            "quote": QUOTE,
+            "locator": None,
+            "temporal_state": "current_snapshot",
+            "exact_gap": None,
+            "actionable_gap": False,
+            "source_says": True,
+            "evidence_supports": True,
+            "semantic_rationale": "The retained text exactly states the claim.",
+            "limitation_scope": None,
+        }
+    ]
+    return payload
+
+
+def _webfetch_trace_tar(*, session_id: str, payload: str = QUOTE) -> bytes:
+    document = {
+        "session_id": session_id,
+        "requested_model": "grok-4.6",
+        "resolved_model": "grok-4.6-build",
+        "tool_name": "WebFetch",
+        "call_id": "fetch-1",
+        "arguments": {"url": SOURCE_URL},
+        "result": {"content": payload, "final_url": SOURCE_URL},
+    }
+    encoded = json.dumps(document).encode("utf-8")
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        info = tarfile.TarInfo("trace/events.json")
+        info.size = len(encoded)
+        archive.addfile(info, io.BytesIO(encoded))
+    return buffer.getvalue()
 
 
 def _planned_identity(catalog: Catalog, run_id: str) -> tuple[str, str]:
@@ -488,3 +557,266 @@ def test_load_raises_nothing_when_provider_would_fail(tmp_path: Path) -> None:
     boom = _Boom()
     with pytest.raises(ProviderError):
         boom.reconcile(session_id)
+
+
+def test_load_parses_the_same_stdout_bytes_it_hashed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hash and parse must use one read. A second read returning other valid
+    WorkerOutput must not become the adopted summary (PR142 same-bytes)."""
+
+    run_id = "rs_fixture"
+    attempt_id = "attempt:branch:roster:m1:1"
+    session_id = "55555555-5555-4555-8555-555555555555"
+    archive = tmp_path / "runs" / run_id
+    directory = _write_durable_attempt(
+        archive,
+        run_id=run_id,
+        attempt_id=attempt_id,
+        session_id=session_id,
+    )
+    stdout_path = directory / "stdout.json"
+    hashed = stdout_path.read_bytes()
+    swapped = json.dumps(
+        {**_empty_output(), "summary": "bytes from a later read"},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    reads = {"n": 0}
+    original_bytes = Path.read_bytes
+    original_text = Path.read_text
+
+    def once_bytes(self: Path) -> bytes:
+        if self.name == "stdout.json":
+            reads["n"] += 1
+            if reads["n"] > 1:
+                return swapped
+            return hashed
+        return original_bytes(self)
+
+    def forbid_text(self: Path, *args: Any, **kwargs: Any) -> str:
+        if self.name == "stdout.json":
+            raise AssertionError("stdout.json parsed from a second read_text")
+        return original_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_bytes", once_bytes)
+    monkeypatch.setattr(Path, "read_text", forbid_text)
+    loaded = load_durable_completed_attempt(
+        archive_root=archive,
+        run_id=run_id,
+        attempt_id=attempt_id,
+        session_id=session_id,
+    )
+    assert loaded is not None
+    assert loaded.output.summary == _empty_output()["summary"]
+    assert reads["n"] == 1
+
+
+def test_load_rejects_receipt_terminal_stdout_hash_mismatch(tmp_path: Path) -> None:
+    run_id = "rs_fixture"
+    attempt_id = "attempt:branch:roster:m1:1"
+    session_id = "66666666-6666-4666-8666-666666666666"
+    archive = tmp_path / "runs" / run_id
+    directory = _write_durable_attempt(
+        archive,
+        run_id=run_id,
+        attempt_id=attempt_id,
+        session_id=session_id,
+    )
+    terminal = json.loads((directory / "terminal.json").read_text(encoding="utf-8"))
+    terminal["stdout_sha256"] = "a" * 64
+    terminal_bytes = _canonical_bytes(terminal)
+    (directory / "terminal.json").write_bytes(terminal_bytes)
+    receipt = json.loads((directory / "receipt.json").read_text(encoding="utf-8"))
+    receipt["terminal_sha256"] = _sha256(terminal_bytes)
+    (directory / "receipt.json").write_bytes(_canonical_bytes(receipt))
+    assert (
+        load_durable_completed_attempt(
+            archive_root=archive,
+            run_id=run_id,
+            attempt_id=attempt_id,
+            session_id=session_id,
+        )
+        is None
+    )
+
+
+def test_load_rejects_retrieved_sources_without_trace_packets(tmp_path: Path) -> None:
+    run_id = "rs_fixture"
+    attempt_id = "attempt:branch:roster:m1:1"
+    session_id = "77777777-7777-4777-8777-777777777777"
+    archive = tmp_path / "runs" / run_id
+    _write_durable_attempt(
+        archive,
+        run_id=run_id,
+        attempt_id=attempt_id,
+        session_id=session_id,
+        output=_material_output(),
+        tool_names=("WebFetch",),
+    )
+    assert (
+        load_durable_completed_attempt(
+            archive_root=archive,
+            run_id=run_id,
+            attempt_id=attempt_id,
+            session_id=session_id,
+        )
+        is None
+    )
+
+
+def test_load_reconstructs_trace_artifacts_and_merge_keeps_eligible_packets(
+    tmp_path: Path,
+) -> None:
+    from research_swarm.contracts.eligibility import packet_supports_adopt
+    from research_swarm.controller import (
+        ControllerResult,
+        DynamicAttempt,
+        DynamicBranch,
+        ResearchController,
+    )
+    from research_swarm.retention import RetentionStore
+    from tests.test_dynamic_controller import request
+
+    run_id = "rs_fixture"
+    attempt_id = "attempt:branch:roster:m1:1"
+    session_id = "88888888-8888-4888-8888-888888888888"
+    archive = tmp_path / "runs" / run_id
+    trace = _webfetch_trace_tar(session_id=session_id)
+    _write_durable_attempt(
+        archive,
+        run_id=run_id,
+        attempt_id=attempt_id,
+        session_id=session_id,
+        output=_material_output(),
+        tool_names=("WebFetch",),
+        trace_bytes=trace,
+    )
+    loaded = load_durable_completed_attempt(
+        archive_root=archive,
+        run_id=run_id,
+        attempt_id=attempt_id,
+        session_id=session_id,
+    )
+    assert loaded is not None
+    assert [item.source_id for item in loaded.artifacts] == ["official"]
+    assert QUOTE.encode("utf-8") in loaded.artifacts[0].raw_bytes
+
+    branch = DynamicBranch(
+        branch_id="branch:roster:m1",
+        parent_branch_id=None,
+        capability="SOURCE_TRACE",
+        objective="o",
+        status="RUNNING",
+    )
+    attempt = DynamicAttempt(
+        attempt_id=attempt_id,
+        branch_id=branch.branch_id,
+        session_id=session_id,
+        status="RUNNING",
+    )
+    result = ControllerResult(
+        run_id=run_id,
+        request=request(mode="AUTO"),
+        selection_mode="CLIENT_SELECTED",
+        branches=[branch],
+        attempts=[attempt],
+    )
+    controller = ResearchController(
+        ScriptedProvider([]),
+        retention=RetentionStore(archive),
+        checkpoint_sink=lambda _cp: None,
+    )
+    controller._active_result = result
+    assert controller._adopt_durable_disk_attempt(result, branch, attempt) is True
+    assert attempt.status == "COMPLETED"
+    assert attempt.attempt_id in result.staged_results
+    assert result.retained_artifacts
+    controller._merge_staged_results(
+        result,
+        {branch.branch_id: branch},
+        {row["source_id"]: row for row in result.sources},
+        {row["claim_id"]: row for row in result.claims},
+        {row["source_id"]: row for row in result.retained_artifacts},
+    )
+    assert result.claims
+    assert result.evidence
+    source_by_id = {row["source_id"]: row for row in result.sources}
+    eligible = [
+        packet
+        for packet in result.evidence
+        if packet_supports_adopt(packet, source_by_id.get(str(packet.get("source_id")))).eligible
+    ]
+    assert eligible, result.evidence
+
+
+def test_adopt_exception_does_not_leave_duplicable_receipt_or_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from research_swarm.controller import (
+        ControllerError,
+        ControllerResult,
+        DynamicAttempt,
+        DynamicBranch,
+        ResearchController,
+    )
+    from research_swarm.retention import RetentionStore
+    from tests.test_dynamic_controller import request
+
+    run_id = "rs_fixture"
+    attempt_id = "attempt:branch:roster:m1:1"
+    session_id = "99999999-9999-4999-8999-999999999999"
+    archive = tmp_path / "runs" / run_id
+    _write_durable_attempt(
+        archive,
+        run_id=run_id,
+        attempt_id=attempt_id,
+        session_id=session_id,
+    )
+    branch = DynamicBranch(
+        branch_id="branch:roster:m1",
+        parent_branch_id=None,
+        capability="SOURCE_TRACE",
+        objective="o",
+        status="RUNNING",
+    )
+    attempt = DynamicAttempt(
+        attempt_id=attempt_id,
+        branch_id=branch.branch_id,
+        session_id=session_id,
+        status="RUNNING",
+    )
+    result = ControllerResult(
+        run_id=run_id,
+        request=request(mode="AUTO"),
+        selection_mode="CLIENT_SELECTED",
+        branches=[branch],
+        attempts=[attempt],
+    )
+    controller = ResearchController(
+        ScriptedProvider([]),
+        retention=RetentionStore(archive),
+        checkpoint_sink=lambda _cp: None,
+    )
+
+    def boom(*_args: Any, **_kwargs: Any) -> None:
+        result.provider_receipts.append(
+            {"attempt_id": attempt_id, "total_tokens": 154724}
+        )
+        result.staged_results[attempt_id] = {
+            "branch_id": branch.branch_id,
+            "output": _empty_output(),
+        }
+        result.telemetry.setdefault("budget_counted_attempt_ids", []).append(attempt_id)
+        result.telemetry["budget_observed_tokens"] = 154724
+        attempt.status = "COMPLETED"
+        attempt.receipt = {"attempt_id": attempt_id}
+        raise ControllerError("STAGE_FAILED", "injected after partial mutation")
+
+    monkeypatch.setattr(controller, "_stage_provider_result", boom)
+    assert controller._adopt_durable_disk_attempt(result, branch, attempt) is False
+    assert attempt.status == "RUNNING"
+    assert attempt.receipt is None
+    assert not any(row.get("attempt_id") == attempt_id for row in result.provider_receipts)
+    assert attempt_id not in result.staged_results
+    assert attempt_id not in (result.telemetry.get("budget_counted_attempt_ids") or [])
+    assert result.telemetry.get("budget_observed_tokens") in {None, 0}

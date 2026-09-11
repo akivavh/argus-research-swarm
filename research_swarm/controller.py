@@ -1693,6 +1693,24 @@ class ResearchController:
         )
         if loaded is None:
             return False
+        snapshot = {
+            "status": attempt.status,
+            "receipt": deepcopy(attempt.receipt),
+            "outcome": deepcopy(attempt.outcome),
+            "finished_at": attempt.finished_at,
+            "resolved_model": attempt.resolved_model,
+            "trace": deepcopy(attempt.trace),
+            "tool_receipts": attempt.tool_receipts,
+            "provider_receipts": deepcopy(result.provider_receipts),
+            "staged": deepcopy(result.staged_results.get(attempt.attempt_id)),
+            "attempt_output": deepcopy(result.attempt_outputs.get(attempt.attempt_id)),
+            "retained": deepcopy(result.retained_artifacts),
+            "counted": list(result.telemetry.get("budget_counted_attempt_ids") or []),
+            "observed": result.telemetry.get("budget_observed_tokens"),
+            "failed_branches": deepcopy(result.failed_branches),
+            "error": deepcopy(result.error),
+            "journal": deepcopy(result.journal_events),
+        }
         retained_index = {
             str(artifact["source_id"]): artifact
             for artifact in result.retained_artifacts
@@ -1706,6 +1724,31 @@ class ResearchController:
                 result, loaded, attempt_id=attempt.attempt_id
             )
         except (ControllerError, ProviderError, RetentionError):
+            attempt.status = snapshot["status"]
+            attempt.receipt = snapshot["receipt"]
+            attempt.outcome = snapshot["outcome"]
+            attempt.finished_at = snapshot["finished_at"]
+            attempt.resolved_model = snapshot["resolved_model"]
+            attempt.trace = snapshot["trace"]
+            attempt.tool_receipts = snapshot["tool_receipts"]
+            result.provider_receipts[:] = snapshot["provider_receipts"]
+            result.retained_artifacts[:] = snapshot["retained"]
+            result.failed_branches[:] = snapshot["failed_branches"]
+            result.journal_events[:] = snapshot["journal"]
+            result.error = snapshot["error"]
+            if snapshot["staged"] is None:
+                result.staged_results.pop(attempt.attempt_id, None)
+            else:
+                result.staged_results[attempt.attempt_id] = snapshot["staged"]
+            if snapshot["attempt_output"] is None:
+                result.attempt_outputs.pop(attempt.attempt_id, None)
+            else:
+                result.attempt_outputs[attempt.attempt_id] = snapshot["attempt_output"]
+            result.telemetry["budget_counted_attempt_ids"] = snapshot["counted"]
+            if snapshot["observed"] is None:
+                result.telemetry.pop("budget_observed_tokens", None)
+            else:
+                result.telemetry["budget_observed_tokens"] = snapshot["observed"]
             return False
         if attempt.status not in {"COMPLETED", "FAILED"}:
             return False

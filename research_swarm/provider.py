@@ -1427,10 +1427,30 @@ def _file_inside_archive(path: Path, archive_root: Path) -> Path | None:
     return resolved
 
 
-def _read_json_object(path: Path) -> dict[str, Any] | None:
+def _bytes_inside_archive(path: Path, archive_root: Path) -> bytes | None:
+    """One read of an archive file. Same-bytes pattern as ``read_inventoried_bytes``."""
+
+    inside = _file_inside_archive(path, archive_root)
+    if inside is None:
+        return None
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return inside.read_bytes()
+    except OSError:
+        return None
+
+
+def _require_claimed_hash(raw: bytes, claimed: Any) -> bool:
+    return (
+        _is_hex_sha256(claimed)
+        and claimed != _ZERO_SHA256
+        and _sha256_bytes(raw) == claimed
+    )
+
+
+def _object_from_bytes(raw: bytes) -> dict[str, Any] | None:
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
         return None
     return value if isinstance(value, dict) else None
 
@@ -1454,9 +1474,12 @@ def load_durable_completed_attempt(
 
     Proofs: identity (run/attempt/session), archive scope, model, invocation
     hashes, stdout/terminal format and digests, original tool contract, and
-    ``end_turn``. Missing or mismatched evidence returns None; this function
-    never invokes the provider. Absolute ``provider_artifact_paths`` are
-    ignored so a copied archive cannot read files outside itself.
+    ``end_turn``. Each file is read once; hash and parse use those same bytes
+    (PR142 same-bytes pattern). Retrieved sources require trace artifacts from
+    ``_artifacts_from_trace``. Missing or mismatched evidence returns None;
+    this function never invokes the provider. Absolute
+    ``provider_artifact_paths`` are ignored so a copied archive cannot read
+    files outside itself.
     """
 
     try:
@@ -1472,25 +1495,33 @@ def load_durable_completed_attempt(
         return None
     if resolved_dir.name != slug or not resolved_dir.is_dir():
         return None
-    required = {
-        "receipt": resolved_dir / "receipt.json",
-        "stdout": resolved_dir / "stdout.json",
-        "terminal": resolved_dir / "terminal.json",
-        "session_binding": resolved_dir / "session-binding.json",
-        "prompt": resolved_dir / "prompt.md",
-        "schema": resolved_dir / "schema.json",
-        "command": resolved_dir / "command.json",
-    }
-    files: dict[str, Path] = {}
-    for name, path in required.items():
-        inside = _file_inside_archive(path, root)
-        if inside is None:
-            return None
-        files[name] = inside
-    raw_receipt = _read_json_object(files["receipt"])
-    binding = _read_json_object(files["session_binding"])
-    terminal = _read_json_object(files["terminal"])
-    if raw_receipt is None or binding is None or terminal is None:
+    receipt_raw = _bytes_inside_archive(resolved_dir / "receipt.json", root)
+    stdout_raw = _bytes_inside_archive(resolved_dir / "stdout.json", root)
+    terminal_raw = _bytes_inside_archive(resolved_dir / "terminal.json", root)
+    binding_raw = _bytes_inside_archive(resolved_dir / "session-binding.json", root)
+    prompt_raw = _bytes_inside_archive(resolved_dir / "prompt.md", root)
+    schema_raw = _bytes_inside_archive(resolved_dir / "schema.json", root)
+    command_raw = _bytes_inside_archive(resolved_dir / "command.json", root)
+    if None in {
+        receipt_raw,
+        stdout_raw,
+        terminal_raw,
+        binding_raw,
+        prompt_raw,
+        schema_raw,
+        command_raw,
+    }:
+        return None
+    assert receipt_raw is not None
+    assert stdout_raw is not None
+    assert terminal_raw is not None
+    assert binding_raw is not None
+    assert prompt_raw is not None
+    assert schema_raw is not None
+    assert command_raw is not None
+    raw_receipt = _object_from_bytes(receipt_raw)
+    binding = _object_from_bytes(binding_raw)
+    if raw_receipt is None or binding is None:
         return None
     if (
         binding.get("run_id") != run_id
@@ -1514,51 +1545,65 @@ def load_durable_completed_attempt(
         return None
     if "end_turn" not in receipt.cli_stop_reasons:
         return None
-    if terminal.get("state") != "completed" or terminal.get("exit_code") != 0:
-        return None
     if receipt.exit_code != 0:
         return None
     if set(receipt.tool_names) - _allowed_tools_for_contract(receipt.tool_contract):
         return None
     if receipt.tool_contract == TOOL_CONTRACT_NONE and receipt.tool_receipts:
         return None
-    hash_files = {
-        "prompt_sha256": files["prompt"],
-        "schema_sha256": files["schema"],
-        "command_sha256": files["command"],
-        "stdout_sha256": files["stdout"],
-        "terminal_sha256": files["terminal"],
+    hashed = {
+        "prompt_sha256": prompt_raw,
+        "schema_sha256": schema_raw,
+        "command_sha256": command_raw,
+        "stdout_sha256": stdout_raw,
+        "terminal_sha256": terminal_raw,
     }
     if receipt.stderr_sha256:
-        stderr = _file_inside_archive(resolved_dir / "stderr.txt", root)
-        if stderr is None:
+        stderr_raw = _bytes_inside_archive(resolved_dir / "stderr.txt", root)
+        if stderr_raw is None:
             return None
-        hash_files["stderr_sha256"] = stderr
+        hashed["stderr_sha256"] = stderr_raw
+    for field_name, raw in hashed.items():
+        if not _require_claimed_hash(raw, getattr(receipt, field_name)):
+            return None
+    terminal = _object_from_bytes(terminal_raw)
+    if terminal is None:
+        return None
+    if terminal.get("state") != "completed" or terminal.get("exit_code") != 0:
+        return None
+    if terminal.get("stdout_sha256") not in {None, receipt.stdout_sha256}:
+        return None
+    if terminal.get("stderr_sha256") not in {None, receipt.stderr_sha256}:
+        return None
+    if terminal.get("trace_sha256") not in {None, receipt.trace_sha256}:
+        return None
+    trace_raw: bytes | None = None
     if receipt.provider == "grok-cli":
-        preflight_path = _file_inside_archive(resolved_dir / "preflight.json", root)
-        if preflight_path is None:
+        preflight_raw = _bytes_inside_archive(resolved_dir / "preflight.json", root)
+        if preflight_raw is None:
             return None
-        preflight_document = _read_json_object(preflight_path)
+        preflight_document = _object_from_bytes(preflight_raw)
         if preflight_document is None:
             return None
         try:
             verify_grok_provider_preflight_receipt(preflight_document)
         except ProviderError:
             return None
-        if preflight_document.get("sha256") != receipt.preflight_sha256:
+        if (
+            preflight_document.get("sha256") != receipt.preflight_sha256
+            or not _is_hex_sha256(receipt.preflight_sha256)
+            or receipt.preflight_sha256 == _ZERO_SHA256
+        ):
             return None
-        if not _is_hex_sha256(receipt.preflight_sha256) or receipt.preflight_sha256 == _ZERO_SHA256:
+        trace_raw = _bytes_inside_archive(resolved_dir / "trace.tar.gz", root)
+        if trace_raw is None or not _require_claimed_hash(trace_raw, receipt.trace_sha256):
             return None
-        trace_path = _file_inside_archive(resolved_dir / "trace.tar.gz", root)
-        if trace_path is None:
-            return None
-        hash_files["trace_sha256"] = trace_path
-        authorization_path = _file_inside_archive(
+        authorization_raw = _bytes_inside_archive(
             resolved_dir / "authorization.json", root
         )
-        if authorization_path is None:
+        if authorization_raw is None:
             return None
-        authorization = _read_json_object(authorization_path)
+        authorization = _object_from_bytes(authorization_raw)
         if authorization is None:
             return None
         if authorization.get("session_id") not in {None, session_id}:
@@ -1571,22 +1616,39 @@ def load_durable_completed_attempt(
             return None
         if authorization.get("tool_contract") not in {None, receipt.tool_contract}:
             return None
-    for field_name, path in hash_files.items():
-        claimed = getattr(receipt, field_name)
-        if not _is_hex_sha256(claimed) or claimed == _ZERO_SHA256:
-            return None
-        try:
-            actual = _sha256_bytes(path.read_bytes())
-        except OSError:
-            return None
-        if actual != claimed:
-            return None
+    elif receipt.trace_sha256 and receipt.trace_sha256 != _ZERO_SHA256:
+        existing_trace = _bytes_inside_archive(resolved_dir / "trace.tar.gz", root)
+        if existing_trace is not None:
+            if not _require_claimed_hash(existing_trace, receipt.trace_sha256):
+                return None
+            trace_raw = existing_trace
     try:
-        stdout_text = files["stdout"].read_text(encoding="utf-8")
+        stdout_text = stdout_raw.decode("utf-8")
         output = WorkerOutput.from_mapping(_parse_worker_output(stdout_text))
-    except (OSError, UnicodeDecodeError, ProviderError):
+    except (UnicodeDecodeError, ProviderError):
         return None
-    return ProviderResult(output, receipt, (), stdout_text)
+    artifacts: tuple[ProviderArtifact, ...] = ()
+    if trace_raw is not None:
+        try:
+            documents = _read_trace_documents(trace_raw)
+            artifacts = tuple(
+                _artifacts_from_trace(
+                    documents,
+                    output,
+                    tool_receipts=receipt.tool_receipts or None,
+                )
+            )
+        except ProviderError:
+            return None
+    retrieved = [
+        str(source["source_id"])
+        for source in output.sources
+        if source.get("access_state") == "retrieved" and source.get("source_id")
+    ]
+    owned = {artifact.source_id for artifact in artifacts}
+    if any(source_id not in owned for source_id in retrieved):
+        return None
+    return ProviderResult(output, receipt, artifacts, stdout_text)
 
 
 @dataclass(frozen=True)
