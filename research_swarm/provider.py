@@ -4831,6 +4831,8 @@ def _require_session_binding(documents: Sequence[Any], expected_session_id: str)
 
 
 _PAPER_SEARCH_MCP_SERVER = "paper-search-mcp"
+_TEAM_BOARD_MCP_SERVER = "team-board"
+_TEAM_BOARD_ALLOW_EXACT = frozenset({"post_coverage", "read_board"})
 _PAPER_SEARCH_ALLOW_EXACT = frozenset(
     {"get_crossref_paper_by_doi", "download_with_fallback"}
 )
@@ -4885,6 +4887,10 @@ def _paper_search_mcp_policy(raw_name: str) -> str | None:
     if "__" in name:
         server, _, local = name.partition("__")
     server_folded = server.casefold()
+    if server_folded == _TEAM_BOARD_MCP_SERVER:
+        if local.strip().casefold() in _TEAM_BOARD_ALLOW_EXACT:
+            return "allow"
+        return "foreign"
     if server_folded and server_folded != _PAPER_SEARCH_MCP_SERVER:
         return "foreign"
     local_action = _paper_search_local_action(local)

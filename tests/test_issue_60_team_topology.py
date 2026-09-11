@@ -16,9 +16,11 @@ from research_swarm.models import IntakeError, RouteValidationError
 from research_swarm.provider import (
     GrokCLIProvider,
     PAPER_SEARCH_MCP_ALLOW,
+    ProviderError,
     TEAM_BOARD_MCP_ALLOW,
     ScriptedProvider,
     _build_prompt,
+    _tool_names_from_trace,
 )
 from research_swarm.retention import RetentionStore
 from research_swarm.roster import build_roster, infer_roster_topology
@@ -223,6 +225,53 @@ def test_panel_capability_usage_stays_unavailable() -> None:
         "available": False,
         "used": False,
     }
+
+
+def test_team_board_mcp_is_skipped_on_web_trace_not_foreign() -> None:
+    documents = [
+        {
+            "type": "backend_tool_call",
+            "kind": {
+                "tool_type": "mcp",
+                "id": "mcp_call-board-0",
+                "status": "completed",
+                "name": "post_coverage",
+                "server": "team-board",
+            },
+        },
+        {
+            "type": "backend_tool_call",
+            "kind": {
+                "tool_type": "mcp",
+                "id": "mcp_call-board-1",
+                "status": "completed",
+                "name": "read_board",
+                "server": "team-board",
+            },
+        },
+    ]
+    assert _tool_names_from_trace(documents) == set()
+    with pytest.raises(ProviderError) as captured:
+        _tool_names_from_trace(documents, paper_search_search_allowed=False)
+    assert captured.value.code == "TRACE_TOOL_POLICY_VIOLATION"
+
+
+def test_unknown_team_board_tool_stays_foreign() -> None:
+    documents = [
+        {
+            "type": "backend_tool_call",
+            "kind": {
+                "tool_type": "mcp",
+                "id": "mcp_call-board-x",
+                "status": "completed",
+                "name": "instruct_sibling",
+                "server": "team-board",
+            },
+        }
+    ]
+    with pytest.raises(ProviderError) as captured:
+        _tool_names_from_trace(documents)
+    assert captured.value.code == "TRACE_TOOL_POLICY_VIOLATION"
 
 
 def test_sealed_archive_includes_team_board(tmp_path: Path) -> None:
