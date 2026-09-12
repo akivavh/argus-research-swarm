@@ -12,23 +12,84 @@ plus WebFetch of the seed list; `WebSearch` calls 0; `XSearch` denied. Seal
 (`research-swarm verify`). That run is a path canary, not a quality baseline
 and not a savings study.
 
-## Export preference
+## Export preference (measured 2026-09-12, same Heavy chat)
 
-1. **Preferred:** grok.com *Export session → Export as Markdown*. Keep the
-   original file (it may embed HTML). Normalize offline if needed; do not
-   discard the original. Use the normalized `.md` as `local_sources`.
-2. **Backup:** UI PDF. The 2026-09-12 Heavy PDF was jsPDF images (no extractable
-   text). Treat a structured extract from that PDF as operator prose, not as a
-   transcript of every internal message.
-3. Do not send a UI “N sources” counter as `seed_urls`. Deduplicate hrefs.
+1. **Preferred on the tested session:** the conversation JSON already returned
+   by grok.com, captured from the browser network. Endpoint observed:
+   `POST /rest/app-chat/conversations/{id}/load-responses` → HTTP 200. That
+   payload included assistant `message`, `steps[]` (`rolloutId`,
+   `toolUsageCards` with `chatroomSend` / `webSearch` / `mcp` / `browsePage`),
+   and `webSearchResults`. It is a read of an existing chat, not a new Grok
+   generation.
+2. **Not sufficient as the only input:** grok.com *Export session* Markdown,
+   JSON, and HTML. On this chat they contained the human prompt and the final
+   assistant reply (13 unique hrefs) and **omitted** agent `chatroomSend`
+   deliveries and the 59 search queries. Keep those files if you already have
+   them; do not treat them as a transcript of the team.
+3. **Backup only:** UI PDF. The 2026-09-12 Heavy PDF was jsPDF images (no
+   extractable text). Treat a structured extract from that PDF as operator
+   prose, not as a transcript of every internal message.
+4. Do not send a UI “N sources” counter, nor the raw `webSearchResults` URL
+   list, as `seed_urls`. Deduplicate hrefs. Select.
 
-## Request shape
+Public exporters oriented the endpoint; they are not required by this recipe.
+[NuSuey](https://greasyfork.org/bg/scripts/571847-grok-export-all-your-conversations-json-markdown/code) reads `response-node` then
+`load-responses` in batches of up to 50 IDs. OpenCLI `export-all` automates
+conversation visits according to its [documentation](https://github.com/jackwener/OpenCLI/blob/main/docs/adapters/browser/grok.md). Neither was run here. Playwright CLI on an already-authenticated
+session captured `load-responses` HTTP 200 in 8.5 s, three commands, zero
+dropdowns.
 
-- `seed_urls`: the unique http(s) links already located (fetch, not search).
-- `local_sources`: the untrusted export. Host freezes bytes; workers never see
-  paths. Constraints must say the attachment is not authority.
-- `retrieval`: `web` unless the deliverable is an offline digest.
-- `tool_policy.deny`: `XSearch` when the seeds are documentation URLs.
+## Minimal capture (Playwright CLI; no project runtime)
+
+Requires an authenticated Playwright session the operator already has. Do not
+copy cookies or credentials into artifacts. Do not add this machine’s wrapper
+scripts to the Argus engine.
+
+```
+# 1. Open the existing chat (no new completion)
+playwright-cli -s=<session> goto https://grok.com/c/<conversation-id>
+
+# 2. List captured HTTP requests; take the last successful load-responses
+playwright-cli -s=<session> requests
+# look for: POST https://grok.com/rest/app-chat/conversations/<id>/load-responses => [200]
+
+# 3. Save that response body
+playwright-cli -s=<session> response-body <request-index> > session.raw.json
+```
+
+Validate before use: JSON parses; an assistant response exists; `partial` is
+not true; record SHA-256 of the saved bytes. Local helper scripts that wrap
+these three calls are operator-machine glue. They are not a product surface
+and must not be imported into `research_swarm/`.
+
+### Batch / pagination
+
+This captures the batch the page actually loaded. It is complete relative to
+**that HTTP 200**, not relative to all server-side state. A long chat may need
+further `load-responses` pages; this recipe does not paginate the rest of
+history and does not claim to. Empty `raw_function_result` steps stay empty
+(32 on the #158 chat, `text: [""]`). Agent messages that still contain a
+literal `...` were returned that way by the server. This capture cannot establish
+whether any longer version exists; do not invent an omitted span.
+
+## What to attach (select; do not mass-fetch)
+
+From the JSON, keep the archive intact and build a **small** handoff:
+
+- `local_sources`: the final assistant message **plus** selected agent
+  contributions that the Markdown omitted (agent, step/card id, URL if any,
+  which gap they affect, locally verified or not). One compact supplement, not
+  the 810 KB raw file.
+- `seed_urls`: public http(s) links the PANEL must re-fetch, already located
+  as primary docs, each tied to an unresolved question. Search-result URLs
+  (316 unique on #158, including 305 from the DOM catalogue) stay in the
+  archive. They are discovery hits, not retained sources.
+- Constraints must say the attachment is untrusted. `retrieval`: `web` unless
+  the deliverable is an offline digest. `tool_policy.deny`: `XSearch` when the
+  seeds are documentation URLs.
+- Complement gaps the final Heavy reply left pending (on #158: contract
+  `source_node` / citation bars) with local schema checks when the repo is at
+  hand; do not spend a PANEL turn to re-open a file you can read.
 - New run via `start_research`. MCP hosts that register only `command`+`args`
   need `RESEARCH_SWARM_GROK_ISOLATION_ROOT` and `RESEARCH_SWARM_GROK_AUTH_PATH`
   in that process (`research-swarm doctor`); otherwise intake returns
@@ -38,9 +99,10 @@ and not a savings study.
 
 The #158 canary attached `heavy-handoff.md` derived from the PDF (78 canonical
 lines, sha256 `28be737a96a8a68a760fdabc75961065bd18ca14a565ce06097ed39110ac47e9`)
-**before** the Markdown export arrived. A later session Markdown with the same
-13 hrefs is a better future input; it was not the frozen local source of that
-run. Record which file was attached.
+**before** the Markdown export arrived. The later Markdown (same 13 hrefs) and
+the 2026-09-12 `load-responses` JSON were not the frozen local source of that
+run. The matched comparison (arms A/B) used the partial Markdown-class
+handoff; it does not evaluate this JSON path. Record which file was attached.
 
 ## What the canary retained vs what it did not
 
@@ -64,7 +126,9 @@ verification of Heavy's conclusions or comparative research quality.
 
 A new Heavy→`research-record.v1` adapter is not justified while this intake
 works. `collections://` citations are not HTTP `seed_urls`; that is a gap only
-if Collections were the intended intake.
+if Collections were the intended intake. Do not vendor a userscript, a
+Browser Bridge, or a conversation crawler into Argus to replace the three
+Playwright commands above.
 
 ## Web custom agents (operator UI, not Argus)
 
