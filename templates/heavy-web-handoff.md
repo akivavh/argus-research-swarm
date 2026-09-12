@@ -48,7 +48,7 @@ Separated on the sealed receipt/record:
 
 | Magnitude | #158 canary |
 |---|---|
-| Web sources retained (origin bytes) | 13 retrieved + 1 extra fetch after `x.ai/docs/…/collections-search` redirected; that seed stays `inaccessible` |
+| Web sources retained (origin bytes) | 13 total: 12 original seed URLs plus the fetched redirect target; the original `x.ai/docs/…/collections-search` seed stays `inaccessible` |
 | Local sources retained | 1 (untrusted handoff) |
 | WebSearch queries | 0 (`search_queries` empty) |
 | Record claims / contract claims | 33 observations / 32 in contract (1 omitted unbound) |
@@ -57,6 +57,8 @@ Separated on the sealed receipt/record:
 
 `m-primary` returned empty `sources`/`claims` twice (`INITIAL_PHASE_EMPTY`).
 Host still stored seed bytes. Do not treat empty-lens output as “no fetch”.
+The emitted contract is a subset. This demonstrates ingestion, not complete
+verification of Heavy's conclusions or comparative research quality.
 
 ## Do not build
 
@@ -70,5 +72,9 @@ Do not edit or delete the existing grok.com agents (Source Hunter, Evidence
 Cross-Checker, Synthesis & Decision Lead, including truncated labels). For a
 future pilot: *Remove from Team* so they stay in Available Agents, create
 **new** dedicated agents, restore the original selection afterwards.
+Preserve any intervening owner changes; do not blindly overwrite the current
+selection or instructions with an old snapshot. Save the general customization
+before temporarily adapting it, and restore it only if the owner has not
+changed it meanwhile.
 
 Refs #158
