@@ -138,6 +138,19 @@ def _hollow_envelope(stop_reason: str = "in_progress") -> dict[str, Any]:
     return {"output": output(stop_reason=stop_reason)}
 
 
+def _hollow_end_turn_envelope(stop_reason: str = "tooling") -> dict[str, Any]:
+    """INITIAL_PHASE_EMPTY that the live Grok CLI records as a finished end_turn."""
+
+    return {
+        "output": output(
+            stop_reason=stop_reason,
+            summary="I'll fetch the contested pages next.",
+        ),
+        "num_turns": 1,
+        "cli_stop_reasons": ["end_turn"],
+    }
+
+
 def _execute_three_member_panel(
     tmp_path: Path,
     *,
@@ -753,6 +766,14 @@ def test_client_selected_panel_preserves_siblings_when_one_source_parent_is_miss
     assert librarian_invocations[0].incomplete_retry is False
     assert librarian_invocations[1].incomplete_retry is True
     assert librarian_invocations[1].contract_retry_code == "SOURCE_PARENT_MISSING"
+    assert librarian_invocations[1].resume is False
+    assert librarian_invocations[1].session_id != librarian_invocations[0].session_id
+    red_invocations = [
+        invocation
+        for invocation in provider.invocations
+        if invocation.branch["branch_id"] == "branch:roster:red-team"
+    ]
+    assert red_invocations[0].session_id != librarian_invocations[0].session_id
 
 
 def test_client_selected_missing_parent_retry_then_valid_merges(tmp_path: Path) -> None:
@@ -2269,6 +2290,139 @@ def test_client_selected_incomplete_retry_then_tools_merges(
     assert "## Sources from the ledger" in report
     assert librarian_url in report
     assert retry_url in report
+
+
+def test_client_selected_empty_end_turn_retries_same_native_session(
+    tmp_path: Path,
+) -> None:
+    librarian_url = "https://example.com/end-turn-lib-policy"
+    retry_url = "https://example.com/end-turn-red-policy"
+    quote = "The official policy names the current pipeline architecture."
+    result, provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="empty-end-turn-resume",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(librarian_url, quote, source_id="lib-lead")
+            ],
+            "branch:roster:red-team": [
+                _hollow_end_turn_envelope(),
+                _librarian_envelope(
+                    retry_url,
+                    quote,
+                    source_id="fetched",
+                    claim_id="retry-policy",
+                ),
+            ],
+        },
+    )
+
+    red_branch = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:red-team"
+    )
+    assert red_branch.status == "MERGED"
+    assert not any(
+        row.get("code") == "INITIAL_PHASE_EMPTY" for row in result.failed_branches
+    )
+    red_attempts = _red_team_attempts(result)
+    assert [attempt.status for attempt in red_attempts] == ["FAILED", "COMPLETED"]
+    assert red_attempts[0].attempt_id != red_attempts[1].attempt_id
+    assert red_attempts[1].retry_of_attempt_id == red_attempts[0].attempt_id
+    assert red_attempts[0].session_id == red_attempts[1].session_id
+    assert red_attempts[0].receipt is not None
+    assert red_attempts[0].receipt["attempt_id"] == red_attempts[0].attempt_id
+    assert list(red_attempts[0].receipt.get("cli_stop_reasons") or []) == ["end_turn"]
+    assert (red_attempts[0].receipt.get("tool_names") or []) == []
+    red_invocations = _red_team_invocations(provider)
+    assert len(red_invocations) == 2
+    assert red_invocations[0].resume is False
+    assert red_invocations[1].resume is True
+    assert red_invocations[1].session_id == red_invocations[0].session_id
+    assert red_invocations[1].incomplete_retry is True
+    assert red_invocations[1].contract_retry_code == "INITIAL_PHASE_EMPTY"
+    assert red_invocations[1].tool_contract == red_invocations[0].tool_contract
+    assert red_invocations[1].allowed_native_tools == red_invocations[0].allowed_native_tools
+    librarian_session = next(
+        invocation.session_id
+        for invocation in provider.invocations
+        if invocation.branch["branch_id"] == "branch:roster:librarian"
+    )
+    assert librarian_session != red_invocations[0].session_id
+    counted = result.telemetry.get("budget_counted_attempt_ids") or []
+    assert red_attempts[0].attempt_id in counted
+    assert red_attempts[1].attempt_id in counted
+
+
+def test_client_selected_empty_end_turn_twice_stays_blocked(tmp_path: Path) -> None:
+    result, provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="empty-end-turn-blocked",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(
+                    "https://example.com/end-turn-block-lib",
+                    "The official policy names the current pipeline architecture.",
+                )
+            ],
+            "branch:roster:red-team": [
+                _hollow_end_turn_envelope("placeholder"),
+                _hollow_end_turn_envelope("tooling"),
+            ],
+        },
+    )
+
+    red_branch = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:red-team"
+    )
+    assert red_branch.status == "BLOCKED"
+    assert any(
+        row.get("code") == "INITIAL_PHASE_EMPTY" for row in result.failed_branches
+    )
+    red_attempts = _red_team_attempts(result)
+    assert len(red_attempts) == 2
+    assert all(attempt.status == "FAILED" for attempt in red_attempts)
+    assert red_attempts[0].session_id == red_attempts[1].session_id
+    assert red_attempts[0].attempt_id != red_attempts[1].attempt_id
+    red_invocations = _red_team_invocations(provider)
+    assert red_invocations[1].resume is True
+    assert red_invocations[1].session_id == red_invocations[0].session_id
+    first_receipt_ids = [
+        row["attempt_id"]
+        for row in result.provider_receipts
+        if row.get("attempt_id") == red_attempts[0].attempt_id
+    ]
+    assert first_receipt_ids == [red_attempts[0].attempt_id]
+
+
+def test_client_selected_hollow_without_end_turn_keeps_fresh_session(
+    tmp_path: Path,
+) -> None:
+    result, provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="hollow-no-cli-stop",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(
+                    "https://example.com/hollow-fresh-lib",
+                    "The official policy names the current pipeline architecture.",
+                )
+            ],
+            "branch:roster:red-team": [
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+            ],
+        },
+    )
+
+    red_invocations = _red_team_invocations(provider)
+    assert len(red_invocations) == 2
+    assert red_invocations[1].resume is False
+    assert red_invocations[1].session_id != red_invocations[0].session_id
+    assert red_invocations[1].incomplete_retry is True
 
 
 def _merge_journal_signature(result: Any) -> list[tuple[str, str | None, str | None]]:
