@@ -57,6 +57,36 @@ herramienta, es qué se apoya en el resultado: una corrida del swarm deja
 fuentes, claims y contrato verificables; una búsqueda deja una afirmación tuya.
 Para orientarte, cualquiera de las dos. Para sostener una decisión, el swarm.
 
+**Foco de las corridas (Akiva, 2026-09-12; política, no gate automático).**
+Toda nueva corrida de este trabajo debe aportar a mejorar Argus y estar ligada
+al issue concreto que se resuelve: pregunta pendiente, decisión que cambiaría
+con la respuesta, evidencia esperada y criterio de aceptación. No usar temas
+ajenos como carga de prueba por conveniencia. Las leyes de diseño quedan
+pausadas; conservar sus resultados, sin nuevas corridas sobre ese material.
+
+Antes de construir o ampliar, inventariar código, decisiones, contratos y
+validadores existentes, y contrastar mecanismos nativos, documentación oficial
+e implementaciones públicas mantenidas que resuelvan el mismo problema.
+Registrar alternativas, fuentes, compatibilidad, mantenimiento/licencia,
+reutilización posible y gap concreto. No encontrar algo no demuestra que no
+exista. El benchmark externo no se sustituye por opiniones de agentes.
+
+La investigación busca evidencia a favor y en contra; puede concluir reutilizar,
+adaptar, no construir o dejar la decisión pendiente. Ajustar perfiles, focos e
+instrucciones a la pregunta; Heavy web es material previo no confiable hasta
+verificarlo y retener fuentes por el swarm. Una búsqueda no obliga a otra corrida:
+reusar evidencia vigente y preferir diagnóstico/replay offline cuando baste.
+
+Un canario debe ejercitar el comportamiento del issue y cumplir sus gates; un
+informe sobre Argus no reemplaza esa prueba. Si cambia pregunta, material o
+configuración, crear una referencia comparable antes de afirmar mejora; no
+comparar el nuevo tema con las leyes antiguas como si fuera un par controlado.
+Documentar beneficio marginal y coste previsto antes de cada nueva llamada de
+proveedor. Techo vigente: 80 % de la cuota semanal total, no objetivo de gasto.
+Esta política no autoriza un bucle autónomo de corridas ni compras de créditos.
+Actualizar el issue con evidencia, decisión, limitaciones y estado; no cerrar
+por tener más fuentes o por autodeclarar una mejora.
+
 **R6 · Un subagente cuando el trabajo lo justifique.** *(criterio, no umbral)*
 Los casos son: research que leería muchos archivos, tareas independientes en
 paralelo, una revisión con perspectiva fresca, verificación antes de commit, o
