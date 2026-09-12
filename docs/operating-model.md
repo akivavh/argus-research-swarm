@@ -740,7 +740,8 @@ Search for counterevidence as well as support. Reuse, adaptation, no build and
 inconclusive are valid outcomes; failure to find an implementation is not proof
 of absence. Adapt roles and instructions to the issue. Heavy web output can be
 an initial lead set, but cannot replace retained evidence or canary validation.
-The native copy path (Markdown export preferred, PDF as image backup) is
+The native copy path (conversation `load-responses` JSON preferred; Markdown
+export omits agents and queries; PDF as image backup) is
 [`templates/heavy-web-handoff.md`](../templates/heavy-web-handoff.md). Do not
 edit existing grok.com custom agents in place; add dedicated ones and restore
 the prior team selection. Refs #158.
