@@ -724,6 +724,30 @@ by hand — and that is the failure mode this page exists to stop.
 
 ## Self-improvement loop
 
+**Owner policy, 2026-09-12 (not runtime enforcement):** new research in this
+project must address Argus itself, focused on the unresolved decision in the
+specific issue. Before spending, record that question, the evidence that could
+change the decision, the acceptance criterion, marginal value and estimated
+cost. Reuse prior evidence and offline evaluation when sufficient. The current
+weekly allowance ceiling is 80% total used, not a spending target; this policy
+does not schedule or authorize repeated runs.
+
+Before proposing new machinery, inventory existing Argus artifacts and compare
+native mechanisms, official documentation and maintained public implementations
+for the same problem. Retain sources through the swarm for decision support;
+record reuse, compatibility, maintenance/license constraints and the actual gap.
+Search for counterevidence as well as support. Reuse, adaptation, no build and
+inconclusive are valid outcomes; failure to find an implementation is not proof
+of absence. Adapt roles and instructions to the issue. Heavy web output can be
+an initial lead set, but cannot replace retained evidence or canary validation.
+
+Design-law research is paused by the owner. Existing sealed results remain
+historical evidence. Changing to an issue-focused topic requires a comparable
+reference for that topic before claiming improvement; do not pair it with an
+old design-law cell. A live canary must exercise the affected behavior: a report
+about Argus alone does not demonstrate that the implementation works. Report
+evidence, decision, limitations and pause/completion status on the issue.
+
 `research-swarm loop` is a host loop, not a research run. The cheap gate is
 the suite. The expensive gate is a **comparable metric**, not “COMPLETED with
 at least one claim”.
