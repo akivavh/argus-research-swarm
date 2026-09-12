@@ -204,6 +204,27 @@ def _receipt_tool_count(receipt: Any) -> int:
     )
 
 
+def _receipt_is_empty_cli_end_turn(receipt: Any) -> bool:
+    """True when a finished CLI envelope announced work and called no tools.
+
+    Native ``--resume`` is only safe for this miss: zero tools and a sole
+    ``end_turn``. Cancelled, max_turns, timeout, and mixed stop lists stay on
+    a fresh session. SOURCE_PARENT_MISSING is not this predicate.
+    """
+
+    if receipt is None or _receipt_tool_count(receipt) != 0:
+        return False
+    if isinstance(receipt, Mapping):
+        reasons = receipt.get("cli_stop_reasons") or ()
+        termination = receipt.get("termination_reason")
+    else:
+        reasons = getattr(receipt, "cli_stop_reasons", ()) or ()
+        termination = getattr(receipt, "termination_reason", None)
+    if tuple(str(item) for item in reasons) != ("end_turn",):
+        return False
+    return termination not in {"timeout", "trace_export_timeout"}
+
+
 def initial_phase_empty_retry_step(
     output: Mapping[str, Any],
     receipt: Any,
@@ -1879,6 +1900,9 @@ class ResearchController:
             return None
         branch.next_possible_step = retry_step
         branch.stop_reason = None
+        if completed.receipt is None:
+            completed.receipt = outcome.receipt.to_dict()
+            completed.tool_receipts = tuple(deepcopy(outcome.receipt.tool_receipts))
         attempt = self._new_attempt(
             result, branch, retry_of_attempt_id=completed.attempt_id
         )
@@ -3588,12 +3612,29 @@ class ResearchController:
             ),
             None,
         )
-        # CLIENT_SELECTED uses per-attempt isolation homes; --resume against the
-        # prior session_id routinely fails locally. Carry owner answers via
-        # research_inputs on a fresh session instead.
-        # LEGACY_DYNAMIC SINGLE still resumes the principal session.
+        effective_retry_of = retry_of_attempt_id or (
+            last_on_branch.attempt_id
+            if last_on_branch is not None
+            and self._is_contract_retry_miss(last_on_branch)
+            else None
+        )
+        prior_code = (last_on_branch.outcome or {}).get("code") if last_on_branch else None
+        # Isolation home/config is shared and immutable; only the leader socket
+        # is per attempt. Native --resume needs the prior session_id, not a new
+        # UUID. Limit that reuse to INITIAL_PHASE_EMPTY with zero tools and a
+        # sole CLI end_turn. SOURCE_PARENT_MISSING, cancelled, timeout, and
+        # ambiguous stays stay on a fresh session. Cross-branch ids never mix.
         branch_session = None
         if (
+            last_on_branch is not None
+            and effective_retry_of == last_on_branch.attempt_id
+            and prior_code in {None, "INITIAL_PHASE_EMPTY"}
+            and last_on_branch.status
+            not in {"AMBIGUOUS", "BLOCKED_MODEL_OR_TRACE", "CANCELLED"}
+            and _receipt_is_empty_cli_end_turn(last_on_branch.receipt)
+        ):
+            branch_session = last_on_branch.session_id
+        elif (
             result.selection_mode != "CLIENT_SELECTED"
             and last_on_branch is not None
             and last_on_branch.status
@@ -3644,17 +3685,7 @@ class ResearchController:
                 else "principal"
             ),
             topology_mode=result.route_mode,
-            retry_of_attempt_id=(
-                retry_of_attempt_id
-                or (
-                    last_on_branch.attempt_id
-                    if (
-                        last_on_branch is not None
-                        and self._is_contract_retry_miss(last_on_branch)
-                    )
-                    else None
-                )
-            ),
+            retry_of_attempt_id=effective_retry_of,
             idempotency_key=_safe_id("attempt-key", f"{result.run_id}:{branch.branch_id}:{ordinal}"),
         )
         self._bind_professional_profile(result, branch, attempt)
