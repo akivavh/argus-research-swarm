@@ -210,6 +210,8 @@ def question_starter_queries(question: str) -> list[str]:
         f"{short} live price shop URL observation date",
         f"{short} independent test review",
         f"{short} official rules compatibility datasheet",
+        f"{short} currently sold availability cheaper alternative",
+        f"{short} recent user reports complaints discontinued",
     ]
 
 

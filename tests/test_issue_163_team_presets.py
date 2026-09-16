@@ -224,6 +224,7 @@ def test_expand_preset_matches_pilot_roster_and_request_shape(tmp_path: Path) ->
     for member in roster["members"]:
         joined = " ".join(member["starter_queries"])
         assert "hard budget" in joined
+        assert "recent user reports" in joined
         assert member["starter_queries"][0]  # preset seeds kept, question seeds appended
 
 
