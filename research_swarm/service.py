@@ -1005,6 +1005,113 @@ class ResearchService:
         except ClientCatalogError as exc:
             raise ServiceError(exc.code, exc.message) from exc
 
+    def _park_for_owner_inputs(
+        self, run_id: str, expanded: Mapping[str, Any]
+    ) -> None:
+        """Create OWNER_INPUT rows and park the run before any provider call."""
+
+        from .archive import utc_now
+        from .models import (
+            FOLLOWUP_RESPONSE_SCHEMA,
+            InputLifecycleState,
+            InputRequestKind,
+            PendingInputRequest,
+            validate_pending_input_request,
+        )
+
+        preset = expanded["preset"]
+        missing = {str(key) for key in expanded.get("missing_owner_inputs") or []}
+        specs = [
+            item
+            for item in preset.get("owner_inputs") or []
+            if isinstance(item, Mapping) and str(item.get("key")) in missing
+        ]
+        created_at = utc_now()
+        requests = []
+        for spec in specs:
+            key = str(spec["key"])
+            requests.append(
+                validate_pending_input_request(
+                    PendingInputRequest(
+                        request_id=f"input-request:owner-input:{key}",
+                        kind=InputRequestKind.OWNER_INPUT,
+                        state=InputLifecycleState.OPEN,
+                        branch_id="branch:intake",
+                        attempt_id="attempt:intake:owner-input",
+                        followup_id=f"owner-input:{key}",
+                        prompt=str(spec["prompt"]),
+                        response_schema=dict(FOLLOWUP_RESPONSE_SCHEMA),
+                        created_at=created_at,
+                    )
+                ).to_dict()
+            )
+        self.catalog.save_controller_checkpoint(
+            run_id,
+            {
+                "run_id": run_id,
+                "state": "WAITING_FOR_INPUT",
+                "branches": [],
+                "attempts": [],
+                "pending_input_requests": requests,
+                "input_bindings": [],
+            },
+            owner_id=self.owner_id,
+            client_id=self.client_id,
+        )
+        self.catalog.update_run(
+            run_id,
+            state="WAITING_FOR_INPUT",
+            owner_id=self.owner_id,
+            client_id=self.client_id,
+        )
+
+    def _materialize_bound_owner_inputs(self, run_id: str) -> None:
+        """Write bound OWNER_INPUT answers into sealed-request owner_context."""
+
+        pending = self.catalog.list_pending_input_requests(
+            run_id, owner_id=self.owner_id, client_id=self.client_id
+        )
+        bindings = {
+            str(item.get("request_id")): item
+            for item in self.catalog.list_input_bindings(
+                run_id, owner_id=self.owner_id, client_id=self.client_id
+            )
+        }
+        additions: list[dict[str, str]] = []
+        for request in pending:
+            if request.get("kind") != "OWNER_INPUT":
+                continue
+            if request.get("state") != "BOUND":
+                continue
+            key = str(request.get("followup_id") or "").rsplit(":", 1)[-1]
+            binding = bindings.get(str(request.get("request_id")))
+            if not key or not isinstance(binding, Mapping):
+                continue
+            response = binding.get("response") if isinstance(binding.get("response"), Mapping) else {}
+            answer = str(response.get("answer") or "").strip()
+            if not answer:
+                continue
+            additions.append(
+                {
+                    "provenance": "owner_stated",
+                    "statement": f"{key}: {answer}",
+                }
+            )
+        if not additions:
+            return
+        archive = self.catalog.archive(run_id)
+        path = archive.path / "request.v1.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        context = list(payload.get("owner_context") or [])
+        existing = {str(row.get("statement")) for row in context if isinstance(row, Mapping)}
+        for row in additions:
+            if row["statement"] not in existing:
+                context.append(row)
+        payload["owner_context"] = context
+        from .archive import canonical_json
+
+        archive.write_atomic("request.v1.json", canonical_json(payload) + b"\n")
+
     def resolve_roster(self, **kwargs: Any) -> dict[str, Any]:
         computer = self._usage_computer()
         kwargs.setdefault("usage_lookup", computer.selection_summary_for)
@@ -1269,6 +1376,7 @@ class ResearchService:
                 "INVALID_START_ARGS",
                 "pass either preset or roster, not both",
             )
+        expanded: dict[str, Any] | None = None
         if preset:
             expanded = self.expand_preset(
                 preset,
@@ -1343,7 +1451,17 @@ class ResearchService:
             estimate,
             campaign_reservation=campaign_reservation,
         )
-        response = self._run_response(record)
+        parked = False
+        if (
+            expanded
+            and expanded.get("missing_owner_inputs")
+            and not expanded.get("per_case")
+        ):
+            self._park_for_owner_inputs(record.run_id, expanded)
+            parked = True
+        response = (
+            self.get_research(record.run_id) if parked else self._run_response(record)
+        )
         response["roster_sha256"] = (
             validated_roster["roster_sha256"] if validated_roster is not None else None
         )
@@ -1352,7 +1470,7 @@ class ResearchService:
             if validated_roster is not None
             else "LEGACY_DYNAMIC"
         )
-        if response["state"] not in TERMINAL_STATES:
+        if response["state"] not in TERMINAL_STATES and not parked:
             self._launcher(response["run_id"])
         response["context_budget"] = self._intake_context_budget(response["run_id"])
         response["retrieval"] = self._retrieval_notice(request)
@@ -1503,6 +1621,7 @@ class ResearchService:
             )
         except Exception as exc:
             raise self._translate(exc) from exc
+        self._materialize_bound_owner_inputs(run_id)
         if launch:
             self._launcher(run_id)
         # Exact replays deliberately read the live record after the original

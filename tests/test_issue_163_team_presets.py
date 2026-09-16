@@ -334,6 +334,73 @@ def test_cli_estimate_accepts_preset(tmp_path: Path, capsys: pytest.CaptureFixtu
         assert "projected_total" in payload
 
 
+def test_missing_owner_inputs_park_before_any_provider(tmp_path: Path) -> None:
+    launches: list[str] = []
+    service = ResearchService(
+        root=tmp_path / "archive",
+        owner_id="owner",
+        client_id="cli",
+        catalog=Catalog(tmp_path / "archive"),
+        launcher=launches.append,
+    )
+    started = service.start_research(
+        {"question": "Which option should the owner pick?"},
+        idempotency_key="park-owner-1",
+        preset=_EVERYDAY,
+    )
+    assert started["state"] == "WAITING_FOR_INPUT"
+    assert launches == []
+    pending = started.get("input_required") or []
+    assert len(pending) == 4
+    assert {row["kind"] for row in pending} == {"OWNER_INPUT"}
+    keys = {str(row["followup_id"]).rsplit(":", 1)[-1] for row in pending}
+    assert keys == {"budget", "location", "constraints", "as_of"}
+
+    answers = {
+        "budget": "50 EUR",
+        "location": "Germany",
+        "constraints": "Standard",
+        "as_of": "2026-09-06",
+    }
+    for row in pending:
+        key = str(row["followup_id"]).rsplit(":", 1)[-1]
+        bound = service.provide_research_input(
+            started["run_id"],
+            {"request_id": row["request_id"], "response": {"answer": answers[key]}},
+            idempotency_key=f"bind-{key}",
+        )
+        assert bound["input"]["kind"] == "OWNER_INPUT"
+    paused = service.get_research(started["run_id"])
+    assert paused["state"] == "PAUSED"
+    resumed = service.resume_research(started["run_id"], idempotency_key="resume-owner-1")
+    assert launches == [started["run_id"]]
+    archive = service.catalog.archive(started["run_id"])
+    sealed_request = json.loads((archive.path / "request.v1.json").read_text(encoding="utf-8"))
+    statements = [row["statement"] for row in sealed_request.get("owner_context") or []]
+    assert any("50 EUR" in item for item in statements)
+    assert any("Germany" in item for item in statements)
+    assert resumed["run_id"] == started["run_id"]
+
+
+def test_per_case_does_not_park_for_missing_owner_inputs(tmp_path: Path) -> None:
+    launches: list[str] = []
+    service = ResearchService(
+        root=tmp_path / "archive",
+        owner_id="owner",
+        client_id="cli",
+        catalog=Catalog(tmp_path / "archive"),
+        launcher=launches.append,
+    )
+    started = service.start_research(
+        {"question": "Which option?"},
+        idempotency_key="per-case-no-park",
+        preset=_EVERYDAY,
+        per_case=True,
+    )
+    assert started["state"] != "WAITING_FOR_INPUT"
+    assert launches == [started["run_id"]]
+
+
 def test_mcp_lists_preset_tools() -> None:
     import asyncio
 
