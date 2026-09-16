@@ -103,8 +103,9 @@ language: the decision, the deliverable table with sourced figures, the
 cheaper option, what to check before buying, sources with dates, and an
 explicit not-verified list. The header states it is a derivation of the
 sealed contract. `followup_required` rows render as checks before deciding,
-not as failure. `report.md` and the contract are unchanged. A follow-up turn
-is first-class: `continue_research` with the prior record.
+not as failure. `report.md` and the contract are unchanged. The receipt
+counts `capability_usage.search_result_urls_seen`. A follow-up turn is
+first-class: `continue_research` with the prior record.
 
 Shipped: `everyday-decision` (four lenses: `PRIMARY_DOC_ANALYSIS`,
 `QUANTITATIVE_ANALYSIS` market, `QUANTITATIVE_ANALYSIS` cost/alternatives,
@@ -694,7 +695,9 @@ on `tool_policy`. The block answers, per run, whether each authorised surface
 was used: `WebSearch` / `WebFetch` / `XSearch`, paper-search MCP tools, lens
 `branch_proposals` (emitted / executed / skipped), `continue_research` depth,
 owner questions, whether a `tool_policy` was applied, requested vs effective
-mode, source kinds including PDF local files, and TEAM (designed, not built).
+mode, source kinds including PDF local files, TEAM (designed, not built),
+and `search_result_urls_seen` (unique URLs returned by WebSearch/XSearch
+before any fetch).
 
 A receipt sealed before this field is still auditable: `research-swarm campaign
 audit` derives the same block from `runtime/events.v1.jsonl` and marks
