@@ -48,9 +48,21 @@ def _mixed_extra() -> dict[str, Any]:
                 "attempt_id": "attempt:1",
                 "tool_contract": "WEB",
                 "tool_receipts": [
-                    {"call_id": "c1", "tool_name": "WebSearch"},
+                    {
+                        "call_id": "c1",
+                        "tool_name": "WebSearch",
+                        "result_urls": [
+                            "https://example.com/a",
+                            "https://example.com/b",
+                            "https://example.com/a",
+                        ],
+                    },
                     {"call_id": "c2", "tool_name": "WebFetch"},
-                    {"call_id": "c3", "tool_name": "XSearch"},
+                    {
+                        "call_id": "c3",
+                        "tool_name": "XSearch",
+                        "result_urls": ["https://x.com/a/status/1"],
+                    },
                     {
                         "call_id": "c4",
                         "tool_name": "paper-search-mcp__search_arxiv",
@@ -152,6 +164,7 @@ def test_receipt_capability_usage_on_mixed_scripted_run(tmp_path: Path) -> None:
     assert webfetch["retained_sources"] == 1
     assert xsearch["retained_sources"] == 1
     assert websearch["used"] is True
+    assert block["search_result_urls_seen"] == 3
 
     paper = block["paper_search"]
     assert paper["authorized"] is True

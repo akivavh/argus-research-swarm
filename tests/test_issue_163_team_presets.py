@@ -401,6 +401,136 @@ def test_per_case_does_not_park_for_missing_owner_inputs(tmp_path: Path) -> None
     assert launches == [started["run_id"]]
 
 
+def test_brief_renders_from_fixture_contract() -> None:
+    from research_swarm.research_record import render_brief
+
+    record = {
+        "state": "COMPLETED",
+        "contract_emitted": True,
+        "request": {
+            "question": "Which option?",
+            "preset": {
+                "preset_id": "everyday-decision",
+                "version": "1.0.3",
+                "content_sha256": "a" * 64,
+            },
+        },
+        "synthesis": {
+            "recommendation": {
+                "decision": "CONDITIONAL_YES",
+                "summary": "Pick option A at 40 EUR if compatibility holds.",
+            },
+            "confidence": 0.4,
+        },
+        "claims": [
+            {
+                "claim_id": "c-price",
+                "text": "Option A lists at 40 EUR at Shop X.",
+                "source_id": "src-1",
+            },
+            {
+                "claim_id": "c-cheap",
+                "text": "Option B is the cheaper alternative at 12 EUR.",
+                "source_id": "src-2",
+            },
+        ],
+        "sources": [
+            {
+                "source_id": "src-1",
+                "url": "https://shop.example/a",
+                "observed_at": "2026-09-06",
+                "origin": "web",
+                "access_state": "retrieved",
+            },
+            {
+                "source_id": "src-2",
+                "url": "https://shop.example/b",
+                "observed_at": "2026-09-06",
+                "origin": "web",
+                "access_state": "retrieved",
+            },
+        ],
+        "epistemic": {
+            "c-price": "adopt",
+            "c-cheap": "followup_required",
+        },
+        "followups": [
+            {
+                "followup_id": "fu-1",
+                "state": "requested",
+                "exact_action": "Confirm live stock at Shop X before buying.",
+            }
+        ],
+        "limitations": [{"kind": "claim_gap", "text": "No independent lab test found."}],
+    }
+    brief = render_brief(record, language="es")
+    lower = brief.lower()
+    assert "derivaci" in lower or "derivado" in lower or "derivaci\u00f3n" in brief
+    assert "contrato" in lower
+    assert "Decisi" in brief or "Decisión" in brief
+    assert "40 EUR" in brief
+    assert "12 EUR" in brief
+    assert "comprobar antes de decidir" in lower
+    assert "Confirm live stock" in brief
+    assert "https://shop.example/a" in brief
+    assert "2026-09-06" in brief
+    assert "No independent lab test found" in brief
+    assert "fallo" not in lower
+
+
+def test_completed_preset_run_writes_brief(tmp_path: Path) -> None:
+    from tests.test_tool_policy_source_origin import _seal_receipt
+
+    receipt = _seal_receipt(
+        tmp_path,
+        request_body={
+            "question": "Which option?",
+            "deliverable": "Spanish decision brief.",
+            "preset": {
+                "preset_id": "everyday-decision",
+                "version": "1.0.3",
+                "content_sha256": "a" * 64,
+            },
+        },
+        result_extra={
+            "claims": [
+                {
+                    "claim_id": "c1",
+                    "text": "The cheap option costs 12 EUR.",
+                    "source_id": "src-1",
+                }
+            ],
+            "sources": [
+                {
+                    "source_id": "src-1",
+                    "url": "https://shop.example/cheap",
+                    "observed_at": "2026-09-06",
+                    "origin": "web",
+                    "access_state": "retrieved",
+                }
+            ],
+            "ledger_revisions": [
+                {"claim_id": "c1", "disposition": "adopt"}
+            ],
+            "followups": [
+                {
+                    "followup_id": "fu-1",
+                    "state": "requested",
+                    "exact_action": "Check the live listing date.",
+                }
+            ],
+        },
+        idempotency_key="brief-preset-1",
+    )
+    archive = Path(tmp_path) / "runs" / receipt["run_id"]
+    brief_path = archive / "final" / "brief.md"
+    assert brief_path.is_file()
+    text = brief_path.read_text(encoding="utf-8")
+    assert "contrato" in text.lower()
+    assert "12 EUR" in text
+    assert "comprobar antes de decidir" in text.lower()
+
+
 def test_mcp_lists_preset_tools() -> None:
     import asyncio
 

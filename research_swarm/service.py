@@ -3047,6 +3047,7 @@ class ResearchService:
             RECORD_ARTIFACT_ID,
             RECORD_RELATIVE_PATH,
             build_research_record,
+            render_brief,
             render_report,
         )
 
@@ -3091,6 +3092,33 @@ class ResearchService:
             relative_path="final/report.md",
             client_id=self.client_id,
         )
+        request_block = (
+            record.get("request") if isinstance(record.get("request"), Mapping) else {}
+        )
+        if state == "COMPLETED" and isinstance(request_block.get("preset"), Mapping):
+            language = "es"
+            preset_id = str(request_block["preset"].get("preset_id") or "")
+            preset_version = str(request_block["preset"].get("version") or "") or None
+            if preset_id:
+                try:
+                    language = str(
+                        self.client_catalog.get_preset(preset_id, preset_version)["preset"].get(
+                            "language"
+                        )
+                        or "es"
+                    )
+                except Exception:
+                    language = "es"
+            brief = render_brief(record, language=language)
+            self.catalog.add_artifact(
+                run_id,
+                "brief-md",
+                brief,
+                "text/markdown",
+                owner_id=self.owner_id,
+                relative_path="final/brief.md",
+                client_id=self.client_id,
+            )
         if contract_document is not None:
             self.catalog.add_artifact(
                 run_id,

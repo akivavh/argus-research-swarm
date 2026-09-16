@@ -526,3 +526,115 @@ def render_report(record: Mapping[str, Any]) -> str:
         else:
             report = f"{inaccessible_audit_notice}\n\n{report}"
     return report
+
+
+def render_brief(record: Mapping[str, Any], *, language: str = "es") -> str:
+    """Decision brief projected from the sealed record. Not a second source of truth."""
+
+    es = str(language or "es").casefold().startswith("es")
+    sources = {
+        str(row.get("source_id")): row
+        for row in record.get("sources") or []
+        if isinstance(row, Mapping) and row.get("source_id")
+    }
+    synthesis = record.get("synthesis") if isinstance(record.get("synthesis"), Mapping) else {}
+    recommendation = (
+        synthesis.get("recommendation")
+        if isinstance(synthesis, Mapping) and isinstance(synthesis.get("recommendation"), Mapping)
+        else {}
+    )
+    decision = str(recommendation.get("decision") or "").strip() or "SIN_DECISION"
+    summary = str(recommendation.get("summary") or "").strip()
+    claims = [row for row in record.get("claims") or [] if isinstance(row, Mapping)]
+    epistemic = record.get("epistemic") if isinstance(record.get("epistemic"), Mapping) else {}
+    followups = [
+        row
+        for row in record.get("followups") or []
+        if isinstance(row, Mapping) and row.get("state") == "requested"
+    ]
+    limitations = [
+        row for row in record.get("limitations") or [] if isinstance(row, Mapping)
+    ]
+    header = (
+        "Este brief es una derivación del contrato sellado "
+        "(`final/shared-research-contract.v1.json` y `final/research-record.v1.json`). "
+        "No es una segunda fuente de verdad."
+        if es
+        else "This brief is a derivation of the sealed contract "
+        "(`final/shared-research-contract.v1.json` and `final/research-record.v1.json`). "
+        "It is not a second source of truth."
+    )
+    lines = [
+        "# Brief",
+        "",
+        header,
+        "",
+        "## Decisión" if es else "## Decision",
+        "",
+        f"{decision}. {summary}".strip(),
+        "",
+        "## Tabla de opciones" if es else "## Options",
+        "",
+        "| Figura | Fuente | Fecha |",
+        "|---|---|---|",
+    ]
+    for claim in claims:
+        text = str(claim.get("text") or "").strip()
+        if not text:
+            continue
+        src = sources.get(str(claim.get("source_id") or ""))
+        url = str((src or {}).get("url") or "")
+        observed = str((src or {}).get("observed_at") or "")
+        lines.append(f"| {text} | {url} | {observed} |")
+    cheap = next(
+        (
+            str(row.get("text") or "").strip()
+            for row in claims
+            if "cheap" in str(row.get("text") or "").casefold()
+            or "barat" in str(row.get("text") or "").casefold()
+        ),
+        "",
+    )
+    lines.extend(
+        [
+            "",
+            "## Opción económica" if es else "## Cheaper option",
+            "",
+            cheap or ("No se identificó una opción más barata en el ledger." if es else "No cheaper option is named in the ledger."),
+            "",
+            "## Qué comprobar antes de decidir" if es else "## What to check before deciding",
+            "",
+        ]
+    )
+    if followups:
+        for row in followups:
+            action = str(row.get("exact_action") or row.get("gap") or "").strip()
+            if action:
+                lines.append(f"- {action}")
+    else:
+        lines.append("- " + ("Nada pendiente en el ledger." if es else "Nothing pending in the ledger."))
+    lines.extend(["", "## Fuentes" if es else "## Sources", ""])
+    for src in sources.values():
+        url = str(src.get("url") or "").strip()
+        if not url:
+            continue
+        observed = str(src.get("observed_at") or "").strip()
+        lines.append(f"- {url}" + (f" ({observed})" if observed else ""))
+    lines.extend(["", "## No verificado" if es else "## Not verified", ""])
+    unverified = [
+        str(row.get("text") or "").strip()
+        for row in limitations
+        if str(row.get("text") or "").strip()
+    ]
+    for claim in claims:
+        cid = str(claim.get("claim_id") or "")
+        if epistemic.get(cid) in {"unknown", "followup_required", "unverified"}:
+            text = str(claim.get("text") or "").strip()
+            if text and text not in unverified:
+                unverified.append(text)
+    if unverified:
+        for item in unverified:
+            lines.append(f"- {item}")
+    else:
+        lines.append("- " + ("Ningún hueco explícito en el ledger." if es else "No explicit gap in the ledger."))
+    return "\n".join(lines) + "\n"
