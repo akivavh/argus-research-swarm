@@ -51,6 +51,7 @@ from .team_presets import (
     apply_owner_inputs,
     load_shipped_presets,
     load_shipped_profiles,
+    merge_starter_queries,
     preset_content_sha256,
     validate_team_preset,
 )
@@ -925,7 +926,10 @@ class ClientCatalog:
                 "profile_content_sha256": item["profile_content_sha256"],
                 "mission": item["mission"],
                 "focus": item["focus"],
-                "starter_queries": list(item["starter_queries"]),
+                "starter_queries": merge_starter_queries(
+                    list(item["starter_queries"]),
+                    str(merged.get("question") or ""),
+                ),
             }
             for item in preset["members"]
         ]

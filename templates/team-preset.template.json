@@ -35,6 +35,7 @@
     "deliverable": "Spanish decision brief: the decision, a sourced table, the cheaper option, what to check before buying, sources with dates, and an explicit not-verified list.",
     "constraints": [
       "Every price must carry shop, URL and observation date; a price without those is a lead, not evidence.",
+      "Search first with WebSearch or XSearch. A search-result URL is a lead, not a source. Open the primary page with WebFetch before citing it.",
       "Exclude unproven marketing claims and any option that does not state the decisive figure.",
       "Figures tagged in owner_context must be kept distinct from retrieved and assumed ones; do not treat a tagged figure as a retrieved measurement."
     ],

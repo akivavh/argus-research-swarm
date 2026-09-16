@@ -198,6 +198,33 @@ def load_shipped_profiles(preset_id: str, root: Path | None = None) -> list[dict
     return snapshots
 
 
+def question_starter_queries(question: str) -> list[str]:
+    """Derive per-run search seeds from the question so generic lenses actually search."""
+
+    compact = " ".join(str(question).split())
+    if not compact:
+        return []
+    short = compact if len(compact) <= 180 else compact[:177] + "..."
+    return [
+        short,
+        f"{short} live price shop URL observation date",
+        f"{short} independent test review",
+        f"{short} official rules compatibility datasheet",
+    ]
+
+
+def merge_starter_queries(preset_queries: list[str], question: str) -> list[str]:
+    merged: list[str] = []
+    seen: set[str] = set()
+    for item in list(preset_queries) + question_starter_queries(question):
+        text = str(item).strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        merged.append(text)
+    return merged
+
+
 def parse_owner_input_flags(values: list[str] | None) -> dict[str, str]:
     parsed: dict[str, str] = {}
     for item in values or []:

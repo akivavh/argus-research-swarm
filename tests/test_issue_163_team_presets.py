@@ -220,6 +220,11 @@ def test_expand_preset_matches_pilot_roster_and_request_shape(tmp_path: Path) ->
     constraints = " ".join(request["constraints"])
     for needle in _FIXTURE["constraint_needles"]:
         assert needle in constraints
+    question = "Which option should the owner pick under a hard budget?"
+    for member in roster["members"]:
+        joined = " ".join(member["starter_queries"])
+        assert "hard budget" in joined
+        assert member["starter_queries"][0]  # preset seeds kept, question seeds appended
 
 
 def test_expand_per_case_adds_gap_constraints(tmp_path: Path) -> None:
