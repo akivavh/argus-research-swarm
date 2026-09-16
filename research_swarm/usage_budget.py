@@ -1,8 +1,8 @@
 """Sealed per-run usage budget: defaults, estimate, and width rules.
 
 research-request.v1 remains accepted input. Intake seals research-request.v1.1
-because usage_budget is always materialized. The shared-research-contract
-stays v1.2.0.
+because usage_budget is always materialized, or v1.2 when a team preset identity
+is present. The shared-research-contract stays v1.2.0.
 """
 
 from __future__ import annotations
@@ -15,7 +15,10 @@ from .models import IntakeError
 
 REQUEST_SCHEMA_V1 = "research-request.v1"
 REQUEST_SCHEMA_V1_1 = "research-request.v1.1"
-ACCEPTED_REQUEST_SCHEMAS = frozenset({REQUEST_SCHEMA_V1, REQUEST_SCHEMA_V1_1})
+REQUEST_SCHEMA_V1_2 = "research-request.v1.2"
+ACCEPTED_REQUEST_SCHEMAS = frozenset(
+    {REQUEST_SCHEMA_V1, REQUEST_SCHEMA_V1_1, REQUEST_SCHEMA_V1_2}
+)
 
 DEFAULT_USAGE_CEILING_TOKENS = 50_000_000
 EXPLICIT_128_MIN_TOKENS = 200_000_000

@@ -201,6 +201,12 @@ class FakeService:
     def list_profiles(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"profiles": [], "count": 0, "guidance": "", "dropped": []}
 
+    def list_presets(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"presets": [], "count": 0, "guidance": "", "dropped": []}
+
+    def get_preset(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return self._call("get_preset", *args, **kwargs)
+
     def list_runs(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"runs": [], "warnings": []}
 
@@ -969,6 +975,8 @@ def test_mcp_exposes_exact_tools_with_read_only_annotations() -> None:
         "get_panel",
         "create_panel",
         "adapt_panel",
+        "list_presets",
+        "get_preset",
         "resolve_roster",
         "start_research",
         "get_research",
@@ -989,6 +997,8 @@ def test_mcp_exposes_exact_tools_with_read_only_annotations() -> None:
         "get_profile_template",
         "list_panels",
         "get_panel",
+        "list_presets",
+        "get_preset",
         "resolve_roster",
         "get_research",
         "list_runs",
@@ -1096,6 +1106,7 @@ def test_mcp_list_and_search_output_schemas_name_drops_and_warnings() -> None:
     for name, field in (
         ("list_profiles", "dropped"),
         ("list_panels", "dropped"),
+        ("list_presets", "dropped"),
         ("list_runs", "warnings"),
         ("search_evidence", "warnings"),
     ):
@@ -2286,6 +2297,8 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
                         "get_panel",
                         "create_panel",
                         "adapt_panel",
+                        "list_presets",
+                        "get_preset",
                         "resolve_roster",
                         "start_research",
                         "get_research",

@@ -959,6 +959,52 @@ class ResearchService:
         except ClientCatalogError as exc:
             raise ServiceError(exc.code, exc.message) from exc
 
+    def list_presets(self) -> dict[str, Any]:
+        try:
+            return self.client_catalog.list_presets()
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def get_preset(self, preset_id: str, version: str | None = None) -> dict[str, Any]:
+        try:
+            return self.client_catalog.get_preset(preset_id, version)
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def _selecting_client(self) -> dict[str, str]:
+        kind = {
+            "cli": "CLI",
+            "codex": "CODEX",
+            "claude": "CLAUDE",
+            "cursor": "CURSOR",
+        }.get(str(self.client_id).strip().lower(), "OTHER")
+        return {"client_kind": kind, "client_name": str(self.client_id)}
+
+    def expand_preset(
+        self,
+        preset_id: str,
+        *,
+        request: Mapping[str, Any] | None = None,
+        question: str | None = None,
+        owner_inputs: Mapping[str, str] | None = None,
+        per_case: bool = False,
+        version: str | None = None,
+    ) -> dict[str, Any]:
+        payload = dict(request or {})
+        text = question if question is not None else str(payload.get("question") or "")
+        try:
+            return self.client_catalog.expand_preset(
+                preset_id,
+                question=text,
+                version=version,
+                request=payload,
+                owner_inputs=owner_inputs,
+                per_case=per_case,
+                selecting_client=self._selecting_client(),
+            )
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
     def resolve_roster(self, **kwargs: Any) -> dict[str, Any]:
         computer = self._usage_computer()
         kwargs.setdefault("usage_lookup", computer.selection_summary_for)
@@ -1060,6 +1106,13 @@ class ResearchService:
                 "host_frozen": True,
                 "worker_receives_paths": False,
                 "worker_sandbox_unchanged": True,
+            },
+            "team_presets": {
+                "schema_version": "team-preset.v1",
+                "ids": [
+                    row["preset_id"]
+                    for row in self.client_catalog.list_presets().get("presets") or []
+                ],
             },
             "catalog_guidance": ROSTER_REQUIRED_GUIDANCE,
             "lens_origin": {
@@ -1206,7 +1259,26 @@ class ResearchService:
         idempotency_key: str,
         roster: Mapping[str, Any] | None = None,
         allow_controller_owned_topology: bool = False,
+        preset: str | None = None,
+        owner_inputs: Mapping[str, str] | None = None,
+        per_case: bool = False,
+        preset_version: str | None = None,
     ) -> dict[str, Any]:
+        if preset and roster is not None:
+            raise ServiceError(
+                "INVALID_START_ARGS",
+                "pass either preset or roster, not both",
+            )
+        if preset:
+            expanded = self.expand_preset(
+                preset,
+                request=request,
+                owner_inputs=owner_inputs,
+                per_case=per_case,
+                version=preset_version,
+            )
+            request = expanded["request"]
+            roster = expanded["roster"]
         parsed = _request(request)
         request_dict = _request_dict(parsed)
         validated_roster = self._start_roster(

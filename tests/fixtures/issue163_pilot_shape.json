@@ -1,0 +1,21 @@
+{
+  "pilot_run_id": "rs_01M2N9H7P6SGX5ZW2JC7DT8PD4",
+  "topology": "PANEL",
+  "member_count": 4,
+  "member_ids": ["constraints", "market", "quantify", "verifier"],
+  "capabilities": [
+    "PRIMARY_DOC_ANALYSIS",
+    "QUANTITATIVE_ANALYSIS",
+    "QUANTITATIVE_ANALYSIS",
+    "ADVERSARIAL_CHECK"
+  ],
+  "usage_budget_max_total_tokens": 10000000,
+  "xsearch_denied": false,
+  "language": "es",
+  "constraint_needles": [
+    "shop, URL and observation date",
+    "unproven marketing",
+    "Figures tagged in owner_context"
+  ],
+  "forbidden_in_preset": ["ducha", "Kerpen", "Durchlauferhitzer", "Sindorf"]
+}
