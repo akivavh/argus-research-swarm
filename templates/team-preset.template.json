@@ -37,6 +37,7 @@
       "Every price must carry shop, URL and observation date; a price without those is a lead, not evidence.",
       "Search first with WebSearch or XSearch. A search-result URL is a lead, not a source. Open the primary page with WebFetch before citing it.",
       "Cover official documentation, live shops, independent tests and user reports with separate WebSearch queries; use XSearch for recent public discourse.",
+      "Do not end a turn with a plan to search. Call WebSearch, XSearch and WebFetch in the same attempt.",
       "Exclude unproven marketing claims and any option that does not state the decisive figure.",
       "Figures tagged in owner_context must be kept distinct from retrieved and assumed ones; do not treat a tagged figure as a retrieved measurement."
     ],
