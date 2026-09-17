@@ -5422,6 +5422,18 @@ def _tool_receipts_from_trace(
                         f"call {call_id} changes result",
                     )
                 current["result_sha256"] = digest
+                if current.get("tool_name") in {"WebSearch", "XSearch"}:
+                    from .capability_usage import _http_urls
+
+                    urls: list[str] = []
+                    seen: set[str] = set()
+                    for url in list(current.get("result_urls") or []) + _http_urls(result):
+                        if not isinstance(url, str) or url in seen:
+                            continue
+                        seen.add(url)
+                        urls.append(url)
+                    if urls:
+                        current["result_urls"] = urls
             current["status"] = str(value.get("status", status or current["status"]))
             current["started_at"] = current["started_at"] or value.get("started_at")
             current["finished_at"] = value.get("finished_at") or current["finished_at"]

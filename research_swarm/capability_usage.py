@@ -74,6 +74,49 @@ def _events_of(result: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [row for row in rows if isinstance(row, Mapping)]
 
 
+def _http_urls(value: Any, *, found: list[str] | None = None) -> list[str]:
+    """Collect http(s) URLs from a search-result payload without fetching them."""
+
+    acc = found if found is not None else []
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith("http://") or text.startswith("https://"):
+            acc.append(text.split()[0].rstrip("),]}'\""))
+        return acc
+    if isinstance(value, Mapping):
+        for key, child in value.items():
+            if str(key).casefold() in {"url", "href", "link", "uri"} and isinstance(child, str):
+                _http_urls(child, found=acc)
+            else:
+                _http_urls(child, found=acc)
+        return acc
+    if isinstance(value, list):
+        for child in value:
+            _http_urls(child, found=acc)
+    return acc
+
+
+def search_result_urls_seen(result: Mapping[str, Any]) -> int:
+    """Unique URLs returned by WebSearch/XSearch before any fetch."""
+
+    seen: set[str] = set()
+    for receipt in _receipts_of(result):
+        for row in receipt.get("tool_receipts") or []:
+            if not isinstance(row, Mapping):
+                continue
+            name = str(row.get("tool_name") or "")
+            if name not in {"WebSearch", "XSearch"}:
+                continue
+            listed = row.get("result_urls")
+            if isinstance(listed, list):
+                for item in listed:
+                    if isinstance(item, str) and item.startswith("http"):
+                        seen.add(item.strip())
+            for url in _http_urls(row.get("result")):
+                seen.add(url)
+    return len(seen)
+
+
 def _receipts_of(result: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     rows = result.get("provider_receipts") or []
     if not isinstance(rows, list):
@@ -332,6 +375,7 @@ def derive_capability_usage(
             "available": False,
             "used": False,
         },
+        "search_result_urls_seen": search_result_urls_seen(result),
     }
     if derived_from_events:
         block["derived_from_events"] = True

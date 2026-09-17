@@ -86,6 +86,7 @@ class RunState(StrEnum):
 
 class InputRequestKind(StrEnum):
     FOLLOWUP_RESPONSE = "FOLLOWUP_RESPONSE"
+    OWNER_INPUT = "OWNER_INPUT"
 
 
 class InputLifecycleState(StrEnum):
@@ -995,10 +996,10 @@ def validate_pending_input_request(
         _input_identifier(getattr(request, field_name), field_name)
     if not request.prompt.strip() or len(request.prompt) > 4000:
         raise RouteValidationError("pending input prompt must contain 1 to 4000 characters")
-    if kind is not InputRequestKind.FOLLOWUP_RESPONSE:
+    if kind not in {InputRequestKind.FOLLOWUP_RESPONSE, InputRequestKind.OWNER_INPUT}:
         raise RouteValidationError("unsupported pending input request kind")
     if dict(request.response_schema) != FOLLOWUP_RESPONSE_SCHEMA:
-        raise RouteValidationError("FOLLOWUP_RESPONSE must use the frozen V1 response schema")
+        raise RouteValidationError("pending input requests must use the frozen V1 response schema")
     if state is InputLifecycleState.OPEN:
         if any(
             value is not None
@@ -1074,7 +1075,7 @@ def validate_research_input_binding(
         raise RouteValidationError(f"invalid research input binding enum: {exc}") from exc
     _input_identifier(binding.input_id, "input_id")
     _input_identifier(binding.request_id, "request_id")
-    if kind is not InputRequestKind.FOLLOWUP_RESPONSE:
+    if kind not in {InputRequestKind.FOLLOWUP_RESPONSE, InputRequestKind.OWNER_INPUT}:
         raise RouteValidationError("unsupported research input binding kind")
     response = _followup_response(binding.response)
     if state is InputLifecycleState.OPEN:

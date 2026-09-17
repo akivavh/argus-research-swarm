@@ -334,6 +334,203 @@ def test_cli_estimate_accepts_preset(tmp_path: Path, capsys: pytest.CaptureFixtu
         assert "projected_total" in payload
 
 
+def test_missing_owner_inputs_park_before_any_provider(tmp_path: Path) -> None:
+    launches: list[str] = []
+    service = ResearchService(
+        root=tmp_path / "archive",
+        owner_id="owner",
+        client_id="cli",
+        catalog=Catalog(tmp_path / "archive"),
+        launcher=launches.append,
+    )
+    started = service.start_research(
+        {"question": "Which option should the owner pick?"},
+        idempotency_key="park-owner-1",
+        preset=_EVERYDAY,
+    )
+    assert started["state"] == "WAITING_FOR_INPUT"
+    assert launches == []
+    pending = started.get("input_required") or []
+    assert len(pending) == 4
+    assert {row["kind"] for row in pending} == {"OWNER_INPUT"}
+    keys = {str(row["followup_id"]).rsplit(":", 1)[-1] for row in pending}
+    assert keys == {"budget", "location", "constraints", "as_of"}
+
+    answers = {
+        "budget": "50 EUR",
+        "location": "Germany",
+        "constraints": "Standard",
+        "as_of": "2026-09-06",
+    }
+    for row in pending:
+        key = str(row["followup_id"]).rsplit(":", 1)[-1]
+        bound = service.provide_research_input(
+            started["run_id"],
+            {"request_id": row["request_id"], "response": {"answer": answers[key]}},
+            idempotency_key=f"bind-{key}",
+        )
+        assert bound["input"]["kind"] == "OWNER_INPUT"
+    paused = service.get_research(started["run_id"])
+    assert paused["state"] == "PAUSED"
+    resumed = service.resume_research(started["run_id"], idempotency_key="resume-owner-1")
+    assert launches == [started["run_id"]]
+    archive = service.catalog.archive(started["run_id"])
+    sealed_request = json.loads((archive.path / "request.v1.json").read_text(encoding="utf-8"))
+    statements = [row["statement"] for row in sealed_request.get("owner_context") or []]
+    assert any("50 EUR" in item for item in statements)
+    assert any("Germany" in item for item in statements)
+    assert resumed["run_id"] == started["run_id"]
+
+
+def test_per_case_does_not_park_for_missing_owner_inputs(tmp_path: Path) -> None:
+    launches: list[str] = []
+    service = ResearchService(
+        root=tmp_path / "archive",
+        owner_id="owner",
+        client_id="cli",
+        catalog=Catalog(tmp_path / "archive"),
+        launcher=launches.append,
+    )
+    started = service.start_research(
+        {"question": "Which option?"},
+        idempotency_key="per-case-no-park",
+        preset=_EVERYDAY,
+        per_case=True,
+    )
+    assert started["state"] != "WAITING_FOR_INPUT"
+    assert launches == [started["run_id"]]
+
+
+def test_brief_renders_from_fixture_contract() -> None:
+    from research_swarm.research_record import render_brief
+
+    record = {
+        "state": "COMPLETED",
+        "contract_emitted": True,
+        "request": {
+            "question": "Which option?",
+            "preset": {
+                "preset_id": "everyday-decision",
+                "version": "1.0.3",
+                "content_sha256": "a" * 64,
+            },
+        },
+        "synthesis": {
+            "recommendation": {
+                "decision": "CONDITIONAL_YES",
+                "summary": "Pick option A at 40 EUR if compatibility holds.",
+            },
+            "confidence": 0.4,
+        },
+        "claims": [
+            {
+                "claim_id": "c-price",
+                "text": "Option A lists at 40 EUR at Shop X.",
+                "source_id": "src-1",
+            },
+            {
+                "claim_id": "c-cheap",
+                "text": "Option B is the cheaper alternative at 12 EUR.",
+                "source_id": "src-2",
+            },
+        ],
+        "sources": [
+            {
+                "source_id": "src-1",
+                "url": "https://shop.example/a",
+                "observed_at": "2026-09-06",
+                "origin": "web",
+                "access_state": "retrieved",
+            },
+            {
+                "source_id": "src-2",
+                "url": "https://shop.example/b",
+                "observed_at": "2026-09-06",
+                "origin": "web",
+                "access_state": "retrieved",
+            },
+        ],
+        "epistemic": {
+            "c-price": "adopt",
+            "c-cheap": "followup_required",
+        },
+        "followups": [
+            {
+                "followup_id": "fu-1",
+                "state": "requested",
+                "exact_action": "Confirm live stock at Shop X before buying.",
+            }
+        ],
+        "limitations": [{"kind": "claim_gap", "text": "No independent lab test found."}],
+    }
+    brief = render_brief(record, language="es")
+    lower = brief.lower()
+    assert "derivaci" in lower or "derivado" in lower or "derivaci\u00f3n" in brief
+    assert "contrato" in lower
+    assert "Decisi" in brief or "Decisión" in brief
+    assert "40 EUR" in brief
+    assert "12 EUR" in brief
+    assert "comprobar antes de decidir" in lower
+    assert "Confirm live stock" in brief
+    assert "https://shop.example/a" in brief
+    assert "2026-09-06" in brief
+    assert "No independent lab test found" in brief
+    assert "fallo" not in lower
+
+
+def test_completed_preset_run_writes_brief(tmp_path: Path) -> None:
+    from tests.test_tool_policy_source_origin import _seal_receipt
+
+    receipt = _seal_receipt(
+        tmp_path,
+        request_body={
+            "question": "Which option?",
+            "deliverable": "Spanish decision brief.",
+            "preset": {
+                "preset_id": "everyday-decision",
+                "version": "1.0.3",
+                "content_sha256": "a" * 64,
+            },
+        },
+        result_extra={
+            "claims": [
+                {
+                    "claim_id": "c1",
+                    "text": "The cheap option costs 12 EUR.",
+                    "source_id": "src-1",
+                }
+            ],
+            "sources": [
+                {
+                    "source_id": "src-1",
+                    "url": "https://shop.example/cheap",
+                    "observed_at": "2026-09-06",
+                    "origin": "web",
+                    "access_state": "retrieved",
+                }
+            ],
+            "ledger_revisions": [
+                {"claim_id": "c1", "disposition": "adopt"}
+            ],
+            "followups": [
+                {
+                    "followup_id": "fu-1",
+                    "state": "requested",
+                    "exact_action": "Check the live listing date.",
+                }
+            ],
+        },
+        idempotency_key="brief-preset-1",
+    )
+    archive = Path(tmp_path) / "runs" / receipt["run_id"]
+    brief_path = archive / "final" / "brief.md"
+    assert brief_path.is_file()
+    text = brief_path.read_text(encoding="utf-8")
+    assert "contrato" in text.lower()
+    assert "12 EUR" in text
+    assert "comprobar antes de decidir" in text.lower()
+
+
 def test_mcp_lists_preset_tools() -> None:
     import asyncio
 
