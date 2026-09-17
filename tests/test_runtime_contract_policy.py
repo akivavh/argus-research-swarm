@@ -398,6 +398,10 @@ def test_web_prompt_names_xsearch_and_does_not_veto_it(tmp_path: Path) -> None:
     assert "Use only WebSearch and WebFetch" not in prompt
     assert "stop_reason must name a finished title; in_progress and tooling are not." in prompt
     assert "paper-search-mcp" in prompt
+    assert prompt.startswith(
+        "Your first action must be a WebSearch, WebFetch, XSearch, or paper-search-mcp call.\n"
+    )
+    assert "Do not emit a plan" in prompt
     # Security prose lives once on the system override, not repeated in the prompt file.
     assert "sci-hub" not in prompt.lower()
     assert "never Sci-Hub" in PROVIDER_SYSTEM_PROMPT

@@ -3707,23 +3707,16 @@ class ResearchController:
             and self._is_contract_retry_miss(last_on_branch)
             else None
         )
-        prior_code = (last_on_branch.outcome or {}).get("code") if last_on_branch else None
         # Isolation home/config is shared and immutable; only the leader socket
-        # is per attempt. Native --resume needs the prior session_id, not a new
-        # UUID. Limit that reuse to empty-lens misses with zero tools and a
-        # sole CLI end_turn. SOURCE_PARENT_MISSING, cancelled, timeout, and
-        # ambiguous stays stay on a fresh session. Cross-branch ids never mix.
+        # is per attempt. Native --resume after a plan JSON end_turn does not
+        # recover: canary rs_01M2Q5R51M1NW19FN59WXVW4K6 reused the session
+        # three times and Grok wrote three more plans (0 tools, num_turns=1).
+        # Empty-lens retries take a fresh session with the first-action prompt.
+        # SOURCE_PARENT_MISSING, cancelled, timeout, and ambiguous stays stay
+        # on a fresh session. Cross-branch ids never mix. LEGACY_DYNAMIC still
+        # reuses a live branch session.
         branch_session = None
         if (
-            last_on_branch is not None
-            and effective_retry_of == last_on_branch.attempt_id
-            and prior_code in {None, *EMPTY_LENS_RETRY_CODES}
-            and last_on_branch.status
-            not in {"AMBIGUOUS", "BLOCKED_MODEL_OR_TRACE", "CANCELLED"}
-            and _receipt_is_empty_cli_end_turn(last_on_branch.receipt)
-        ):
-            branch_session = last_on_branch.session_id
-        elif (
             result.selection_mode != "CLIENT_SELECTED"
             and last_on_branch is not None
             and last_on_branch.status

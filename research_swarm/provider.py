@@ -4185,6 +4185,17 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             ]
         if invocation.retry_instruction:
             prefix_lines = [invocation.retry_instruction, *prefix_lines]
+    elif invocation.tool_contract == TOOL_CONTRACT_WEB:
+        # Initial WEB prompt: demand a search before any plan JSON.
+        # Canary rs_01M2Q5R51M1NW19FN59WXVW4K6: two lenses end_turn'd a
+        # plan with sources: [] on the first turn; retry-in-session did not
+        # recover. First line of the prompt file is the first-action rule.
+        prefix_lines = [
+            _first_action_instruction(invocation),
+            "Do not emit a plan, 'searching...' stop_reason, or JSON with sources: [] "
+            "before that tool has returned.",
+            *prefix_lines,
+        ]
     encoded_payload = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
     if not local_documents:
         return "\n".join(prefix_lines) + "\n\n" + encoded_payload
