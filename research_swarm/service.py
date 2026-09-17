@@ -446,10 +446,11 @@ def _attempts_by_stop_reason(
     return counts
 
 
-def _initial_phase_empty_by_profile_id(
+def _counts_by_profile_id_for_codes(
     result_dict: Mapping[str, Any],
+    codes: frozenset[str],
 ) -> dict[str, int]:
-    """Count INITIAL_PHASE_EMPTY attempts per profile_id; omit zeros."""
+    """Count attempts whose outcome.code is in ``codes``, per profile_id; omit zeros."""
 
     counts: dict[str, int] = {}
     for attempt in result_dict.get("attempts") or []:
@@ -458,7 +459,7 @@ def _initial_phase_empty_by_profile_id(
         outcome = attempt.get("outcome") or {}
         if not isinstance(outcome, Mapping):
             continue
-        if outcome.get("code") != "INITIAL_PHASE_EMPTY":
+        if outcome.get("code") not in codes:
             continue
         profile_ref = attempt.get("profile_ref") or {}
         if not isinstance(profile_ref, Mapping):
@@ -468,6 +469,31 @@ def _initial_phase_empty_by_profile_id(
             continue
         counts[profile_id] = counts.get(profile_id, 0) + 1
     return counts
+
+
+def _initial_phase_empty_by_profile_id(
+    result_dict: Mapping[str, Any],
+) -> dict[str, int]:
+    """Count INITIAL_PHASE_EMPTY attempts per profile_id; omit zeros."""
+
+    return _counts_by_profile_id_for_codes(
+        result_dict, frozenset({"INITIAL_PHASE_EMPTY"})
+    )
+
+
+def _empty_resume_attempts_by_profile_id(
+    result_dict: Mapping[str, Any],
+) -> dict[str, int]:
+    """Count empty-lens attempts (plan JSON or parse-missing) per profile_id.
+
+    Includes the first miss and each in-session resume, up to the sealed
+    cap of 3. Omits zeros. Sibling of ``initial_phase_empty_by_profile_id``;
+    this field also counts ``WORKER_OUTPUT_MISSING``.
+    """
+
+    return _counts_by_profile_id_for_codes(
+        result_dict, frozenset({"INITIAL_PHASE_EMPTY", "WORKER_OUTPUT_MISSING"})
+    )
 
 
 def _http_url(value: Any) -> str | None:
@@ -3332,6 +3358,9 @@ class ResearchService:
             "branch_genealogy": list(result_dict.get("branch_genealogy") or []),
             "profile_selections": profile_selections,
             "initial_phase_empty_by_profile_id": _initial_phase_empty_by_profile_id(
+                result_dict
+            ),
+            "empty_resume_attempts_by_profile_id": _empty_resume_attempts_by_profile_id(
                 result_dict
             ),
             "coverage_manifest": manifest,

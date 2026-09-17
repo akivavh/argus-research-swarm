@@ -398,6 +398,10 @@ def test_web_prompt_names_xsearch_and_does_not_veto_it(tmp_path: Path) -> None:
     assert "Use only WebSearch and WebFetch" not in prompt
     assert "stop_reason must name a finished title; in_progress and tooling are not." in prompt
     assert "paper-search-mcp" in prompt
+    assert prompt.startswith(
+        "Your first action must be a WebSearch, WebFetch, XSearch, or paper-search-mcp call.\n"
+    )
+    assert "Do not emit a plan" in prompt
     # Security prose lives once on the system override, not repeated in the prompt file.
     assert "sci-hub" not in prompt.lower()
     assert "never Sci-Hub" in PROVIDER_SYSTEM_PROMPT
@@ -3154,11 +3158,47 @@ def test_trace_tool_receipts_pair_split_calls_and_preserve_same_name_count() -> 
     assert [item["call_id"] for item in receipts] == ["one", "two", "three"]
     assert sum(item["tool_name"] == "WebFetch" for item in receipts) == 2
     assert all(item["result_sha256"] for item in receipts)
-    with pytest.raises(ProviderError) as orphan:
+    assert (
         _tool_receipts_from_trace(
             [{"tool_name": "WebFetch", "call_id": "orphan", "arguments": {"url": "x"}}]
         )
-    assert orphan.value.code == "TRACE_TOOL_RECEIPT_ORPHAN"
+        == []
+    )
+
+
+def test_incomplete_webfetch_does_not_orphan_completed_sibling_receipts() -> None:
+    """Live rs_01M2Q6SA0CP2EWHZBENJF66T0M: one WebFetch in a four-call batch
+    had identity and no result; failing the whole trace discarded 8 turns.
+    """
+
+    documents = [
+        {
+            "tool_name": "WebSearch",
+            "call_id": "s1",
+            "arguments": {"query": "q"},
+            "result": ["hit"],
+        },
+        {
+            "tool_name": "WebFetch",
+            "call_id": "f1",
+            "arguments": {"url": "https://a.test"},
+            "result": {"body": "A"},
+        },
+        {
+            "tool_name": "WebFetch",
+            "call_id": "f2",
+            "arguments": {"url": "https://b.test"},
+        },
+        {
+            "tool_name": "WebFetch",
+            "call_id": "f3",
+            "arguments": {"url": "https://c.test"},
+            "result": {"body": "C"},
+        },
+    ]
+    receipts = _tool_receipts_from_trace(documents)
+    assert [item["call_id"] for item in receipts] == ["s1", "f1", "f3"]
+    assert all(item["result_sha256"] for item in receipts)
 
 
 def test_grok_1_trace_shape_pairs_five_searches_and_three_fetches_without_metadata_counts() -> None:

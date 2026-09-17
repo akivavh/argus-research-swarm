@@ -4185,6 +4185,17 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             ]
         if invocation.retry_instruction:
             prefix_lines = [invocation.retry_instruction, *prefix_lines]
+    elif invocation.tool_contract == TOOL_CONTRACT_WEB:
+        # Initial WEB prompt: demand a search before any plan JSON.
+        # Canary rs_01M2Q5R51M1NW19FN59WXVW4K6: two lenses end_turn'd a
+        # plan with sources: [] on the first turn; retry-in-session did not
+        # recover. First line of the prompt file is the first-action rule.
+        prefix_lines = [
+            _first_action_instruction(invocation),
+            "Do not emit a plan, 'searching...' stop_reason, or JSON with sources: [] "
+            "before that tool has returned.",
+            *prefix_lines,
+        ]
     encoded_payload = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
     if not local_documents:
         return "\n".join(prefix_lines) + "\n\n" + encoded_payload
@@ -5437,18 +5448,20 @@ def _tool_receipts_from_trace(
             current["status"] = str(value.get("status", status or current["status"]))
             current["started_at"] = current["started_at"] or value.get("started_at")
             current["finished_at"] = value.get("finished_at") or current["finished_at"]
-    output = [receipts[call_id] for call_id in order]
-    for receipt in output:
+    output: list[dict[str, Any]] = []
+    for call_id in order:
+        receipt = receipts[call_id]
         if receipt["tool_name"] not in WEB_TOOLS:
             raise ProviderError(
                 "TRACE_TOOL_RECEIPT_ORPHAN",
                 f"call {receipt['call_id']} has no allowed tool identity",
             )
         if receipt["result_sha256"] is None:
-            raise ProviderError(
-                "TRACE_TOOL_RECEIPT_ORPHAN",
-                f"call {receipt['call_id']} has no result record",
-            )
+            # Incomplete WEB call (canary rs_01M2Q6SA0CP2EWHZBENJF66T0M:
+            # one WebFetch of a four-call batch never got a result). Drop
+            # it; do not fail the whole trace after sibling searches ran.
+            continue
+        output.append(receipt)
     return output
 
 
