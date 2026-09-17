@@ -576,8 +576,11 @@ The provider emitted an internal action (`open_page`, `find_in_page` — both ar
 internal steps of WebSearch) whose identity was not in the allowed tool list,
 so the attempt was sealed as a trace failure even though the research happened.
 Both variants are recognized as legitimate WebSearch results in current
-versions. On old runs: reprocess. A genuinely unknown tool identity still
-fails — that part is deliberate.
+versions. A WebFetch (or other WEB call) that has identity but no result
+record is dropped from the receipt and does not fail the attempt
+(`rs_01M2Q6SA0CP2EWHZBENJF66T0M`). On old runs that still sealed
+`TRACE_TOOL_RECEIPT_ORPHAN` for a missing result: reprocess. A genuinely
+unknown tool identity still fails — that part is deliberate.
 
 ### `ATTEMPT_ID_COLLISION`
 
