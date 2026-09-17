@@ -59,6 +59,28 @@ Four principles:
 
 A sealed contract freezes the terminal artifact. Absence is recorded in the ledger instead of being papered over. Branch genealogy keeps one logical branch, one physical attempt, and one reusable specialist profile as distinct entities. Profiles are versioned, hash-pinned, with provenance and a usage ledger; an external catalog is seed material, not the short path.
 
+## Team presets
+
+A team preset is a catalog object (`team-preset.v1`) that expands at intake into an exact `roster.v2` and a full request: four lenses, standing constraints, a 10 M token ceiling, an owner-input questionnaire, and a brief-shaped deliverable. The sealed `request.v1.json` records `preset.preset_id`, `preset.version` and `preset.content_sha256`.
+
+Shipped preset: `everyday-decision` (constraints / live market prices / cost and cheaper alternatives / adversarial verifier).
+
+```bash
+research-swarm presets list
+research-swarm presets show everyday-decision
+
+research-swarm start --preset everyday-decision --question "..." \
+  --owner-input budget="50 EUR" --owner-input location=Germany \
+  --owner-input constraints=Standard --owner-input as_of=2026-09-06 \
+  --idempotency-key <fresh-key>
+
+research-swarm estimate --preset everyday-decision --question "..."
+```
+
+MCP: `list_presets`, `get_preset`, and `start_research(request, idempotency_key, preset="everyday-decision", owner_inputs={...})`. Missing required owner inputs without `--per-case` park the run in `WAITING_FOR_INPUT` before any provider call (`OWNER_INPUT`); `--per-case` dispatches immediately and each missing fact becomes a constraint to answer per case. A follow-up turn is `research-swarm continue` / `continue_research` with the prior record.
+
+Author a new preset from [`templates/team-preset.template.json`](templates/team-preset.template.json). Details: [docs/operating-model.md](docs/operating-model.md#team-presets).
+
 ## Requirements
 
 Python 3.11–3.14, [`uv`](https://docs.astral.sh/uv/), and an authenticated Grok CLI. The runtime asks for `grok-4.6`; the locally observed backend is recorded separately and is not a silent fallback.
@@ -183,9 +205,9 @@ The stdio server name is `research-swarm`. After `uv sync` or `uv tool install`:
 
 Wire that into Claude Code, Codex, or Cursor. Same tools, same archive.
 
-MCP tools: `capabilities`, `list_profiles`, `get_profile`, `get_profile_template`, `create_profile`, `adapt_profile`, `list_panels`, `get_panel`, `create_panel`, `adapt_panel`, `resolve_roster`, `start_research`, `get_research`, `provide_research_input`, `resume_research`, `continue_research`, `cancel_research`, `list_runs`, `search_evidence`, `list_artifacts`, `read_artifact`, `verify_run`.
+MCP tools: `capabilities`, `list_profiles`, `get_profile`, `get_profile_template`, `create_profile`, `adapt_profile`, `list_panels`, `get_panel`, `create_panel`, `adapt_panel`, `list_presets`, `get_preset`, `resolve_roster`, `start_research`, `get_research`, `provide_research_input`, `resume_research`, `continue_research`, `cancel_research`, `list_runs`, `search_evidence`, `list_artifacts`, `read_artifact`, `verify_run`.
 
-Default catalog flow: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start_research` with the exact `roster.v2` passed separately from `research-request.v1`. Imported catalogs are seed material, not the short path. Operator meaning of that flow — mode vs topology, concurrency — is [docs/operating-model.md](docs/operating-model.md).
+Default catalog flow: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start_research` with the exact `roster.v2` passed separately from `research-request.v1`. For an everyday decision, `start_research(..., preset="everyday-decision")` is the short path. Imported catalogs are seed material, not the short path. Operator meaning of that flow — mode vs topology, concurrency — is [docs/operating-model.md](docs/operating-model.md).
 
 ## Papers
 

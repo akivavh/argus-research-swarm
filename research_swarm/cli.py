@@ -264,15 +264,41 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     estimate = sub.add_parser("estimate")
-    estimate.add_argument("--request", required=True, help="JSON object, @path, or - for stdin")
-    estimate.add_argument("--roster", required=True, help="resolved roster JSON object, @path, or -")
+    estimate.add_argument("--request", help="JSON object, @path, or - for stdin")
+    estimate.add_argument("--roster", help="resolved roster JSON object, @path, or -")
+    estimate.add_argument("--preset", help="team-preset id; expands roster and request at intake")
+    estimate.add_argument("--question", help="required when --preset is used without --request")
+    estimate.add_argument(
+        "--owner-input",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="owner answer for a preset owner_inputs key; repeatable",
+    )
+    estimate.add_argument(
+        "--per-case",
+        action="store_true",
+        help="missing required owner inputs become per-case constraints",
+    )
     start = sub.add_parser("start")
     _add_request_arguments(start)
     start.add_argument("--idempotency-key", required=True)
     start.add_argument(
         "--roster",
-        required=True,
         help="resolved roster.v1 JSON object, @path, or - for stdin",
+    )
+    start.add_argument("--preset", help="team-preset id; expands roster and request at intake")
+    start.add_argument(
+        "--owner-input",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="owner answer for a preset owner_inputs key; repeatable",
+    )
+    start.add_argument(
+        "--per-case",
+        action="store_true",
+        help="missing required owner inputs become per-case constraints",
     )
 
     get = sub.add_parser("get")
@@ -498,6 +524,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="report old -> new hashes without rewriting files",
     )
+
+    presets = sub.add_parser("presets", help="list or show team presets")
+    preset_sub = presets.add_subparsers(dest="preset_command", required=True)
+    preset_sub.add_parser("list")
+    preset_show = preset_sub.add_parser("show")
+    preset_show.add_argument("preset_id")
+    preset_show.add_argument("--version")
 
     sub.add_parser("mcp")
 
@@ -806,11 +839,44 @@ def _dispatch(args: argparse.Namespace, service: ResearchService) -> dict[str, A
     command = args.command
     if command == "capabilities":
         return service.capabilities()
+    if command == "presets":
+        if args.preset_command == "list":
+            return service.list_presets()
+        return service.get_preset(args.preset_id, version=getattr(args, "version", None))
     if command == "start":
+        roster_arg = getattr(args, "roster", None)
+        preset = getattr(args, "preset", None)
+        if not preset and not roster_arg:
+            raise ServiceError(
+                "ROSTER_REQUIRED",
+                "start requires --roster or --preset",
+            )
+        if preset and roster_arg:
+            raise ServiceError(
+                "INVALID_START_ARGS",
+                "pass either --preset or --roster, not both",
+            )
+        owner_inputs = None
+        if getattr(args, "owner_input", None):
+            from .team_presets import TeamPresetError, parse_owner_input_flags
+
+            try:
+                owner_inputs = parse_owner_input_flags(list(args.owner_input))
+            except TeamPresetError as exc:
+                raise ServiceError(exc.code, exc.message) from exc
+        start_kwargs: dict[str, Any] = {
+            "idempotency_key": args.idempotency_key,
+            "roster": _json_value(roster_arg, label="roster") if roster_arg else None,
+        }
+        if preset:
+            start_kwargs["preset"] = preset
+        if owner_inputs:
+            start_kwargs["owner_inputs"] = owner_inputs
+        if getattr(args, "per_case", False):
+            start_kwargs["per_case"] = True
         return service.start_research(
             _request_from_args(args),
-            idempotency_key=args.idempotency_key,
-            roster=_json_value(args.roster, label="roster"),
+            **start_kwargs,
         )
     if command == "get":
         return service.get_research(args.run_id)
@@ -962,8 +1028,49 @@ def main(
                 roster_member_count,
             )
 
-            request_payload = _json_value(args.request, label="request")
-            roster_payload = _json_value(args.roster, label="roster")
+            root = args.root.expanduser().resolve() if args.root is not None else default_archive_root()
+            preset = getattr(args, "preset", None)
+            request_payload: dict[str, Any]
+            roster_payload: dict[str, Any] | None
+            if preset:
+                from .team_presets import TeamPresetError, parse_owner_input_flags
+
+                if args.request:
+                    request_payload = _json_value(args.request, label="request")
+                elif getattr(args, "question", None):
+                    request_payload = {"question": args.question}
+                else:
+                    raise ServiceError(
+                        "INVALID_REQUEST",
+                        "estimate --preset needs --question or --request",
+                    )
+                owner_inputs = None
+                if getattr(args, "owner_input", None):
+                    try:
+                        owner_inputs = parse_owner_input_flags(list(args.owner_input))
+                    except TeamPresetError as exc:
+                        raise ServiceError(exc.code, exc.message) from exc
+                active = service or ResearchService.from_environment(
+                    root=root, client_id="cli"
+                )
+                expanded = active.expand_preset(
+                    preset,
+                    request=request_payload,
+                    owner_inputs=owner_inputs,
+                    per_case=bool(getattr(args, "per_case", False)),
+                )
+                request_payload = expanded["request"]
+                roster_payload = expanded["roster"]
+            else:
+                if not args.request:
+                    raise ServiceError("INVALID_REQUEST", "estimate requires --request or --preset")
+                request_payload = _json_value(args.request, label="request")
+                if not args.roster:
+                    raise ServiceError(
+                        USAGE_ESTIMATE_ROSTER_REQUIRED,
+                        "estimate requires --roster; width is not defaulted to 16",
+                    )
+                roster_payload = _json_value(args.roster, label="roster")
             if roster_payload is None:
                 raise ServiceError(
                     USAGE_ESTIMATE_ROSTER_REQUIRED,
@@ -971,7 +1078,6 @@ def main(
                 )
             parsed = validate_research_request(request_payload)
             request_dict = parsed.to_dict()
-            root = args.root.expanduser().resolve() if args.root is not None else default_archive_root()
             catalog = Catalog(root)
             estimate = estimate_usage(
                 request=request_dict,

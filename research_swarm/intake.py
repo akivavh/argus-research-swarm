@@ -31,6 +31,7 @@ from .usage_budget import (
     ACCEPTED_REQUEST_SCHEMAS,
     REQUEST_SCHEMA_V1,
     REQUEST_SCHEMA_V1_1,
+    REQUEST_SCHEMA_V1_2,
     normalize_usage_budget,
 )
 from .tool_policy import (
@@ -63,6 +64,7 @@ ALLOWED_FIELDS = frozenset(
         "prior_projection_tokens",
         "mode",
         "visibility",
+        "preset",
     }
 )
 
@@ -355,6 +357,32 @@ def normalize_prior_projection_tokens(value: Any) -> int | None:
     return value
 
 
+def normalize_preset_identity(value: Any) -> dict[str, str] | None:
+    """Accept an omitted preset, or a pinned {preset_id, version, content_sha256}."""
+
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise IntakeError("preset must be an object")
+    required = ("preset_id", "version", "content_sha256")
+    missing = [name for name in required if name not in value]
+    if missing:
+        raise IntakeError(f"preset missing {missing}")
+    unknown = set(value) - set(required)
+    if unknown:
+        raise IntakeError(f"preset contains unsupported fields: {sorted(unknown)}")
+    identity: dict[str, str] = {}
+    for name in required:
+        text = value.get(name)
+        if not isinstance(text, str) or not text.strip():
+            raise IntakeError(f"preset.{name} must be a non-empty string")
+        identity[name] = text.strip()
+    digest = identity["content_sha256"]
+    if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+        raise IntakeError("preset.content_sha256 must be a lowercase sha256 hex digest")
+    return identity
+
+
 def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> ResearchRequest:
     """Validate and normalize an owner-authored request.
 
@@ -384,7 +412,8 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     schema_version = value.get("schema_version", REQUEST_SCHEMA_V1)
     if schema_version not in ACCEPTED_REQUEST_SCHEMAS:
         raise IntakeError(
-            "schema_version must be research-request.v1 or research-request.v1.1"
+            "schema_version must be research-request.v1, research-request.v1.1, "
+            "or research-request.v1.2"
         )
 
     try:
@@ -414,6 +443,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         mode=mode,
     )
     require_isolation_config()
+    preset = normalize_preset_identity(value.get("preset"))
 
     from .adversarial_verification import normalize_verification
 
@@ -450,5 +480,6 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         ),
         mode=mode,
         visibility=visibility,
-        schema_version=REQUEST_SCHEMA_V1_1,
+        schema_version=REQUEST_SCHEMA_V1_2 if preset is not None else REQUEST_SCHEMA_V1_1,
+        preset=preset,
     )

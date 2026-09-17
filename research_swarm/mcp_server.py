@@ -113,6 +113,13 @@ class ListPanelsResult(TypedDict):
     dropped: list[CatalogDrop]
 
 
+class ListPresetsResult(TypedDict):
+    presets: list[dict[str, Any]]
+    count: int
+    guidance: str
+    dropped: list[CatalogDrop]
+
+
 class ListRunsResult(TypedDict):
     runs: list[dict[str, Any]]
     warnings: list[ExternalRootWarning]
@@ -186,7 +193,9 @@ def create_server(
             "Default catalog flow: get_profile_template → create_profile → "
             "resolve_roster with explicit members and per-run focus → "
             "start_research with the exact roster.v2 (passed separately from "
-            "research-request.v1). Imported catalogs are seed material, not the "
+            "research-request.v1). For an everyday decision, start_research("
+            "request, idempotency_key, preset='everyday-decision') expands the "
+            "team preset at intake. Imported catalogs are seed material, not the "
             "short path. Grok is research-only and cannot invent the "
             "roster. Use start_research for a new run, then poll get_research no "
             "faster than poll_after_ms. While a run is active, treat its ledger as "
@@ -303,6 +312,18 @@ def create_server(
         return current_service().adapt_panel(panel_id, adaptations, version=version)
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
+    def list_presets() -> ListPresetsResult:
+        """List shipped and registry team presets without mutating state."""
+
+        return current_service().list_presets()
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def get_preset(preset_id: str, version: str | None = None) -> dict[str, Any]:
+        """Fetch one team preset by id (and optional version)."""
+
+        return current_service().get_preset(preset_id, version)
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
     def resolve_roster(
         selecting_client: SelectingClient,
         selection_reason: str,
@@ -359,11 +380,17 @@ def create_server(
         request: dict[str, Any],
         idempotency_key: str,
         roster: dict[str, Any] | None = None,
+        preset: str | None = None,
+        owner_inputs: dict[str, str] | None = None,
+        per_case: bool = False,
     ) -> dict[str, Any]:
-        """Start a durable run with an exact roster; fails with ROSTER_REQUIRED if omitted.
+        """Start a durable run with an exact roster, or expand a team preset first.
 
         request may carry research-request.v1 or v1.1 fields including
         usage_budget and campaign. Omitted usage_budget applies the 50M default.
+        preset expands to roster.v2 and a full request at intake; pass owner
+        answers in owner_inputs. per_case turns missing required owner inputs
+        into per-case constraints instead of blocking.
 
         Self-managed AUTO (allow_controller_owned_topology) is not a parameter
         of this tool; it exists only on ResearchService.start_research.
@@ -381,7 +408,12 @@ def create_server(
         """
 
         return current_service().start_research(
-            request, idempotency_key=idempotency_key, roster=roster
+            request,
+            idempotency_key=idempotency_key,
+            roster=roster,
+            preset=preset,
+            owner_inputs=owner_inputs,
+            per_case=per_case,
         )
 
     @server.tool(annotations=READ_ONLY, structured_output=True)

@@ -297,6 +297,20 @@ in `local_sources.py`).
 
 Shrink the lot or add members. The engine does not split a causal group.
 
+### `OWNER_INPUT`
+
+A team-preset start is missing one or more `owner_inputs` marked `required`,
+and `--per-case` / `per_case` was not set. The run is created in
+`WAITING_FOR_INPUT` with one `pending_input_requests` row per missing key
+**before any provider call**. No tokens are spent.
+
+Relay the `prompt` on each row to the owner, answer with
+`provide_research_input` (the response lands in `owner_context` as
+`owner_stated`), then `resume_research`. To skip the pause, pass the answers
+on start (`--owner-input key=value` / MCP `owner_inputs`) or use `--per-case`
+so each missing fact becomes a constraint to answer per case and list as a
+gap.
+
 ### `ROSTER_FOCUS_REQUIRED`
 
 `resolve_roster(panel_id=…)` was called without a per-run `focus` for every

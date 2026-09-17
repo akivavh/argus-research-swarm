@@ -631,6 +631,9 @@ class ResearchRequest:
     usage_budget: Mapping[str, Any] | None = None
     # Optional campaign binding: unique cell slot plus a sealed policy digest.
     campaign: Mapping[str, Any] | None = None
+    # Pinned team-preset identity when the request was expanded from a catalog
+    # preset. Omitted on hand-built requests; present on v1.2 seals.
+    preset: Mapping[str, str] | None = None
     mode: ResearchMode = ResearchMode.AUTO
     visibility: Visibility = Visibility.SHARED
     schema_version: str = "research-request.v1.1"
@@ -685,6 +688,8 @@ class ResearchRequest:
             policy = self.campaign.get("policy")
             if isinstance(policy, Mapping):
                 value["campaign"]["policy"] = dict(policy)
+        if self.preset:
+            value["preset"] = dict(self.preset)
         return value
 
 

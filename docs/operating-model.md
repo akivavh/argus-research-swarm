@@ -15,6 +15,7 @@ heading on this page.
 | Question | Where |
 |---|---|
 | In what order do I call the tools? | [Order of operations](#order-of-operations) |
+| Can I skip authoring four profiles? | [Team presets](#team-presets) |
 | What goes in the request? | [Request template](#request-template) |
 | How much of a weekly pool does a width cost? | [Sizing a run](#sizing-a-run) |
 | AUTO, SINGLE, BATCHES, or PANEL — which, and why? | [Two fields, not one](#two-fields-not-one) and [Which topology](#which-topology) |
@@ -37,7 +38,7 @@ heading on this page.
 ## Order of operations
 
 MCP and CLI both drive the same catalog and controller. The catalog has an
-order; the 22 MCP tools are not a menu.
+order; the MCP tools are not a menu.
 
 ```text
 get_profile_template
@@ -63,10 +64,52 @@ That flow is the MCP server's own `instructions` string
 `research_swarm/client_catalog.py`. `capabilities()` advertises
 `roster_required_for_start: true`.
 
-**CLI.** `research-swarm start --roster` is required. There is no
-`research-swarm resolve-roster` verb. Produce `roster.v2` through MCP, or
-assemble JSON that `research_swarm.roster.validate_roster` would accept, and
-pass it as an object, `@path`, or `-` on stdin.
+**CLI.** `research-swarm start --roster` is required unless `--preset` expands
+one. There is no `research-swarm resolve-roster` verb. Produce `roster.v2`
+through MCP, or assemble JSON that `research_swarm.roster.validate_roster`
+would accept, and pass it as an object, `@path`, or `-` on stdin. `--preset`
+is the short path for the shipped team.
+
+## Team presets
+
+A `team-preset.v1` catalog object bundles roster members, a request skeleton,
+owner-input questions, a default `usage_budget`, and the output language.
+It is a sibling of `panel-template.v1`: versioned, pinned by `content_sha256`,
+never host-executed instructions. `panel-template.v1` still needs per-run
+`member_focus` and a hand-written request; a preset does not.
+
+`capabilities().team_presets.ids` lists what is loaded. CLI `presets list|show`
+and MCP `list_presets` / `get_preset` read the same catalog. Shipped profiles
+under `catalogs/team-presets/` register into the live profile registry on first
+use.
+
+**One call.** `research-swarm start --preset everyday-decision --question "..."`
+or MCP `start_research(..., preset="everyday-decision")`. Intake expands the
+preset to an exact `roster.v2` and a full request. The sealed `request.v1.json`
+carries `preset.preset_id`, `preset.version` and `preset.content_sha256`, so a
+later preset edit cannot alter a past run. `research-swarm estimate --preset`
+expands first; no roster file is required.
+
+**Questionnaire pause.** `owner_inputs` marked `required` that are absent from
+`--owner-input` / `owner_inputs` / `owner_context`, and without `--per-case`,
+create the run in `WAITING_FOR_INPUT` with one `pending_input_requests` row
+per missing field (`InputRequestKind.OWNER_INPUT`) **before any provider
+call**. Answer with `provide_research_input`, then `resume_research`. With
+`--per-case` the run dispatches immediately and each missing field becomes a
+constraint to answer per case and list as a gap.
+
+**Brief.** A COMPLETED preset run writes `final/brief.md` in the preset
+language: the decision, the deliverable table with sourced figures, the
+cheaper option, what to check before buying, sources with dates, and an
+explicit not-verified list. The header states it is a derivation of the
+sealed contract. `followup_required` rows render as checks before deciding,
+not as failure. `report.md` and the contract are unchanged. A follow-up turn
+is first-class: `continue_research` with the prior record.
+
+Shipped: `everyday-decision` (four lenses: `PRIMARY_DOC_ANALYSIS`,
+`QUANTITATIVE_ANALYSIS` market, `QUANTITATIVE_ANALYSIS` cost/alternatives,
+`ADVERSARIAL_CHECK`). Default ceiling 10 M tokens; `XSearch` allowed.
+Authoring template: [`templates/team-preset.template.json`](../templates/team-preset.template.json).
 
 **Python.** `ResearchService.start_research` is the same gate. The one exception
 is documented under [AUTO](#auto).

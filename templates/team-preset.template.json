@@ -1,0 +1,61 @@
+{
+  "schema_version": "team-preset.v1",
+  "preset_id": "example-preset",
+  "version": "1.0.0",
+  "content_sha256": "replace-with-preset_content_sha256-of-the-unsigned-object",
+  "topology": "PANEL",
+  "members": [
+    {
+      "member_id": "constraints",
+      "profile_id": "example-constraints",
+      "profile_version": "1.0.0",
+      "profile_content_sha256": "replace-with-the-profile-content_sha256",
+      "capability": "PRIMARY_DOC_ANALYSIS",
+      "mission": "Establish the hard constraints any option must satisfy.",
+      "focus": "Primary documentation only; do not recommend products.",
+      "starter_queries": [
+        "compatibility constraints primary documentation"
+      ]
+    },
+    {
+      "member_id": "market",
+      "profile_id": "example-market",
+      "profile_version": "1.0.0",
+      "profile_content_sha256": "replace-with-the-profile-content_sha256",
+      "capability": "QUANTITATIVE_ANALYSIS",
+      "mission": "Find and price currently purchasable options that meet the constraints.",
+      "focus": "Live prices with shop, URL and observation date.",
+      "starter_queries": [
+        "live price shop URL independent test"
+      ]
+    }
+  ],
+  "non_substitutability_reason": "Constraints are a documentation question; pricing is a market question. Neither replaces the other.",
+  "request_skeleton": {
+    "deliverable": "Spanish decision brief: the decision, a sourced table, the cheaper option, what to check before buying, sources with dates, and an explicit not-verified list.",
+    "constraints": [
+      "Every price must carry shop, URL and observation date; a price without those is a lead, not evidence.",
+      "Search first with WebSearch or XSearch. A search-result URL is a lead, not a source. Open the primary page with WebFetch before citing it.",
+      "Cover official documentation, live shops, independent tests and user reports with separate WebSearch queries; use XSearch for recent public discourse.",
+      "Do not end a turn with a plan to search. Call WebSearch, XSearch and WebFetch in the same attempt.",
+      "Exclude unproven marketing claims and any option that does not state the decisive figure.",
+      "Figures tagged in owner_context must be kept distinct from retrieved and assumed ones; do not treat a tagged figure as a retrieved measurement."
+    ],
+    "usage_budget": {
+      "max_total_tokens": 10000000,
+      "ceiling_source": "explicit",
+      "acknowledge_over_estimate": false
+    },
+    "mode": "PANEL",
+    "retrieval": "web"
+  },
+  "owner_inputs": [
+    {
+      "key": "budget",
+      "prompt": "What is the hard budget or price ceiling?",
+      "required": true,
+      "per_case_instruction": "Answer per budget band and list the missing ceiling as a gap."
+    }
+  ],
+  "language": "es"
+}
