@@ -119,7 +119,18 @@ _ATTEMPT_TERMINAL_STATUSES = frozenset(
 )
 ROSTER_ROOT_BRANCH_ID = "branch:roster-root"
 INITIAL_PHASE_EMPTY_STOP_REASONS = frozenset({"in_progress", "tooling"})
-CONTRACT_RETRY_CODES = frozenset({"INITIAL_PHASE_EMPTY", "SOURCE_PARENT_MISSING"})
+CONTRACT_RETRY_CODES = frozenset(
+    {"INITIAL_PHASE_EMPTY", "SOURCE_PARENT_MISSING", "WORKER_OUTPUT_MISSING"}
+)
+EMPTY_LENS_RETRY_CODES = frozenset({"INITIAL_PHASE_EMPTY", "WORKER_OUTPUT_MISSING"})
+# Sealed cap of empty-lens attempts (first miss + in-session resumes).
+# Issue #165: #162 resumed once; a second plan JSON still sealed
+# INITIAL_PHASE_EMPTY. Three attempts is the owner-chosen ceiling.
+EMPTY_LENS_ATTEMPT_CAP = 3
+EMPTY_LENS_RETRY_INSTRUCTION = (
+    "Your first action must be a WebSearch or XSearch tool call. "
+    "Do not emit any text, plan, or JSON until that tool has returned."
+)
 # Canary rs_01M1256SB3TCKM0VX120Z9KD1Q: the schema leaves stop_reason open
 # (the model writes phrases, not the two literals). Treat progress titles as
 # unfinished without closing the field on an enum the provider can ignore.
@@ -249,7 +260,7 @@ def initial_phase_empty_retry_step(
             return (
                 "Read the assigned documents in the prompt and emit claims or gaps."
             )
-        return "Use tools before returning JSON."
+        return EMPTY_LENS_RETRY_INSTRUCTION
     stop = str(output.get("stop_reason") or "").strip()
     if assigned_local_documents and _stop_reason_is_unfinished(stop):
         return "Read the assigned documents in the prompt and emit claims or gaps."
@@ -258,11 +269,11 @@ def initial_phase_empty_retry_step(
     tools = _receipt_tool_count(receipt)
     num_turns = receipt.num_turns
     if tools == 0 and num_turns is not None and num_turns <= 1:
-        return "Use tools before returning JSON."
+        return EMPTY_LENS_RETRY_INSTRUCTION
     if tools == 0 and receipt.provider == "grok-cli":
-        return "Use tools before returning JSON."
+        return EMPTY_LENS_RETRY_INSTRUCTION
     if _stop_reason_is_unfinished(stop):
-        return "Use tools before returning JSON."
+        return EMPTY_LENS_RETRY_INSTRUCTION
     return None
 
 
@@ -1283,6 +1294,13 @@ class ResearchController:
                     outcome = outcomes[attempt.attempt_id]
                     try:
                         if isinstance(outcome, ProviderError):
+                            if outcome.code == "WORKER_OUTPUT_MISSING":
+                                self._fail_worker_output_missing(
+                                    result, branch, attempt, outcome
+                                )
+                                if branch.status == "BLOCKED":
+                                    provider_failures = True
+                                continue
                             self._block_provider_failure(
                                 result, branch, attempt, outcome
                             )
@@ -1722,7 +1740,7 @@ class ResearchController:
         # Intra-wave retry is planned before `_fail_initial_phase_empty`
         # writes the outcome; the classifier already decided the code.
         if previous.status in {"RUNNING", "PLANNED"}:
-            return "INITIAL_PHASE_EMPTY"
+            return str(code) if code in EMPTY_LENS_RETRY_CODES else "INITIAL_PHASE_EMPTY"
         return None
 
     def _build_provider_invocation(
@@ -1868,18 +1886,27 @@ class ResearchController:
         """
 
         if isinstance(outcome, ProviderError):
-            return None
+            if outcome.code != "WORKER_OUTPUT_MISSING":
+                return None
+            retry_step = EMPTY_LENS_RETRY_INSTRUCTION
+            if (completed.outcome or {}).get("code") != "WORKER_OUTPUT_MISSING":
+                completed.outcome = {
+                    "staged": False,
+                    "code": "WORKER_OUTPUT_MISSING",
+                    "message": outcome.message,
+                }
+        else:
+            retry_step = initial_phase_empty_retry_step(
+                outcome.output.to_dict(),
+                outcome.receipt,
+                assigned_local_documents=bool(invocation.local_source_documents),
+            )
+            if retry_step is None:
+                return None
         if (
             result.selection_mode != "CLIENT_SELECTED"
             and in_flight >= self.max_concurrent_workers
         ):
-            return None
-        retry_step = initial_phase_empty_retry_step(
-            outcome.output.to_dict(),
-            outcome.receipt,
-            assigned_local_documents=bool(invocation.local_source_documents),
-        )
-        if retry_step is None:
             return None
         if not self._empty_retry_applies(result, branch):
             return None
@@ -1896,11 +1923,11 @@ class ResearchController:
         ):
             return None
         contract_failures = self._contract_retry_miss_count(result, branch.branch_id)
-        if contract_failures >= 1:
+        if contract_failures >= EMPTY_LENS_ATTEMPT_CAP - 1:
             return None
         branch.next_possible_step = retry_step
         branch.stop_reason = None
-        if completed.receipt is None:
+        if completed.receipt is None and not isinstance(outcome, ProviderError):
             completed.receipt = outcome.receipt.to_dict()
             completed.tool_receipts = tuple(deepcopy(outcome.receipt.tool_receipts))
         attempt = self._new_attempt(
@@ -2186,6 +2213,61 @@ class ResearchController:
         self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
         self._checkpoint(result)
 
+    def _fail_worker_output_missing(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        exc: ProviderError,
+    ) -> None:
+        """Record WORKER_OUTPUT_MISSING on the same empty-lens resume path.
+
+        Parse-missing is not a provider outage: the session returned nothing
+        ingestible. Intra-wave retry is planned before this writes FAILED;
+        the attempt cap is the same sealed ceiling as INITIAL_PHASE_EMPTY.
+        """
+
+        attempt.status = "FAILED"
+        attempt.finished_at = _utc_now()
+        attempt.outcome = {
+            "staged": False,
+            "code": "WORKER_OUTPUT_MISSING",
+            "message": exc.message,
+            "ambiguous": exc.ambiguous,
+        }
+        if exc.details is not None:
+            attempt.outcome["details"] = exc.details
+        contract_misses = self._contract_retry_miss_count(result, branch.branch_id)
+        retryable = (
+            self._empty_retry_applies(result, branch)
+            and contract_misses < EMPTY_LENS_ATTEMPT_CAP
+        )
+        branch.updated_at = _utc_now()
+        if retryable:
+            branch.stop_reason = None
+            branch.next_possible_step = EMPTY_LENS_RETRY_INSTRUCTION
+            self._checkpoint(result)
+            return
+        branch.status = "BLOCKED"
+        branch.stop_reason = (
+            "Worker returned no parseable output; this is not a finished title."
+        )
+        branch.next_possible_step = EMPTY_LENS_RETRY_INSTRUCTION
+        result.failed_branches.append(
+            {
+                "branch_id": branch.branch_id,
+                "attempt_id": attempt.attempt_id,
+                "code": "WORKER_OUTPUT_MISSING",
+                "message": branch.stop_reason,
+            }
+        )
+        result.error = {
+            "code": "PARTIAL_PROVIDER_FAILURE",
+            "message": branch.stop_reason,
+        }
+        self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
+        self._checkpoint(result)
+
     @staticmethod
     def _attempt_is_incomplete(
         output: Mapping[str, Any],
@@ -2283,15 +2365,19 @@ class ResearchController:
         last = attempts[-1]
         if not self._is_contract_retry_miss(last):
             return False
-        return self._contract_retry_miss_count(result, branch.branch_id) < 2
+        return (
+            self._contract_retry_miss_count(result, branch.branch_id)
+            < EMPTY_LENS_ATTEMPT_CAP
+        )
 
     @staticmethod
     def _is_contract_retry_miss(attempt: DynamicAttempt) -> bool:
         """True when this attempt is a retryable output-contract miss.
 
-        INITIAL_PHASE_EMPTY is written FAILED before it becomes COMPLETED.
-        SOURCE_PARENT_MISSING is detected after retrieval already sealed
-        COMPLETED; catalog immutability forbids rewriting that row FAILED.
+        INITIAL_PHASE_EMPTY and WORKER_OUTPUT_MISSING are written FAILED
+        before they become COMPLETED. SOURCE_PARENT_MISSING is detected
+        after retrieval already sealed COMPLETED; catalog immutability
+        forbids rewriting that row FAILED.
         """
 
         if (attempt.outcome or {}).get("code") not in CONTRACT_RETRY_CODES:
@@ -2362,7 +2448,7 @@ class ResearchController:
         ) or (
             "Read the assigned documents in the prompt and emit claims or gaps."
             if assigned_local_documents
-            else "Use tools before returning JSON."
+            else EMPTY_LENS_RETRY_INSTRUCTION
         )
         if assigned_local_documents:
             message = (
@@ -2379,7 +2465,10 @@ class ResearchController:
             "message": message,
         }
         contract_misses = self._contract_retry_miss_count(result, branch.branch_id)
-        retryable = self._empty_retry_applies(result, branch) and contract_misses < 2
+        retryable = (
+            self._empty_retry_applies(result, branch)
+            and contract_misses < EMPTY_LENS_ATTEMPT_CAP
+        )
         branch.updated_at = _utc_now()
         if retryable:
             # The catalog already recorded RUNNING at wave start. PENDING is
@@ -3621,14 +3710,14 @@ class ResearchController:
         prior_code = (last_on_branch.outcome or {}).get("code") if last_on_branch else None
         # Isolation home/config is shared and immutable; only the leader socket
         # is per attempt. Native --resume needs the prior session_id, not a new
-        # UUID. Limit that reuse to INITIAL_PHASE_EMPTY with zero tools and a
+        # UUID. Limit that reuse to empty-lens misses with zero tools and a
         # sole CLI end_turn. SOURCE_PARENT_MISSING, cancelled, timeout, and
         # ambiguous stays stay on a fresh session. Cross-branch ids never mix.
         branch_session = None
         if (
             last_on_branch is not None
             and effective_retry_of == last_on_branch.attempt_id
-            and prior_code in {None, "INITIAL_PHASE_EMPTY"}
+            and prior_code in {None, *EMPTY_LENS_RETRY_CODES}
             and last_on_branch.status
             not in {"AMBIGUOUS", "BLOCKED_MODEL_OR_TRACE", "CANCELLED"}
             and _receipt_is_empty_cli_end_turn(last_on_branch.receipt)

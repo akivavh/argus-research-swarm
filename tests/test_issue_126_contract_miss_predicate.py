@@ -136,8 +136,10 @@ def _mixed_chain_script() -> dict[str, list[Any]]:
                 quote="The mixed lens cites a ghost parent.",
             ),
             _hollow_envelope("in_progress"),
+            _hollow_envelope("in_progress"),
         ],
         EMPTY_BRANCH: [
+            _hollow_envelope("in_progress"),
             _hollow_envelope("in_progress"),
             _hollow_envelope("in_progress"),
         ],
@@ -221,9 +223,11 @@ def test_source_parent_missing_then_initial_phase_empty_blocks_the_branch(
     assert [attempt.status for attempt in _attempts(result, MIXED_BRANCH)] == [
         "COMPLETED",
         "FAILED",
+        "FAILED",
     ]
     assert _codes(result, MIXED_BRANCH) == [
         "SOURCE_PARENT_MISSING",
+        "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
     ]
     assert _branch(result, MIXED_BRANCH).status == "BLOCKED"
@@ -233,7 +237,7 @@ def test_source_parent_missing_then_initial_phase_empty_blocks_the_branch(
         for invocation in provider.invocations
         if invocation.branch["branch_id"] == MIXED_BRANCH
     ]
-    assert len(mixed_invocations) == 2
+    assert len(mixed_invocations) == 3
     assert mixed_invocations[1].contract_retry_code == "SOURCE_PARENT_MISSING"
 
 
@@ -268,7 +272,7 @@ def test_shared_predicate_counts_both_paths_alike(tmp_path: Path) -> None:
         1 for attempt in attempts if ResearchController._is_contract_retry_miss(attempt)
     )
     handler_count = ResearchController._contract_retry_miss_count(result, MIXED_BRANCH)
-    assert (handler_count, queue_count) == (2, 2)
+    assert (handler_count, queue_count) == (3, 3)
 
 
 def test_merged_sibling_and_single_code_controls_survive(tmp_path: Path) -> None:
@@ -283,6 +287,7 @@ def test_merged_sibling_and_single_code_controls_survive(tmp_path: Path) -> None
     )
     assert _branch(result, EMPTY_BRANCH).status == "BLOCKED"
     assert _codes(result, EMPTY_BRANCH) == [
+        "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
     ]
@@ -386,9 +391,12 @@ def _execute_archived_panel(
             "analysis and adversarial check are non-substitutable."
         ),
     )
-    provider = ScriptedProvider(
-        _script_by_branch(_envelopes_with_artifacts(payload["envelopes"]))
-    )
+    script = _envelopes_with_artifacts(payload["envelopes"])
+    # Issue #165 raised the empty-lens cap to 3; the archive only stored two
+    # attempts. A third hollow is required to reach BLOCKED under that cap.
+    for branch_id in (CHALLENGE_BRANCH, RULES_BRANCH):
+        script[branch_id].append(_hollow_envelope("in_progress"))
+    provider = ScriptedProvider(_script_by_branch(script))
     result = ResearchController(
         provider,
         RetentionStore(retention_root if retention_root is not None else tmp_path),
@@ -439,9 +447,11 @@ def test_archived_payload_reexecutes_the_failure_cycle(tmp_path: Path) -> None:
     assert [attempt.status for attempt in _attempts(result, CHALLENGE_BRANCH)] == [
         "COMPLETED",
         "FAILED",
+        "FAILED",
     ]
     assert _codes(result, CHALLENGE_BRANCH) == [
         "SOURCE_PARENT_MISSING",
+        "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
     ]
     assert _branch(result, CHALLENGE_BRANCH).status == "BLOCKED"
@@ -459,13 +469,13 @@ def test_archived_payload_reexecutes_the_failure_cycle(tmp_path: Path) -> None:
     handler_count = ResearchController._contract_retry_miss_count(
         result, CHALLENGE_BRANCH
     )
-    assert (handler_count, queue_count) == (2, 2)
+    assert (handler_count, queue_count) == (3, 3)
     challenge_invocations = [
         invocation
         for invocation in provider.invocations
         if invocation.branch["branch_id"] == CHALLENGE_BRANCH
     ]
-    assert len(challenge_invocations) == 2
+    assert len(challenge_invocations) == 3
     stranded = [
         branch.branch_id
         for branch in result.branches

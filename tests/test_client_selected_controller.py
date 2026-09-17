@@ -2207,6 +2207,7 @@ def test_client_selected_initial_phase_empty_is_failed_not_stopped(
             "branch:roster:red-team": [
                 _hollow_envelope(hollow_stop),
                 _hollow_envelope(hollow_stop),
+                _hollow_envelope(hollow_stop),
             ],
         },
     )
@@ -2225,9 +2226,10 @@ def test_client_selected_initial_phase_empty_is_failed_not_stopped(
     assert librarian_branch.status == "MERGED"
     assert hollow_branch.status == "BLOCKED"
     hollow_attempts = _red_team_attempts(result)
-    assert len(hollow_attempts) == 2
+    assert len(hollow_attempts) == 3
     assert all(attempt.status == "FAILED" for attempt in hollow_attempts)
     assert hollow_attempts[1].retry_of_attempt_id == hollow_attempts[0].attempt_id
+    assert hollow_attempts[2].retry_of_attempt_id == hollow_attempts[1].attempt_id
     librarian_attempt = next(
         attempt
         for attempt in result.attempts
@@ -2241,9 +2243,10 @@ def test_client_selected_initial_phase_empty_is_failed_not_stopped(
         "CLIENT_SELECTED member(s) failed" in warning for warning in result.warnings
     )
     red_invocations = _red_team_invocations(provider)
-    assert len(red_invocations) == 2
+    assert len(red_invocations) == 3
     assert red_invocations[0].incomplete_retry is False
     assert red_invocations[1].incomplete_retry is True
+    assert red_invocations[2].incomplete_retry is True
 
 
 def test_client_selected_incomplete_retry_then_tools_merges(
@@ -2369,6 +2372,7 @@ def test_client_selected_empty_end_turn_twice_stays_blocked(tmp_path: Path) -> N
             "branch:roster:red-team": [
                 _hollow_end_turn_envelope("placeholder"),
                 _hollow_end_turn_envelope("tooling"),
+                _hollow_end_turn_envelope("in_progress"),
             ],
         },
     )
@@ -2383,12 +2387,13 @@ def test_client_selected_empty_end_turn_twice_stays_blocked(tmp_path: Path) -> N
         row.get("code") == "INITIAL_PHASE_EMPTY" for row in result.failed_branches
     )
     red_attempts = _red_team_attempts(result)
-    assert len(red_attempts) == 2
+    assert len(red_attempts) == 3
     assert all(attempt.status == "FAILED" for attempt in red_attempts)
-    assert red_attempts[0].session_id == red_attempts[1].session_id
+    assert red_attempts[0].session_id == red_attempts[1].session_id == red_attempts[2].session_id
     assert red_attempts[0].attempt_id != red_attempts[1].attempt_id
     red_invocations = _red_team_invocations(provider)
     assert red_invocations[1].resume is True
+    assert red_invocations[2].resume is True
     assert red_invocations[1].session_id == red_invocations[0].session_id
     first_receipt_ids = [
         row["attempt_id"]
@@ -2414,15 +2419,19 @@ def test_client_selected_hollow_without_end_turn_keeps_fresh_session(
             "branch:roster:red-team": [
                 _hollow_envelope("in_progress"),
                 _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
             ],
         },
     )
 
     red_invocations = _red_team_invocations(provider)
-    assert len(red_invocations) == 2
+    assert len(red_invocations) == 3
     assert red_invocations[1].resume is False
+    assert red_invocations[2].resume is False
     assert red_invocations[1].session_id != red_invocations[0].session_id
+    assert red_invocations[2].session_id != red_invocations[1].session_id
     assert red_invocations[1].incomplete_retry is True
+    assert red_invocations[2].incomplete_retry is True
 
 
 def _merge_journal_signature(result: Any) -> list[tuple[str, str | None, str | None]]:
@@ -2575,6 +2584,7 @@ def test_run_receipt_counts_initial_phase_empty_by_profile_id(
             "branch:roster:red-team": [
                 _hollow_envelope("in_progress"),
                 _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
             ],
         },
     )
@@ -2615,7 +2625,7 @@ def test_run_receipt_counts_initial_phase_empty_by_profile_id(
     blocked_red = _profile_id(blocked, "branch:roster:red-team")
     blocked_lib = _profile_id(blocked, "branch:roster:librarian")
     blocked_counts = blocked_receipt["initial_phase_empty_by_profile_id"]
-    assert blocked_counts == {blocked_red: 2}
+    assert blocked_counts == {blocked_red: 3}
     assert blocked_lib not in blocked_counts
 
     _terminal, _report, recovered_receipt = _seal_controller_result(
@@ -2631,6 +2641,7 @@ def test_run_receipt_counts_initial_phase_empty_by_profile_id(
 def test_client_selected_retry_prompt_contains_next_possible_step(
     tmp_path: Path,
 ) -> None:
+    from research_swarm.controller import EMPTY_LENS_RETRY_INSTRUCTION
     from research_swarm.provider import _build_prompt
 
     quote = "The official policy names the current pipeline architecture."
@@ -2662,9 +2673,9 @@ def test_client_selected_retry_prompt_contains_next_possible_step(
         for invocation in _red_team_invocations(provider)
         if invocation.incomplete_retry
     )
-    assert retry.retry_instruction == "Use tools before returning JSON."
+    assert retry.retry_instruction == EMPTY_LENS_RETRY_INSTRUCTION
     prompt = _build_prompt(retry)
-    assert "Use tools before returning JSON." in prompt
+    assert EMPTY_LENS_RETRY_INSTRUCTION in prompt
 
 
 def test_client_selected_incomplete_retry_does_not_pending_a_running_branch_under_catalog(
@@ -2826,7 +2837,7 @@ def test_client_selected_in_progress_with_fabricated_claims_is_not_completed(
                     source_id="lib-lead",
                 )
             ],
-            "branch:roster:red-team": [fabricated, fabricated],
+            "branch:roster:red-team": [fabricated, fabricated, fabricated],
         },
     )
     red_branch = next(
@@ -2836,7 +2847,7 @@ def test_client_selected_in_progress_with_fabricated_claims_is_not_completed(
     )
     assert red_branch.status == "BLOCKED"
     red_attempts = _red_team_attempts(result)
-    assert len(red_attempts) == 2
+    assert len(red_attempts) == 3
     assert all(attempt.status == "FAILED" for attempt in red_attempts)
     assert not any(
         attempt.status == "COMPLETED" for attempt in red_attempts
@@ -2902,7 +2913,7 @@ def test_client_selected_in_progress_after_tools_is_not_a_finished_title(
                     source_id="lib-lead",
                 )
             ],
-            "branch:roster:red-team": [plan, plan],
+            "branch:roster:red-team": [plan, plan, plan],
         },
     )
     red_branch = next(
@@ -2912,7 +2923,7 @@ def test_client_selected_in_progress_after_tools_is_not_a_finished_title(
     )
     assert red_branch.status == "BLOCKED"
     red_attempts = _red_team_attempts(result)
-    assert len(red_attempts) == 2
+    assert len(red_attempts) == 3
     assert all(attempt.status == "FAILED" for attempt in red_attempts)
     assert all(
         (attempt.outcome or {}).get("code") == "INITIAL_PHASE_EMPTY"
@@ -2935,7 +2946,7 @@ def test_client_selected_one_turn_zero_tools_is_not_a_finished_title(
                     source_id="lib-lead",
                 )
             ],
-            "branch:roster:red-team": [one_turn, one_turn],
+            "branch:roster:red-team": [one_turn, one_turn, one_turn],
         },
     )
     red_branch = next(
@@ -2945,7 +2956,7 @@ def test_client_selected_one_turn_zero_tools_is_not_a_finished_title(
     )
     assert red_branch.status == "BLOCKED"
     red_attempts = _red_team_attempts(result)
-    assert len(red_attempts) == 2
+    assert len(red_attempts) == 3
     assert all(attempt.status == "FAILED" for attempt in red_attempts)
 
 
