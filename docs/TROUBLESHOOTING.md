@@ -770,6 +770,16 @@ siblings; older versions failed the whole run closed. On old runs: reprocess.
 Fail-closed when the sealed Grok home has active external content, the wrong
 binary/auth, or discovery drift.
 
+The sealed `config.toml` also pins the Python interpreter (`command`) and the
+checkout (`PYTHONPATH`) of the paper-search stdio server. Those bytes are
+write-once. Switching between the global install and `uv run`, or between
+worktrees, against the same isolation home raises `BLOCKED_PROVIDER_ISOLATION`
+and names the expected interpreter and the one already sealed. Do not edit
+the sealed file. Point `RESEARCH_SWARM_GROK_ISOLATION_ROOT` at a separate
+directory for each interpreter and checkout.
+
+
+
 **Observed root cause of the former skill false positive:** Grok initializes a
 new home by deploying its own packaged skills under
 `<GROK_HOME>/bundled/skills`. `grok inspect --json` reports those rows with

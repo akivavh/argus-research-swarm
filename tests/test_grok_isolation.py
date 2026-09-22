@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import subprocess
+import sys
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -258,6 +259,31 @@ def test_prepare_is_process_scoped_immutable_and_does_not_run_grok(tmp_path: Pat
     with pytest.raises(GrokIsolationError) as drift:
         context_fixture(tmp_path)
     assert drift.value.code == "BLOCKED_PROVIDER_ISOLATION"
+
+
+def test_sealed_home_names_expected_and_found_interpreter(tmp_path: Path) -> None:
+    context = context_fixture(tmp_path)
+    config_path = context.home / "config.toml"
+    found = "C:/other-interpreter/python.exe"
+    rewritten = []
+    replaced = False
+    for line in config_path.read_text(encoding="utf-8").splitlines(keepends=True):
+        if line.startswith("command = ") and not replaced:
+            rewritten.append(f'command = "{found}"\n')
+            replaced = True
+        else:
+            rewritten.append(line)
+    assert replaced
+    config_path.write_text("".join(rewritten), encoding="utf-8")
+
+    with pytest.raises(GrokIsolationError) as drift:
+        context_fixture(tmp_path)
+
+    message = str(drift.value)
+    assert drift.value.code == "BLOCKED_PROVIDER_ISOLATION"
+    assert Path(sys.executable).resolve().as_posix() in message
+    assert found in message
+    assert "RESEARCH_SWARM_GROK_ISOLATION_ROOT" in message
 
 
 def test_pinned_marketplace_init_is_a_byte_stable_no_source_noop(tmp_path: Path) -> None:
