@@ -107,6 +107,14 @@ not as failure. `report.md` and the contract are unchanged. The receipt
 counts `capability_usage.search_result_urls_seen`. A follow-up turn is
 first-class: `continue_research` with the prior record.
 
+**Partial roster.** Preset members are non-substitutable. If a lens exhausts
+the empty-lens retry cap, the run parks `WAITING_FOR_INPUT` with kind
+`PARTIAL_ROSTER` (`accept_partial` or `retry_member`). Runs without a preset
+continue and seal `COMPLETED` with `roster_delivery` and a
+`ROSTER PARTIALLY DELIVERED` banner on `report.md` / `brief.md`. There is no
+`COMPLETED_WITH_ISSUES` terminal state; `get_research` exposes
+`roster_delivery` so a client does not parse `failed_branches`.
+
 Shipped: `everyday-decision` (four lenses: `PRIMARY_DOC_ANALYSIS`,
 `QUANTITATIVE_ANALYSIS` market, `QUANTITATIVE_ANALYSIS` cost/alternatives,
 `ADVERSARIAL_CHECK`). Default ceiling 10 M tokens; `XSearch` allowed.
@@ -697,11 +705,21 @@ was used: `WebSearch` / `WebFetch` / `XSearch`, paper-search MCP tools, lens
 owner questions, whether a `tool_policy` was applied, requested vs effective
 mode, source kinds including PDF local files, TEAM (designed, not built),
 and `search_result_urls_seen` (unique URLs returned by WebSearch/XSearch
-before any fetch).
+before any fetch). The block also copies `roster_delivery` from the receipt.
 
 A receipt sealed before this field is still auditable: `research-swarm campaign
 audit` derives the same block from `runtime/events.v1.jsonl` and marks
 `derived_from_events`.
+
+## Receipts
+
+Every sealed `final/run-receipt.v1.json` carries `roster_delivery`
+(`roster-delivery.v1`): `declared`, `merged`, and `lost_members`. The count
+is MERGED member branches versus the sealed roster, never completed
+attempts. A full panel has `lost_members: []`. The same block is copied onto
+`capability_usage` and onto MCP `get_research`. When anyone is missing,
+`report.md` and `brief.md` open with `ROSTER PARTIALLY DELIVERED`. There is
+no `COMPLETED_WITH_ISSUES` terminal state.
 
 ```text
 research-swarm campaign audit RUN_ID [RUN_ID ...]
