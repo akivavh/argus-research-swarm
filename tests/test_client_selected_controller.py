@@ -214,6 +214,7 @@ def _execute_two_member_panel(
     suffix: str,
     script: dict[str, list[Any]],
     run_id: str | None = None,
+    preset: bool = False,
 ) -> tuple[Any, ScriptedProvider]:
     librarian = candidate_profile(
         profile_id=f"fixture-librarian-{suffix}",
@@ -237,6 +238,13 @@ def _execute_two_member_panel(
         ),
     )
     provider = ScriptedProvider(_script_by_branch(script))
+    panel_request = request(mode="AUTO")
+    if preset:
+        panel_request["preset"] = {
+            "preset_id": "everyday-decision",
+            "version": "1.0.3",
+            "content_sha256": "a" * 64,
+        }
     result = ResearchController(
         provider,
         RetentionStore(tmp_path),
@@ -249,7 +257,7 @@ def _execute_two_member_panel(
         ),
         capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
     ).execute(
-        request(mode="AUTO"),
+        panel_request,
         run_id or f"run-client-selected-{suffix}",
         roster=roster,
     )
@@ -266,6 +274,7 @@ def _execute_two_member_panel_catalog(
         None,
     ]
     | None = None,
+    preset: bool = False,
 ) -> tuple[Any, ScriptedProvider, Catalog, str]:
     librarian = candidate_profile(
         profile_id=f"fixture-librarian-{suffix}",
@@ -291,6 +300,12 @@ def _execute_two_member_panel_catalog(
     catalog = Catalog(tmp_path / "catalog")
     retention = RetentionStore(tmp_path / "retention")
     panel_request = request(mode="AUTO")
+    if preset:
+        panel_request["preset"] = {
+            "preset_id": "everyday-decision",
+            "version": "1.0.3",
+            "content_sha256": "a" * 64,
+        }
     run = catalog.start_run(panel_request, "owner", "client", suffix)
 
     def profile_selection_sink(

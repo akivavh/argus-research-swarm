@@ -95,6 +95,7 @@ from .retention import RetainedArtifact, RetentionError, RetentionStore
 from .models import (
     CatalogError,
     EvidenceBranch,
+    FOLLOWUP_RESPONSE_SCHEMA,
     InputLifecycleState,
     IntakeError,
     InputRequestKind,
@@ -1381,10 +1382,19 @@ class ResearchController:
                     for item in result.pending_input_requests
                     if str(item.state) == "OPEN"
                 ]
-                if open_inputs and not self._roster_panel_finishes_with_notes(result):
+                partial_open = [
+                    item
+                    for item in open_inputs
+                    if str(item.kind) == "PARTIAL_ROSTER"
+                ]
+                if partial_open or (
+                    open_inputs and not self._roster_panel_finishes_with_notes(result)
+                ):
                     result.state = "WAITING_FOR_INPUT"
                     result.stop_reason = (
-                        "Provider-declared actionable gaps require bounded owner input."
+                        "A preset roster member exhausted the empty-lens retry cap."
+                        if partial_open
+                        else "Provider-declared actionable gaps require bounded owner input."
                     )
                     self._stop_client_selected_root(result)
                     self._emit(
@@ -1576,11 +1586,79 @@ class ResearchController:
                 raise ControllerError(
                     "RESEARCH_INPUT_BRANCH_STATE_INVALID", request.branch_id
                 )
-            if branch.status == "WAITING_FOR_INPUT":
+            if (
+                str(request.kind) == "PARTIAL_ROSTER"
+                and str(binding.response.get("answer") or "") == "accept_partial"
+            ):
+                if branch.status == "WAITING_FOR_INPUT":
+                    branch.status = "BLOCKED"
+                    branch.stop_reason = (
+                        branch.stop_reason
+                        or "Owner accepted a partial roster after the empty-lens cap."
+                    )
+                    branch.updated_at = _utc_now()
+                    last = next(
+                        (
+                            item
+                            for item in reversed(result.attempts)
+                            if item.branch_id == branch.branch_id
+                        ),
+                        None,
+                    )
+                    code = str((last.outcome or {}).get("code") or "INITIAL_PHASE_EMPTY") if last else "INITIAL_PHASE_EMPTY"
+                    if not any(
+                        row.get("branch_id") == branch.branch_id
+                        for row in result.failed_branches
+                    ):
+                        result.failed_branches.append(
+                            {
+                                "branch_id": branch.branch_id,
+                                "attempt_id": last.attempt_id if last else request.attempt_id,
+                                "code": code,
+                                "message": branch.stop_reason,
+                            }
+                        )
+                    now = _utc_now()
+                    last_attempt_id = last.attempt_id if last else request.attempt_id
+                    result.pending_input_requests[
+                        result.pending_input_requests.index(updated_request)
+                    ] = validate_pending_input_request(
+                        replace(
+                            updated_request,
+                            state=InputLifecycleState.CONSUMED,
+                            consumed_at=now,
+                            consumed_by_attempt_id=last_attempt_id,
+                        )
+                    )
+                    result.input_bindings[-1] = validate_research_input_binding(
+                        replace(
+                            binding,
+                            state=InputLifecycleState.CONSUMED,
+                            consumed_at=now,
+                            consumed_by_attempt_id=last_attempt_id,
+                        )
+                    )
+                    self._emit(
+                        "research_input_consumed",
+                        {
+                            "request_id": request.request_id,
+                            "input_id": binding.input_id,
+                            "attempt_id": last_attempt_id,
+                            "branch_id": branch.branch_id,
+                        },
+                    )
+            elif branch.status == "WAITING_FOR_INPUT":
                 branch.status = "PENDING"
                 branch.stop_reason = None
                 branch.next_possible_step = None
                 branch.updated_at = _utc_now()
+                if str(request.kind) == "PARTIAL_ROSTER":
+                    misses = self._contract_retry_miss_count(result, branch.branch_id)
+                    until = dict(result.telemetry.get("partial_roster_retry_until") or {})
+                    until[branch.branch_id] = max(
+                        misses + 1, int(until.get(branch.branch_id) or 0)
+                    )
+                    result.telemetry["partial_roster_retry_until"] = until
             self._emit(
                 "research_input_bound",
                 {
@@ -1923,7 +2001,7 @@ class ResearchController:
         ):
             return None
         contract_failures = self._contract_retry_miss_count(result, branch.branch_id)
-        if contract_failures >= EMPTY_LENS_ATTEMPT_CAP - 1:
+        if contract_failures >= self._empty_lens_cap(result, branch.branch_id) - 1:
             return None
         branch.next_possible_step = retry_step
         branch.stop_reason = None
@@ -2240,7 +2318,7 @@ class ResearchController:
         contract_misses = self._contract_retry_miss_count(result, branch.branch_id)
         retryable = (
             self._empty_retry_applies(result, branch)
-            and contract_misses < EMPTY_LENS_ATTEMPT_CAP
+            and contract_misses < self._empty_lens_cap(result, branch.branch_id)
         )
         branch.updated_at = _utc_now()
         if retryable:
@@ -2248,10 +2326,21 @@ class ResearchController:
             branch.next_possible_step = EMPTY_LENS_RETRY_INSTRUCTION
             self._checkpoint(result)
             return
-        branch.status = "BLOCKED"
-        branch.stop_reason = (
+        message = (
             "Worker returned no parseable output; this is not a finished title."
         )
+        if self._park_exhausted_roster_member(
+            result,
+            branch,
+            attempt,
+            code="WORKER_OUTPUT_MISSING",
+            message=message,
+            retry_step=EMPTY_LENS_RETRY_INSTRUCTION,
+            contract_misses=contract_misses,
+        ):
+            return
+        branch.status = "BLOCKED"
+        branch.stop_reason = message
         branch.next_possible_step = EMPTY_LENS_RETRY_INSTRUCTION
         result.failed_branches.append(
             {
@@ -2316,6 +2405,80 @@ class ResearchController:
         return branch.parent_branch_id is not None
 
     @staticmethod
+    def _empty_lens_cap(result: ControllerResult, branch_id: str) -> int:
+        raw = (result.telemetry.get("partial_roster_retry_until") or {}).get(branch_id)
+        try:
+            granted = int(raw)
+        except (TypeError, ValueError):
+            granted = EMPTY_LENS_ATTEMPT_CAP
+        return max(EMPTY_LENS_ATTEMPT_CAP, granted)
+
+    @staticmethod
+    def _should_pause_partial_roster(result: ControllerResult) -> bool:
+        return isinstance((result.request or {}).get("preset"), Mapping)
+
+    def _park_exhausted_roster_member(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        *,
+        code: str,
+        message: str,
+        retry_step: str,
+        contract_misses: int,
+    ) -> bool:
+        """Park a preset member at the empty-lens cap instead of BLOCKED.
+
+        Returns True when the branch was parked. After an owner-authorized
+        extra attempt the cap is higher than 3 and a further miss blocks.
+        """
+
+        if not self._should_pause_partial_roster(result):
+            return False
+        if contract_misses > EMPTY_LENS_ATTEMPT_CAP:
+            return False
+        binding = result.roster_bindings.get(branch.branch_id) or {}
+        role = str(binding.get("member_id") or "").strip() or branch.branch_id.rsplit(":", 1)[-1]
+        request_id = f"input-request:partial-roster:{role}"
+        if any(item.request_id == request_id for item in result.pending_input_requests):
+            return False
+        branch.status = "WAITING_FOR_INPUT"
+        branch.stop_reason = message
+        branch.next_possible_step = retry_step
+        prompt = (
+            f"ROSTER PARTIALLY DELIVERED: member {role} exhausted the empty-lens "
+            f"retry cap ({code} after {contract_misses} attempts). "
+            "Reply accept_partial to seal the remaining panel, or retry_member "
+            "to relaunch only this lens."
+        )
+        result.pending_input_requests.append(
+            validate_pending_input_request(
+                PendingInputRequest(
+                    request_id=request_id,
+                    kind=InputRequestKind.PARTIAL_ROSTER,
+                    state=InputLifecycleState.OPEN,
+                    branch_id=branch.branch_id,
+                    attempt_id=attempt.attempt_id,
+                    followup_id=f"partial-roster:{role}",
+                    prompt=prompt[:4000],
+                    response_schema=dict(FOLLOWUP_RESPONSE_SCHEMA),
+                    created_at=_utc_now(),
+                )
+            )
+        )
+        self._emit(
+            "research_input_requested",
+            {
+                "request_id": request_id,
+                "kind": "PARTIAL_ROSTER",
+                "branch_id": branch.branch_id,
+            },
+        )
+        self._checkpoint(result)
+        return True
+
+    @staticmethod
     def _batches_lots_are_terminal(result: ControllerResult) -> bool:
         """True when every BATCHES lot member has left the runnable set."""
 
@@ -2367,7 +2530,7 @@ class ResearchController:
             return False
         return (
             self._contract_retry_miss_count(result, branch.branch_id)
-            < EMPTY_LENS_ATTEMPT_CAP
+            < self._empty_lens_cap(result, branch.branch_id)
         )
 
     @staticmethod
@@ -2467,7 +2630,7 @@ class ResearchController:
         contract_misses = self._contract_retry_miss_count(result, branch.branch_id)
         retryable = (
             self._empty_retry_applies(result, branch)
-            and contract_misses < EMPTY_LENS_ATTEMPT_CAP
+            and contract_misses < self._empty_lens_cap(result, branch.branch_id)
         )
         branch.updated_at = _utc_now()
         if retryable:
@@ -2478,11 +2641,22 @@ class ResearchController:
             branch.next_possible_step = retry_step
             self._checkpoint(result)
             return
-        branch.status = "BLOCKED"
-        branch.stop_reason = (
+        blocked_message = (
             f"Initial-phase empty output (stop_reason={stop_reason!r}); "
             "this is not a finished title."
         )
+        if self._park_exhausted_roster_member(
+            result,
+            branch,
+            attempt,
+            code="INITIAL_PHASE_EMPTY",
+            message=blocked_message,
+            retry_step=retry_step,
+            contract_misses=contract_misses,
+        ):
+            return
+        branch.status = "BLOCKED"
+        branch.stop_reason = blocked_message
         branch.next_possible_step = retry_step
         result.failed_branches.append(
             {

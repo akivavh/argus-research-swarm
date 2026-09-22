@@ -87,6 +87,10 @@ class RunState(StrEnum):
 class InputRequestKind(StrEnum):
     FOLLOWUP_RESPONSE = "FOLLOWUP_RESPONSE"
     OWNER_INPUT = "OWNER_INPUT"
+    PARTIAL_ROSTER = "PARTIAL_ROSTER"
+
+
+PARTIAL_ROSTER_ANSWERS = frozenset({"accept_partial", "retry_member"})
 
 
 class InputLifecycleState(StrEnum):
@@ -996,7 +1000,11 @@ def validate_pending_input_request(
         _input_identifier(getattr(request, field_name), field_name)
     if not request.prompt.strip() or len(request.prompt) > 4000:
         raise RouteValidationError("pending input prompt must contain 1 to 4000 characters")
-    if kind not in {InputRequestKind.FOLLOWUP_RESPONSE, InputRequestKind.OWNER_INPUT}:
+    if kind not in {
+        InputRequestKind.FOLLOWUP_RESPONSE,
+        InputRequestKind.OWNER_INPUT,
+        InputRequestKind.PARTIAL_ROSTER,
+    }:
         raise RouteValidationError("unsupported pending input request kind")
     if dict(request.response_schema) != FOLLOWUP_RESPONSE_SCHEMA:
         raise RouteValidationError("pending input requests must use the frozen V1 response schema")
@@ -1075,9 +1083,17 @@ def validate_research_input_binding(
         raise RouteValidationError(f"invalid research input binding enum: {exc}") from exc
     _input_identifier(binding.input_id, "input_id")
     _input_identifier(binding.request_id, "request_id")
-    if kind not in {InputRequestKind.FOLLOWUP_RESPONSE, InputRequestKind.OWNER_INPUT}:
+    if kind not in {
+        InputRequestKind.FOLLOWUP_RESPONSE,
+        InputRequestKind.OWNER_INPUT,
+        InputRequestKind.PARTIAL_ROSTER,
+    }:
         raise RouteValidationError("unsupported research input binding kind")
     response = _followup_response(binding.response)
+    if kind is InputRequestKind.PARTIAL_ROSTER and response["answer"] not in PARTIAL_ROSTER_ANSWERS:
+        raise RouteValidationError(
+            "PARTIAL_ROSTER answer must be accept_partial or retry_member"
+        )
     if state is InputLifecycleState.OPEN:
         raise RouteValidationError("research input bindings cannot be OPEN")
     if state is InputLifecycleState.BOUND:

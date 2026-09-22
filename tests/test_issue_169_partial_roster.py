@@ -14,7 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from research_swarm.catalog import Catalog
+from research_swarm.controller import ResearchController
+from research_swarm.provider import ScriptedProvider
 from research_swarm.research_record import render_brief, render_report
+from research_swarm.retention import RetentionStore
 from research_swarm.roster_delivery import (
     ROSTER_DELIVERY_SCHEMA,
     derive_roster_delivery,
@@ -23,10 +26,14 @@ from research_swarm.roster_delivery import (
 from research_swarm.service import ResearchService
 from tests.test_client_selected_controller import (
     _execute_two_member_panel,
+    _execute_two_member_panel_catalog,
     _hollow_envelope,
+    _lookup,
+    _script_by_branch,
 )
-from tests.test_dynamic_controller import claim, output, source
+from tests.test_dynamic_controller import claim, output, profile_sink, source
 from tests.test_issue_165_empty_lens_resume import _QUOTE
+from tests.test_specialist_profiles import profile as candidate_profile
 
 
 def _merged_envelope(
@@ -296,3 +303,228 @@ def test_brief_and_report_name_role_not_only_id() -> None:
     assert "DECLARED AUDIT SOURCE INACCESSIBLE" in brief
     assert notice in brief
     assert "constraints" in brief
+
+
+def _preset_partial(tmp_path: Path, suffix: str = "issue-169-preset"):
+    return _execute_two_member_panel(
+        tmp_path,
+        suffix=suffix,
+        preset=True,
+        script={
+            "branch:roster:librarian": [
+                _merged_envelope(
+                    "https://example.com/issue-169-preset-lib",
+                    _QUOTE,
+                    source_id="lib-lead",
+                )
+            ],
+            "branch:roster:red-team": [
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+            ],
+        },
+    )
+
+
+def _partial_binding(pending: Any, answer: str) -> dict[str, Any]:
+    return {
+        "schema_version": "research-input-binding.v1",
+        "input_id": f"input:test:{pending.request_id}",
+        "request_id": pending.request_id,
+        "kind": "PARTIAL_ROSTER",
+        "response": {"answer": answer},
+        "state": "BOUND",
+        "supplied_at": "2026-09-22T00:00:00Z",
+    }
+
+
+def _resume_preset_panel(
+    tmp_path: Path,
+    result: Any,
+    *,
+    suffix: str,
+    script: dict[str, list[Any]],
+    bindings: tuple[dict[str, Any], ...],
+) -> tuple[Any, Any]:
+    librarian = candidate_profile(
+        profile_id=f"fixture-librarian-{suffix}",
+        capability="DISCOVERY",
+    )
+    red_team = candidate_profile(
+        profile_id=f"fixture-red-team-{suffix}",
+        capability="ADVERSARIAL_CHECK",
+    )
+    provider = ScriptedProvider(_script_by_branch(script))
+    resumed = ResearchController(
+        provider,
+        RetentionStore(tmp_path),
+        profile_selection_sink=profile_sink,
+        profile_lookup=_lookup(
+            {
+                (librarian["profile_id"], librarian["version"]): librarian,
+                (red_team["profile_id"], red_team["version"]): red_team,
+            }
+        ),
+        capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
+    ).execute(
+        result.request,
+        result.run_id,
+        checkpoint=result.to_dict(),
+        input_bindings=bindings,
+    )
+    return resumed, provider
+
+
+def test_preset_exhaustion_pauses_partial_roster(tmp_path: Path) -> None:
+    result, provider = _preset_partial(tmp_path)
+    assert result.state == "WAITING_FOR_INPUT"
+    pending = [row for row in result.pending_input_requests if str(row.kind) == "PARTIAL_ROSTER"]
+    assert len(pending) == 1
+    assert "accept_partial" in pending[0].prompt
+    assert "retry_member" in pending[0].prompt
+    assert "red-team" in pending[0].prompt
+    red = next(b for b in result.branches if b.branch_id == "branch:roster:red-team")
+    assert red.status == "WAITING_FOR_INPUT"
+    assert not any(row.get("branch_id") == "branch:roster:red-team" for row in result.failed_branches)
+    assert len(_red_invocations(provider)) == 3
+
+
+def _red_invocations(provider: Any) -> list[Any]:
+    return [
+        item
+        for item in provider.invocations
+        if item.branch["branch_id"] == "branch:roster:red-team"
+    ]
+
+
+def test_accept_partial_seals_lost_member(tmp_path: Path) -> None:
+    suffix = "issue-169-accept"
+    waiting, _ = _preset_partial(tmp_path / "run", suffix=suffix)
+    pending = next(
+        row for row in waiting.pending_input_requests if str(row.kind) == "PARTIAL_ROSTER"
+    )
+    resumed, _ = _resume_preset_panel(
+        tmp_path / "resume",
+        waiting,
+        suffix=suffix,
+        script={
+            "branch:roster:librarian": [],
+            "branch:roster:red-team": [],
+        },
+        bindings=(_partial_binding(pending, "accept_partial"),),
+    )
+    assert resumed.state == "COMPLETED"
+    red = next(b for b in resumed.branches if b.branch_id == "branch:roster:red-team")
+    assert red.status == "BLOCKED"
+    assert any(
+        row.get("branch_id") == "branch:roster:red-team"
+        and row.get("code") == "INITIAL_PHASE_EMPTY"
+        for row in resumed.failed_branches
+    )
+    _service, _terminal, report, receipt = _seal(tmp_path / "seal", resumed)
+    delivery = receipt["roster_delivery"]
+    assert delivery["declared"] == 2
+    assert delivery["merged"] == 1
+    assert delivery["lost_members"][0]["role"] == "red-team"
+    assert "ROSTER PARTIALLY DELIVERED" in report
+
+
+def test_retry_member_relaunches_only_that_lens(tmp_path: Path) -> None:
+    suffix = "issue-169-retry"
+    waiting, first = _preset_partial(tmp_path / "run", suffix=suffix)
+    pending = next(
+        row for row in waiting.pending_input_requests if str(row.kind) == "PARTIAL_ROSTER"
+    )
+    resumed, provider = _resume_preset_panel(
+        tmp_path / "resume",
+        waiting,
+        suffix=suffix,
+        script={
+            "branch:roster:librarian": [],
+            "branch:roster:red-team": [
+                _merged_envelope(
+                    "https://example.com/issue-169-retry-red",
+                    _QUOTE,
+                    source_id="fetched",
+                    claim_id="retry-policy",
+                )
+            ],
+        },
+        bindings=(_partial_binding(pending, "retry_member"),),
+    )
+    assert resumed.state == "COMPLETED"
+    red = next(b for b in resumed.branches if b.branch_id == "branch:roster:red-team")
+    assert red.status == "MERGED"
+    assert not any(row.get("branch_id") == "branch:roster:red-team" for row in resumed.failed_branches)
+    assert len(_red_invocations(provider)) == 1
+    assert len(_red_invocations(first)) == 3
+    _service, _terminal, report, receipt = _seal(tmp_path / "seal", resumed)
+    assert receipt["roster_delivery"]["lost_members"] == []
+    assert "ROSTER PARTIALLY DELIVERED" not in report
+
+
+def test_without_preset_exhaustion_still_completes_partial(tmp_path: Path) -> None:
+    result, _ = _scripted_partial(tmp_path / "run")
+    assert result.state == "COMPLETED"
+    red = next(b for b in result.branches if b.branch_id == "branch:roster:red-team")
+    assert red.status == "BLOCKED"
+    assert not any(str(row.kind) == "PARTIAL_ROSTER" for row in result.pending_input_requests)
+
+
+def test_provide_and_resume_dispatch_accept_partial(tmp_path: Path) -> None:
+    launches: list[str] = []
+    result, _, catalog, run_id = _execute_two_member_panel_catalog(
+        tmp_path,
+        suffix="issue-169-provide",
+        preset=True,
+        script={
+            "branch:roster:librarian": [
+                _merged_envelope(
+                    "https://example.com/issue-169-provide-lib",
+                    _QUOTE,
+                    source_id="lib-lead",
+                )
+            ],
+            "branch:roster:red-team": [
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+            ],
+        },
+    )
+    assert result.state == "WAITING_FOR_INPUT"
+    catalog.update_run(
+        run_id,
+        state="WAITING_FOR_INPUT",
+        owner_id="owner",
+        client_id="client",
+    )
+    service = ResearchService(
+        root=tmp_path / "archive",
+        owner_id="owner",
+        client_id="client",
+        catalog=catalog,
+        launcher=launches.append,
+    )
+    pending = [
+        row
+        for row in catalog.list_pending_input_requests(
+            run_id, owner_id="owner", client_id="client"
+        )
+        if row.get("kind") == "PARTIAL_ROSTER"
+    ]
+    assert len(pending) == 1
+    bound = service.provide_research_input(
+        run_id,
+        {
+            "request_id": pending[0]["request_id"],
+            "response": {"answer": "accept_partial"},
+        },
+        idempotency_key="bind-partial",
+    )
+    assert bound["input"]["kind"] == "PARTIAL_ROSTER"
+    assert service.get_research(run_id)["state"] == "PAUSED"
+    resumed = service.resume_research(run_id, idempotency_key="resume-partial")
+    assert launches == [run_id]
+    assert resumed["run_id"] == run_id
