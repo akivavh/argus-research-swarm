@@ -1,0 +1,103 @@
+{
+  "run_id": "rs_01M30A1HWJTHW9C8RQCP0HJN51",
+  "state": "COMPLETED",
+  "roster_members": [
+    {
+      "member_id": "nativo",
+      "profile_id": "claude-context-delta-nativo-20260920",
+      "focus": "Official documentation and changelog only for the claims about native behaviour."
+    },
+    {
+      "member_id": "comunidad",
+      "profile_id": "claude-context-delta-comunidad-20260920",
+      "focus": "Repos that exist, are maintained after 2026-07-19 and state a measurable effect."
+    },
+    {
+      "member_id": "campo",
+      "profile_id": "claude-context-delta-campo-20260920",
+      "focus": "Recent public discourse as dated leads with numbers when present."
+    },
+    {
+      "member_id": "verificador",
+      "profile_id": "claude-context-delta-verificador-20260920",
+      "focus": "Do not rubber-stamp. Attack the savings claims."
+    }
+  ],
+  "branches": [
+    {"branch_id": "branch:roster-root", "status": "STOPPED"},
+    {"branch_id": "branch:roster:nativo", "status": "MERGED"},
+    {"branch_id": "branch:roster:comunidad", "status": "BLOCKED"},
+    {"branch_id": "branch:roster:campo", "status": "MERGED"},
+    {"branch_id": "branch:roster:verificador", "status": "MERGED"}
+  ],
+  "failed_branches": [
+    {
+      "attempt_id": "attempt:branch:roster:comunidad:3",
+      "branch_id": "branch:roster:comunidad",
+      "code": "INITIAL_PHASE_EMPTY"
+    }
+  ],
+  "attempts": [
+    {
+      "attempt_id": "attempt:branch:roster:nativo:1",
+      "branch_id": "branch:roster:nativo",
+      "status": "COMPLETED",
+      "profile_ref": {"profile_id": "claude-context-delta-nativo-20260920"}
+    },
+    {
+      "attempt_id": "attempt:branch:roster:comunidad:1",
+      "branch_id": "branch:roster:comunidad",
+      "status": "FAILED",
+      "profile_ref": {"profile_id": "claude-context-delta-comunidad-20260920"},
+      "outcome": {"code": "INITIAL_PHASE_EMPTY"}
+    },
+    {
+      "attempt_id": "attempt:branch:roster:campo:1",
+      "branch_id": "branch:roster:campo",
+      "status": "COMPLETED",
+      "profile_ref": {"profile_id": "claude-context-delta-campo-20260920"}
+    },
+    {
+      "attempt_id": "attempt:branch:roster:verificador:1",
+      "branch_id": "branch:roster:verificador",
+      "status": "COMPLETED",
+      "profile_ref": {"profile_id": "claude-context-delta-verificador-20260920"}
+    },
+    {
+      "attempt_id": "attempt:branch:roster:comunidad:2",
+      "branch_id": "branch:roster:comunidad",
+      "status": "FAILED",
+      "profile_ref": {"profile_id": "claude-context-delta-comunidad-20260920"},
+      "outcome": {"code": "INITIAL_PHASE_EMPTY"}
+    },
+    {
+      "attempt_id": "attempt:branch:roster:comunidad:3",
+      "branch_id": "branch:roster:comunidad",
+      "status": "FAILED",
+      "profile_ref": {"profile_id": "claude-context-delta-comunidad-20260920"},
+      "outcome": {"code": "INITIAL_PHASE_EMPTY"}
+    }
+  ],
+  "roster_bindings": {
+    "branch:roster:nativo": {
+      "member_id": "nativo",
+      "profile_id": "claude-context-delta-nativo-20260920",
+      "focus": "Official documentation and changelog only for the claims about native behaviour."
+    },
+    "branch:roster:comunidad": {
+      "member_id": "comunidad",
+      "profile_id": "claude-context-delta-comunidad-20260920",
+      "focus": "Repos that exist, are maintained after 2026-07-19 and state a measurable effect."
+    },
+    "branch:roster:campo": {
+      "member_id": "campo",
+      "profile_id": "claude-context-delta-campo-20260920",
+      "focus": "Recent public discourse as dated leads with numbers when present."
+    },
+    "branch:roster:verificador": {
+      "member_id": "verificador",
+      "profile_id": "claude-context-delta-verificador-20260920",
+      "focus": "Do not rubber-stamp. Attack the savings claims."
+    }
+  }
+}

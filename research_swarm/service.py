@@ -28,6 +28,7 @@ from .roster import (
     public_roster_members,
     validate_roster,
 )
+from .roster_delivery import derive_roster_delivery, roster_partial_notice
 from .usage_ledger import UsageLedgerComputer, attach_list_summaries
 
 TERMINAL_STATES = frozenset(
@@ -3069,6 +3070,15 @@ class ResearchService:
         inaccessible_audit_notice = _inaccessible_audit_source_notice(
             inaccessible_audit_sources
         )
+        try:
+            sealed_roster = self.catalog.load_roster(run_id)
+        except Exception:
+            sealed_roster = None
+        roster_delivery = derive_roster_delivery(
+            result_dict, sealed_roster=sealed_roster
+        )
+        result_dict["roster_delivery"] = roster_delivery
+        roster_notice = roster_partial_notice(roster_delivery)
         from .research_record import (
             RECORD_ARTIFACT_ID,
             RECORD_RELATIVE_PATH,
@@ -3085,6 +3095,7 @@ class ResearchService:
             contract_document=contract_document,
             failure_notice=failure_notice,
             inaccessible_audit_notice=inaccessible_audit_notice,
+            roster_partial_notice=roster_notice,
         )
         report = render_report(record)
         result_dict["report"] = report
@@ -3207,10 +3218,6 @@ class ResearchService:
             self.owner_id,
             self.client_id,
         )
-        try:
-            sealed_roster = self.catalog.load_roster(run_id)
-        except Exception:
-            sealed_roster = None
         provider_receipts = list(result_dict.get("provider_receipts", []))
         from .source_origin import (
             annotate_source_origins,
@@ -3363,6 +3370,7 @@ class ResearchService:
             "empty_resume_attempts_by_profile_id": _empty_resume_attempts_by_profile_id(
                 result_dict
             ),
+            "roster_delivery": roster_delivery,
             "coverage_manifest": manifest,
             "sources_by_origin": dict(origin_summary),
             "n_web_exclusive": discovery_metrics["n_web_exclusive"],
@@ -4128,6 +4136,13 @@ class ResearchService:
                     response["inaccessible_audit_source_notice"] = (
                         _inaccessible_audit_source_notice(inaccessible_rows)
                     )
+                delivery = value["result"].get("roster_delivery")
+                if not isinstance(delivery, Mapping):
+                    delivery = derive_roster_delivery(value["result"])
+                response["roster_delivery"] = delivery
+                notice = roster_partial_notice(delivery)
+                if notice:
+                    response["roster_partial_notice"] = notice
         if "provider_kind" not in response:
             self._apply_provider_context(response, self._configured_provider_context())
         if value.get("input_required") is not None:

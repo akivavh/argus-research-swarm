@@ -77,7 +77,7 @@ research-swarm start --preset everyday-decision --question "..." \
 research-swarm estimate --preset everyday-decision --question "..."
 ```
 
-MCP: `list_presets`, `get_preset`, and `start_research(request, idempotency_key, preset="everyday-decision", owner_inputs={...})`. Missing required owner inputs without `--per-case` park the run in `WAITING_FOR_INPUT` before any provider call (`OWNER_INPUT`); `--per-case` dispatches immediately and each missing fact becomes a constraint to answer per case. A follow-up turn is `research-swarm continue` / `continue_research` with the prior record.
+MCP: `list_presets`, `get_preset`, and `start_research(request, idempotency_key, preset="everyday-decision", owner_inputs={...})`. Missing required owner inputs without `--per-case` park the run in `WAITING_FOR_INPUT` before any provider call (`OWNER_INPUT`); `--per-case` dispatches immediately and each missing fact becomes a constraint to answer per case. Losing a non-substitutable preset member after the empty-lens cap parks `PARTIAL_ROSTER` (`accept_partial` or `retry_member`); without a preset the run seals `COMPLETED` with `roster_delivery` and a `ROSTER PARTIALLY DELIVERED` banner. A follow-up turn is `research-swarm continue` / `continue_research` with the prior record.
 
 Author a new preset from [`templates/team-preset.template.json`](templates/team-preset.template.json). Details: [docs/operating-model.md](docs/operating-model.md#team-presets).
 

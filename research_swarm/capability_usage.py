@@ -379,6 +379,13 @@ def derive_capability_usage(
     }
     if derived_from_events:
         block["derived_from_events"] = True
+    from .roster_delivery import derive_roster_delivery
+
+    existing = result.get("roster_delivery")
+    if isinstance(existing, Mapping) and "lost_members" in existing:
+        block["roster_delivery"] = dict(existing)
+    else:
+        block["roster_delivery"] = derive_roster_delivery(result)
     return block
 
 

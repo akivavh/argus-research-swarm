@@ -42,6 +42,7 @@ def build_research_record(
     contract_document: Mapping[str, Any] | None,
     failure_notice: str,
     inaccessible_audit_notice: str,
+    roster_partial_notice: str = "",
     derived_from_seal: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     claims = [
@@ -160,6 +161,7 @@ def build_research_record(
         else None,
         "failed_branch_notice": failure_notice,
         "inaccessible_audit_notice": inaccessible_audit_notice,
+        "roster_partial_notice": roster_partial_notice,
         "error": deepcopy(result.get("error"))
         if isinstance(result.get("error"), Mapping)
         else result.get("error"),
@@ -505,27 +507,21 @@ def render_report(record: Mapping[str, Any]) -> str:
         )
 
     failure_notice = str(record.get("failed_branch_notice") or "")
-    if failure_notice:
-        if report.startswith("# Research result\n\n"):
-            report = (
-                "# Research result\n\n"
-                f"{failure_notice}\n\n"
-                + report[len("# Research result\n\n") :]
-            )
-        else:
-            report = f"{failure_notice}\n\n{report}"
-
+    roster_notice = str(record.get("roster_partial_notice") or "")
     inaccessible_audit_notice = str(record.get("inaccessible_audit_notice") or "")
-    if inaccessible_audit_notice:
-        if report.startswith("# Research result\n\n"):
-            report = (
-                "# Research result\n\n"
-                f"{inaccessible_audit_notice}\n\n"
-                + report[len("# Research result\n\n") :]
-            )
-        else:
-            report = f"{inaccessible_audit_notice}\n\n{report}"
+    report = _prepend_heading_notice(report, "# Research result", failure_notice)
+    report = _prepend_heading_notice(report, "# Research result", roster_notice)
+    report = _prepend_heading_notice(report, "# Research result", inaccessible_audit_notice)
     return report
+
+
+def _prepend_heading_notice(document: str, heading: str, notice: str) -> str:
+    if not notice:
+        return document
+    prefix = f"{heading}\n\n"
+    if document.startswith(prefix):
+        return prefix + notice + "\n\n" + document[len(prefix) :]
+    return f"{notice}\n\n{document}"
 
 
 def render_brief(record: Mapping[str, Any], *, language: str = "es") -> str:
@@ -637,4 +633,9 @@ def render_brief(record: Mapping[str, Any], *, language: str = "es") -> str:
             lines.append(f"- {item}")
     else:
         lines.append("- " + ("Ningún hueco explícito en el ledger." if es else "No explicit gap in the ledger."))
-    return "\n".join(lines) + "\n"
+    brief = "\n".join(lines) + "\n"
+    roster_notice = str(record.get("roster_partial_notice") or "")
+    inaccessible_audit_notice = str(record.get("inaccessible_audit_notice") or "")
+    brief = _prepend_heading_notice(brief, "# Brief", roster_notice)
+    brief = _prepend_heading_notice(brief, "# Brief", inaccessible_audit_notice)
+    return brief

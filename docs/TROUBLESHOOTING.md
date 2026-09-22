@@ -20,7 +20,7 @@ frozen contract and the report **without paying for a new run** — see
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
 | `final/brief.md` | COMPLETED preset runs only: derivation of the sealed contract (decision, sourced table, cheaper option, checks before deciding, dated sources, not-verified). Not a second source of truth. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `verification` (`mode: off` or the adversarial block with `pre_verification` on the receipt, sampled coverage, and survival among judged claims — unsampled is not refuted), `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `empty_resume_attempts_by_profile_id` (same plus `WORKER_OUTPUT_MISSING`; sealed cap of 3 empty-lens attempts per profile, issue #165), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/single_origin/leads/verified_via/supporting_claims/contradicting_claims by host class `x`/`web`/`local`), plus `claims_basis` — `published_contract` when the claim counters were recomputed on the emitted subset, `ledger` otherwise — and `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools` from the dispatched contracts, omitted when the request had no policy), `branch_budget` (`max_per_lens` / `max_total` / `max_waves`, `0/0/0` when the request omitted it; a cap of `0` is zero and `null` is the declared absence of a cap), `proposals` (`emitted` / `executed` / `skipped_by_reason` from worker `branch_proposals` and `branch_proposal_*` events), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds, `search_result_urls_seen`; native `calls` reuse `sources_by_origin.tool_calls`), `context_budget` (attached-material token estimate `canonical_bytes/3`, share of the per-lens budget, sealed `warn_threshold` from the request, lens input-token min/median/max from envelopes, retained claims), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation), `prior_record` (continuations only: `parent_run_id`, `parent_claims`, `projected_claims`, `omitted_claims`, `projection_tokens` — see [prior_record](#prior_record-continuation-ingest); a root run has no such key). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `verification` (`mode: off` or the adversarial block with `pre_verification` on the receipt, sampled coverage, and survival among judged claims — unsampled is not refuted), `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `roster_delivery` (`declared` / `merged` / `lost_members` from MERGED branches vs the sealed roster, never from completed attempts; `lost_members: []` on a full panel), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `empty_resume_attempts_by_profile_id` (same plus `WORKER_OUTPUT_MISSING`; sealed cap of 3 empty-lens attempts per profile, issue #165), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/single_origin/leads/verified_via/supporting_claims/contradicting_claims by host class `x`/`web`/`local`), plus `claims_basis` — `published_contract` when the claim counters were recomputed on the emitted subset, `ledger` otherwise — and `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools` from the dispatched contracts, omitted when the request had no policy), `branch_budget` (`max_per_lens` / `max_total` / `max_waves`, `0/0/0` when the request omitted it; a cap of `0` is zero and `null` is the declared absence of a cap), `proposals` (`emitted` / `executed` / `skipped_by_reason` from worker `branch_proposals` and `branch_proposal_*` events), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds, `search_result_urls_seen`, `roster_delivery`; native `calls` reuse `sources_by_origin.tool_calls`), `context_budget` (attached-material token estimate `canonical_bytes/3`, share of the per-lens budget, sealed `warn_threshold` from the request, lens input-token min/median/max from envelopes, retained claims), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation), `prior_record` (continuations only: `parent_run_id`, `parent_claims`, `projected_claims`, `omitted_claims`, `projection_tokens` — see [prior_record](#prior_record-continuation-ingest); a root run has no such key). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
@@ -369,6 +369,42 @@ If a declared audit target (including a seed URL) reaches terminal state as
 INACCESSIBLE`. `final/run-receipt.v1.json` records
 `inaccessible_audit_source_count`, IDs, and the exact gaps. This is a material
 scope failure even when sibling evidence completes normally.
+
+### Roster partially delivered
+
+When fewer roster members merge than the sealed roster declared, the run
+still terminates `COMPLETED` (there is no `COMPLETED_WITH_ISSUES` state).
+`final/run-receipt.v1.json` → `roster_delivery` is the first-class block:
+`declared`, `merged`, and `lost_members` (`profile_id`, `branch_id`, `role`,
+`focus`, `code`, `attempts`). Counts come from branch status `MERGED` versus
+the sealed roster, not from completed attempts. `capability_usage` repeats
+the same block. MCP `get_research` returns `roster_delivery` and, when
+anyone is missing, `roster_partial_notice` — do not parse `failed_branches`
+for this. A full panel has `lost_members: []` and no banner.
+
+`final/report.md` and `final/brief.md` open with
+`ROSTER PARTIALLY DELIVERED: N of M members merged; missing: <role> (<code>
+after <n> attempts)`, next to `DECLARED AUDIT SOURCE INACCESSIBLE`. The
+banner names the missing member's role (roster `member_id`), not only the
+profile id.
+
+Without a team preset the run seals as this partial panel. With a
+`team-preset.v1` whose members are non-substitutable, exhausting the empty-lens
+cap parks `WAITING_FOR_INPUT` instead; see [`PARTIAL_ROSTER`](#partial_roster).
+
+```
+python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('roster_delivery'))"
+```
+
+### `PARTIAL_ROSTER`
+
+Kind on `pending_input_requests` when a team-preset run loses a
+non-substitutable member after the empty-lens retry cap. The run is
+`WAITING_FOR_INPUT`. Options: `accept_partial` (seal the panel with
+`roster_delivery` and the banner above) or `retry_member` (relaunch only
+that lens). Answer with `provide_research_input`, then `resume_research`.
+Same pause mechanism as `OWNER_INPUT`. Runs without a preset do not emit
+this kind; they continue and label the result partial.
 
 ### `LIVE_CAMPAIGN_TOKEN_REQUIRED`
 
