@@ -1,10 +1,42 @@
 # Argus Research Swarm
 
-[![CI](https://github.com/akivavh/argus-research-swarm/actions/workflows/ci.yml/badge.svg)](https://github.com/akivavh/argus-research-swarm/actions/workflows/ci.yml)
+A local, source-first research runtime that your coding agents call over MCP or the CLI. Workers are Grok CLI sessions on the Grok subscription you already have.
+
+**Requires:** Python 3.11–3.14, [uv](https://docs.astral.sh/uv/), and an authenticated Grok CLI. Windows-first; POSIX paths are documented beside each Windows example.
+
+**Limits:** Grok CLI workers only; a Grok subscription or API key ([Grok Build](https://docs.x.ai/build/overview)); no other provider; Windows-first. `/deep-research` is a related first-party workflow whose output Argus does not replace but can retain and verify.
+
+- **Sealed evidence.** Source bytes stay hashed; `verify_run` reports `seal_digest_state: MATCHED` ([After start](docs/operating-model.md#after-start)).
+- **Presets park before spend.** A missing owner input stays `WAITING_FOR_INPUT` with no provider call ([Team presets](docs/operating-model.md#team-presets)).
+- **Ceiling at intake.** `usage_budget` is estimated before start and closed on `final/run-receipt.v1.json` ([Sizing a run](docs/operating-model.md#sizing-a-run)).
+
+For developers running Claude Code or Codex who want a sealed run, not a chat transcript.
+
+```jsonc
+{
+  "mcpServers": {
+    "research-swarm": {
+      "command": "research-swarm",
+      "args": ["mcp"],
+      "env": {
+        // Windows: D:\ResearchSwarm\isolation. POSIX: $HOME/research-swarm/isolation.
+        "RESEARCH_SWARM_GROK_ISOLATION_ROOT": "D:\\ResearchSwarm\\isolation",
+        // Windows: %USERPROFILE%\.grok\auth.json. POSIX: $HOME/.grok/auth.json.
+        "RESEARCH_SWARM_GROK_AUTH_PATH": "C:\\Users\\me\\.grok\\auth.json"
+      }
+    }
+  }
+}
+```
+
+Missing `env` fails the first start with `MISSING_ISOLATION_CONFIG`. [Quickstart (MCP, 10 minutes)](#quickstart-mcp-10-minutes).
+
+## What the runtime does
 
 ![Argus Panoptes — watcher of sources](assets/poster.png)
 
 Argus Panoptes — watcher of sources. Verify the decided. Discover the unseen.
+
 
 `research-swarm` is a local, durable, source-first research runtime. Any MCP or CLI client — Claude Code, Codex, Cursor, or the command line — drives the same controller, catalog, and archive. Plugins and skills are adapters, not the product.
 
@@ -28,7 +60,6 @@ Do not reconstruct it from `controller.py`.
 
 Social posts and community content can open a lead. They are never enough authority for a claim about the world. If a reference cannot be followed, the run keeps the gap, the cause, and the next possible step. It does not invent a close.
 
-## What the runtime does
 
 ```text
 question / signal / URL
@@ -83,7 +114,7 @@ Author a new preset from [`templates/team-preset.template.json`](templates/team-
 
 ## Requirements
 
-Python 3.11–3.14, [`uv`](https://docs.astral.sh/uv/), and an authenticated Grok CLI. The runtime asks for `grok-4.6`; the locally observed backend is recorded separately and is not a silent fallback.
+Python 3.11–3.14, [`uv`](https://docs.astral.sh/uv/), and an authenticated Grok CLI. Windows is the primary operating system; POSIX (Linux and macOS) is supported with the path forms in Setup and MCP. CI runs the suite on `ubuntu-latest` and `windows-latest`, Python 3.13 ([.github/workflows/ci.yml](.github/workflows/ci.yml)). macOS is not in that matrix. The runtime asks for `grok-4.6`; the locally observed backend is recorded separately and is not a silent fallback.
 
 ## Security model
 
@@ -113,7 +144,9 @@ Or install the CLI as a tool:
 uv tool install .
 ```
 
-The archive lives at `%LOCALAPPDATA%\ResearchSwarm` on Windows, or `$XDG_DATA_HOME/research-swarm` / `~/.local/share/research-swarm` elsewhere. Override with `RESEARCH_SWARM_ROOT`.
+From a checkout, the interpreter is `.venv\Scripts\python.exe` on Windows and `.venv/bin/python` on POSIX.
+
+The archive lives at `%LOCALAPPDATA%\ResearchSwarm` on Windows, or `$XDG_DATA_HOME/research-swarm` / `~/.local/share/research-swarm` on POSIX. Override with `RESEARCH_SWARM_ROOT`.
 
 ## Setup
 
@@ -122,10 +155,10 @@ register the server as `command` + `args` only; they do not inherit a custom
 `env` block unless you add one. Export these in the process that launches
 `research-swarm mcp` (or in the shell before `research-swarm start`):
 
-| Variable | What it is |
-| --- | --- |
-| `RESEARCH_SWARM_GROK_ISOLATION_ROOT` | A writable directory the engine seals as the worker home. It is not your interactive Grok config. |
-| `RESEARCH_SWARM_GROK_AUTH_PATH` | A **reference** to the Grok credential file. Authentication bytes are never copied or serialized; Grok's credential manager consumes the path. |
+| Variable | What it is | Windows | POSIX |
+| --- | --- | --- | --- |
+| `RESEARCH_SWARM_GROK_ISOLATION_ROOT` | A writable directory the engine seals as the worker home. It is not your interactive Grok config. | `%LOCALAPPDATA%\ResearchSwarm\isolation` | `$HOME/.local/share/research-swarm/isolation` |
+| `RESEARCH_SWARM_GROK_AUTH_PATH` | A **reference** to the Grok credential file. Authentication bytes are never copied or serialized; Grok's credential manager consumes the path. | `%USERPROFILE%\.grok\auth.json` | `$HOME/.grok/auth.json` |
 
 Without both, intake rejects the request with `MISSING_ISOLATION_CONFIG` before a run exists. `research-swarm doctor` checks the binary, the auth reference, and that the isolation root is writable.
 
@@ -153,9 +186,11 @@ research-swarm artifacts RUN_ID
 research-swarm verify RUN_ID
 ```
 
+POSIX local source: `--local-source "/path/to/audit.canvas"`.
+
 `start` requires `--roster`: the exact resolved `roster.v2` JSON (object, `@path`, or `-` for stdin; sealed `roster.v1` documents still start). Grok is research-only and cannot invent the roster. Default catalog flow: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start` with that roster. Imported catalogs are seed material. There is no `research-swarm resolve-roster` verb; produce the roster through MCP or by assembling roster JSON. Owner/admin profile verbs live under `research-swarm profiles` (`register`, `import-candidate`, `import-candidate-bundle`, `adapt`, `normalize`) and are never MCP tools. `profiles normalize` rewrites a live registry that a pre-#72 engine rehashed; see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#panel_invalid--profile_invalid). What each catalog step *means* is [docs/operating-model.md](docs/operating-model.md).
 
-The request form is `"local_sources": ["C:\\path\\to\\audit.canvas"]`; the CLI
+The request form is `"local_sources": ["C:\\path\\to\\audit.canvas"]` on Windows and `"local_sources": ["/path/to/audit.canvas"]` on POSIX; the CLI
 flag `--local-source` is repeatable. Supported audit formats include `.canvas`,
 `.md`, `.json`, and `.pdf` (PDF text extraction is not OCR). The worker prompt
 budget is bytes of canonical text the host embeds, not the file's container
@@ -188,16 +223,43 @@ frozen topology.
 
 Other CLI verbs: `provide-input`, `resume`, `continue`, `cancel`, `read-artifact`.
 
+## Quickstart (MCP, 10 minutes)
+
+1. Install: `uv tool install .` from this checkout. A local interpreter is `.venv\Scripts\python.exe` on Windows and `.venv/bin/python` on POSIX.
+2. Register the server with the `env` block in [MCP](#mcp). Windows: isolation `%LOCALAPPDATA%\ResearchSwarm\isolation`, auth `%USERPROFILE%\.grok\auth.json`. POSIX: isolation `$HOME/.local/share/research-swarm/isolation`, auth `$HOME/.grok/auth.json`.
+3. `research-swarm doctor` must pass in that same environment.
+4. Call `start_research` with `preset="everyday-decision"`. Missing owner inputs park the run in `WAITING_FOR_INPUT` before any provider call.
+
+```text
+start_research(
+  request={"question": "Which maintained open-source MCP servers expose deep research to Claude Code and Codex, and what does each retain as evidence?"},
+  idempotency_key="<fresh-key>",
+  preset="everyday-decision",
+  owner_inputs={"budget": "no purchase", "location": "international", "constraints": "open-source MCP only", "as_of": "2026-09-22"}
+)
+```
+
+5. Poll `get_research(run_id)` no faster than `poll_after_ms`.
+6. On `COMPLETED`, read `final/brief.md`. Windows: `%LOCALAPPDATA%\ResearchSwarm\runs\<run_id>\final\brief.md`. POSIX: `${XDG_DATA_HOME:-$HOME/.local/share}/research-swarm/runs/<run_id>/final/brief.md`.
+
+`MISSING_ISOLATION_CONFIG` on that first call means the registration had no `env` block. Add both variables and use a new idempotency key.
+
 ## MCP
 
-The stdio server name is `research-swarm`. After `uv sync` or `uv tool install`:
+The stdio server name is `research-swarm`. After `uv sync` or `uv tool install`, paste this block into Claude Code or Codex. Walkthrough: [Quickstart (MCP, 10 minutes)](#quickstart-mcp-10-minutes).
 
-```json
+```jsonc
 {
   "mcpServers": {
     "research-swarm": {
       "command": "research-swarm",
-      "args": ["mcp"]
+      "args": ["mcp"],
+      "env": {
+        // Writable worker home, not your interactive Grok config. Windows: %LOCALAPPDATA%\ResearchSwarm\isolation. POSIX: $HOME/.local/share/research-swarm/isolation.
+        "RESEARCH_SWARM_GROK_ISOLATION_ROOT": "%LOCALAPPDATA%\\ResearchSwarm\\isolation",
+        // Reference to the Grok credential file. Bytes are never copied. Windows: %USERPROFILE%\.grok\auth.json. POSIX: $HOME/.grok/auth.json.
+        "RESEARCH_SWARM_GROK_AUTH_PATH": "%USERPROFILE%\\.grok\\auth.json"
+      }
     }
   }
 }
@@ -303,8 +365,11 @@ Historical 2026-09-07 same-question table:
 
 Regenerate from sealed runs (no provider call):
 
-```
+```bash
+# Windows
 python scripts/usage_table_from_sealed_runs.py --manifest scripts/data/issue138_usage_ids.json --runs-dir %LOCALAPPDATA%/ResearchSwarm/runs --historical
+# POSIX
+python scripts/usage_table_from_sealed_runs.py --manifest scripts/data/issue138_usage_ids.json --runs-dir "${XDG_DATA_HOME:-$HOME/.local/share}/research-swarm/runs" --historical
 ```
 
 Each `--run` needs `--recorded-seal` (catalog `seal_sha256`, else
