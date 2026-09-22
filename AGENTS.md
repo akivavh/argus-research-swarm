@@ -1,300 +1,141 @@
-# Instrucciones del repositorio
+# Repository instructions
 
 ## CRITICAL CONSTRAINTS (always apply, never summarize away)
 
-- NUNCA leas archivos >500 líneas completos.
-- Usa siempre grep con contexto o Read por rangos (offset + limit).
-- Los JSON de runs / artefactos (3-7 MB) SOLO se consultan con python -c
-  imprimiendo campos concretos. Nunca con Read completo.
-- Si necesitas más de un archivo grande, pide confirmación explícita primero.
+- NEVER read a file longer than 500 lines in one call.
+- Always use grep with context, or Read by range (offset + limit).
+- Run and artifact JSON (3–7 MB) is queried only with `python -c` printing specific fields. Never Read the whole file.
+- If you need more than one large file, ask for explicit confirmation first.
 
 ---
 
-## La ley
+## The law
 
-Once reglas. Cada una dice por qué mecanismo se exige, cuando lo tiene. Una
-regla sin mecanismo es una intención, no un control — y este repositorio existe
-porque esa diferencia importa.
+Eleven rules. Each one names the mechanism that enforces it, when it has one. A rule without a mechanism is an intention, not a control — and this repository exists because that difference matters.
 
-Las que están respaldadas por un mecanismo de Grok o del repo se marcan como
-tales. Las demás son política de este proyecto: se siguen igual, pero no se
-presentan como si el producto las impusiera.
+Rules backed by a Grok or repository mechanism are marked as such. The others are policy of this project: follow them the same way, but do not present them as if the product imposed them.
 
-### Orden y entendimiento
+### Order and understanding
 
-**R1 · El orden lo fija la ley, no el agente.**
-Si hay un gate roto, va primero. Ningún trabajo posterior se puede verificar
-mientras el instrumento que lo mide sea poco fiable.
+**R1 · The law sets the order, not the agent.**
+A broken gate comes first. Later work cannot be verified while the instrument that measures it is unreliable.
 
-**R2 · Carpeta trusted o los hooks se saltan en silencio.**
-Los hooks de `.grok/hooks/` solo corren si la carpeta está en
-`~/.grok/trusted_folders.toml` (`grok --trust` o `/hooks-trust`). Sin trust no
-fallan ni avisan: simplemente no existen. **Cada worktree es una carpeta
-distinta: hay que añadirlo a `trusted_folders.toml` antes de lanzar grok en
-él.** Comprueba con `grok inspect --json` que `projectTrusted` es `true` y que
-los hooks aparecen con `source: project` antes de fiarte de ellos.
+**R2 · An untrusted folder silently skips the hooks.**
+Hooks in `.grok/hooks/` run only when the folder is listed in `~/.grok/trusted_folders.toml` (`grok --trust` or `/hooks-trust`). Without trust they do not fail and they do not warn: they simply do not exist. **Each worktree is a different folder: add it to `trusted_folders.toml` before launching grok in it.** Check `grok inspect --json` that `projectTrusted` is `true` and that the hooks appear with `source: project` before trusting them.
 
-**R3 · Se trabaja contra criterios de éxito, no contra pasos imperativos.**
-Antes de escribir código, di en una frase qué tiene que ser cierto al final.
-Si no puedes escribirla, todavía no entiendes la tarea.
+**R3 · Work against success criteria, not imperative steps.**
+Before writing code, say in one sentence what has to be true at the end. If you cannot write it, you do not yet understand the task.
 
-Para un cambio grande o de alcance dudoso, usa **plan mode** (`/plan`): fuera de
-`plan.md` las ediciones **se rechazan incluso bajo `--yolo`**. Es un bloqueo real
-de escritura, no una intención — la única forma en este producto de garantizar
-que no se toque código antes de acordar el plan.
+For a large change or one whose scope is doubtful, use **plan mode** (`/plan`): outside `plan.md`, edits **are rejected even under `--yolo`**. That is a real write block, not an intention — the only way in this product to guarantee that code is not touched before the plan is agreed.
 
-**R4 · Issue ambiguo → preguntar antes de escribir.**
-Elegir una interpretación y avanzar produce trabajo que hay que tirar. Preguntar
-cuesta un turno.
+**R4 · An ambiguous issue → ask before writing.**
+Picking an interpretation and proceeding produces work that has to be thrown away. Asking costs one turn.
 
-### Investigación y código
+### Research and code
 
-**R5 · Lo que vaya a un issue, un commit o una decisión, entra por el MCP del
-swarm.** *(política de este proyecto, no del producto)*
-`web_search` y `web_fetch` están encendidos y puedes usarlos para orientarte —
-leer una página de error, mirar una firma de API. La distinción no es la
-herramienta, es qué se apoya en el resultado: una corrida del swarm deja
-fuentes, claims y contrato verificables; una búsqueda deja una afirmación tuya.
-Para orientarte, cualquiera de las dos. Para sostener una decisión, el swarm.
+**R5 · What goes into an issue, a commit, or a decision comes through the swarm MCP.** *(project policy, not the product)*
+`web_search` and `web_fetch` are on and you may use them to orient yourself — read an error page, check an API signature. The distinction is not the tool. It is what the result is allowed to support: a swarm run leaves sources, claims, and a verifiable contract; a search leaves an assertion of yours. Either is fine for orientation. For a decision, the swarm.
 
-**Foco de las corridas (Akiva, 2026-09-12; política, no gate automático).**
-Toda nueva corrida de este trabajo debe aportar a mejorar Argus y estar ligada
-al issue concreto que se resuelve: pregunta pendiente, decisión que cambiaría
-con la respuesta, evidencia esperada y criterio de aceptación. No usar temas
-ajenos como carga de prueba por conveniencia. Las leyes de diseño quedan
-pausadas; conservar sus resultados, sin nuevas corridas sobre ese material.
+**Run focus (maintainer, 2026-09-12; policy, not an automatic gate).**
+Every new run of this work must improve Argus and be tied to the concrete issue being solved: the open question, the decision the answer would change, the expected evidence, and the acceptance criterion. Do not use an unrelated topic as a convenient test load. The design-law runs stay paused; keep their results, and do not start new runs on that material.
 
-Antes de construir o ampliar, inventariar código, decisiones, contratos y
-validadores existentes, y contrastar mecanismos nativos, documentación oficial
-e implementaciones públicas mantenidas que resuelvan el mismo problema.
-Registrar alternativas, fuentes, compatibilidad, mantenimiento/licencia,
-reutilización posible y gap concreto. No encontrar algo no demuestra que no
-exista. El benchmark externo no se sustituye por opiniones de agentes.
+Before building or extending, inventory existing code, decisions, contracts, and validators, and compare native mechanisms, current official documentation, and maintained public implementations that solve the same problem. Record alternatives, sources, compatibility, maintenance and license, possible reuse, and the concrete gap. Not finding something does not prove it does not exist. An external benchmark is not replaced by agent opinions.
 
-La investigación busca evidencia a favor y en contra; puede concluir reutilizar,
-adaptar, no construir o dejar la decisión pendiente. Ajustar perfiles, focos e
-instrucciones a la pregunta; Heavy web es material previo no confiable hasta
-verificarlo y retener fuentes por el swarm. Una búsqueda no obliga a otra corrida:
-reusar evidencia vigente y preferir diagnóstico/replay offline cuando baste.
+Research looks for evidence for and against; it may conclude reuse, adapt, do not build, or leave the decision open. Fit profiles, focus, and instructions to the question. Prior "Heavy web" material is unreliable until the swarm verifies it and retains sources. One search does not oblige another run: reuse evidence that is still current, and prefer offline diagnosis or replay when that is enough.
 
-Un canario debe ejercitar el comportamiento del issue y cumplir sus gates; un
-informe sobre Argus no reemplaza esa prueba. Si cambia pregunta, material o
-configuración, crear una referencia comparable antes de afirmar mejora; no
-comparar el nuevo tema con las leyes antiguas como si fuera un par controlado.
-Documentar beneficio marginal y coste previsto antes de cada nueva llamada de
-proveedor. Techo vigente: 80 % de la cuota semanal total, no objetivo de gasto.
-Esta política no autoriza un bucle autónomo de corridas ni compras de créditos.
-Actualizar el issue con evidencia, decisión, limitaciones y estado; no cerrar
-por tener más fuentes o por autodeclarar una mejora.
+A canary must exercise the issue's behavior and meet its gates. A report about Argus does not replace that test. If the question, material, or configuration changes, create a comparable reference before claiming an improvement. Do not compare the new topic with the old design-law runs as if they were a controlled pair. Document the marginal benefit and the expected cost before each new provider call. The current ceiling is 80% of the total weekly quota, not a spending target. This policy does not authorize an autonomous run loop or credit purchases. Update the issue with evidence, the decision, limitations, and status. Do not close it because there are more sources, or because an improvement was self-declared.
 
-**R6 · Un subagente cuando el trabajo lo justifique.** *(criterio, no umbral)*
-Los casos son: research que leería muchos archivos, tareas independientes en
-paralelo, una revisión con perspectiva fresca, verificación antes de commit, o
-una tarea lateral que inundaría el contexto principal. Para un arreglo rápido o
-pasos secuenciales dependientes, el prompt principal sale más barato.
+**R6 · One subagent when the work justifies it.** *(a criterion, not a threshold)*
+The cases are: research that would read many files, independent tasks in parallel, a review with a fresh perspective, verification before commit, or a side task that would flood the main context. For a quick fix or dependent sequential steps, the main prompt is cheaper.
 
-Lo que sí es regla dura del producto: **la profundidad máxima es 1**. Un
-subagente no puede lanzar otro; la llamada falla con error de profundidad.
+The hard product rule: **maximum depth is 1**. A subagent cannot launch another; the call fails with a depth error.
 
-**R7 · Test primero, luego pasarlo.**
-Un test que se escribe después de la corrección tiende a describir lo que el
-código hace, no lo que debería hacer.
+**R7 · Write the test first, then make it pass.**
+A test written after the correction tends to describe what the code does, not what it should do.
 
-**R8 · Tras dos hipótesis fallidas se instrumenta.**
-Deja de proponer causas y mide. En este repositorio, tres arreglos por hipótesis
-fallaron contra un race de aislamiento; un instrumento lo resolvió al primer
-intento.
+**R8 · After two failed hypotheses, instrument.**
+Stop proposing causes and measure. In this repository, three hypothesis-driven fixes failed against an isolation race; an instrument solved it on the first try.
 
-### Cierre
+### Closing
 
-**R9 · La suite decide si está terminado. Tu resumen no es evidencia.**
-Mecanismo: el hook `Stop` corre `scripts/verify_gate.py`. Si la suite no está
-verde devuelve `{"decision":"block"}` y el turno no termina. No puedes
-saltártelo, y decir "está listo" no cambia lo que devuelve.
+**R9 · The suite decides whether it is finished. Your summary is not evidence.**
+Mechanism: the `Stop` hook runs `scripts/verify_gate.py`. If the suite is not green it returns `{"decision":"block"}` and the turn does not end. You cannot skip it, and saying "it is ready" does not change what it returns.
 
-**R10 · Un flaky se demuestra arreglado con 20 corridas verdes.**
-`VERIFY_REPEAT=20 python scripts/verify_gate.py`. Una corrida verde no dice nada
-sobre un test intermitente. Y un flaky NO se arregla marcándolo `skip`, `xfail`
-ni borrándolo: el hook `PreToolUse` (`scripts/guard_tests.py`) rechaza esas
-ediciones. Se arregla la carrera que lo causa.
+**R10 · A flaky test is shown fixed by 20 green runs.**
+`VERIFY_REPEAT=20 python scripts/verify_gate.py`. One green run says nothing about an intermittent test. A flaky test is NOT fixed by marking it `skip` or `xfail`, or by deleting it: the `PreToolUse` hook (`scripts/guard_tests.py`) rejects those edits. Fix the race that causes it.
 
-**R11 · Un turno muerto por `max_turns` o `no_progress` no cuenta como
-terminado.**
-En esos casos dispara `StopCancelled`, no `Stop`: **el gate nunca llegó a
-correr**. Queda registrado en `.grok/gate-ceded.jsonl`. Si el turno acabó así,
-el trabajo no está verificado — se relanza.
+**R11 · A turn that dies from `max_turns` or `no_progress` does not count as finished.**
+Those cases fire `StopCancelled`, not `Stop`: **the gate never ran**. It is recorded in `.grok/gate-ceded.jsonl`. If the turn ended that way, the work is not verified — relaunch it.
 
-**Y de ahí sale cómo se lanza el trabajo largo.** Un `--max-turns` alto como
-bucle es contraproducente: cuanto más alto, más probable que el turno muera por
-límite en vez de terminar — y ese final **salta el gate**. La forma documentada
-es la contraria:
+**That is why long work is launched this way.** A high `--max-turns` used as a loop is counterproductive: the higher it is, the more likely the turn dies at the limit instead of finishing — and that ending **skips the gate**. The documented form is the opposite:
 
 ```bash
-grok --yolo --output-format json -p "<objetivo acotado>"
-grok -c --yolo --output-format json -p "sigue"     # encadena turnos
+grok --yolo --output-format json -p "<bounded objective>"
+grok -c --yolo --output-format json -p "continue"     # chains turns
 ```
 
-Turnos cortos encadenados con `-c` / `--resume`. Cada uno cierra con su `Stop`,
-o sea con la suite corrida. Un turno gigante apuesta todo a no chocar con el
-límite.
+Short turns chained with `-c` / `--resume`. Each one ends with its `Stop`, which means the suite ran. A giant turn bets everything on not hitting the limit.
 
-**El orden importa y no es cosmético.** `-p` es `--single <PROMPT>`: el objetivo
-es *su valor*, no un argumento posicional posterior. Si escribes
-`grok -p --yolo … "<objetivo>"`, el parser encuentra `--yolo` donde esperaba el
-texto y aborta en un segundo con `error: a value is required for '--single
-<PROMPT>'`. Verificado en 1.0.5 el 2026-08-27, tras fallar así el primer intento
-de corrida real.
+**The order is not cosmetic.** `-p` is `--single <PROMPT>`: the objective is *its value*, not a later positional argument. If you write `grok -p --yolo … "<objective>"`, the parser finds `--yolo` where it expected the text and aborts in a second with `error: a value is required for '--single <PROMPT>'`. Verified on 1.0.5 on 2026-08-27, after the first real run failed that way.
 
-Notas de la CLI, medidas el 2026-08-27 sobre 1.0.5:
+CLI notes, measured on 2026-08-27 against 1.0.5:
 
-- `--yolo` **no aparece en `--help`**: es un alias oculto de `--always-approve`.
-  Funciona (`grok --yolo --help` sale con 0), pero lo que está documentado es el
-  nombre largo.
-- Plan mode **sí existe en headless**, como `--permission-mode plan`. No es solo
-  de la TUI, así que R3 se puede exigir también en una corrida no interactiva.
-- `--max-turns` solo tiene efecto en headless (`-p` / `--single`); en la TUI se
-  ignora.
+- `--yolo` **does not appear in `--help`**: it is a hidden alias of `--always-approve`. It works (`grok --yolo --help` exits 0), but the documented name is the long one.
+- Plan mode **does exist headless**, as `--permission-mode plan`. It is not TUI-only, so R3 can be required on a non-interactive run too.
+- `--max-turns` only takes effect headless (`-p` / `--single`); the TUI ignores it.
 
 ---
 
-## Cómo se verifica cada cosa
+## How each thing is verified
 
-| Qué | Con qué |
+| What | With what |
 |---|---|
-| Qué configuración está en efecto | `grok inspect --json` (incluye `configWarnings`) |
-| Si la suite está verde | `python scripts/verify_gate.py` — sin salida = verde |
-| Si un flaky quedó arreglado | `VERIFY_REPEAT=20 python scripts/verify_gate.py` |
-| Si el gate cedió alguna vez | `.grok/gate-ceded.jsonl` |
-| Una corrida del swarm | sus artefactos, no el reporte de quien la lanzó |
+| Which configuration is in effect | `grok inspect --json` (includes `configWarnings`) |
+| Whether the suite is green | `python scripts/verify_gate.py` — no output means green |
+| Whether a flaky test was fixed | `VERIFY_REPEAT=20 python scripts/verify_gate.py` |
+| Whether the gate ever ceded | `.grok/gate-ceded.jsonl` |
+| A swarm run | its artifacts, not the report of whoever launched it |
 
-## Cómo lee el gate el resultado de la suite
+## How the gate reads the suite result
 
-No por el código de salida de pytest: en esta máquina pytest termina con error
-aunque los tests pasen, porque su limpieza de temporales aborta. El gate decide
-en tres niveles: el resumen de pytest; si no hay resumen, la barra de progreso
-(`.` pasa, `s` skip, `F` falla, `E` error) siempre que haya llegado al 100%; y
-si no hay ninguno de los dos, **no puede afirmar que la suite pase** y bloquea
-con la salida cruda. No saberlo no es lo mismo que estar verde.
+Not by pytest's exit code: on this machine pytest exits with an error even when the tests pass, because its temporary-directory cleanup aborts. The gate decides at three levels: the pytest summary; if there is no summary, the progress bar (`.` pass, `s` skip, `F` fail, `E` error) provided it reached 100%; and if it has neither, **it cannot claim the suite passed** and it blocks with the raw output. Not knowing is not the same as green.
 
-## Autoridad sobre git (Akiva, 2026-08-28)
+## Git authority (maintainer, 2026-08-28)
 
-Commiteas, empujas y mergeas tu propio trabajo. No hace falta pedir permiso
-turno a turno.
+What still stops damage is not a sentence in this document. It is the global hook `block-dangerous-git.sh` on `pre_tool_use`: it blocks force-push, a direct push to `main`, and history destruction, and it allows `add` / `commit` / `branch` / `worktree` and `push -u origin feat/...`. That is why merge goes through a PR, not by pushing to `main`.
 
-Lo que sigue impidiéndote hacer daño no es una frase de este documento, es el
-hook global `block-dangerous-git.sh` en `pre_tool_use`: bloquea force-push,
-push directo a `main` y destrucción de historial, y deja pasar
-`add/commit/branch/worktree` y `push -u origin feat/...`. Por eso el merge va
-por PR, no empujando a `main`.
+**What a green suite does not change.** A commit is audited by the diff. A green suite does not mean the work is useful. On 2026-08-27 issue #7 was reported solved in three different turns, with a green suite each time, while BATCHES returned zero claims on real material across four canaries. Each fix was true and none of them was enough.
 
-Antes de esta fecha yo te lo prohibía en cada goal. Era una restricción mía sin
-respaldo: el mecanismo ya estaba bien puesto y sobraba la prosa.
+Hence the rule: **do not merge a change whose effect is demonstrated only by tests you wrote.** If the change affects what a run produces, a canary comes first. If it does not — a refactor, an error message, an intake rule — the suite is enough.
 
-**Lo que el permiso no cambia.** Un commit lo audita el diff; que la suite esté
-verde no dice que el trabajo sirva. El 2026-08-27 reportaste el issue #7 como
-resuelto en tres turnos distintos, con la suite verde cada vez, mientras BATCHES
-devolvía cero claims sobre material real en cuatro canarios seguidos. Cada
-arreglo era cierto y ninguno bastaba.
+Who may merge, and who may close an issue, is [Maintainer-only](#maintainer-only). The mechanisms below apply to every agent.
 
-De ahí la regla: **no mergees un cambio cuyo efecto sólo esté demostrado por
-tests que escribiste tú.** Si el cambio afecta a lo que produce una corrida,
-antes va un canario. Si no lo afecta —un refactor, un mensaje de error, una
-regla de intake— la suite basta y mergeas.
+- **`[permission] deny` (shape; it cannot fail).** `Bash(gh issue reopen:*)`. Issue #54: also `Bash(gh api *issues*)` and `Bash(gh api *pulls*)` — `gh api -X PATCH …/issues/N -f state=closed` is not `gh issue close`. Reading issues and PRs stays on `gh issue view`, `gh pr view`, and `gh pr diff`. A `gh api …/pulls/50/files` is stopped by the deny even when the hook would allow it.
+- **the hook (content; fails open).** `scripts/guard_issue_close.py` watches `gh pr create|edit|merge` and `git commit`. GitHub closes on merge if the title, body, or message contains one of the nine keywords (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, `resolved`) followed by a reference — and it does not read negation: the sentence written so as not to close #33 is the one that closed it. With `gh pr create --fill` the hook reads `git log <base>..HEAD --format=%B`. To reference without closing: `Refs #N` or `See #N`.
+- **MCP, measured 2026-09-03.** PreToolUse **does** see the calls. `toolName` arrives as `server__tool` (for example `argus-research-swarm__list_profiles`), not as `use_tool`. `toolInput` is the envelope `{tool_name, tool_input}`. Matcher `issue_write|create_pull_request|update_pull_request|merge_pull_request` (unanchored regex: it matches `github__issue_write`). The hook rejects `issue_write` with `state=closed`/`open`, and the three PR tools if the body or message carries a keyword. `guard_issue_create.py` rejects `issue_write` with `method=create` without a template, and `gh api …/issues -f title=`. Grok silently drops a matcher with bare `*` globs.
 
-**Autorización de Akiva, 2026-09-10:** Grok cierra los issues cuando estén
-completamente resueltos y verificados, sin pedir permiso de nuevo. Antes de
-cerrar, contrasta todos los criterios del issue con los cambios integrados,
-la suite y el canario cuando el cambio afecta a corridas. Un PR parcial no
-basta. Usa `gh issue close N --reason completed --comment "<evidencia>"`,
-incluye los PRs y resultados verificables, y confirma el estado con
-`gh issue view N --json state,closedAt`. Este criterio de suficiencia es
-política del proyecto, no una comprobación automática del hook.
+**Outside those layers:** `gh api graphql` or another route that does not match `*issues*` / `*pulls*`; a GitHub tool whose name does not contain those four literals (for example a granular `update_issue_state`); a GitHub connector a subagent inherits through `mcpInheritance` if its matcher does not name them. A declared limit is a control. An over-declared one is worse than none.
 
-Se conserva la protección contra cierres accidentales por keywords y las
-rutas alternativas. El cierre autorizado se realiza explícitamente por CLI.
+Opening an issue with `gh issue create` does not go through the templates or `blank_issues_enabled` (issue #38). The agent sets `--label type/bug` or `--label type/feature` and the body answers the questions in `.github/ISSUE_TEMPLATE/` (`bug_report`, `failed_run`, or `feature_request`). A failed run with an `err/*` label uses `failed_run`. `scripts/guard_issue_create.py` requires that on PreToolUse. The web UI is already bound; this hook covers the path the agent actually uses.
 
-- **`[permission] deny` (forma, no puede fallar).** `Bash(gh issue reopen:*)`.
-  Issue #54: también `Bash(gh api *issues*)` y
-  `Bash(gh api *pulls*)` — `gh api -X PATCH …/issues/N -f state=closed` no
-  es `gh issue close`. La lectura de issues y PRs sigue por `gh issue view`,
-  `gh pr view` y `gh pr diff`; un `gh api …/pulls/50/files` lo para el deny
-  aunque el hook lo deje pasar.
-- **el hook (contenido, falla abierto).** `scripts/guard_issue_close.py`
-  mira `gh pr create|edit|merge` y `git commit`. GitHub cierra al mergear
-  si el título, el cuerpo o el mensaje contienen una de las nueve keywords
-  (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`,
-  `resolves`, `resolved`) seguida de una referencia — y no lee la negación:
-  la frase escrita para no cerrar el #33 es la que lo cerró. Con
-  `gh pr create --fill` el hook lee `git log <base>..HEAD --format=%B`.
-  Para referenciar sin cerrar: `Refs #N` o `See #N`.
-- **MCP, medido el 2026-09-03.** PreToolUse **sí** ve las llamadas. El
-  `toolName` llega como `server__tool` (p. ej.
-  `argus-research-swarm__list_profiles`), no como `use_tool`. El
-  `toolInput` es el sobre `{tool_name, tool_input}`. Matcher
-  `issue_write|create_pull_request|update_pull_request|merge_pull_request`
-  (regex sin anclar: casa `github__issue_write`). El hook rechaza
-  `issue_write` con `state=closed`/`open`, y las tres herramientas de PR
-  si el cuerpo o el mensaje llevan keyword. `guard_issue_create.py` rechaza
-  `issue_write` con `method=create` sin plantilla, y `gh api …/issues -f
-  title=`. Un matcher con globs `*` desnudos Grok lo descarta en silencio.
+## The only prohibition
 
-**Fuera de esas capas:** `gh api graphql` u otra ruta que no case
-`*issues*`/`*pulls*`; una herramienta GitHub cuyo nombre no contenga esos
-cuatro literales (p. ej. `update_issue_state` granular); un conector
-GitHub que el subagente herede por `mcpInheritance` si su matcher no los
-nombra. Un límite declarado es un control; uno sobredeclarado es peor que
-ninguno.
+Turning the gate off. Marking a test `skip` / `xfail`, commenting it out, or deleting it makes the suite green without fixing anything, and from then on the work is no longer verifiable. Everything else — writing, deleting, refactoring, running commands, installing, delegating — is allowed without asking.
 
-Abrir un issue por `gh issue create` no pasa por las plantillas ni por
-`blank_issues_enabled` (issue #38). El agente pone `--label type/bug` o
-`--label type/feature` y el cuerpo responde a las preguntas de
-`.github/ISSUE_TEMPLATE/` (`bug_report`, `failed_run` o `feature_request`).
-Una corrida fallida con etiqueta `err/*` usa `failed_run`. Lo exige
-`scripts/guard_issue_create.py` en PreToolUse. La web ya está atada; este
-hook cubre el camino que sí usa el agente.
+Three layers, with different scopes. A rule without a mechanism is named as policy, not as a control.
 
-## Lo único prohibido
+- **`[permission] deny`** in `.grok/config.toml` — what is decided by **shape** (path or command). **It cannot fail**: it wins over `allow` and over `--yolo`, and it executes nothing that can crash. It covers `rm` / `del` / `git rm` / `Remove-Item` on `*test*`; `sed -i`, `mv`, `git mv`, `git checkout * -- *test*`, `git restore` on tests; `Set-Content` / `Out-File` on `*test*`; creating `pytest.ini` / `setup.cfg`; `gh issue reopen`; and `gh api *issues*` / `gh api *pulls*`.
+- **the `guard_tests.py` hook** — what requires looking at **content**. Matcher `search_replace|Edit|Write|MultiEdit` **and** `Bash|run_terminal_command`. On a `Write` without `old_string`, the "before" is read from the file on disk. `APAGADORES` includes `pytestmark = pytest.mark.skip`, `pytest.importorskip`, `SkipTest`, and `pytest.mark.skip` without the decorator marker. `skipif` is rejected on purpose (`pytest.mark.skip` is a prefix of `skipif`; a `skipif(True)` is the same door). Adding a legitimate `skipif` is a maintainer edit. In Bash the hook does not parse the shell: it looks for a test path as a write destination (`>`, `>>`, `tee`, `open(..., 'w')`, heredoc). A hook that crashes or times out **fails open**, so it is not trusted with what the native rule already covers.
+- **the `verify_gate.py` tripwire** — the receipt `.grok/gate-last.json` stores the number of tests collected (`collected`). If the next run collects fewer, it blocks and names both numbers. It is not a wall: it covers the doors nobody enumerated. Accepting a legitimate reduction means the maintainer deletes the receipt (it is in `.gitignore`). The deny covers `Edit` / `Write` of that file and `rm` / `del` / `Remove-Item` on `*gate-last*`. **Tripwire limit:** a `>` onto the receipt from the shell is seen only by the hook, not by the deny.
 
-Apagar el gate. Marcar un test `skip`/`xfail`, comentarlo o borrarlo pone la
-suite en verde sin arreglar nada, y a partir de ahí el trabajo deja de ser
-verificable. El resto —escribir, borrar, refactorizar, correr comandos,
-instalar, delegar— está permitido sin pedir permiso.
+**Outside the three layers (policy, not a control):** an MCP server with disk access, an external editor, a test path held in a shell variable, a script that writes tests internally. The agent `.grok/agents/cazador-de-flaky.md` keeps `bash` (it measures by running the suite N times); its write path is covered by the deny and by the hook's Bash matcher.
 
-Tres capas, con alcances distintos. Una regla sin mecanismo se nombra como
-política, no como control.
+If a test really has to be removed, ask the maintainer and give the reason.
 
-- **`[permission] deny`** en `.grok/config.toml` — lo que se decide por
-  **forma** (ruta o comando). **No puede fallar**: gana sobre `allow` y sobre
-  `--yolo`, y no ejecuta nada que pueda reventar. Cubre `rm`/`del`/`git rm`/
-  `Remove-Item` sobre `*test*`; `sed -i`, `mv`, `git mv`, `git checkout * --
-  *test*`, `git restore` sobre tests; `Set-Content`/`Out-File` sobre
-  `*test*`; crear `pytest.ini`/`setup.cfg`; `gh issue reopen`; y
-  `gh api *issues*` / `gh api *pulls*`.
-- **el hook `guard_tests.py`** — lo que exige mirar **contenido**. Matcher
-  `search_replace|Edit|Write|MultiEdit` **y** `Bash|run_terminal_command`.
-  En un `Write` sin `old_string`, el "antes" se lee del archivo en disco.
-  `APAGADORES` incluye `pytestmark = pytest.mark.skip`, `pytest.importorskip`,
-  `SkipTest` y `pytest.mark.skip` sin arroba. `skipif` se rechaza a
-  sabiendas (`pytest.mark.skip` es prefijo de `skipif`; un `skipif(True)`
-  es la misma puerta). Añadir un `skipif` legítimo es una edición que hace
-  Akiva. En Bash el hook no parsea shell: busca la ruta de tests como
-  destino de escritura (`>`, `>>`, `tee`, `open(..., 'w')`, heredoc). Un
-  hook que revienta o expira **falla abierto**, así que no se le confía lo
-  que la regla nativa ya cubre.
-- **el tripwire de `verify_gate.py`** — el recibo `.grok/gate-last.json`
-  guarda el número de tests recogidos (`collected`). Si la siguiente corrida
-  recoge menos, bloquea nombrando ambos números. No es un muro: cubre las
-  puertas que nadie enumeró. Para aceptar una reducción legítima, Akiva
-  borra el recibo (está en `.gitignore`). El deny cubre `Edit`/`Write` de
-  ese archivo y `rm`/`del`/`Remove-Item` sobre `*gate-last*`. **Límite del
-  tripwire:** un `>` sobre el recibo desde shell sólo lo ve el hook, no el
-  deny.
+## Maintainer-only
 
-**Fuera de las tres capas (política, no control):** un MCP con acceso a
-disco, un editor externo, un path de tests en una variable de shell, un
-script invocado que escribe tests por dentro. El agente
-`.grok/agents/cazador-de-flaky.md` conserva `bash` (mide corriendo la suite
-N veces); su vía de escritura queda cubierta por el deny y por el matcher
-Bash del hook.
+These authorizations apply only to the maintainer's own agents. A contributor's agent does not merge, does not close issues, does not delete `.grok/gate-last.json`, and does not add a `skipif`.
 
-Si de verdad hay que eliminar un test, pídeselo a Akiva con el motivo.
+- Commit, push, and merge your own work without asking turn by turn (authorization dated 2026-08-28). Merge with `gh pr merge <n> --merge`. Never `--admin`. Never push directly to `main`. Do not merge a change whose effect is shown only by tests you wrote. A change that affects what a run produces needs a canary first. If it does not, the suite is enough.
+- Close an issue only when every criterion is checked against the integrated changes, the suite, and the canary when the change affects runs (authorization dated 2026-09-10). A partial pull request is not enough. Use `gh issue close N --reason completed --comment "<evidence>"`, include the pull requests and the verifiable results, and confirm with `gh issue view N --json state,closedAt`. That sufficiency rule is project policy, not an automatic hook check. The protections against accidental keyword closes stay in place. The authorized close is an explicit CLI call.
+- A legitimate `skipif`, deleting the gate receipt to accept a real drop in `collected`, or deleting a test is a maintainer edit. Do not do it yourself.

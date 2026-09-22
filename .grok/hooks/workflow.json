@@ -8,7 +8,7 @@
             "type": "command",
             "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_tests.py\"",
             "timeout": 15,
-            "statusMessage": "no apagar el gate"
+            "statusMessage": "do not disable the gate"
           }
         ]
       },
@@ -19,19 +19,19 @@
             "type": "command",
             "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_issue_close.py\"",
             "timeout": 15,
-            "statusMessage": "no cerrar issues por keyword"
+            "statusMessage": "do not close issues by keyword"
           },
           {
             "type": "command",
             "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_issue_create.py\"",
             "timeout": 15,
-            "statusMessage": "issue create con plantilla"
+            "statusMessage": "issue create requires the template"
           },
           {
             "type": "command",
             "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_tests.py\"",
             "timeout": 15,
-            "statusMessage": "no apagar el gate por shell"
+            "statusMessage": "do not disable the gate from the shell"
           }
         ]
       }
@@ -43,7 +43,7 @@
             "type": "command",
             "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/verify_gate.py\"",
             "timeout": 1800,
-            "statusMessage": "la suite decide"
+            "statusMessage": "the suite decides"
           }
         ]
       }
@@ -55,7 +55,7 @@
             "type": "command",
             "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/verify_gate.py\"",
             "timeout": 1800,
-            "statusMessage": "la suite decide"
+            "statusMessage": "the suite decides"
           }
         ]
       }
@@ -68,7 +68,7 @@
             "type": "command",
             "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/log_gate_ceded.py\"",
             "timeout": 15,
-            "statusMessage": "el gate cedio"
+            "statusMessage": "the gate was ceded"
           }
         ]
       }
