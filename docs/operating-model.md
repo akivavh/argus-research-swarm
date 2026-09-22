@@ -33,7 +33,17 @@ heading on this page.
 | How does a campaign close? | [Campaign closing](#campaign-closing) |
 | Where does the swarm ask about itself? | [Self-question arm](#self-question-arm) |
 | How do git worktrees interact with the editable install? | [Worktrees and the editable install](#worktrees-and-the-editable-install) |
+| How does this relate to Grok Build workflows? | [Grok Build workflows](#how-this-relates-to-grok-build-workflows) |
 | How does the self-improvement loop measure a change? | [Self-improvement loop](#self-improvement-loop) |
+
+## How this relates to Grok Build workflows
+
+Grok Build's `/deep-research` runs Plan, Research, Verify, then Report inside
+the product. Argus does not replace that output. It adds retained source
+bytes, a ledger, sealed receipts, presets, and an MCP run lifecycle
+(`start_research`, `get_research`, `verify_run`). A worker that runs inside
+a native Grok Build workflow is under evaluation
+([issue #173](https://github.com/akivavh/argus-research-swarm/issues/173)).
 
 ## Order of operations
 

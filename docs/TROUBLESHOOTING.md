@@ -182,11 +182,14 @@ and/or `RESEARCH_SWARM_GROK_AUTH_PATH` are unset. The error names the missing
 variable. No run is created and no provider call is made.
 
 `RESEARCH_SWARM_GROK_ISOLATION_ROOT` is a writable directory the engine seals
-as the worker home. `RESEARCH_SWARM_GROK_AUTH_PATH` is a reference to the Grok
-credential file; those bytes are never read. MCP clients that register only
-`command` + `args` do not supply these unless the launching process already
-has them. Set both, then `research-swarm doctor` to confirm binary, auth
-reference, and writability.
+as the worker home. Windows: `%LOCALAPPDATA%\ResearchSwarm\isolation`. POSIX:
+`$HOME/.local/share/research-swarm/isolation`. `RESEARCH_SWARM_GROK_AUTH_PATH`
+is a reference to the Grok credential file; those bytes are never read.
+Windows: `%USERPROFILE%\.grok\auth.json`. POSIX: `$HOME/.grok/auth.json`.
+MCP clients that register only `command` + `args` do not supply these unless
+the launching process already has them. Put both in the `env` block in
+[README MCP](../README.md#mcp), then `research-swarm doctor` to confirm
+binary, auth reference, and writability.
 
 ### `PANEL_INVALID` / `PROFILE_INVALID`
 
@@ -206,7 +209,8 @@ normalize`. `get_profile`, `resolve_roster`, and supervisor start fail with
 that code **before** a provider call. Do not wait for
 `attempt profile_ref does not match its archived snapshot` after workers run.
 
-Two engine generations must not share `%LOCALAPPDATA%\ResearchSwarm`. A
+Two engine generations must not share `%LOCALAPPDATA%\ResearchSwarm` (Windows)
+or `$XDG_DATA_HOME/research-swarm` / `~/.local/share/research-swarm` (POSIX). A
 pre-#72 engine rewrites files it reads: it puts `qualification_state` back and
 re-hashes, so pins taken under the current engine drift. After the old engine
 stops, run `research-swarm profiles normalize` (owner CLI, never MCP) on that
@@ -245,6 +249,8 @@ Use the exact correction printed in the error, for example:
   "local_sources": ["C:\\work\\decision.canvas"]
 }
 ```
+
+POSIX: `"local_sources": ["/work/decision.canvas"]` and the same path in `question`.
 
 Workers do not read your disk. This is deliberate. To audit local files, use
 `local_sources`. The host freezes the bytes, hash, date, and extracted text;
@@ -1302,7 +1308,8 @@ That restages `attempt_outputs` onto the pre-merge ledger (seeds from
 `request.v1.json`, not the sealed source set), runs `_merge_staged_results`
 with a shared `source_index`, and compiles the frozen contract (full, or
 the representable subset). Always work on a copy outside the catalog;
-never on `%LOCALAPPDATA%/ResearchSwarm/runs`.
+never on `%LOCALAPPDATA%/ResearchSwarm/runs` (Windows) or
+`$XDG_DATA_HOME/research-swarm/runs` / `~/.local/share/research-swarm/runs` (POSIX).
 
 If a branch still fails its validation, it is excluded from the
 representable subset — honest absence over invented certainty.
