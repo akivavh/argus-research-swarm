@@ -398,4 +398,4 @@ are recoverable by reprocessing a run without paying for a new one.
 
 MIT. See `LICENSE`.
 
-Specialist method bundles under `catalogs/agency-agents-candidates-v1/` are MIT derivatives of [agency-agents](https://github.com/msitarzewski/agency-agents); see that catalog's `LICENSE` and `NOTICE`.
+Specialist method bundles under `catalogs/agency-agents-candidates-v1/` are MIT derivatives of [agency-agents](https://github.com/msitarzewski/agency-agents). Aggregated notice: [catalogs/agency-agents-candidates-v1/README.md](catalogs/agency-agents-candidates-v1/README.md).
