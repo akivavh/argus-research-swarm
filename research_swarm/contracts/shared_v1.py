@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-from scripts import shared_research_contract as _frozen
+from .. import shared_research_contract as _frozen
 
 
 CONTRACT_VERSION = _frozen.CONTRACT_VERSION

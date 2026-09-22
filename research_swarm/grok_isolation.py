@@ -386,13 +386,51 @@ def _resolve_executable(executable: str | os.PathLike[str], env: Mapping[str, st
     return resolved
 
 
+_COMMAND_ASSIGNMENT = re.compile(r'(?m)^command = "((?:\\.|[^"\\])*)"\s*$')
+
+
+def _toml_basic_unescape(value: str) -> str:
+    return (
+        value.replace("\\\\", "\\")
+        .replace('\\"', '"')
+        .replace("\\n", "\n")
+        .replace("\\r", "\r")
+    )
+
+
+def _sealed_stdio_command(payload: bytes) -> str | None:
+    try:
+        text = payload.decode("utf-8")
+    except UnicodeError:
+        return None
+    match = _COMMAND_ASSIGNMENT.search(text)
+    if match is None:
+        return None
+    return _toml_basic_unescape(match.group(1))
+
+
+def _sealed_config_mismatch_message(existing: bytes, sealed: bytes) -> str:
+    message = "an existing isolation config differs from the sealed contract"
+    found = _sealed_stdio_command(existing)
+    expected = _sealed_stdio_command(sealed)
+    if not found or not expected or found == expected:
+        return message
+    return (
+        f"{message}; expected interpreter {expected}; found interpreter {found}. "
+        "The sealed home pins the Python interpreter and the checkout "
+        "PYTHONPATH. Use a separate RESEARCH_SWARM_GROK_ISOLATION_ROOT for "
+        "each interpreter and checkout."
+    )
+
+
 def _write_once(path: Path, content: bytes) -> None:
     if path.exists():
         _require_regular(path, "isolation config")
-        if path.read_bytes() != content:
+        existing = path.read_bytes()
+        if existing != content:
             raise GrokIsolationError(
                 "BLOCKED_PROVIDER_ISOLATION",
-                "an existing isolation config differs from the sealed contract",
+                _sealed_config_mismatch_message(existing, content),
             )
         return
     path.parent.mkdir(parents=True, exist_ok=True)
