@@ -195,7 +195,7 @@ def create_server(
             "start_research with the exact roster.v2 (passed separately from "
             "research-request.v1). For an everyday decision, start_research("
             "request, idempotency_key, preset='everyday-decision') expands the "
-            "team preset at intake. Imported catalogs are seed material, not the "
+            "preset at intake. Imported catalogs are seed material, not the "
             "short path. Grok is research-only and cannot invent the "
             "roster. Use start_research for a new run, then poll get_research no "
             "faster than poll_after_ms. While a run is active, treat its ledger as "
@@ -313,13 +313,13 @@ def create_server(
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     def list_presets() -> ListPresetsResult:
-        """List shipped and registry team presets without mutating state."""
+        """List shipped and registry presets without mutating state."""
 
         return current_service().list_presets()
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     def get_preset(preset_id: str, version: str | None = None) -> dict[str, Any]:
-        """Fetch one team preset by id (and optional version)."""
+        """Fetch one preset by id (and optional version)."""
 
         return current_service().get_preset(preset_id, version)
 
@@ -384,7 +384,7 @@ def create_server(
         owner_inputs: dict[str, str] | None = None,
         per_case: bool = False,
     ) -> dict[str, Any]:
-        """Start a durable run with an exact roster, or expand a team preset first.
+        """Start a durable run with an exact roster, or expand a preset first.
 
         request may carry research-request.v1 or v1.1 fields including
         usage_budget and campaign. Omitted usage_budget applies the 50M default.

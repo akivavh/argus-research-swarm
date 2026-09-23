@@ -35,28 +35,20 @@ Missing `env` fails the first start with `MISSING_ISOLATION_CONFIG`. [Quickstart
 
 ![Argus Panoptes — watcher of sources](assets/poster.png)
 
-Argus Panoptes — watcher of sources. Verify the decided. Discover the unseen.
-
+The poster is Argus Panoptes, watcher of sources.
 
 `research-swarm` is a local, durable, source-first research runtime. Any MCP or CLI client — Claude Code, Codex, Cursor, or the command line — drives the same controller, catalog, and archive. Plugins and skills are adapters, not the product.
 
 One swarm, four modes, source-first:
 
-| Mode | Role |
-| --- | --- |
-| **SINGLE** | One lens, one report |
-| **BATCHES** | One task, split into declared lots in parallel; a synthesis step reasons over all lots |
-| **PANEL** | Same material, different lenses on a frozen topology |
-| **AUTO** | Discovery: the run grows itself (Python API opt-in; MCP/CLI pin a roster) |
+| Mode | Role | Reachable from |
+| --- | --- | --- |
+| **SINGLE** | One lens, one report | MCP, CLI, and the Python API |
+| **BATCHES** | One task, split into declared lots in parallel; a synthesis step reasons over all lots. `lots` are required (`LOTS_REQUIRED`, #181) | MCP, CLI, and the Python API |
+| **PANEL** | Same material, different lenses on a frozen topology | MCP, CLI, and the Python API |
+| **AUTO** | Discovery: the run grows itself | Python API only (opt-in); MCP and CLI pin a roster |
 
-Which of those to pick, in what order, and what the choice means — including
-that MCP/CLI starts pin a roster **topology**, that AUTO-as-growth is
-not on those surfaces, and that `chosen_max_concurrency` does not cap a
-CLIENT_SELECTED wave — is [docs/operating-model.md](docs/operating-model.md).
-The self-improvement loop and its offline/live metric gate are
-[Self-improvement loop](docs/operating-model.md#self-improvement-loop).
-The wave itself is [Concurrency](docs/operating-model.md#concurrency).
-Do not reconstruct it from `controller.py`.
+MCP and CLI clients select SINGLE, BATCHES, or PANEL. Order, mismatch, concurrency, and engine-owned AUTO are in [docs/operating-model.md](docs/operating-model.md).
 
 Social posts and community content can open a lead. They are never enough authority for a claim about the world. If a reference cannot be followed, the run keeps the gap, the cause, and the next possible step. It does not invent a close.
 
@@ -92,7 +84,9 @@ A sealed contract freezes the terminal artifact. Absence is recorded in the ledg
 
 ## Team presets
 
-A team preset is a catalog object (`team-preset.v1`) that expands at intake into an exact `roster.v2` and a full request: four lenses, standing constraints, a 10 M token ceiling, an owner-input questionnaire, and a brief-shaped deliverable. The sealed `request.v1.json` records `preset.preset_id`, `preset.version` and `preset.content_sha256`.
+A preset is a frozen roster plus a request skeleton for one topology (currently PANEL), and "team" in `team-preset.v1` is unrelated to the TEAM topology ([issue #60](https://github.com/akivavh/argus-research-swarm/issues/60)).
+
+It expands at intake into an exact `roster.v2` and a full request: four lenses, standing constraints, a 10 M token ceiling, an owner-input questionnaire, and a brief-shaped deliverable. The sealed `request.v1.json` records `preset.preset_id`, `preset.version` and `preset.content_sha256`.
 
 Shipped preset: `everyday-decision` (constraints / live market prices / cost and cheaper alternatives / adversarial verifier).
 

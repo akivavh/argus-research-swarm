@@ -78,9 +78,13 @@ That flow is the MCP server's own `instructions` string
 one. There is no `research-swarm resolve-roster` verb. Produce `roster.v2`
 through MCP, or assemble JSON that `research_swarm.roster.validate_roster`
 would accept, and pass it as an object, `@path`, or `-` on stdin. `--preset`
-is the short path for the shipped team.
+is the short path for the shipped preset.
 
 ## Team presets
+
+A preset is a frozen roster plus a request skeleton for one topology
+(currently PANEL), and "team" in `team-preset.v1` is unrelated to the TEAM
+topology of [issue #60](https://github.com/akivavh/argus-research-swarm/issues/60).
 
 A `team-preset.v1` catalog object bundles roster members, a request skeleton,
 owner-input questions, a default `usage_budget`, and the output language.

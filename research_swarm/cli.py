@@ -266,7 +266,7 @@ def build_parser() -> argparse.ArgumentParser:
     estimate = sub.add_parser("estimate")
     estimate.add_argument("--request", help="JSON object, @path, or - for stdin")
     estimate.add_argument("--roster", help="resolved roster JSON object, @path, or -")
-    estimate.add_argument("--preset", help="team-preset id; expands roster and request at intake")
+    estimate.add_argument("--preset", help="preset id; expands roster and request at intake")
     estimate.add_argument("--question", help="required when --preset is used without --request")
     estimate.add_argument(
         "--owner-input",
@@ -287,7 +287,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--roster",
         help="resolved roster.v1 JSON object, @path, or - for stdin",
     )
-    start.add_argument("--preset", help="team-preset id; expands roster and request at intake")
+    start.add_argument("--preset", help="preset id; expands roster and request at intake")
     start.add_argument(
         "--owner-input",
         action="append",
@@ -525,10 +525,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="report old -> new hashes without rewriting files",
     )
 
-    presets = sub.add_parser("presets", help="list or show team presets")
+    presets = sub.add_parser("presets", help="list or show presets")
     preset_sub = presets.add_subparsers(dest="preset_command", required=True)
-    preset_sub.add_parser("list")
-    preset_show = preset_sub.add_parser("show")
+    preset_sub.add_parser("list", help="list presets")
+    preset_show = preset_sub.add_parser("show", help="show one preset")
     preset_show.add_argument("preset_id")
     preset_show.add_argument("--version")
 
