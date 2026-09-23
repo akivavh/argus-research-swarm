@@ -205,6 +205,9 @@ in prose, including runtime outputs such as `report.md`, are not locators.
 **BATCHES** splits a large task into **declared lots** — causal groups the
 launcher understands (a session plus the subagents it spawned, a PR plus its
 thread). Each worker receives only its lot; retries do not see sibling claims.
+A BATCHES roster without `lots` is rejected at intake (`LOTS_REQUIRED`),
+including web retrieval with no local files; each lot must declare `seed_urls`
+or local documents.
 The worker ceiling is the grok-4.6 input budget of **475 424 tokens** (the
 `[input_too_large]` figure observed 2026-08-28/29), counting per-file wrapping
 rather than content bytes alone. A lot that does not fit fails at intake

@@ -1899,7 +1899,7 @@ def test_supervisor_persists_terminal_branch_and_attempt_graph(tmp_path: Any) ->
     service.supervise(started["run_id"])
 
     terminal = service.get_research(started["run_id"])
-    assert terminal["state"] == "COMPLETED", json.dumps(terminal.get("result"), indent=2)
+    assert terminal["state"] == "BLOCKED", json.dumps(terminal.get("result"), indent=2)
     record = catalog.get_run(started["run_id"], "owner", "cursor")
     assert record.lease_owner is None
     assert record.lease_expires_at is None
@@ -1934,7 +1934,25 @@ def test_supervisor_archives_and_rebuilds_qualified_panel_profile(tmp_path: Path
         return {
             "summary": summary,
             "sources": [],
-            "claims": [],
+            "claims": [
+                {
+                    "claim_id": "fixture-finding",
+                    "parent_claim_id": None,
+                    "text": "The bounded fixture records one finding so the member merges.",
+                    "claim_type": "material",
+                    "source_id": None,
+                    "relation": "supports",
+                    "quote": None,
+                    "locator": None,
+                    "temporal_state": "current_snapshot",
+                    "exact_gap": "Exact retained support is missing.",
+                    "actionable_gap": False,
+                    "source_says": None,
+                    "evidence_supports": None,
+                    "semantic_rationale": "Fixture explicitly adjudicates the quoted proposition.",
+                    "limitation_scope": None,
+                }
+            ],
             "branch_proposals": [],
             "gaps": [],
             "coverage": [],
@@ -2180,7 +2198,25 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
                 {
                     "summary": "No useful next action remains.",
                     "sources": [],
-                    "claims": [],
+                    "claims": [
+                        {
+                            "claim_id": "fixture-finding",
+                            "parent_claim_id": None,
+                            "text": "The bounded fixture records one finding so the member merges.",
+                            "claim_type": "material",
+                            "source_id": None,
+                            "relation": "supports",
+                            "quote": None,
+                            "locator": None,
+                            "temporal_state": "current_snapshot",
+                            "exact_gap": "Exact retained support is missing.",
+                            "actionable_gap": False,
+                            "source_says": None,
+                            "evidence_supports": None,
+                            "semantic_rationale": "Fixture explicitly adjudicates the quoted proposition.",
+                            "limitation_scope": None,
+                        }
+                    ],
                     "branch_proposals": [],
                     "gaps": [],
                     "coverage": [],

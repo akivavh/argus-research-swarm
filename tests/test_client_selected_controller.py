@@ -1793,7 +1793,9 @@ def test_client_selected_single_member_finishes_with_notes() -> None:
         ),
     ).execute(request(mode="AUTO"), "run-client-selected-single-notes", roster=roster)
 
-    assert result.state == "COMPLETED"
+    assert result.state == "BLOCKED"
+    assert result.error is not None
+    assert result.error["code"] == "ROSTER_DELIVERY_EMPTY"
     assert result.pending_input_requests == []
     assert all(branch.status != "WAITING_FOR_INPUT" for branch in result.branches)
     assert any("did not wait for owner input" in warning for warning in result.warnings)

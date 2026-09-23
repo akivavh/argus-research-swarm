@@ -329,7 +329,27 @@ def test_explicit_mode_contradicting_roster_topology_is_rejected_before_run(
 def test_legacy_batch_mode_matches_batches_roster(tmp_path: Path) -> None:
     service = _service(tmp_path)
     started = service.start_research(
-        {"question": "q", "deliverable": "d", "mode": "BATCH"},
+        {
+            "question": "q",
+            "deliverable": "d",
+            "mode": "BATCH",
+            "seed_urls": [
+                "https://example.com/lot-a",
+                "https://example.com/lot-b",
+            ],
+            "lots": [
+                {
+                    "lot_id": "a",
+                    "member_id": "lot-a",
+                    "seed_urls": ["https://example.com/lot-a"],
+                },
+                {
+                    "lot_id": "b",
+                    "member_id": "lot-b",
+                    "seed_urls": ["https://example.com/lot-b"],
+                },
+            ],
+        },
         idempotency_key="batch-batches",
         roster=_batches_roster(),
     )
