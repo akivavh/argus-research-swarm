@@ -1417,6 +1417,21 @@ class ResearchController:
                             f"{requested_mode} was requested but no compatible two-branch frontier materialized",
                         )
                     self._stop_client_selected_root(result)
+                    requested_notes = sum(
+                        1
+                        for item in result.followups
+                        if item.get("state") == "requested"
+                    )
+                    note_warning = None
+                    if (
+                        requested_notes
+                        and self._roster_panel_finishes_with_notes(result)
+                    ):
+                        note_warning = (
+                            f"{requested_notes} follow-up note(s) preserved at the "
+                            f"end; the {result.executed_topology} run did not wait "
+                            "for owner input."
+                        )
                     if (
                         result.selection_mode == "CLIENT_SELECTED"
                         and result.failed_branches
@@ -1432,7 +1447,7 @@ class ResearchController:
                         self._emit(
                             "run_blocked", {"failed_branches": result.failed_branches}
                         )
-                    else:
+                    elif not self._block_empty_roster_delivery(result):
                         result.state = "COMPLETED"
                         self._prepare_lineage(result)
                         result.stop_reason = self._derive_stop_reason(result)
@@ -1448,24 +1463,14 @@ class ResearchController:
                                     f"{len(result.failed_branches)} CLIENT_SELECTED member(s) "
                                     "failed; successful siblings were preserved."
                                 )
-                        requested_notes = sum(
-                            1
-                            for item in result.followups
-                            if item.get("state") == "requested"
-                        )
-                        if (
-                            requested_notes
-                            and self._roster_panel_finishes_with_notes(result)
-                        ):
-                            result.warnings.append(
-                                f"{requested_notes} follow-up note(s) preserved at the "
-                                f"end; the {result.executed_topology} run did not wait "
-                                "for owner input."
-                            )
+                        if note_warning:
+                            result.warnings.append(note_warning)
                         self._emit(
                             "run_completed",
                             {"run_id": result.run_id, "stop_reason": result.stop_reason},
                         )
+                    elif note_warning:
+                        result.warnings.append(note_warning)
                     result.completed_at = _utc_now()
                     self._finalize_coverage(result)
                     self._finalize_verification(result)
@@ -2416,6 +2421,32 @@ class ResearchController:
     @staticmethod
     def _should_pause_partial_roster(result: ControllerResult) -> bool:
         return isinstance((result.request or {}).get("preset"), Mapping)
+
+    def _block_empty_roster_delivery(self, result: ControllerResult) -> bool:
+        """BLOCK when a client roster merged nobody.
+
+        COMPLETED means at least one declared member merged. Preset
+        PARTIAL_ROSTER pauses earlier, while an owner input is still open.
+        Returns True when this run was blocked.
+        """
+
+        if result.selection_mode != "CLIENT_SELECTED":
+            return False
+        from .roster_delivery import derive_roster_delivery
+
+        delivery = derive_roster_delivery(result.to_dict())
+        declared = int(delivery.get("declared") or 0)
+        if declared < 1 or int(delivery.get("merged") or 0) > 0:
+            return False
+        message = (
+            f"CLIENT_SELECTED roster merged 0 of {declared} declared members; "
+            "COMPLETED requires at least one merged member."
+        )
+        result.state = "BLOCKED"
+        result.error = {"code": "ROSTER_DELIVERY_EMPTY", "message": message}
+        result.stop_reason = message
+        self._emit("run_blocked", {"code": "ROSTER_DELIVERY_EMPTY"})
+        return True
 
     def _park_exhausted_roster_member(
         self,

@@ -49,16 +49,25 @@ def _branch_id_for(
 ) -> str:
     member_id = str(member.get("member_id") or "").strip()
     profile_id = str(member.get("profile_id") or "").strip()
+    profile_match: str | None = None
+    profile_ambiguous = False
     for branch_id, binding in bindings.items():
         if not isinstance(binding, Mapping):
             continue
         if member_id and str(binding.get("member_id") or "") == member_id:
             return str(branch_id)
         if profile_id and str(binding.get("profile_id") or "") == profile_id:
-            return str(branch_id)
+            # Homogeneous BATCHES shares one profile_id. Do not stop on the
+            # first sibling; a unique profile is only a fallback.
+            if profile_match is None:
+                profile_match = str(branch_id)
+            else:
+                profile_ambiguous = True
+    if profile_match is not None and not profile_ambiguous:
+        return profile_match
     if member_id:
         return f"branch:roster:{member_id}"
-    return ""
+    return profile_match or ""
 
 
 def derive_roster_delivery(

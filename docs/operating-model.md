@@ -304,9 +304,11 @@ reason not to. How mismatch is handled:
 - `lots` are validated at intake against **request** `mode`
   (`research_swarm.intake` → `normalize_lots`). `PANEL` and `SINGLE` reject
   `lots` there (`LOTS_ONLY_FOR_BATCHES`).
-- `start_research` then re-checks `lots` against **roster topology**, but only
-  when `local_sources` is non-empty. A BATCHES roster with local files and no
-  lots fails with `LOTS_REQUIRED`.
+- `start_research` re-checks `lots` against **roster topology**. A BATCHES
+  roster with no `lots` fails with `LOTS_REQUIRED` before the run is created,
+  including web retrieval and a request with no `local_sources`. The message
+  names each `member_id`. A BATCHES roster that brings local files and no lots
+  still fails with the same code.
 - Request `mode: AUTO` on a worker that is not on the `NONE` tool contract
   injects the AUTO collection overlay (`research_swarm.provider`). That overlay
   is about recall, not about growing the team.
@@ -349,11 +351,10 @@ fails at intake naming that lot (`LOT_EXCEEDS_WORKER_BUDGET`). A lot worker is
 `NONE` when `seed_urls` is empty. See the README BATCHES section for the
 token-ceiling detail.
 
-BATCHES without `local_sources` and without `lots` is not a path this page
-treats as verified. The service-layer `LOTS_REQUIRED` check runs only when
-`local_sources` is non-empty. Do not assume a lot-less BATCHES roster
-partitions anything: without `lots`, lot workers receive empty assigned
-documents and empty assigned URLs (`ResearchController.execute`).
+A BATCHES roster without `lots` is rejected at intake (`LOTS_REQUIRED`) before
+a run exists, including `retrieval: web` and any request with no
+`local_sources`. The error names the `member_id`s and says each lot must
+declare `seed_urls` or local documents.
 
 ## AUTO
 

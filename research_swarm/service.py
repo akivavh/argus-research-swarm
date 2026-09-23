@@ -1304,6 +1304,34 @@ class ResearchService:
 
         return load_local_sources
 
+    def _reject_batches_without_lots(
+        self, parsed: Any, validated_roster: Mapping[str, Any] | None
+    ) -> None:
+        """Reject a BATCHES roster that has no lots and no local files.
+
+        Local files keep the existing ``LOTS_REQUIRED`` message inside
+        ``_start_attachment_loader``. This path is web retrieval, or any
+        other request that brings no ``local_sources``.
+        """
+
+        if validated_roster is None or parsed.lots or parsed.local_sources:
+            return
+        from .models import is_batch_mode
+
+        if not is_batch_mode(str(validated_roster.get("topology") or "")):
+            return
+        member_ids = [
+            str(member.get("member_id"))
+            for member in (validated_roster.get("members") or [])
+            if isinstance(member, Mapping) and str(member.get("member_id") or "").strip()
+        ]
+        named = ", ".join(member_ids) if member_ids else "(no member_id)"
+        raise ServiceError(
+            "LOTS_REQUIRED",
+            "BATCHES roster members "
+            f"{named} have no lots. Each lot must declare seed_urls or local documents.",
+        )
+
     def _preflight_usage_and_campaign(
         self,
         parsed: Any,
@@ -1439,6 +1467,7 @@ class ResearchService:
         local_source_loader = self._start_attachment_loader(
             parsed, validated_roster
         )
+        self._reject_batches_without_lots(parsed, validated_roster)
         estimate, campaign_reservation = self._preflight_usage_and_campaign(
             parsed,
             request_dict,
@@ -3303,6 +3332,16 @@ class ResearchService:
             run_root=archive.path,
             result=result_dict,
         )
+        block_error = result_dict.get("error")
+        receipt_error = None
+        if (
+            isinstance(block_error, Mapping)
+            and str(block_error.get("code") or "") == "ROSTER_DELIVERY_EMPTY"
+        ):
+            receipt_error = {
+                "code": "ROSTER_DELIVERY_EMPTY",
+                "message": str(block_error.get("message") or ""),
+            }
         receipt = {
             "schema_version": "run-receipt.v1",
             "run_id": run_id,
@@ -3371,6 +3410,7 @@ class ResearchService:
                 result_dict
             ),
             "roster_delivery": roster_delivery,
+            **({"error": receipt_error} if receipt_error else {}),
             "coverage_manifest": manifest,
             "sources_by_origin": dict(origin_summary),
             "n_web_exclusive": discovery_metrics["n_web_exclusive"],

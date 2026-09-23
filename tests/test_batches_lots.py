@@ -737,7 +737,9 @@ def test_assigned_docs_honest_gap_is_a_finished_lot() -> None:
         local_source_bundle=bundle,
     )
 
-    assert result.state == "COMPLETED"
+    assert result.state == "BLOCKED"
+    assert result.error is not None
+    assert result.error["code"] == "ROSTER_DELIVERY_EMPTY"
     lot_attempts = [
         item
         for item in result.attempts

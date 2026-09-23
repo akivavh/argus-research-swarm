@@ -21,7 +21,25 @@ def _empty_output() -> dict[str, Any]:
     return {
         "summary": "The bounded fixture has no useful expansion.",
         "sources": [],
-        "claims": [],
+        "claims": [
+            {
+                "claim_id": "fixture-finding",
+                "parent_claim_id": None,
+                "text": "The bounded fixture records one finding so the member merges.",
+                "claim_type": "material",
+                "source_id": None,
+                "relation": "supports",
+                "quote": None,
+                "locator": None,
+                "temporal_state": "current_snapshot",
+                "exact_gap": "Exact retained support is missing.",
+                "actionable_gap": False,
+                "source_says": None,
+                "evidence_supports": None,
+                "semantic_rationale": "Fixture explicitly adjudicates the quoted proposition.",
+                "limitation_scope": None,
+            }
+        ],
         "branch_proposals": [],
         "gaps": [],
         "coverage": [],
