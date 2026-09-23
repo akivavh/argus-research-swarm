@@ -1,3 +1,4 @@
+<!-- mcp-name: io.github.akivavh/argus-research-swarm -->
 # Argus Research Swarm
 
 A local, source-first research runtime that your coding agents call over MCP or the CLI. Workers are Grok CLI sessions on the Grok subscription you already have.
@@ -128,11 +129,19 @@ the read-only sandbox is unchanged.
 
 ## Install
 
+PyPI, available after the first release:
+
+```bash
+uv tool install research-swarm
+```
+
+From a checkout:
+
 ```bash
 uv sync --extra test
 ```
 
-Or install the CLI as a tool:
+Or install the CLI as a tool from this checkout:
 
 ```bash
 uv tool install .
