@@ -935,6 +935,7 @@ class ClientCatalog:
                 "starter_queries": merge_starter_queries(
                     list(item["starter_queries"]),
                     str(merged.get("question") or ""),
+                    market_seeds=str(preset.get("preset_id") or "") == "everyday-decision",
                 ),
             }
             for item in preset["members"]

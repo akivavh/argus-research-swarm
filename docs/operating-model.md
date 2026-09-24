@@ -166,7 +166,10 @@ continue and seal `COMPLETED` with `roster_delivery` and a
 
 Shipped: `everyday-decision` (four lenses: `PRIMARY_DOC_ANALYSIS`,
 `QUANTITATIVE_ANALYSIS` market, `QUANTITATIVE_ANALYSIS` cost/alternatives,
-`ADVERSARIAL_CHECK`). Default ceiling 10 M tokens; `XSearch` allowed.
+`ADVERSARIAL_CHECK`; default ceiling 10 M tokens). Also
+`source-first-question`, `capability-audit`, and `option-comparison`
+(three lenses each, default ceiling 6 M tokens). `XSearch` is on the
+community or user-report lens of those presets, not on every lens.
 Authoring template: [`templates/team-preset.template.json`](../templates/team-preset.template.json).
 
 **Python.** `ResearchService.start_research` is the same gate. The one exception

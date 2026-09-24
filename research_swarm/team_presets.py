@@ -221,13 +221,24 @@ def load_shipped_profiles(preset_id: str, root: Path | None = None) -> list[dict
     return snapshots
 
 
-def question_starter_queries(question: str) -> list[str]:
-    """Derive per-run search seeds from the question so generic lenses actually search."""
+def question_starter_queries(question: str, *, market_seeds: bool = True) -> list[str]:
+    """Derive per-run search seeds from the question so generic lenses actually search.
+
+    Market seeds stay on for everyday-decision. Other presets must not be
+    steered into shop and price queries.
+    """
 
     compact = " ".join(str(question).split())
     if not compact:
         return []
     short = compact if len(compact) <= 180 else compact[:177] + "..."
+    if not market_seeds:
+        return [
+            short,
+            f"{short} official documentation primary source",
+            f"{short} dated report changelog",
+            f"{short} maintainer or user report",
+        ]
     return [
         short,
         f"{short} live price shop URL observation date",
@@ -238,10 +249,17 @@ def question_starter_queries(question: str) -> list[str]:
     ]
 
 
-def merge_starter_queries(preset_queries: list[str], question: str) -> list[str]:
+def merge_starter_queries(
+    preset_queries: list[str],
+    question: str,
+    *,
+    market_seeds: bool = True,
+) -> list[str]:
     merged: list[str] = []
     seen: set[str] = set()
-    for item in list(preset_queries) + question_starter_queries(question):
+    for item in list(preset_queries) + question_starter_queries(
+        question, market_seeds=market_seeds
+    ):
         text = str(item).strip()
         if not text or text in seen:
             continue
