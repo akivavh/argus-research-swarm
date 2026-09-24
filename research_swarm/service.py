@@ -298,6 +298,39 @@ def _receipt_usage_budget(
     }
 
 
+def _owner_input_park_usage_budget(
+    catalog: Any,
+    run_id: str,
+    *,
+    satellite: bool,
+    owner_id: str,
+    client_id: str,
+) -> dict[str, Any] | None:
+    """Report zero spend when intake parked before any provider attempt."""
+
+    scope_owner = None if satellite else owner_id
+    scope_client = None if satellite else client_id
+    try:
+        attempts = catalog.list_attempts(
+            run_id, owner_id=scope_owner, client_id=scope_client
+        )
+    except Exception:
+        return None
+    if attempts:
+        return None
+    ceiling = None
+    try:
+        sealed = json.loads(
+            (catalog.archive(run_id).path / "request.v1.json").read_text(encoding="utf-8")
+        )
+        budget = sealed.get("usage_budget") if isinstance(sealed, dict) else None
+        if isinstance(budget, dict):
+            ceiling = budget.get("max_total_tokens")
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError, AttributeError):
+        ceiling = None
+    return {"ceiling": ceiling, "actual": 0, "usage_missing": False}
+
+
 def _receipt_campaign(
     request: Mapping[str, Any] | None,
     snapshot: Mapping[str, Any] | None = None,
@@ -4211,6 +4244,16 @@ class ResearchService:
             note = None
         if note is not None:
             response["mode_resolution"] = note
+        if state == "WAITING_FOR_INPUT" and "usage_budget" not in response:
+            parked_budget = _owner_input_park_usage_budget(
+                archive_catalog,
+                run_id,
+                satellite=satellite,
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+            )
+            if parked_budget is not None:
+                response["usage_budget"] = parked_budget
         return response
 
     def _retrieval_notice(self, request: Any) -> dict[str, Any]:
