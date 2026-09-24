@@ -47,8 +47,22 @@ a native Grok Build workflow is under evaluation
 
 ## Order of operations
 
-MCP and CLI both drive the same catalog and controller. The catalog has an
-order; the MCP tools are not a menu.
+MCP and CLI both drive the same catalog and controller. The default path is
+one call: `start_research(request, idempotency_key, preset=…)`. `list_presets`
+returns a one-line `use_when` for each preset so a client can choose without
+reading the roster. A missing required owner input parks the run at
+`WAITING_FOR_INPUT` before any provider call; `provide_research_input` then
+`resume_research` continue it. `verify_run` checks the seal.
+
+The MCP `instructions` string (`research_swarm/mcp_server.py`) names that path
+and `--advanced`. `ROSTER_REQUIRED_GUIDANCE` in
+`research_swarm/client_catalog.py` is the error when a start has neither a
+preset nor a roster. `capabilities()` advertises `roster_required_for_start:
+true` and `mcp_advanced_flag`: `--advanced`.
+
+Roster authoring is `research-swarm mcp --advanced`. That layer adds profiles,
+panels, `resolve_roster`, artifacts, `search_evidence`, and `list_runs`. The
+default server does not expose them.
 
 ```text
 get_profile_template
@@ -60,25 +74,44 @@ get_profile_template
 
 Imported catalogs (`list_profiles` / `list_panels`, the agency-agents tree)
 are seed material: a starting point to adapt or to compare against, not the
-short path. `adapt_profile` / `create_panel` remain available. Resolving by
-`panel_id` still requires a per-run `member_focus` for every member
-(`ROSTER_FOCUS_REQUIRED` names the member and field if one is missing).
+short path. `adapt_profile` / `create_panel` remain available.
 
-`start_research` takes two JSON documents: `research-request.v1` and the exact
-`roster.v2` from `resolve_roster` (sealed `roster.v1` documents still start).
-The worker cannot invent the roster. Omitting it fails with `ROSTER_REQUIRED`.
-Mutating tools need a fresh `idempotency_key` for the intended operation.
+`resolve_roster` builds a CLIENT_SELECTED `roster.v2`.
+`selecting_client.client_kind` is `CODEX`, `CLAUDE`, `CURSOR`, `CLI`, or
+`OTHER`. An explicit member carries `member_id`, `profile_id`,
+`profile_version`, `profile_content_sha256` (the profile's `content_sha256`
+from `get_profile`), `mission`, `focus`, and `starter_queries`. A pin that
+does not match is `ROSTER_PROFILE_HASH_MISMATCH`; an unknown profile is
+`ROSTER_PROFILE_LOOKUP_FAILED`. The server derives `lens_origin` and
+`sharpened`; do not send them. A `panel_id` resolve still needs `member_focus`
+for every member (`ROSTER_FOCUS_REQUIRED` names the member and field). Each
+sealed member carries `usage_at_selection`. A lens with zero participations
+stays selectable. `topology`, when set, is `SINGLE`, `BATCH`, `BATCHES`, or
+`PANEL`.
 
-That flow is the MCP server's own `instructions` string
-(`research_swarm/mcp_server.py`) and `ROSTER_REQUIRED_GUIDANCE` in
-`research_swarm/client_catalog.py`. `capabilities()` advertises
-`roster_required_for_start: true`.
+`start_research` accepts `research-request.v1` or v1.1 fields, including
+`usage_budget` and `campaign`. An omitted budget applies the 50M default.
+`preset` expands to `roster.v2` and a full request at intake; pass owner
+answers in `owner_inputs`. `per_case` turns missing required owner inputs into
+per-case constraints instead of parking. Sealed `roster.v1` documents still
+start. The worker cannot invent the roster. Omitting both preset and roster
+fails with `ROSTER_REQUIRED`. `allow_controller_owned_topology` is not a
+parameter of the MCP tool. Owner descriptions belong in `request.owner_context`,
+one entry per line, tagged `owner_stated`, `inferred_by_client`, or
+`derived_from_session` with `source_ref`. Local audit paths go in
+`request.local_sources`; workers never receive filesystem paths. Mutating tools
+need a fresh `idempotency_key` for the intended operation. Poll `get_research`
+no faster than `poll_after_ms`. While a run is active the ledger is the
+record; when it is terminal, consume `final/research-record.v1.json`, not
+`report.md`. `continue_research` ingests that record as
+`prior_research_record`. Social content is a discovery signal, not final
+authority. `BATCH` is the legacy wire name for `BATCHES`.
 
 **CLI.** `research-swarm start --roster` is required unless `--preset` expands
 one. There is no `research-swarm resolve-roster` verb. Produce `roster.v2`
-through MCP, or assemble JSON that `research_swarm.roster.validate_roster`
-would accept, and pass it as an object, `@path`, or `-` on stdin. `--preset`
-is the short path for the shipped preset.
+with `research-swarm mcp --advanced`, or assemble JSON that
+`research_swarm.roster.validate_roster` would accept, and pass it as an object,
+`@path`, or `-` on stdin. `--preset` is the short path for a shipped preset.
 
 ## Team presets
 
@@ -92,7 +125,9 @@ It is a sibling of `panel-template.v1`: versioned, pinned by `content_sha256`,
 never host-executed instructions. `panel-template.v1` still needs per-run
 `member_focus` and a hand-written request; a preset does not.
 
-`capabilities().team_presets.ids` lists what is loaded. CLI `presets list|show`
+`capabilities().team_presets.ids` lists what is loaded, and
+`capabilities().team_presets.use_when` is one line per id (the same line
+`list_presets` puts on each row). CLI `presets list|show`
 and MCP `list_presets` / `get_preset` read the same catalog. Shipped profiles
 under `catalogs/team-presets/` register into the live profile registry on first
 use.

@@ -53,6 +53,7 @@ from .team_presets import (
     load_shipped_profiles,
     merge_starter_queries,
     preset_content_sha256,
+    preset_use_when,
     validate_team_preset,
 )
 
@@ -727,9 +728,14 @@ class ClientCatalog:
         by_key = {(row["preset_id"], row["version"]): row for row in shipped}
         by_key.update({(row["preset_id"], row["version"]): row for row in presets})
         rows = sorted(by_key.values(), key=lambda row: (row["preset_id"], row["version"]))
+        published: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["use_when"] = preset_use_when(row)
+            published.append(item)
         return {
-            "presets": rows,
-            "count": len(rows),
+            "presets": published,
+            "count": len(published),
             "guidance": (
                 "Use start_research(preset=...) or research-swarm start --preset; "
                 "the preset expands to roster.v2 and a full request at intake."

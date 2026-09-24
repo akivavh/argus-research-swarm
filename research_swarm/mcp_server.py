@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 from collections.abc import Callable
 from typing import Any, Literal, NotRequired, TypedDict
 
@@ -166,11 +167,54 @@ MUTATING = ToolAnnotations(
     openWorldHint=True,
 )
 
+MCP_INSTRUCTIONS = (
+    "Argus runs durable source-first research and seals the evidence. "
+    "Default path: start_research(request, idempotency_key, preset=...). "
+    "A run may park at WAITING_FOR_INPUT; provide_research_input and resume_research continue it. "
+    "verify_run checks the seal. Roster authoring is behind --advanced. "
+    "When the run is about the owner, put every line describing them in request.owner_context, "
+    "tagged owner_stated, inferred_by_client, or derived_from_session with source_ref."
+)
+
+START_RESEARCH_DESCRIPTION = (
+    "Start a durable run with request, idempotency_key, and preset, or an exact roster. "
+    "Missing required owner inputs park at WAITING_FOR_INPUT unless per_case is true. "
+    "Owner lines go in request.owner_context with provenance; local files go in request.local_sources. "
+    "Details: docs/operating-model.md."
+)
+
+RESOLVE_ROSTER_DESCRIPTION = (
+    "Resolve a CLIENT_SELECTED roster.v2 from a panel or explicit members. "
+    "client_kind is CODEX, CLAUDE, CURSOR, CLI, or OTHER. "
+    "Explicit members need profile_content_sha256 from get_profile. "
+    "Missing focus fails ROSTER_FOCUS_REQUIRED. "
+    "Details: docs/operating-model.md."
+)
+
+_ADVANCED_TOOL_NAMES = (
+    "capabilities",
+    "list_profiles",
+    "get_profile",
+    "get_profile_template",
+    "create_profile",
+    "adapt_profile",
+    "list_panels",
+    "get_panel",
+    "create_panel",
+    "adapt_panel",
+    "resolve_roster",
+    "list_runs",
+    "search_evidence",
+    "list_artifacts",
+    "read_artifact",
+)
+
 
 def create_server(
     service: ResearchService | None = None,
     *,
     service_factory: Callable[[], ResearchService] | None = None,
+    advanced: bool = False,
 ) -> MCPServer:
     """Create an MCP server, optionally with an injected test service."""
 
@@ -189,33 +233,7 @@ def create_server(
         name="research-swarm",
         title="Adaptive Research Swarm",
         description="Durable, source-first adaptive research with a shared evidence archive.",
-        instructions=(
-            "Default catalog flow: get_profile_template → create_profile → "
-            "resolve_roster with explicit members and per-run focus → "
-            "start_research with the exact roster.v2 (passed separately from "
-            "research-request.v1). For an everyday decision, start_research("
-            "request, idempotency_key, preset='everyday-decision') expands the "
-            "preset at intake. Imported catalogs are seed material, not the "
-            "short path. Grok is research-only and cannot invent the "
-            "roster. Use start_research for a new run, then poll get_research no "
-            "faster than poll_after_ms. While a run is active, treat its ledger as "
-            "the canonical research record; when it is terminal, consume "
-            "research_record (final/research-record.v1.json), not report.md. "
-            "continue_research ingests that record as prior_research_record. "
-            "report.md is a projection of the same record. Label any host analysis "
-            "separately. "
-            "Social content is a discovery signal, not final authority. Mutating "
-            "tools require a fresh, stable idempotency_key for the intended operation. "
-            "When the run is about the owner personally, put every line describing "
-            "them in research-request.v1 owner_context, each tagged owner_stated, "
-            "inferred_by_client, or derived_from_session with source_ref. Never write "
-            "a profile into question: anything you inferred and did not tag is "
-            "indistinguishable from something the owner said, and it will steer the "
-            "whole run. If you do not know who the owner is, say so in question. A "
-            "client-selected SINGLE, BATCHES, or PANEL run still finishes; unknowns "
-            "become notes on the report, not a questionnaire that blocks the titles. "
-            "BATCH is the legacy wire name for BATCHES."
-        ),
+        instructions=MCP_INSTRUCTIONS,
         version=__version__,
         log_level="ERROR",
     )
@@ -323,7 +341,11 @@ def create_server(
 
         return current_service().get_preset(preset_id, version)
 
-    @server.tool(annotations=READ_ONLY, structured_output=True)
+    @server.tool(
+        annotations=READ_ONLY,
+        structured_output=True,
+        description=RESOLVE_ROSTER_DESCRIPTION,
+    )
     def resolve_roster(
         selecting_client: SelectingClient,
         selection_reason: str,
@@ -335,33 +357,7 @@ def create_server(
         topology: RosterTopology | None = None,
         panel_non_substitutability_reason: str | None = None,
     ) -> ResolveRosterResult:
-        """Resolve a CLIENT_SELECTED roster.v2 from a panel or explicit members.
-
-        selecting_client.client_kind must be one of CODEX, CLAUDE, CURSOR, CLI,
-        OTHER. An MCP host that is not those named clients uses OTHER.
-
-        Default path: get_profile_template → create_profile → explicit members
-        with a per-run focus. The panel_id path requires member_focus for every
-        member (mission and starter_queries optional; panel/profile defaults
-        apply). Missing focus fails with ROSTER_FOCUS_REQUIRED naming the
-        member and field.
-
-        Explicit members require exactly these keys: member_id, profile_id,
-        profile_version, profile_content_sha256, mission, focus,
-        starter_queries. profile_content_sha256 is the profile's
-        content_sha256 from get_profile; resolve_roster looks it up and
-        rejects a pin that does not match (ROSTER_PROFILE_HASH_MISMATCH) or
-        a profile that is not in the catalog (ROSTER_PROFILE_LOOKUP_FAILED).
-        The server derives lens_origin and sharpened; do not send them.
-
-        Each member of the sealed roster carries usage_at_selection
-        (participations and claims_kept_by_synthesis at resolve time). The
-        response also has member_usage with usage_ledger_summary and
-        sharpened. A lens with participations 0 is still selectable; the
-        notice says it has no sealed runs. No acknowledgement is required.
-
-        topology, when set, must be one of SINGLE, BATCH, BATCHES, PANEL.
-        """
+        """Resolve a CLIENT_SELECTED roster.v2. Details: docs/operating-model.md."""
 
         return current_service().resolve_roster(
             selecting_client=_json_object(selecting_client),
@@ -375,7 +371,11 @@ def create_server(
             panel_non_substitutability_reason=panel_non_substitutability_reason,
         )
 
-    @server.tool(annotations=MUTATING, structured_output=True)
+    @server.tool(
+        annotations=MUTATING,
+        structured_output=True,
+        description=START_RESEARCH_DESCRIPTION,
+    )
     def start_research(
         request: dict[str, Any],
         idempotency_key: str,
@@ -384,28 +384,7 @@ def create_server(
         owner_inputs: dict[str, str] | None = None,
         per_case: bool = False,
     ) -> dict[str, Any]:
-        """Start a durable run with an exact roster, or expand a preset first.
-
-        request may carry research-request.v1 or v1.1 fields including
-        usage_budget and campaign. Omitted usage_budget applies the 50M default.
-        preset expands to roster.v2 and a full request at intake; pass owner
-        answers in owner_inputs. per_case turns missing required owner inputs
-        into per-case constraints instead of blocking.
-
-        Self-managed AUTO (allow_controller_owned_topology) is not a parameter
-        of this tool; it exists only on ResearchService.start_research.
-
-        Any description of who the owner is belongs in request.owner_context, one
-        entry per line, each carrying provenance: owner_stated for their own
-        words, inferred_by_client for your inference, derived_from_session plus
-        source_ref for something you read elsewhere. Inference is allowed and
-        useful; presenting it as the owner's own words is not, because the run
-        cannot tell the two apart and neither can the reader of the report.
-
-        Workers deliberately cannot read the owner's disk. Put every local audit
-        file path in request.local_sources; the host freezes and embeds its text
-        while withholding filesystem paths from workers.
-        """
+        """Start a durable run. Details: docs/operating-model.md."""
 
         return current_service().start_research(
             request,
@@ -539,13 +518,18 @@ def create_server(
             return base64.b64decode(artifact["data_base64"], validate=True)
         return str(artifact.get("text", "")).encode("utf-8")
 
+    if not advanced:
+        for name in _ADVANCED_TOOL_NAMES:
+            server.remove_tool(name)
+
     return server
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     """Run an MCP-clean stdio server (protocol data only on stdout)."""
 
-    create_server().run(transport="stdio")
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    create_server(advanced="--advanced" in arguments).run(transport="stdio")
 
 
 if __name__ == "__main__":  # pragma: no cover

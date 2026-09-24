@@ -1173,6 +1173,11 @@ class ResearchService:
             root=self.root,
             runtime_version=__version__,
         )
+        preset_rows = [
+            row
+            for row in (self.client_catalog.list_presets().get("presets") or [])
+            if isinstance(row, dict) and row.get("preset_id")
+        ]
         return {
             "runtime": "research-swarm",
             "version": __version__,
@@ -1243,11 +1248,13 @@ class ResearchService:
             },
             "team_presets": {
                 "schema_version": "team-preset.v1",
-                "ids": [
-                    row["preset_id"]
-                    for row in self.client_catalog.list_presets().get("presets") or []
-                ],
+                "ids": [row["preset_id"] for row in preset_rows],
+                "use_when": {
+                    str(row["preset_id"]): str(row.get("use_when") or "")
+                    for row in preset_rows
+                },
             },
+            "mcp_advanced_flag": "--advanced",
             "catalog_guidance": ROSTER_REQUIRED_GUIDANCE,
             "lens_origin": {
                 "values": ["authored_for_run", "registry", "catalog"],

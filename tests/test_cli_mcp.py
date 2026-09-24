@@ -961,7 +961,7 @@ def test_capabilities_and_run_state_disclose_controlled_provider_provenance(
 
 
 def test_mcp_exposes_exact_tools_with_read_only_annotations() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     by_name = {tool.name: tool for tool in tools}
     assert set(by_name) == {
@@ -1100,7 +1100,7 @@ def _call_tool_message(server: Any, name: str, arguments: dict[str, Any]) -> str
 
 
 def test_mcp_list_and_search_output_schemas_name_drops_and_warnings() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     by_name = {tool.name: tool for tool in tools}
     for name, field in (
@@ -1115,7 +1115,7 @@ def test_mcp_list_and_search_output_schemas_name_drops_and_warnings() -> None:
 
 
 def test_mcp_list_profiles_schema_closes_capability_without_states() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     schema = {tool.name: tool for tool in tools}["list_profiles"].input_schema
     properties = schema["properties"]
@@ -1127,14 +1127,14 @@ def test_mcp_list_profiles_schema_closes_capability_without_states() -> None:
 
 
 def test_mcp_list_profiles_schema_omits_states_parameter() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     schema = {tool.name: tool for tool in tools}["list_profiles"].input_schema
     assert "states" not in (schema.get("properties") or {})
 
 
 def test_mcp_resolve_roster_schema_closes_client_kind_members_and_topology() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     resolve = {tool.name: tool for tool in tools}["resolve_roster"]
     schema = resolve.input_schema
@@ -1160,7 +1160,7 @@ def test_mcp_resolve_roster_schema_closes_client_kind_members_and_topology() -> 
 
 
 def test_mcp_resolve_roster_unknown_client_kind_names_allowed_values() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     message = _call_tool_message(
         server,
         "resolve_roster",
@@ -1199,7 +1199,7 @@ class _RosterCaptureService(FakeService):
 
 def test_mcp_resolve_roster_passes_plain_dicts_to_the_engine() -> None:
     service = _RosterCaptureService()
-    server = create_server(service=service)  # type: ignore[arg-type]
+    server = create_server(service=service, advanced=True)  # type: ignore[arg-type]
     member = {
         "member_id": "only",
         "profile_id": "p1",
@@ -2314,7 +2314,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
     async def first_client() -> str:
         params = StdioServerParameters(
             command=executable,
-            args=[*entry_prefix, "mcp"],
+            args=[*entry_prefix, "mcp", "--advanced"],
             env={**base_env, "RESEARCH_SWARM_CLIENT_ID": "cursor"},
         )
         with _mcp_server_stderr() as errors:
@@ -2392,7 +2392,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
     async def second_client(run_id: str) -> None:
         params = StdioServerParameters(
             command=executable,
-            args=[*entry_prefix, "mcp"],
+            args=[*entry_prefix, "mcp", "--advanced"],
             env={**base_env, "RESEARCH_SWARM_CLIENT_ID": "codex"},
         )
         with _mcp_server_stderr() as errors:
@@ -2439,7 +2439,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
     async def third_client(run_id: str) -> None:
         params = StdioServerParameters(
             command=executable,
-            args=[*entry_prefix, "mcp"],
+            args=[*entry_prefix, "mcp", "--advanced"],
             env={**base_env, "RESEARCH_SWARM_CLIENT_ID": "claude-desktop"},
         )
         with _mcp_server_stderr() as errors:
