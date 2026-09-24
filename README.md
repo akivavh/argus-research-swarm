@@ -191,7 +191,7 @@ research-swarm verify RUN_ID
 
 POSIX local source: `--local-source "/path/to/audit.canvas"`.
 
-`start` requires `--roster`: the exact resolved `roster.v2` JSON (object, `@path`, or `-` for stdin; sealed `roster.v1` documents still start). Grok is research-only and cannot invent the roster. Default catalog flow: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start` with that roster. Imported catalogs are seed material. There is no `research-swarm resolve-roster` verb; produce the roster through MCP or by assembling roster JSON. Owner/admin profile verbs live under `research-swarm profiles` (`register`, `import-candidate`, `import-candidate-bundle`, `adapt`, `normalize`) and are never MCP tools. `profiles normalize` rewrites a live registry that a pre-#72 engine rehashed; see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#panel_invalid--profile_invalid). What each catalog step *means* is [docs/operating-model.md](docs/operating-model.md).
+`start --preset` is the one-call path. Without a preset, `start` requires `--roster`: the exact resolved `roster.v2` JSON (object, `@path`, or `-` for stdin; sealed `roster.v1` documents still start). Grok is research-only and cannot invent the roster. There is no `research-swarm resolve-roster` verb; produce that roster with `research-swarm mcp --advanced` ([Advanced roster authoring](#advanced-roster-authoring)) or by assembling roster JSON. Owner/admin profile verbs live under `research-swarm profiles` (`register`, `import-candidate`, `import-candidate-bundle`, `adapt`, `normalize`) and are never MCP tools. `profiles normalize` rewrites a live registry that a pre-#72 engine rehashed; see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#panel_invalid--profile_invalid). What each catalog step *means* is [docs/operating-model.md](docs/operating-model.md).
 
 The request form is `"local_sources": ["C:\\path\\to\\audit.canvas"]` on Windows and `"local_sources": ["/path/to/audit.canvas"]` on POSIX; the CLI
 flag `--local-source` is repeatable. Supported audit formats include `.canvas`,
@@ -231,10 +231,7 @@ Other CLI verbs: `provide-input`, `resume`, `continue`, `cancel`, `read-artifact
 
 ## Quickstart (MCP, 10 minutes)
 
-1. Install: `uv tool install .` from this checkout. A local interpreter is `.venv\Scripts\python.exe` on Windows and `.venv/bin/python` on POSIX.
-2. Register the server with the `env` block in [MCP](#mcp). Windows: isolation `%LOCALAPPDATA%\ResearchSwarm\isolation`, auth `%USERPROFILE%\.grok\auth.json`. POSIX: isolation `$HOME/.local/share/research-swarm/isolation`, auth `$HOME/.grok/auth.json`.
-3. `research-swarm doctor` must pass in that same environment.
-4. Call `start_research` with `preset="everyday-decision"`. Missing owner inputs park the run in `WAITING_FOR_INPUT` before any provider call.
+One call, after the server is registered with `"args": ["mcp"]`:
 
 ```text
 start_research(
@@ -245,8 +242,13 @@ start_research(
 )
 ```
 
-5. Poll `get_research(run_id)` no faster than `poll_after_ms`.
-6. On `COMPLETED`, read `final/brief.md`. Windows: `%LOCALAPPDATA%\ResearchSwarm\runs\<run_id>\final\brief.md`. POSIX: `${XDG_DATA_HOME:-$HOME/.local/share}/research-swarm/runs/<run_id>/final/brief.md`.
+`list_presets` returns a one-line `use_when` for each preset. Poll `get_research(run_id)` no faster than `poll_after_ms`. A missing required owner input parks the run in `WAITING_FOR_INPUT` before any provider call; `provide_research_input` and `resume_research` continue it. `verify_run` checks the seal. On `COMPLETED`, read `final/brief.md`. Windows: `%LOCALAPPDATA%\ResearchSwarm\runs\<run_id>\final\brief.md`. POSIX: `${XDG_DATA_HOME:-$HOME/.local/share}/research-swarm/runs/<run_id>/final/brief.md`.
+
+Before that call:
+
+1. Install: `uv tool install .` from this checkout. A local interpreter is `.venv\Scripts\python.exe` on Windows and `.venv/bin/python` on POSIX.
+2. Register the server with the `env` block in [MCP](#mcp). Windows: isolation `%LOCALAPPDATA%\ResearchSwarm\isolation`, auth `%USERPROFILE%\.grok\auth.json`. POSIX: isolation `$HOME/.local/share/research-swarm/isolation`, auth `$HOME/.grok/auth.json`.
+3. `research-swarm doctor` must pass in that same environment.
 
 `MISSING_ISOLATION_CONFIG` on that first call means the registration had no `env` block. Add both variables and use a new idempotency key.
 
@@ -273,9 +275,15 @@ The stdio server name is `research-swarm`. After `uv sync` or `uv tool install`,
 
 Wire that into Claude Code, Codex, or Cursor. Same tools, same archive.
 
-MCP tools: `capabilities`, `list_profiles`, `get_profile`, `get_profile_template`, `create_profile`, `adapt_profile`, `list_panels`, `get_panel`, `create_panel`, `adapt_panel`, `list_presets`, `get_preset`, `resolve_roster`, `start_research`, `get_research`, `provide_research_input`, `resume_research`, `continue_research`, `cancel_research`, `list_runs`, `search_evidence`, `list_artifacts`, `read_artifact`, `verify_run`.
+MCP tools on the default server: `list_presets`, `get_preset`, `start_research`, `get_research`, `provide_research_input`, `resume_research`, `continue_research`, `verify_run`, `cancel_research`.
 
-Default catalog flow: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start_research` with the exact `roster.v2` passed separately from `research-request.v1`. For an everyday decision, `start_research(..., preset="everyday-decision")` is the short path. Imported catalogs are seed material, not the short path. Operator meaning of that flow — mode vs topology, concurrency — is [docs/operating-model.md](docs/operating-model.md).
+`list_presets` returns a one-line `use_when` for each preset. Start with `start_research(request, idempotency_key, preset=…)`. Roster authoring is [Advanced roster authoring](#advanced-roster-authoring) (`research-swarm mcp --advanced`). Operator meaning of modes, topology, and concurrency is [docs/operating-model.md](docs/operating-model.md).
+
+## Advanced roster authoring
+
+`research-swarm mcp --advanced` adds `capabilities`, `list_profiles`, `get_profile`, `get_profile_template`, `create_profile`, `adapt_profile`, `list_panels`, `get_panel`, `create_panel`, `adapt_panel`, `resolve_roster`, `list_runs`, `search_evidence`, `list_artifacts`, and `read_artifact`. `capabilities()` names that flag as `mcp_advanced_flag`.
+
+Path when no preset fits: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start_research` with the exact `roster.v2` passed separately from `research-request.v1`. Imported catalogs are seed material, not this path. Details: [docs/operating-model.md](docs/operating-model.md).
 
 ## Papers
 

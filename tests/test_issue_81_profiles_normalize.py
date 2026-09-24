@@ -198,7 +198,7 @@ def test_normalize_dry_run_prints_table_and_does_not_write(
 def test_mcp_does_not_expose_profiles_normalize() -> None:
     import asyncio
 
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     names = {tool.name for tool in tools}
     assert "normalize" not in names

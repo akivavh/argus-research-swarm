@@ -532,7 +532,15 @@ def build_parser() -> argparse.ArgumentParser:
     preset_show.add_argument("preset_id")
     preset_show.add_argument("--version")
 
-    sub.add_parser("mcp")
+    mcp_parser = sub.add_parser(
+        "mcp",
+        help="serve the stdio MCP server; --advanced exposes roster authoring",
+    )
+    mcp_parser.add_argument(
+        "--advanced",
+        action="store_true",
+        help="also expose profile, panel, roster, artifact, and evidence tools",
+    )
 
     supervise = sub.add_parser("_supervise", help=argparse.SUPPRESS)
     supervise.add_argument("run_id")
@@ -973,7 +981,7 @@ def main(
     if args.command == "mcp":
         from .mcp_server import create_server
 
-        create_server(service=service).run(transport="stdio")
+        create_server(service=service, advanced=bool(args.advanced)).run(transport="stdio")
         return 0
 
     try:

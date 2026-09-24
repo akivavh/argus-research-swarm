@@ -359,7 +359,7 @@ def test_usage_ledger_cache_is_not_authoritative(tmp_path: Path) -> None:
 
 
 def test_mcp_get_profile_schema_closes_usage_ledger() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     by_name = {tool.name: tool for tool in tools}
     get_schema = by_name["get_profile"].output_schema
@@ -404,7 +404,7 @@ def test_mcp_resolve_roster_unused_lens_emits_last_used_at_null(
 ) -> None:
     service = _service(tmp_path / "archive")
     unused = _register(service, UNUSED_ID)
-    server = create_server(service=service)
+    server = create_server(service=service, advanced=True)
     result = asyncio.run(
         server.call_tool(
             "resolve_roster",

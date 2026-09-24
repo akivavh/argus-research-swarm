@@ -14,6 +14,16 @@ from .archive import canonical_json, sha256_bytes
 
 TEAM_PRESET_SCHEMA = "team-preset.v1"
 SHIPPED_PRESETS_RELATIVE = Path("catalogs") / "team-presets"
+_EVERYDAY_DECISION_USE_WHEN = (
+    "Use when the owner is deciding a purchase or payment and can give a budget, "
+    "a place, hard constraints, and an as-of date."
+)
+_USE_WHEN_BY_PRESET_ID = {
+    "everyday-decision": _EVERYDAY_DECISION_USE_WHEN,
+}
+_GENERIC_USE_WHEN = (
+    "Use when the question matches this preset; call get_preset for its owner inputs."
+)
 _SHA256_LEN = 64
 _OWNER_INPUT_KEYS = ("key", "prompt", "required", "per_case_instruction")
 _MEMBER_REQUIRED = (
@@ -51,6 +61,19 @@ def default_team_presets_root(repo_root: str | Path | None = None) -> Path:
     if repo_root is None:
         repo_root = Path(__file__).resolve().parents[1]
     return Path(repo_root).expanduser().resolve() / SHIPPED_PRESETS_RELATIVE
+
+
+def preset_use_when(preset: Mapping[str, Any]) -> str:
+    """One line a client can read without opening the roster.
+
+    Explicit ``use_when`` on the document wins. Shipped presets that do not
+    carry the field keep their content hash and take the line from here.
+    """
+
+    explicit = preset.get("use_when")
+    if isinstance(explicit, str) and explicit.strip():
+        return " ".join(explicit.split())
+    return _USE_WHEN_BY_PRESET_ID.get(str(preset.get("preset_id") or ""), _GENERIC_USE_WHEN)
 
 
 def preset_content_sha256(value: Mapping[str, Any]) -> str:
