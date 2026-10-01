@@ -781,6 +781,37 @@ A rooted branch adjudicated more than one root-level claim (novel claims must
 name a parent). Current versions isolate the offending branch and preserve the
 siblings; older versions failed the whole run closed. On old runs: reprocess.
 
+### `BLOCKED_PROVIDER_BINARY`
+
+The exact Grok executable no longer matches the version/build/channel/SHA-256
+pin in `research_swarm/grok_isolation.py`. This is an intentional fail-closed
+control, not a reason to disable binary verification.
+
+The supported local pin is Grok 1.0.46, build `2765805b9442`, stable, SHA-256
+`e09c0893cee4850a569bd90e7aed956ea503b34f551637d58187ca4dfb931611`.
+On 2026-10-01 the provider rejected the previous 1.0.5 pin with HTTP 426 and
+required 1.0.13 or later. Updating Grok alone therefore cannot repair an engine
+still pinned to 1.0.5.
+
+The supported upgrade command, measured with `grok update --help` on 2026-10-01,
+is `grok update --version <VERSION> --stable` (or `--alpha` for that channel).
+`--check --json` reports availability without installing. That command selects
+a version and a channel. It does not hash the executable, and the CLI has no
+native byte pin. Argus keeps the exact version, build, channel, and SHA-256
+together, and live inference keeps `--no-auto-update`, because an unpinned
+updater has already replaced a binary between two attempts of one campaign.
+A version range, a floating "latest", or disabling the digest check is not a
+repair.
+
+After an intentional update, validate the new exact executable through the
+existing isolation preflight, check that an incorrect digest still fails,
+rotate the default pin while retaining its predecessor in
+`SUPERSEDED_GROK_BINARY_PINS`, and run the repository gate and a live research
+validation. Never edit sealed run artifacts or replace a pin with a wildcard.
+Use a distinct isolation root when the interpreter or checkout changes.
+Already sealed failed runs remain historical evidence; reprocessing them
+cannot retry a rejected provider request. A new run is required after repair.
+
 ### `BLOCKED_PROVIDER_ISOLATION`
 
 Fail-closed when the sealed Grok home has active external content, the wrong
