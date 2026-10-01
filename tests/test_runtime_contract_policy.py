@@ -3573,6 +3573,50 @@ def test_artifact_parser_ignores_payloadless_completion_telemetry(outcome: str) 
     assert list(_artifacts_from_trace(documents, output, tool_receipts=[])) == []
 
 
+@pytest.mark.parametrize("payload_key", [
+    "arguments", "args", "input", "url", "request_url", "requestUrl",
+    "result", "output", "content",
+])
+def test_completion_telemetry_with_payload_still_requires_receipt(payload_key: str) -> None:
+    output = WorkerOutput.from_mapping(empty_output())
+    documents = [{
+        "type": "tool_completed",
+        "tool_name": "web_fetch",
+        "tool_call_id": "unbound-call",
+        payload_key: "payload",
+    }]
+    with pytest.raises(ProviderError) as captured:
+        list(_artifacts_from_trace(documents, output, tool_receipts=[{
+            "call_id": "different-call", "tool_name": "WebFetch",
+        }]))
+    assert captured.value.code == "TRACE_ARTIFACT_RECEIPT_MISSING"
+
+
+def test_default_grok_binary_pin_records_the_validated_release() -> None:
+    from research_swarm.grok_isolation import (
+        DEFAULT_GROK_BINARY_PIN,
+        SUPERSEDED_GROK_BINARY_PINS,
+    )
+
+    assert DEFAULT_GROK_BINARY_PIN.version == "1.0.46"
+    assert DEFAULT_GROK_BINARY_PIN.build == "2765805b9442"
+    assert DEFAULT_GROK_BINARY_PIN.channel == "stable"
+    assert (
+        DEFAULT_GROK_BINARY_PIN.sha256
+        == "e09c0893cee4850a569bd90e7aed956ea503b34f551637d58187ca4dfb931611"
+    )
+    superseded = {
+        (pin.version, pin.build, pin.channel, pin.sha256)
+        for pin in SUPERSEDED_GROK_BINARY_PINS
+    }
+    assert (
+        "1.0.5",
+        "5115b46bc9",
+        "stable",
+        "4b924daa801663ea20e96382408b1f2b5ba39efad62c14d20d88618a9eb0be64",
+    ) in superseded
+
+
 def test_camel_and_snake_structured_output_wrappers_cannot_disagree() -> None:
     with pytest.raises(ProviderError) as captured:
         _parse_worker_output(
