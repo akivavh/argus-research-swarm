@@ -5609,6 +5609,14 @@ def _artifacts_from_trace(
                 None,
             )
             if "WebFetch" in names:
+                if value.get("type") == "tool_completed" and not any(
+                    key in value
+                    for key in ("arguments", "args", "input", "url", "request_url",
+                                "requestUrl", "result", "output", "content")
+                ):
+                    # Grok completion telemetry uses a lifecycle ID distinct
+                    # from the payload-bearing call. It is not source evidence.
+                    continue
                 if direct_call_id is None:
                     # Lifecycle, permission and display metadata can name the
                     # tool without identifying a call.  Only an explicit ID

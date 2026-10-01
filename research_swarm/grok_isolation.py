@@ -296,16 +296,22 @@ class GrokBinaryPin:
 
 
 DEFAULT_GROK_BINARY_PIN = GrokBinaryPin(
-    version="1.0.5",
-    build="5115b46bc9",
+    version="1.0.46",
+    build="2765805b9442",
     channel="stable",
-    sha256="4b924daa801663ea20e96382408b1f2b5ba39efad62c14d20d88618a9eb0be64",
+    sha256="e09c0893cee4850a569bd90e7aed956ea503b34f551637d58187ca4dfb931611",
 )
 
 # Rotations are recorded, not overwritten: evidence produced under an earlier
 # binary stays interpretable, and nothing may be compared across a rotation
 # without naming it as a confound. See ADR-0030.
 SUPERSEDED_GROK_BINARY_PINS: tuple[GrokBinaryPin, ...] = (
+    GrokBinaryPin(
+        version="1.0.5",
+        build="5115b46bc9",
+        channel="stable",
+        sha256="4b924daa801663ea20e96382408b1f2b5ba39efad62c14d20d88618a9eb0be64",
+    ),
     GrokBinaryPin(
         version="1.0.0",
         build="3cd0d0cbce",
