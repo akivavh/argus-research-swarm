@@ -624,6 +624,16 @@ record is dropped from the receipt and does not fail the attempt
 `TRACE_TOOL_RECEIPT_ORPHAN` for a missing result: reprocess. A genuinely
 unknown tool identity still fails — that part is deliberate.
 
+### `TRACE_ARTIFACT_RECEIPT_MISSING`
+
+Grok 1.0.46 exports payloadless `tool_completed` telemetry with lifecycle
+IDs distinct from the payload-bearing WebFetch calls. Treating those notices
+as source evidence made artifact parsing reject otherwise bound responses.
+The parser now ignores completion telemetry only when it contains neither
+request arguments nor response payload. A real WebFetch payload without a
+matching receipt still fails closed. Keep the original sealed run untouched;
+validate retained traces offline before starting a linked continuation.
+
 ### `ATTEMPT_ID_COLLISION`
 
 Planning produced an attempt id that already exists on the run (typically a
