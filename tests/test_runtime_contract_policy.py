@@ -3559,6 +3559,39 @@ def test_artifact_parser_ignores_idless_metadata_but_rejects_explicit_unmatched_
     assert captured.value.code == "TRACE_ARTIFACT_RECEIPT_MISSING"
 
 
+@pytest.mark.parametrize("outcome", ["success", "error"])
+def test_artifact_parser_ignores_payloadless_completion_telemetry(outcome: str) -> None:
+    output = WorkerOutput.from_mapping(empty_output())
+    documents = [{
+        "type": "tool_completed",
+        "tool_name": "web_fetch",
+        "tool_call_id": "telemetry-only-call",
+        "duration_ms": 123,
+        "outcome": outcome,
+    }]
+    assert _tool_receipts_from_trace(documents) == []
+    assert list(_artifacts_from_trace(documents, output, tool_receipts=[])) == []
+
+
+@pytest.mark.parametrize("payload_key", [
+    "arguments", "args", "input", "url", "request_url", "requestUrl",
+    "result", "output", "content",
+])
+def test_completion_telemetry_with_payload_still_requires_receipt(payload_key: str) -> None:
+    output = WorkerOutput.from_mapping(empty_output())
+    documents = [{
+        "type": "tool_completed",
+        "tool_name": "web_fetch",
+        "tool_call_id": "unbound-call",
+        payload_key: "payload",
+    }]
+    with pytest.raises(ProviderError) as captured:
+        list(_artifacts_from_trace(documents, output, tool_receipts=[{
+            "call_id": "different-call", "tool_name": "WebFetch",
+        }]))
+    assert captured.value.code == "TRACE_ARTIFACT_RECEIPT_MISSING"
+
+
 def test_camel_and_snake_structured_output_wrappers_cannot_disagree() -> None:
     with pytest.raises(ProviderError) as captured:
         _parse_worker_output(
