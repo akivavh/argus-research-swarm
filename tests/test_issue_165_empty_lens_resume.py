@@ -95,11 +95,12 @@ def test_two_empty_plans_then_tools_merges_on_third_attempt(tmp_path: Path) -> N
     assert invocations[1].resume is False
     assert invocations[2].resume is False
     retry_text = invocations[1].retry_instruction
-    assert retry_text == EMPTY_LENS_RETRY_INSTRUCTION
     assert retry_text is not None
+    assert retry_text.startswith("Engine seed for this retry:")
     assert "WebSearch" in retry_text
-    assert "XSearch" in retry_text
-    assert invocations[2].retry_instruction == EMPTY_LENS_RETRY_INSTRUCTION
+    assert invocations[2].retry_instruction is not None
+    assert invocations[2].retry_instruction.startswith("Reassigned mission:")
+    assert invocations[1].retry_instruction != invocations[2].retry_instruction
 
 
 def test_three_empty_plans_block_at_sealed_cap(tmp_path: Path) -> None:
@@ -130,7 +131,7 @@ def test_three_empty_plans_block_at_sealed_cap(tmp_path: Path) -> None:
     assert reasons == [
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
-        "INITIAL_PHASE_EMPTY",
+        "REASSIGNMENT_EMPTY",
     ]
     assert any(
         row.get("code") == "INITIAL_PHASE_EMPTY" for row in result.failed_branches
@@ -265,8 +266,8 @@ def test_receipt_counts_empty_resume_attempts_by_profile_id(tmp_path: Path) -> N
         tmp_path / "seal-blocked", blocked
     )
     blocked_red = _profile_id(blocked, "branch:roster:red-team")
-    assert blocked_receipt["empty_resume_attempts_by_profile_id"] == {blocked_red: 3}
-    assert blocked_receipt["initial_phase_empty_by_profile_id"] == {blocked_red: 3}
+    assert blocked_receipt["empty_resume_attempts_by_profile_id"] == {blocked_red: 2}
+    assert blocked_receipt["initial_phase_empty_by_profile_id"] == {blocked_red: 2}
 
     _terminal, _report, recovered_receipt = _seal_controller_result(
         tmp_path / "seal-recovered", recovered

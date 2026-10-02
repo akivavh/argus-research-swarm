@@ -542,6 +542,31 @@ def _initial_phase_empty_by_profile_id(
     )
 
 
+def _empty_retry_receipt_fields(result_dict: Mapping[str, Any]) -> dict[str, Any]:
+    """Reassignment and seeded URLs recorded when an empty retry changes strategy."""
+
+    telemetry = result_dict.get("telemetry")
+    if not isinstance(telemetry, Mapping):
+        return {}
+    fields: dict[str, Any] = {}
+    reassigned = telemetry.get("lost_member_reassigned_to")
+    if isinstance(reassigned, Mapping) and reassigned.get("branch_id"):
+        fields["lost_member_reassigned_to"] = {
+            "branch_id": str(reassigned.get("branch_id")),
+            "reassigned_to": reassigned.get("reassigned_to"),
+        }
+    counts = telemetry.get("seeded_source_counts")
+    if isinstance(counts, Mapping):
+        seeded = {
+            str(key): int(value)
+            for key, value in counts.items()
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0
+        }
+        if seeded:
+            fields["seeded_sources"] = seeded
+    return fields
+
+
 def _empty_resume_attempts_by_profile_id(
     result_dict: Mapping[str, Any],
 ) -> dict[str, int]:
@@ -3471,6 +3496,7 @@ class ResearchService:
             "initial_phase_empty_by_profile_id": _initial_phase_empty_by_profile_id(
                 result_dict
             ),
+            **_empty_retry_receipt_fields(result_dict),
             "empty_resume_attempts_by_profile_id": _empty_resume_attempts_by_profile_id(
                 result_dict
             ),

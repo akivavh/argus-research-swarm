@@ -2643,7 +2643,7 @@ def test_run_receipt_counts_initial_phase_empty_by_profile_id(
     blocked_red = _profile_id(blocked, "branch:roster:red-team")
     blocked_lib = _profile_id(blocked, "branch:roster:librarian")
     blocked_counts = blocked_receipt["initial_phase_empty_by_profile_id"]
-    assert blocked_counts == {blocked_red: 3}
+    assert blocked_counts == {blocked_red: 2}
     assert blocked_lib not in blocked_counts
 
     _terminal, _report, recovered_receipt = _seal_controller_result(
@@ -2659,7 +2659,6 @@ def test_run_receipt_counts_initial_phase_empty_by_profile_id(
 def test_client_selected_retry_prompt_contains_next_possible_step(
     tmp_path: Path,
 ) -> None:
-    from research_swarm.controller import EMPTY_LENS_RETRY_INSTRUCTION
     from research_swarm.provider import _build_prompt
 
     quote = "The official policy names the current pipeline architecture."
@@ -2691,9 +2690,11 @@ def test_client_selected_retry_prompt_contains_next_possible_step(
         for invocation in _red_team_invocations(provider)
         if invocation.incomplete_retry
     )
-    assert retry.retry_instruction == EMPTY_LENS_RETRY_INSTRUCTION
+    assert retry.retry_instruction is not None
+    assert retry.retry_instruction.startswith("Engine seed for this retry:")
     prompt = _build_prompt(retry)
-    assert EMPTY_LENS_RETRY_INSTRUCTION in prompt
+    assert retry.retry_instruction in prompt
+    assert "stopped without using tools" not in prompt
 
 
 def test_client_selected_incomplete_retry_does_not_pending_a_running_branch_under_catalog(
@@ -2943,10 +2944,11 @@ def test_client_selected_in_progress_after_tools_is_not_a_finished_title(
     red_attempts = _red_team_attempts(result)
     assert len(red_attempts) == 3
     assert all(attempt.status == "FAILED" for attempt in red_attempts)
-    assert all(
-        (attempt.outcome or {}).get("code") == "INITIAL_PHASE_EMPTY"
-        for attempt in red_attempts
-    )
+    assert [(attempt.outcome or {}).get("code") for attempt in red_attempts] == [
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "REASSIGNMENT_EMPTY",
+    ]
 
 
 def test_client_selected_one_turn_zero_tools_is_not_a_finished_title(
