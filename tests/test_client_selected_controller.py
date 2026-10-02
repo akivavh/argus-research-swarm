@@ -2350,7 +2350,7 @@ def test_client_selected_empty_end_turn_retries_same_native_session(
     assert [attempt.status for attempt in red_attempts] == ["FAILED", "COMPLETED"]
     assert red_attempts[0].attempt_id != red_attempts[1].attempt_id
     assert red_attempts[1].retry_of_attempt_id == red_attempts[0].attempt_id
-    assert red_attempts[0].session_id != red_attempts[1].session_id
+    assert red_attempts[1].session_id == red_attempts[0].session_id
     assert red_attempts[0].receipt is not None
     assert red_attempts[0].receipt["attempt_id"] == red_attempts[0].attempt_id
     assert list(red_attempts[0].receipt.get("cli_stop_reasons") or []) == ["end_turn"]
@@ -2358,8 +2358,8 @@ def test_client_selected_empty_end_turn_retries_same_native_session(
     red_invocations = _red_team_invocations(provider)
     assert len(red_invocations) == 2
     assert red_invocations[0].resume is False
-    assert red_invocations[1].resume is False
-    assert red_invocations[1].session_id != red_invocations[0].session_id
+    assert red_invocations[1].resume is True
+    assert red_invocations[1].session_id == red_invocations[0].session_id
     assert red_invocations[1].incomplete_retry is True
     assert red_invocations[1].contract_retry_code == "INITIAL_PHASE_EMPTY"
     assert red_invocations[1].tool_contract == red_invocations[0].tool_contract
@@ -2406,13 +2406,14 @@ def test_client_selected_empty_end_turn_twice_stays_blocked(tmp_path: Path) -> N
     red_attempts = _red_team_attempts(result)
     assert len(red_attempts) == 3
     assert all(attempt.status == "FAILED" for attempt in red_attempts)
-    assert red_attempts[0].session_id != red_attempts[1].session_id
-    assert red_attempts[1].session_id != red_attempts[2].session_id
+    assert red_attempts[1].session_id == red_attempts[0].session_id
+    assert red_attempts[2].session_id != red_attempts[1].session_id
     assert red_attempts[0].attempt_id != red_attempts[1].attempt_id
     red_invocations = _red_team_invocations(provider)
-    assert red_invocations[1].resume is False
+    assert red_invocations[1].resume is True
     assert red_invocations[2].resume is False
-    assert red_invocations[1].session_id != red_invocations[0].session_id
+    assert red_invocations[1].session_id == red_invocations[0].session_id
+    assert red_invocations[2].session_id != red_invocations[1].session_id
     first_receipt_ids = [
         row["attempt_id"]
         for row in result.provider_receipts

@@ -4227,13 +4227,22 @@ class ResearchController:
             else None
         )
         # Isolation home/config is shared and immutable; only the leader socket
-        # is per attempt. Native --resume after a plan JSON end_turn does not
-        # recover: canary rs_01M2Q5R51M1NW19FN59WXVW4K6 reused the session
-        # three times and Grok wrote three more plans (0 tools, num_turns=1).
-        # Empty-lens retries take a fresh session with the first-action prompt.
-        # SOURCE_PARENT_MISSING, cancelled, timeout, and ambiguous stays stay
+        # is per attempt. Issue #205: a sole end_turn with zero executed tools
+        # resumes that session so the next turn can run the announced searches.
+        # Canary rs_01M2Q5R51M1NW19FN59WXVW4K6 showed that resuming the
+        # discovery prompt only writes another plan; the prompt for this miss
+        # is the short execute-now text. Reassignment (#184), SOURCE_PARENT_MISSING,
+        # cancelled, timeout, and a hollow miss that is not a sole end_turn stay
         # on a fresh session. Cross-branch ids never mix. LEGACY_DYNAMIC still
         # reuses a live branch session.
+        reuse_empty_end_turn = (
+            result.selection_mode == "CLIENT_SELECTED"
+            and last_on_branch is not None
+            and _receipt_is_empty_cli_end_turn(last_on_branch.receipt)
+            and not str(branch.next_possible_step or "").startswith(
+                "Reassigned mission:"
+            )
+        )
         branch_session = None
         if (
             result.selection_mode != "CLIENT_SELECTED"
@@ -4266,6 +4275,8 @@ class ResearchController:
                 if branch_session is not None
                 else principal_session
                 if reuse_legacy_single
+                else last_on_branch.session_id
+                if reuse_empty_end_turn and last_on_branch is not None
                 else str(
                     uuid.uuid5(
                         uuid.NAMESPACE_URL,

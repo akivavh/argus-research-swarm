@@ -113,6 +113,22 @@ STRUCTURED_OUTPUT_RETRY_PROMPT = (
     "results already in the session. Fill the required JSON fields. Where "
     "the evidence is missing, record a gap instead of searching again.\n"
 )
+# Issue #205: a sole end_turn with zero executed tools already announced the
+# searches in this session. The resume turn is only this text, not a second
+# copy of the discovery prompt.
+EMPTY_END_TURN_EXECUTE_NOW_WEB = (
+    "Execute now in this same session. Run the WebSearch or XSearch queries "
+    "you just announced, then open the resulting pages with WebFetch. "
+    "Emit the required JSON from those tool results. Do not write another plan "
+    "and do not end the turn before a tool has returned. Where the evidence "
+    "is missing, record a gap.\n"
+)
+EMPTY_END_TURN_EXECUTE_NOW_ASSIGNED = (
+    "Execute now in this same session. WebFetch only the assigned URLs already "
+    "listed in this session. Emit the required JSON from those fetches. "
+    "Do not search, do not write another plan, and do not end the turn before "
+    "a fetch has returned. Where a page is missing, record a gap.\n"
+)
 PROCESS_TREE_TERMINATION_TIMEOUT_SECONDS = 30
 PROCESS_TREE_DRAIN_TIMEOUT_SECONDS = 5
 # Security rules once: host flags enforce sandbox/Sci-Hub; prose stays short.
@@ -4059,6 +4075,24 @@ def _prompt_branch(branch: Mapping[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def _empty_end_turn_execute_now_prompt(invocation: ProviderInvocation) -> str | None:
+    """Short resume turn for a zero-tool end_turn. Reassignment stays long."""
+
+    if not (
+        invocation.resume
+        and invocation.incomplete_retry
+        and invocation.contract_retry_code == "INITIAL_PHASE_EMPTY"
+    ):
+        return None
+    if str(invocation.retry_instruction or "").startswith("Reassigned mission:"):
+        return None
+    if invocation.tool_contract == TOOL_CONTRACT_WEB:
+        return EMPTY_END_TURN_EXECUTE_NOW_WEB
+    if invocation.tool_contract == TOOL_CONTRACT_ASSIGNED:
+        return EMPTY_END_TURN_EXECUTE_NOW_ASSIGNED
+    return None
+
+
 def _build_prompt(invocation: ProviderInvocation) -> str:
     local_documents = _validate_local_source_documents(
         invocation.local_source_documents
@@ -4087,6 +4121,9 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             "request.local_sources and embedded local source documents differ",
         )
     local_source_ids = [str(document["source_id"]) for document in local_documents]
+    execute_now = _empty_end_turn_execute_now_prompt(invocation)
+    if execute_now is not None:
+        return execute_now
     payload = {
         "request": _prompt_request(invocation.request, invocation.known_sources),
         "branch": _prompt_branch(invocation.branch),
