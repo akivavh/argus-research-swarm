@@ -2730,9 +2730,17 @@ class ResearchController:
         last = attempts[-1]
         if not self._is_contract_retry_miss(last):
             return False
+        misses = self._contract_retry_miss_count(result, branch.branch_id)
+        if misses < self._empty_lens_cap(result, branch.branch_id):
+            return True
+        # The empty-lens cap counts every contract miss. A first
+        # SOURCE_PARENT_MISSING still gets its one retry after that cap
+        # (two empty titles, then a malformed graph on the reassignment).
+        # The handler blocks a second parent miss, so this allowance is
+        # exactly one extra wave and both paths stay in agreement.
         return (
-            self._contract_retry_miss_count(result, branch.branch_id)
-            < self._empty_lens_cap(result, branch.branch_id)
+            (last.outcome or {}).get("code") == "SOURCE_PARENT_MISSING"
+            and self._source_parent_missing_count(result, branch.branch_id) == 1
         )
 
     @staticmethod
@@ -2777,6 +2785,30 @@ class ResearchController:
             if attempt.branch_id == branch_id
             and attempt.attempt_id != excluding_attempt_id
             and cls._is_contract_retry_miss(attempt)
+        )
+
+    @classmethod
+    def _source_parent_missing_count(
+        cls,
+        result: ControllerResult,
+        branch_id: str,
+        *,
+        excluding_attempt_id: str | None = None,
+    ) -> int:
+        """Parent-miss rows on one branch. Empty-lens misses are not included.
+
+        The empty-lens cap and this count are different budgets. A branch
+        that already spent INITIAL_PHASE_EMPTY attempts still gets the one
+        SOURCE_PARENT_MISSING retry the merge handler promises.
+        """
+
+        return sum(
+            1
+            for attempt in result.attempts
+            if attempt.branch_id == branch_id
+            and attempt.attempt_id != excluding_attempt_id
+            and cls._is_contract_retry_miss(attempt)
+            and (attempt.outcome or {}).get("code") == "SOURCE_PARENT_MISSING"
         )
 
     def _starter_queries(
@@ -2997,17 +3029,18 @@ class ResearchController:
         panel — or an AUTO wave on AMBIGUOUS_ROOT_CLAIM_ADJUDICATION —
         would throw away the other members' titles. SOURCE_PARENT_MISSING is
         retried once: a malformed graph is an output-contract miss, not a
-        completed empty title.
+        completed empty title. Earlier INITIAL_PHASE_EMPTY misses do not
+        spend that retry.
         """
 
         prior = attempt.outcome or {}
-        contract_failures = self._contract_retry_miss_count(
+        parent_failures = self._source_parent_missing_count(
             result, branch.branch_id, excluding_attempt_id=attempt.attempt_id
         )
         if (
             exc.code == "SOURCE_PARENT_MISSING"
             and self._empty_retry_applies(result, branch)
-            and contract_failures < 1
+            and parent_failures < 1
         ):
             # Retrieval already sealed COMPLETED. Catalog forbids COMPLETED→FAILED.
             attempt.outcome = {
