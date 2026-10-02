@@ -26,6 +26,9 @@ _FIXTURE = (
     / "fixtures"
     / "issue206_assigned_search_tool.json"
 )
+_DENIED_USE_TOOL = (
+    Path(__file__).resolve().parent / "fixtures" / "issue206_denied_use_tool.json"
+)
 _CATALOG_TOOL = "paper-search-mcp__download_biorxiv"
 
 
@@ -73,3 +76,38 @@ def test_real_mcp_call_still_fails_and_names_the_tool(tool_name: str) -> None:
         _tool_names_from_trace(documents, paper_search_search_allowed=False)
     assert captured.value.code == "TRACE_TOOL_POLICY_VIOLATION"
     assert tool_name in captured.value.message
+
+
+def test_denied_use_tool_does_not_discard_an_assigned_web_fetch() -> None:
+    """Canary rs_01M3Z0T9MQAT6995PEHN9XW1KY, eval_research attempt 2.
+
+    The worker called use_tool for paper-search-mcp__search_papers. The CLI
+    denied it and the call did not complete. The lens still had WebFetch
+    evidence. The arguments and the update title must not fail ASSIGNED.
+    """
+
+    payload = json.loads(_DENIED_USE_TOOL.read_text(encoding="utf-8"))
+    documents = payload["documents"]
+    assert payload["source_run"] == "rs_01M3Z0T9MQAT6995PEHN9XW1KY"
+    names = _tool_names_from_trace(documents, paper_search_search_allowed=False)
+    assert names == {"WebFetch"}
+    receipts = _tool_receipts_from_trace(
+        documents, paper_search_search_allowed=False
+    )
+    assert {row["tool_name"] for row in receipts} <= {"WebFetch"}
+
+
+def test_completed_use_tool_of_paper_search_still_fails_assigned() -> None:
+    payload = json.loads(_DENIED_USE_TOOL.read_text(encoding="utf-8"))
+    documents = list(payload["documents"]) + [
+        {
+            "type": "tool_completed",
+            "tool_name": "use_tool",
+            "outcome": "success",
+            "tool_call_id": "call-02a302c9-da1d-4c6f-9bba-dffa80e3c3a0-7",
+        }
+    ]
+    with pytest.raises(ProviderError) as captured:
+        _tool_names_from_trace(documents, paper_search_search_allowed=False)
+    assert captured.value.code == "TRACE_TOOL_POLICY_VIOLATION"
+    assert "paper-search-mcp__search_papers" in captured.value.message

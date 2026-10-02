@@ -1,0 +1,237 @@
+{
+  "source_run": "rs_01M3Z0T9MQAT6995PEHN9XW1KY",
+  "source_attempt": "attempt-75540a4cd6cebb505fd836fa",
+  "source_note": "eval_research attempt 2. use_tool targeting paper-search was permission-denied. String fields longer than 220 characters are prefixes.",
+  "documents": [
+    {
+      "id": "call-e58f7887-c853-43eb-870e-ee5428c9fd9f-3",
+      "name": "web_fetch",
+      "arguments": "{\"url\":\"https://registry.modelcontextprotocol.io/v0/servers?search=research\"}"
+    },
+    {
+      "id": "call-02a302c9-da1d-4c6f-9bba-dffa80e3c3a0-6",
+      "name": "web_fetch",
+      "arguments": "{\"url\":\"https://registry.modelcontextprotocol.io/v0/servers?search=research\"}"
+    },
+    {
+      "id": "call-02a302c9-da1d-4c6f-9bba-dffa80e3c3a0-7",
+      "name": "use_tool",
+      "arguments": "{\"tool_name\":\"paper-search-mcp__search_papers\",\"tool_input\":{\"query\":\"Model Context Protocol MCP server deep research web search citations\",\"max_results_per_source\":3,\"sources\":\"semantic,arxiv,crossref\"}}"
+    },
+    {
+      "ts": "2026-10-02T19:18:40.701Z",
+      "type": "tool_completed",
+      "tool_name": "web_fetch",
+      "duration_ms": 691,
+      "outcome": "success",
+      "tool_call_id": "call-e58f7887-c853-43eb-870e-ee5428c9fd9f-3"
+    },
+    {
+      "ts": "2026-10-02T19:20:19.522Z",
+      "type": "tool_started",
+      "tool_name": "use_tool"
+    },
+    {
+      "ts": "2026-10-02T19:20:19.522Z",
+      "type": "permission_requested",
+      "tool_name": "use_tool"
+    },
+    {
+      "ts": "2026-10-02T19:20:19.522Z",
+      "type": "permission_resolved",
+      "tool_name": "use_tool",
+      "decision": "deny",
+      "wait_ms": 0
+    },
+    {
+      "ts": "2026-10-02T19:20:20.015Z",
+      "type": "tool_completed",
+      "tool_name": "web_fetch",
+      "duration_ms": 492,
+      "outcome": "success",
+      "tool_call_id": "call-02a302c9-da1d-4c6f-9bba-dffa80e3c3a0-6"
+    },
+    {
+      "name": "use_tool",
+      "description": "Call an MCP tool that you found with `search_tool`. Use exactly one of these forms.\n\n- `tool_name` with `tool_input`, which holds the arguments.\n- `tool_name` with `tool_input_file`, a UTF-8 JSON file that holds only the",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "tool_name": {
+            "description": "Name of the MCP tool.",
+            "type": "string"
+          },
+          "tool_input": {
+            "description": "Arguments for the MCP tool. They must match its input schema.",
+            "type": "object",
+            "additionalProperties": true
+          },
+          "tool_input_file": {
+            "description": "UTF-8 JSON file that holds only the complete arguments object.",
+            "type": "string",
+            "minLength": 1
+          },
+          "file": {
+            "description": "UTF-8 JSON file with tool_name and a tool_input object.",
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "tool_name": {
+                "description": "Name of the MCP tool.",
+                "type": "string"
+              },
+              "tool_input": {
+                "description": "Arguments for the MCP tool. They must match its input schema.",
+                "type": "object",
+                "additionalProperties": true
+              }
+            },
+            "required": [
+              "tool_name",
+              "tool_input"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "tool_input_file"
+                  ]
+                },
+                {
+                  "required": [
+                    "file"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "tool_name": {
+                "description": "Name of the MCP tool.",
+                "type": "string"
+              },
+              "tool_input_file": {
+                "description": "UTF-8 JSON file that holds only the complete arguments object.",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "tool_name",
+              "tool_input_file"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "tool_input"
+                  ]
+                },
+                {
+                  "required": [
+                    "file"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "file": {
+                "description": "UTF-8 JSON file with tool_name and a tool_input object.",
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "file"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "tool_name"
+                  ]
+                },
+                {
+                  "required": [
+                    "tool_input"
+                  ]
+                },
+                {
+                  "required": [
+                    "tool_input_file"
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-98b8e288-9777-464f-b95a-4b542bfabb6f-5",
+      "kind": "other",
+      "title": "Search tools: \"search_papers semantic scholar\"",
+      "locations": [],
+      "rawInput": {
+        "variant": "SearchTool",
+        "query": "search_papers semantic scholar",
+        "limit": 5
+      },
+      "_meta": {
+        "x.ai/tool": {
+          "version": 1,
+          "name": "search_tool",
+          "kind": "search_tool",
+          "namespace": "grok_build",
+          "label": "Search Tools",
+          "read_only": false
+        }
+      }
+    },
+    {
+      "version": 1,
+      "name": "use_tool",
+      "kind": "use_tool",
+      "namespace": "grok_build",
+      "label": "Use Tool",
+      "read_only": false
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-02a302c9-da1d-4c6f-9bba-dffa80e3c3a0-7",
+      "kind": "other",
+      "title": "paper-search-mcp__search_papers",
+      "locations": [],
+      "rawInput": {
+        "variant": "UseTool",
+        "tool_name": "paper-search-mcp__search_papers",
+        "tool_input": {
+          "query": "Model Context Protocol MCP server deep research web search citations",
+          "max_results_per_source": 3,
+          "sources": "semantic,arxiv,crossref"
+        }
+      },
+      "_meta": {
+        "x.ai/tool": {
+          "version": 1,
+          "name": "use_tool",
+          "kind": "use_tool",
+          "namespace": "grok_build",
+          "label": "Use Tool",
+          "read_only": false
+        }
+      }
+    }
+  ]
+}
