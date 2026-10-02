@@ -607,6 +607,8 @@ def test_attempt_is_incomplete_matrix() -> None:
     for title in (
         *canary_titles,
         "Filling remaining gaps before emitting the comparison.",
+        "research_pass_started",
+        "Continuing live retrieval of remaining pages",
     ):
         assert _stop_reason_is_unfinished(title) is True
         assert (

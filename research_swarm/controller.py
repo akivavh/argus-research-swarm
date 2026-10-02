@@ -181,7 +181,13 @@ def _result_urls_from_receipt(receipt: Any) -> list[str]:
 # Canary rs_01M1256SB3TCKM0VX120Z9KD1Q: the schema leaves stop_reason open
 # (the model writes phrases, not the two literals). Treat progress titles as
 # unfinished without closing the field on an enum the provider can ignore.
-_UNFINISHED_STOP_PREFIXES = ("in progress", "starting", "reading assigned", "inspecting")
+_UNFINISHED_STOP_PREFIXES = (
+    "in progress",
+    "starting",
+    "reading assigned",
+    "inspecting",
+    "continuing",
+)
 # Canary rs_01M12GCEZA0SZJD406Z4CY8RKC: Grok offloaded a 150-207 KB prompt
 # and the worker named that truncation as a gap. That is not a finished lot.
 _UNFINISHED_STOP_TOKENS = ("offload", "truncat", "before emitting")
@@ -218,6 +224,8 @@ def _stop_reason_is_unfinished(stop: str) -> bool:
     if normalized in {"in progress", "tooling"}:
         return True
     if any(token in normalized for token in _UNFINISHED_STOP_TOKENS):
+        return True
+    if normalized.endswith(" started"):
         return True
     return any(normalized.startswith(prefix) for prefix in _UNFINISHED_STOP_PREFIXES)
 
