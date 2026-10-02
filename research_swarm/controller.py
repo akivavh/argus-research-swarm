@@ -132,6 +132,52 @@ EMPTY_LENS_RETRY_INSTRUCTION = (
     "Your first action must be a WebSearch or XSearch tool call. "
     "Do not emit any text, plan, or JSON until that tool has returned."
 )
+# Issue #184: the second and third misses must not repeat that nag.
+EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION = (
+    "Emit claims or gaps from the URLs already retrieved. "
+    "Do not start a new search. Record a gap where the evidence is missing."
+)
+
+
+def seeded_retry_instruction(queries: Sequence[str]) -> str:
+    listed = "; ".join(item for item in queries if item) or "the member starter queries"
+    return (
+        "Engine seed for this retry: the first action is a WebSearch of each starter query ("
+        + listed
+        + "). Do not return a plan JSON."
+    )
+
+
+def reassign_retry_instruction(sibling_branch_id: str, mission: str) -> str:
+    target = sibling_branch_id or "a sibling that already has claims"
+    text = " ".join((mission or "the lens mission").split())[:240]
+    return (
+        "Reassigned mission: continue this mission on the sibling that already has claims "
+        f"({target}). Mission: {text} "
+        "Emit claims or gaps for this mission from those sibling sources. "
+        "Do not repeat the previous empty plan."
+    )
+
+
+def _tool_receipt_rows(receipt: Any) -> list[Mapping[str, Any]]:
+    raw = getattr(receipt, "tool_receipts", None)
+    if raw is None and isinstance(receipt, Mapping):
+        raw = receipt.get("tool_receipts")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [row for row in raw if isinstance(row, Mapping)]
+
+
+def _result_urls_from_receipt(receipt: Any) -> list[str]:
+    urls: list[str] = []
+    for row in _tool_receipt_rows(receipt):
+        for url in row.get("result_urls") or []:
+            if isinstance(url, str) and (
+                url.startswith("http://") or url.startswith("https://")
+            ):
+                if url not in urls:
+                    urls.append(url)
+    return urls
 # Canary rs_01M1256SB3TCKM0VX120Z9KD1Q: the schema leaves stop_reason open
 # (the model writes phrases, not the two literals). Treat progress titles as
 # unfinished without closing the field on an enum the provider can ignore.
@@ -1611,6 +1657,8 @@ class ResearchController:
                         None,
                     )
                     code = str((last.outcome or {}).get("code") or "INITIAL_PHASE_EMPTY") if last else "INITIAL_PHASE_EMPTY"
+                    if code == "REASSIGNMENT_EMPTY":
+                        code = "INITIAL_PHASE_EMPTY"
                     if not any(
                         row.get("branch_id") == branch.branch_id
                         for row in result.failed_branches
@@ -1901,6 +1949,37 @@ class ResearchController:
         allowed = resolve_allowed_native_tools(
             resolved_contract, policy, member_id=member_id
         )
+        retry_instruction = (
+            branch.next_possible_step if attempt.retry_of_attempt_id else None
+        )
+        seeded_source_urls: tuple[str, ...] = ()
+        if attempt.retry_of_attempt_id:
+            stored = (result.telemetry.get("empty_retry_seed_urls") or {}).get(
+                branch.branch_id
+            ) or []
+            seeded_source_urls = tuple(
+                str(url) for url in stored if isinstance(url, str) and url
+            )
+            # Sibling claims land in the ledger at merge, after the miss that
+            # queued this retry. Resolve the URLs here, once that merge exists.
+            if not seeded_source_urls and str(retry_instruction or "").startswith(
+                "Reassigned mission:"
+            ):
+                noted = result.telemetry.get("lost_member_reassigned_to") or {}
+                sibling = (
+                    noted.get("reassigned_to")
+                    if isinstance(noted, Mapping)
+                    and noted.get("branch_id") == branch.branch_id
+                    else None
+                )
+                if isinstance(sibling, str) and sibling:
+                    seeded_source_urls = tuple(
+                        self._sibling_source_urls(result, sibling)
+                    )
+                    if seeded_source_urls:
+                        self._remember_seed_urls(
+                            result, branch.branch_id, seeded_source_urls
+                        )
         return ProviderInvocation(
             run_id=result.run_id,
             attempt_id=attempt.attempt_id,
@@ -1943,12 +2022,9 @@ class ResearchController:
             ),
             incomplete_retry=bool(attempt.retry_of_attempt_id),
             contract_retry_code=self._contract_retry_code_for(result, attempt),
-            retry_instruction=(
-                branch.next_possible_step
-                if attempt.retry_of_attempt_id
-                else None
-            ),
+            retry_instruction=retry_instruction,
             prior_research_record=result.prior_research_record,
+            seeded_source_urls=seeded_source_urls,
         )
 
     def _maybe_plan_intra_wave_retry(
@@ -1979,13 +2055,22 @@ class ResearchController:
                     "message": outcome.message,
                 }
         else:
-            retry_step = initial_phase_empty_retry_step(
+            classified = initial_phase_empty_retry_step(
                 outcome.output.to_dict(),
                 outcome.receipt,
                 assigned_local_documents=bool(invocation.local_source_documents),
             )
-            if retry_step is None:
+            if classified is None:
                 return None
+            if _tool_receipt_rows(outcome.receipt):
+                retry_step = EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION
+                seed_urls = _result_urls_from_receipt(outcome.receipt)
+            else:
+                retry_step = seeded_retry_instruction(
+                    self._starter_queries(result, branch)
+                )
+                seed_urls = []
+            self._remember_seed_urls(result, branch.branch_id, seed_urls)
         if (
             result.selection_mode != "CLIENT_SELECTED"
             and in_flight >= self.max_concurrent_workers
@@ -2682,6 +2767,75 @@ class ResearchController:
             and cls._is_contract_retry_miss(attempt)
         )
 
+    def _starter_queries(
+        self, result: ControllerResult, branch: DynamicBranch
+    ) -> list[str]:
+        binding = result.roster_bindings.get(branch.branch_id) or {}
+        raw = binding.get("starter_queries") or []
+        if not isinstance(raw, list):
+            return []
+        return [str(item).strip() for item in raw if str(item).strip()]
+
+    def _member_mission(self, result: ControllerResult, branch: DynamicBranch) -> str:
+        binding = result.roster_bindings.get(branch.branch_id) or {}
+        text = str(binding.get("mission") or binding.get("focus") or branch.objective or "")
+        return " ".join(text.split())
+
+    def _reassign_sibling(
+        self, result: ControllerResult, branch: DynamicBranch
+    ) -> str | None:
+        others = [
+            other
+            for other in result.branches
+            if other.branch_id not in {branch.branch_id, ROSTER_ROOT_BRANCH_ID}
+            and not verification_branch_id(other.branch_id)
+        ]
+        with_claims = [
+            other
+            for other in others
+            if any(str(row.get("branch_id") or "") == other.branch_id for row in result.claims)
+        ]
+        pool = with_claims or others
+        if not pool:
+            return None
+        merged = [other for other in pool if other.status == "MERGED"]
+        return (merged or pool)[0].branch_id
+
+    def _sibling_source_urls(
+        self, result: ControllerResult, sibling_branch_id: str | None
+    ) -> list[str]:
+        if not sibling_branch_id:
+            return []
+        urls: list[str] = []
+        for row in result.sources:
+            if str(row.get("branch_id") or "") != sibling_branch_id:
+                continue
+            url = row.get("url")
+            if isinstance(url, str) and (
+                url.startswith("http://") or url.startswith("https://")
+            ) and url not in urls:
+                urls.append(url)
+        return urls
+
+    @staticmethod
+    def _remember_seed_urls(
+        result: ControllerResult, branch_id: str, urls: Sequence[str]
+    ) -> None:
+        result.telemetry.setdefault("empty_retry_seed_urls", {})[branch_id] = list(urls)
+        if urls:
+            result.telemetry.setdefault("seeded_source_counts", {})[branch_id] = len(urls)
+
+    def _note_reassignment(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        sibling_branch_id: str | None,
+    ) -> None:
+        result.telemetry["lost_member_reassigned_to"] = {
+            "branch_id": branch.branch_id,
+            "reassigned_to": sibling_branch_id,
+        }
+
     def _fail_initial_phase_empty(
         self,
         result: ControllerResult,
@@ -2691,6 +2845,7 @@ class ResearchController:
         receipt: ProviderReceipt,
         *,
         assigned_local_documents: bool = False,
+        invocation: ProviderInvocation | None = None,
     ) -> None:
         stop_reason = str(output.get("stop_reason") or "")
         attempt.status = "FAILED"
@@ -2709,34 +2864,70 @@ class ResearchController:
         ):
             result.provider_receipts.append(receipt.to_dict())
         result.attempt_outputs.setdefault(attempt.attempt_id, deepcopy(dict(output)))
-        retry_step = initial_phase_empty_retry_step(
-            output,
-            receipt,
-            assigned_local_documents=assigned_local_documents,
-        ) or (
-            "Read the assigned documents in the prompt and emit claims or gaps."
-            if assigned_local_documents
-            else EMPTY_LENS_RETRY_INSTRUCTION
-        )
+        instruction = ""
+        if invocation is not None and invocation.retry_instruction:
+            instruction = str(invocation.retry_instruction)
+        reassigned_attempt = instruction.startswith("Reassigned mission:")
         if assigned_local_documents:
             message = (
                 "Lens had assigned local sources and returned no claim and no gap; "
                 "this is not a finished title."
             )
+        elif reassigned_attempt:
+            message = (
+                "Reassigned empty-lens mission still returned no finished title."
+            )
         else:
             message = "Lens stopped without using tools; this is not a finished title."
+        outcome_code = (
+            "REASSIGNMENT_EMPTY" if reassigned_attempt else "INITIAL_PHASE_EMPTY"
+        )
         attempt.outcome = {
             "staged": False,
             "summary": output.get("summary"),
             "stop_reason": stop_reason,
-            "code": "INITIAL_PHASE_EMPTY",
+            "code": outcome_code,
             "message": message,
         }
-        contract_misses = self._contract_retry_miss_count(result, branch.branch_id)
-        retryable = (
-            self._empty_retry_applies(result, branch)
-            and contract_misses < self._empty_lens_cap(result, branch.branch_id)
+        empty_misses = sum(
+            1
+            for item in result.attempts
+            if item.branch_id == branch.branch_id
+            and (item.outcome or {}).get("code") == "INITIAL_PHASE_EMPTY"
         )
+        contract_misses = self._contract_retry_miss_count(result, branch.branch_id)
+        cap = self._empty_lens_cap(result, branch.branch_id)
+        if reassigned_attempt:
+            retry_step = instruction
+            retryable = False
+        elif (
+            empty_misses >= 2
+            and contract_misses < cap
+            and self._empty_retry_applies(result, branch)
+            and not assigned_local_documents
+        ):
+            sibling = self._reassign_sibling(result, branch)
+            retry_step = reassign_retry_instruction(
+                sibling or "", self._member_mission(result, branch)
+            )
+            self._remember_seed_urls(
+                result, branch.branch_id, self._sibling_source_urls(result, sibling)
+            )
+            self._note_reassignment(result, branch, sibling)
+            retryable = True
+        else:
+            retry_step = initial_phase_empty_retry_step(
+                output,
+                receipt,
+                assigned_local_documents=assigned_local_documents,
+            ) or (
+                "Read the assigned documents in the prompt and emit claims or gaps."
+                if assigned_local_documents
+                else EMPTY_LENS_RETRY_INSTRUCTION
+            )
+            retryable = (
+                self._empty_retry_applies(result, branch) and contract_misses < cap
+            )
         branch.updated_at = _utc_now()
         if retryable:
             # The catalog already recorded RUNNING at wave start. PENDING is
@@ -2750,6 +2941,9 @@ class ResearchController:
             f"Initial-phase empty output (stop_reason={stop_reason!r}); "
             "this is not a finished title."
         )
+        shown_attempts = sum(
+            1 for item in result.attempts if item.branch_id == branch.branch_id
+        )
         if self._park_exhausted_roster_member(
             result,
             branch,
@@ -2757,7 +2951,7 @@ class ResearchController:
             code="INITIAL_PHASE_EMPTY",
             message=blocked_message,
             retry_step=retry_step,
-            contract_misses=contract_misses,
+            contract_misses=max(contract_misses, shown_attempts),
         ):
             return
         branch.status = "BLOCKED"
@@ -3025,6 +3219,7 @@ class ResearchController:
                 output,
                 receipt,
                 assigned_local_documents=assigned_local_documents,
+                invocation=invocation,
             )
             return
         attempt.status = "COMPLETED"
@@ -5455,6 +5650,9 @@ class ResearchController:
                 "budget_stop_reason",
                 "stopped_by_budget",
                 "budget_counted_attempt_ids",
+                "empty_retry_seed_urls",
+                "seeded_source_counts",
+                "lost_member_reassigned_to",
             )
             if isinstance(result.telemetry, Mapping) and key in result.telemetry
         }

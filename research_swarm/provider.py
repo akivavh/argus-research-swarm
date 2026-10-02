@@ -1222,6 +1222,7 @@ class ProviderInvocation:
     contract_retry_code: str | None = None
     retry_instruction: str | None = None
     prior_research_record: Mapping[str, Any] | None = None
+    seeded_source_urls: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         try:
@@ -1531,7 +1532,22 @@ class ScriptedProvider:
             tool_names = tuple(str(name) for name in declared_tools)
         else:
             tool_names = artifact_tool_names
-        if artifacts:
+        declared_receipts = envelope.get("tool_receipts")
+        if isinstance(declared_receipts, list) and declared_receipts:
+            tool_receipts = tuple(
+                dict(item) for item in declared_receipts if isinstance(item, Mapping)
+            )
+            if not tool_names:
+                tool_names = tuple(
+                    sorted(
+                        {
+                            str(item.get("tool_name"))
+                            for item in tool_receipts
+                            if item.get("tool_name")
+                        }
+                    )
+                )
+        elif artifacts:
             tool_receipts = tuple(
                 {
                     "call_id": item.tool_call_id,
@@ -4207,7 +4223,18 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             or ""
         )
         payload.update(auto_collection_payload(redacted_question))
-    if invocation.incomplete_retry:
+    if invocation.seeded_source_urls:
+        payload["seeded_sources"] = list(invocation.seeded_source_urls)
+    changed_empty_retry = (invocation.retry_instruction or "").startswith(
+        (
+            "Engine seed for this retry:",
+            "Emit claims or gaps from the URLs already retrieved.",
+            "Reassigned mission:",
+        )
+    )
+    if invocation.incomplete_retry and changed_empty_retry:
+        prefix_lines = [str(invocation.retry_instruction), *prefix_lines]
+    elif invocation.incomplete_retry:
         if invocation.contract_retry_code == "SOURCE_PARENT_MISSING":
             prefix_lines = [
                 "This lens cited a source parent that is not registered. "

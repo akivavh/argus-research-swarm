@@ -289,7 +289,7 @@ def test_merged_sibling_and_single_code_controls_survive(tmp_path: Path) -> None
     assert _codes(result, EMPTY_BRANCH) == [
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
-        "INITIAL_PHASE_EMPTY",
+        "REASSIGNMENT_EMPTY",
     ]
     assert _branch(result, ORPHAN_BRANCH).status == "BLOCKED"
     assert _codes(result, ORPHAN_BRANCH) == [
