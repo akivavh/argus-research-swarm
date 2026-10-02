@@ -258,16 +258,15 @@ def _worker_output_fails_contract(
 
 
 def _receipt_tool_count(receipt: Any) -> int:
+    """Count executed tool receipts. A named tool is not a call.
+
+    ``tool_names`` can list a tool the trace only defined (canary
+    rs_01M3Y6277H27S6MDKJAFJQFXQ5 named WebFetch and executed nothing).
+    """
+
     if receipt is None:
         return 0
-    if isinstance(receipt, Mapping):
-        receipts = receipt.get("tool_receipts") or ()
-        names = receipt.get("tool_names") or ()
-        return max(len(receipts), len(names))
-    return max(
-        len(getattr(receipt, "tool_receipts", ()) or ()),
-        len(getattr(receipt, "tool_names", ()) or ()),
-    )
+    return len(_tool_receipt_rows(receipt))
 
 
 def _receipt_is_empty_cli_end_turn(receipt: Any) -> bool:
@@ -304,8 +303,9 @@ def initial_phase_empty_retry_step(
     sent for one reason and recorded for another.
 
     The worker schema leaves `stop_reason` a free string. Classification is
-    the literal set, `_stop_reason_is_unfinished`, and the zero-tools /
-    `num_turns <= 1` fallback — not a closed enum.
+    the literal set, `_stop_reason_is_unfinished`, and the structural
+    fallback: zero executed receipts and no claims. Named tools and the
+    wording of a progress title are not that fallback.
     """
 
     if _worker_output_fails_contract(
@@ -323,10 +323,12 @@ def initial_phase_empty_retry_step(
         return None
     tools = _receipt_tool_count(receipt)
     num_turns = receipt.num_turns
-    if tools == 0 and num_turns is not None and num_turns <= 1:
-        return EMPTY_LENS_RETRY_INSTRUCTION
-    if tools == 0 and receipt.provider == "grok-cli":
-        return EMPTY_LENS_RETRY_INSTRUCTION
+    claims = output.get("claims") or []
+    if tools == 0 and not claims:
+        if num_turns is not None and num_turns <= 1:
+            return EMPTY_LENS_RETRY_INSTRUCTION
+        if receipt.provider == "grok-cli":
+            return EMPTY_LENS_RETRY_INSTRUCTION
     if _stop_reason_is_unfinished(stop):
         return EMPTY_LENS_RETRY_INSTRUCTION
     return None
@@ -2543,9 +2545,11 @@ class ResearchController:
         still fails if it emits neither a claim nor a gap — that is not an
         honest empty search. Scripted fixtures that omit num_turns stay
         COMPLETED unless the assigned-document contract fails. Grok-cli
-        with zero tools is incomplete even if stop_reason looks finished.
-        A plan-like stop_reason is incomplete even after tools. ASSIGNED
-        always has URLs, so zero tools is incomplete the same as WEB.
+        with zero executed receipts and no claims is incomplete even if
+        stop_reason looks finished. Named tools are not receipts. A
+        plan-like stop_reason is incomplete even after tools. ASSIGNED
+        always has URLs, so zero executed receipts is incomplete the same
+        as WEB.
         """
 
         return (
