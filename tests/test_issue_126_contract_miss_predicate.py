@@ -212,6 +212,142 @@ def _execute_and_seal(tmp_path: Path, *, suffix: str) -> tuple[Any, Any, str]:
     return result, catalog.get_run(run.run_id, "owner", "codex"), packet
 
 
+def _empty_then_parent_script(*, recover: bool) -> dict[str, list[Any]]:
+    """Two empty titles, then a malformed graph, then the one parent retry."""
+
+    if recover:
+        tail: list[Any] = [
+            _librarian_envelope(
+                "https://example.com/issue184-parent-recovered",
+                "The parent-miss retry lands a title whose parents exist.",
+                source_id="recovered-lead",
+                claim_id="recovered-claim",
+            )
+        ]
+    else:
+        tail = [
+            _orphan_envelope(
+                "https://example.test/issue184-parent-again",
+                source_id="parent-again",
+                claim_id="parent-again-claim",
+                quote="The retry still cites a ghost parent.",
+            )
+        ]
+    return {
+        MERGED_BRANCH: [
+            _librarian_envelope(
+                "https://example.com/issue184-sibling",
+                "The sibling lens keeps its title.",
+                source_id="sibling-lead",
+                claim_id="sibling-claim",
+            )
+        ],
+        MIXED_BRANCH: [
+            _hollow_envelope("in_progress"),
+            _hollow_envelope("in_progress"),
+            _orphan_envelope(
+                "https://example.test/issue184-parent-first",
+                source_id="parent-first",
+                claim_id="parent-first-claim",
+                quote="Reassignment cites a ghost parent.",
+            ),
+            *tail,
+        ],
+        EMPTY_BRANCH: [
+            _librarian_envelope(
+                "https://example.com/issue184-empty-slot",
+                "This control lens finishes.",
+                source_id="empty-slot-lead",
+                claim_id="empty-slot-claim",
+            )
+        ],
+        ORPHAN_BRANCH: [
+            _librarian_envelope(
+                "https://example.com/issue184-orphan-slot",
+                "This control lens finishes.",
+                source_id="orphan-slot-lead",
+                claim_id="orphan-slot-claim",
+            )
+        ],
+    }
+
+
+def test_initial_phase_empty_then_source_parent_missing_is_retried_once(
+    tmp_path: Path,
+) -> None:
+    """Empty-lens misses do not consume the one parent-miss retry.
+
+    Two INITIAL_PHASE_EMPTY attempts already sit on the branch when the
+    reassignment raises SOURCE_PARENT_MISSING. That miss is still retried
+    once. A second parent miss blocks, and the sibling lens stays merged.
+    """
+
+    result, provider = _execute_four_member_panel(
+        tmp_path,
+        suffix="empty-then-parent",
+        script=_empty_then_parent_script(recover=False),
+    )
+
+    assert result.state == "COMPLETED"
+    assert [attempt.status for attempt in _attempts(result, MIXED_BRANCH)] == [
+        "FAILED",
+        "FAILED",
+        "COMPLETED",
+        "COMPLETED",
+    ]
+    assert _codes(result, MIXED_BRANCH) == [
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "SOURCE_PARENT_MISSING",
+        "SOURCE_PARENT_MISSING",
+    ]
+    assert _codes(result, MIXED_BRANCH).count("INITIAL_PHASE_EMPTY") == 2
+    assert _branch(result, MIXED_BRANCH).status == "BLOCKED"
+    assert _branch(result, MERGED_BRANCH).status == "MERGED"
+    mixed = [
+        invocation
+        for invocation in provider.invocations
+        if invocation.branch["branch_id"] == MIXED_BRANCH
+    ]
+    assert len(mixed) == 4
+    assert mixed[3].contract_retry_code == "SOURCE_PARENT_MISSING"
+    failed = {row["branch_id"]: row["code"] for row in result.failed_branches}
+    assert failed.get(MIXED_BRANCH) == "SOURCE_PARENT_MISSING"
+
+
+def test_source_parent_missing_retry_after_empty_can_merge(
+    tmp_path: Path,
+) -> None:
+    result, provider = _execute_four_member_panel(
+        tmp_path,
+        suffix="empty-then-parent-merge",
+        script=_empty_then_parent_script(recover=True),
+    )
+
+    assert result.state == "COMPLETED"
+    assert _codes(result, MIXED_BRANCH)[:3] == [
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "SOURCE_PARENT_MISSING",
+    ]
+    assert _branch(result, MIXED_BRANCH).status == "MERGED"
+    assert _branch(result, MERGED_BRANCH).status == "MERGED"
+    assert any(
+        source["url"] == "https://example.com/issue184-parent-recovered"
+        for source in result.sources
+    )
+    mixed = [
+        invocation
+        for invocation in provider.invocations
+        if invocation.branch["branch_id"] == MIXED_BRANCH
+    ]
+    assert len(mixed) == 4
+    assert mixed[3].contract_retry_code == "SOURCE_PARENT_MISSING"
+    assert not any(
+        row["branch_id"] == MIXED_BRANCH for row in result.failed_branches
+    )
+
+
 def test_source_parent_missing_then_initial_phase_empty_blocks_the_branch(
     tmp_path: Path,
 ) -> None:
