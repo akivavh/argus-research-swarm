@@ -85,15 +85,17 @@ def test_two_empty_plans_then_tools_merges_on_third_attempt(tmp_path: Path) -> N
     ]
     assert attempts[1].retry_of_attempt_id == attempts[0].attempt_id
     assert attempts[2].retry_of_attempt_id == attempts[1].attempt_id
-    # Canary rs_01M2Q5R51M1NW19FN59WXVW4K6: native --resume after a plan
-    # JSON end_turn wrote two more plans. Retries use a fresh session.
-    assert attempts[1].session_id != attempts[0].session_id
+    # Issue #205: the sole end_turn miss resumes the session that planned.
+    # Attempt 3 is the #184 reassignment and stays on a fresh session.
+    assert attempts[1].session_id == attempts[0].session_id
     assert attempts[2].session_id != attempts[1].session_id
     invocations = _red_team_invocations(provider)
     assert len(invocations) == 3
     assert invocations[0].resume is False
-    assert invocations[1].resume is False
+    assert invocations[1].resume is True
+    assert invocations[1].session_id == invocations[0].session_id
     assert invocations[2].resume is False
+    assert invocations[2].session_id != invocations[1].session_id
     retry_text = invocations[1].retry_instruction
     assert retry_text is not None
     assert retry_text.startswith("Engine seed for this retry:")
@@ -138,9 +140,9 @@ def test_three_empty_plans_block_at_sealed_cap(tmp_path: Path) -> None:
     )
     invocations = _red_team_invocations(provider)
     assert len(invocations) == 3
-    assert invocations[1].resume is False
+    assert invocations[1].resume is True
+    assert invocations[1].session_id == invocations[0].session_id
     assert invocations[2].resume is False
-    assert invocations[1].session_id != invocations[0].session_id
     assert invocations[2].session_id != invocations[1].session_id
 
 

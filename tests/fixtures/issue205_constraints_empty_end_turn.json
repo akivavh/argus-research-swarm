@@ -1,0 +1,17 @@
+{
+  "run_id": "rs_01M3YRBDMPZP6R5RPEY2E6JEV8",
+  "attempt_slug": "attempt-d3684514ad67463071d3f80a",
+  "attempt_id": "attempt:branch:roster:constraints:1",
+  "provider": "grok-cli",
+  "tool_contract": "WEB",
+  "num_turns": 1,
+  "tool_names": ["WebFetch"],
+  "tool_receipts": [],
+  "cli_stop_reasons": ["end_turn"],
+  "termination_reason": "completed",
+  "stop_reason": "tooling",
+  "summary": "Starting primary-doc retrieval for Thunderbolt 4 dual-4K@60, 2.5GbE, and USB-C dock constraints.",
+  "claims": [],
+  "sources": [],
+  "gaps": []
+}
