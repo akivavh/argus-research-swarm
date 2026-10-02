@@ -2773,6 +2773,9 @@ class GrokCLIProvider:
                 output = _apply_artifact_fetch_recoveries(output, recovered)
                 artifacts = artifacts + tuple(recovered)
         finished = _utc_now()
+        # The archived prompt is prompt.final.md after a structured-output
+        # retry. The receipt hash has to name that file, not the first prompt.
+        sealed_prompt = prompt_path.read_bytes()
         trace_usage = _usage_from_trace(trace_documents)
         terminal_usage = (
             _combine_invocation_usages(invocation_usages)
@@ -2824,8 +2827,8 @@ class GrokCLIProvider:
             started_at=started,
             finished_at=finished,
             exit_code=completed.returncode,
-            prompt_sha256=_sha256_bytes(prompt.encode("utf-8")),
-            prompt_bytes=len(prompt.encode("utf-8")),
+            prompt_sha256=_sha256_bytes(sealed_prompt),
+            prompt_bytes=len(sealed_prompt),
             schema_sha256=_sha256_bytes(_canonical_bytes(WORKER_OUTPUT_SCHEMA)),
             command_sha256=_sha256_bytes(_canonical_bytes(_redacted_command(command))),
             tool_names=tool_names,

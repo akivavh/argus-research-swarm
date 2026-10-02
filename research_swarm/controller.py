@@ -184,7 +184,7 @@ def _result_urls_from_receipt(receipt: Any) -> list[str]:
 _UNFINISHED_STOP_PREFIXES = ("in progress", "starting", "reading assigned", "inspecting")
 # Canary rs_01M12GCEZA0SZJD406Z4CY8RKC: Grok offloaded a 150-207 KB prompt
 # and the worker named that truncation as a gap. That is not a finished lot.
-_UNFINISHED_STOP_TOKENS = ("offload", "truncat")
+_UNFINISHED_STOP_TOKENS = ("offload", "truncat", "before emitting")
 
 
 def _dataclass_init_kwargs(cls: type, row: Mapping[str, Any]) -> dict[str, Any]:

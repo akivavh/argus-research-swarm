@@ -604,7 +604,10 @@ def test_attempt_is_incomplete_matrix() -> None:
         "Starting local-source analysis",
         "starting-local-source-inspection",
     )
-    for title in canary_titles:
+    for title in (
+        *canary_titles,
+        "Filling remaining gaps before emitting the comparison.",
+    ):
         assert _stop_reason_is_unfinished(title) is True
         assert (
             ResearchController._attempt_is_incomplete(
