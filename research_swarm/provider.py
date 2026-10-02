@@ -1533,11 +1533,14 @@ class ScriptedProvider:
         else:
             tool_names = artifact_tool_names
         declared_receipts = envelope.get("tool_receipts")
-        if isinstance(declared_receipts, list) and declared_receipts:
+        # An explicit empty list is zero executed calls. Names alone must
+        # not invent receipts: the live trace can name a defined tool
+        # without a call.
+        if isinstance(declared_receipts, list):
             tool_receipts = tuple(
                 dict(item) for item in declared_receipts if isinstance(item, Mapping)
             )
-            if not tool_names:
+            if not tool_names and tool_receipts:
                 tool_names = tuple(
                     sorted(
                         {
