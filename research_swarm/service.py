@@ -443,9 +443,16 @@ def _stop_reason_from_envelope_file(path: Path) -> str | None:
         raw = path.read_text(encoding="utf-8")
     except OSError:
         return None
-    from .provider import _cli_envelope_from_stdout, _cli_stop_reason
+    from .provider import (
+        _cli_envelope_from_stdout,
+        _cli_stop_reason,
+        _cli_structured_output_error,
+    )
 
-    return _cli_stop_reason(_cli_envelope_from_stdout(raw))
+    envelope = _cli_envelope_from_stdout(raw)
+    if _cli_structured_output_error(envelope):
+        return "structuredOutputError"
+    return _cli_stop_reason(envelope)
 
 
 def _attempts_by_stop_reason_from_envelopes(run_root: Path | None) -> dict[str, int] | None:

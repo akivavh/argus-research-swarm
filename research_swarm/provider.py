@@ -107,6 +107,12 @@ PREFLIGHT_FAILURE_SCHEMA = "preflight-failure.v1"
 ATTEMPT_RETRIED_FILENAME = "attempt-retried.json"
 ATTEMPT_RETRIED_SCHEMA = "attempt-retried.v1"
 CANCELLED_RETRY_SALT = "research-swarm:cancelled-retry"
+STRUCTURED_OUTPUT_RETRY_PROMPT = (
+    "Emit the final structured output now from what you already retrieved "
+    "in this session. Do not start a new search. Use only sources and tool "
+    "results already in the session. Fill the required JSON fields. Where "
+    "the evidence is missing, record a gap instead of searching again.\n"
+)
 PROCESS_TREE_TERMINATION_TIMEOUT_SECONDS = 30
 PROCESS_TREE_DRAIN_TIMEOUT_SECONDS = 5
 # Security rules once: host flags enforce sandbox/Sci-Hub; prose stays short.
@@ -2211,11 +2217,12 @@ class GrokCLIProvider:
         invocation: ProviderInvocation,
         envelope: Mapping[str, Any] | None,
         retry_session_id: str,
+        reason: str | None = None,
     ) -> dict[str, Any]:
         stop = _cli_stop_reason(envelope) or "cancelled"
         payload = {
             "schema_version": ATTEMPT_RETRIED_SCHEMA,
-            "reason": stop,
+            "reason": reason or stop,
             "stop_reason": stop,
             "num_turns": _cli_num_turns(envelope),
             "structured_output_error": _cli_structured_output_error(envelope),
@@ -2484,18 +2491,37 @@ class GrokCLIProvider:
                     stderr_bytes=stderr_bytes,
                     suffix=".retry-1",
                 )
-                retry_session = _retry_session_id(invocation.session_id)
-                retry_event = self._record_cancelled_retry(
-                    provider_dir,
-                    invocation=invocation,
-                    envelope=envelope,
-                    retry_session_id=retry_session,
-                )
-                attempt_retried = True
-                attempt_retry_reason = str(retry_event["reason"])
-                invocation = replace(
-                    invocation, session_id=retry_session, resume=False
-                )
+                structured_error = _cli_structured_output_error(envelope)
+                if structured_error:
+                    final_prompt_path = provider_dir / "prompt.final.md"
+                    _write_once(
+                        final_prompt_path,
+                        STRUCTURED_OUTPUT_RETRY_PROMPT.encode("utf-8"),
+                    )
+                    retry_event = self._record_cancelled_retry(
+                        provider_dir,
+                        invocation=invocation,
+                        envelope=envelope,
+                        retry_session_id=invocation.session_id,
+                        reason="structuredOutputError",
+                    )
+                    attempt_retried = True
+                    attempt_retry_reason = str(retry_event["reason"])
+                    invocation = replace(invocation, resume=True)
+                    prompt_path = final_prompt_path
+                else:
+                    retry_session = _retry_session_id(invocation.session_id)
+                    retry_event = self._record_cancelled_retry(
+                        provider_dir,
+                        invocation=invocation,
+                        envelope=envelope,
+                        retry_session_id=retry_session,
+                    )
+                    attempt_retried = True
+                    attempt_retry_reason = str(retry_event["reason"])
+                    invocation = replace(
+                        invocation, session_id=retry_session, resume=False
+                    )
                 authorization = self._authorize_invocation(invocation)
                 env = self._invocation_env(invocation)
                 command = self.build_command(invocation, prompt_path)
@@ -2634,10 +2660,17 @@ class GrokCLIProvider:
                 "NONE trace must contain no tool receipts",
             )
         if _envelope_is_retryable_cancellation(envelope):
+            structured_error = _cli_structured_output_error(envelope)
             raise _worker_cancelled_error(
                 envelope,
                 retried=attempt_retried,
                 usage=_combine_invocation_usages(invocation_usages),
+                code=(
+                    "STRUCTURED_OUTPUT_ERROR"
+                    if structured_error
+                    else "WORKER_CANCELLED"
+                ),
+                tool_receipts=tool_receipts if structured_error else None,
             )
         output = WorkerOutput.from_mapping(_parse_worker_output(completed.stdout))
         trace_artifacts = tuple(
@@ -4681,6 +4714,8 @@ def _worker_cancelled_error(
     *,
     retried: bool,
     usage: Mapping[str, Any] | None = None,
+    code: str = "WORKER_CANCELLED",
+    tool_receipts: Sequence[Mapping[str, Any]] | None = None,
 ) -> ProviderError:
     stop = _cli_stop_reason(envelope) or "cancelled"
     turns = _cli_num_turns(envelope)
@@ -4698,8 +4733,10 @@ def _worker_cancelled_error(
         details["total_tokens"] = total
     if isinstance(usage, Mapping) and usage.get("missing_reason"):
         details["usage_missing_reason"] = usage["missing_reason"]
+    if tool_receipts:
+        details["tool_receipts"] = [dict(item) for item in tool_receipts]
     return ProviderError(
-        "WORKER_CANCELLED",
+        code,
         f"grok CLI envelope stopReason={stop} after {turns_text} "
         f"(structuredOutputError: {error_text})",
         details=details,

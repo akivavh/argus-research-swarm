@@ -2221,6 +2221,70 @@ class ResearchController:
             result.telemetry["stopped_by_budget"] = halt == "USAGE_BUDGET_EXHAUSTED"
         return outcomes
 
+    def _keep_partial_trace_sources(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        receipts: tuple[Mapping[str, Any], ...],
+    ) -> None:
+        """Keep URLs a cancelled session already retrieved.
+
+        The worker never emitted structured output. The trace still names
+        the pages. They stay observed leads, not retrieved artifacts.
+        """
+
+        known = {
+            str(row.get("url"))
+            for row in result.sources
+            if isinstance(row, Mapping) and row.get("url")
+        }
+        for receipt in receipts:
+            urls = receipt.get("result_urls")
+            if not isinstance(urls, list):
+                continue
+            call_id = str(receipt.get("call_id") or "call")
+            for url in urls:
+                if not isinstance(url, str) or not (
+                    url.startswith("http://") or url.startswith("https://")
+                ):
+                    continue
+                canonical = canonical_url(url)
+                if canonical in known:
+                    continue
+                known.add(canonical)
+                source_id = _safe_id("source", f"partial:{call_id}:{canonical}")
+                result.sources.append(
+                    {
+                        "source_id": source_id,
+                        "parent_source_id": None,
+                        "discovered_via": None,
+                        "kind": "signal" if is_social_url(canonical) else "lead",
+                        "url": canonical,
+                        "title": "Retrieved before structured output failed",
+                        "publisher": "",
+                        "authority": (
+                            "social_self_report" if is_social_url(canonical) else "none"
+                        ),
+                        "scope": (
+                            "about_the_post"
+                            if is_social_url(canonical)
+                            else "about_source_content"
+                        ),
+                        "observed_at": _utc_now(),
+                        "access_state": "observed",
+                        "artifact_ref": None,
+                        "exact_gap": (
+                            "The session retrieved this URL and then failed "
+                            "to emit structured output."
+                        ),
+                        "branch_id": branch.branch_id,
+                        "origin_event_id": None,
+                        "declared_audit_source": False,
+                        "declaration_kind": "provider_trace",
+                        "discovered_by": [],
+                    }
+                )
+
     def _block_provider_failure(
         self,
         result: ControllerResult,
@@ -2234,7 +2298,11 @@ class ResearchController:
                 "attempt_retried",
                 {
                     "attempt_id": attempt.attempt_id,
-                    "reason": str(details.get("stop_reason") or "cancelled"),
+                    "reason": (
+                        "structuredOutputError"
+                        if details.get("structured_output_error")
+                        else str(details.get("stop_reason") or "cancelled")
+                    ),
                     "session_id": attempt.session_id,
                     "num_turns": details.get("num_turns"),
                     "structured_output_error": details.get("structured_output_error"),
@@ -2271,6 +2339,12 @@ class ResearchController:
         }
         if exc.details is not None:
             attempt.outcome["details"] = exc.details
+            receipts = exc.details.get("tool_receipts")
+            if isinstance(receipts, list):
+                attempt.tool_receipts = tuple(
+                    dict(item) for item in receipts if isinstance(item, Mapping)
+                )
+                self._keep_partial_trace_sources(result, branch, attempt.tool_receipts)
         branch.status = "BLOCKED"
         branch.stop_reason = (
             "Provider execution could not be safely reconciled; retry would risk "
