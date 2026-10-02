@@ -256,6 +256,31 @@ def _receipt_branch_budget(request: Mapping[str, Any] | None) -> dict[str, int |
     return effective_branch_budget(raw)
 
 
+def _resolved_usage_actual(
+    run_root: Path, telemetry: Mapping[str, Any]
+) -> tuple[int | None, bool]:
+    """Prefer every stdout envelope over receipt telemetry.
+
+    Failed and retried invocations often never land in provider_receipts.
+    Their envelopes are the complete set, same as attempts_by_stop_reason.
+    """
+
+    from .provider import invocation_usage_from_envelopes
+
+    scanned = invocation_usage_from_envelopes(run_root)
+    if scanned is not None:
+        return scanned["actual"], bool(scanned["usage_missing"])
+    actual = telemetry.get("total_tokens")
+    if actual is None:
+        actual = telemetry.get("budget_observed_tokens")
+    if isinstance(actual, bool) or not isinstance(actual, int):
+        actual = None
+    missing = bool(telemetry.get("budget_usage_missing"))
+    if missing:
+        actual = None
+    return actual, missing
+
+
 def _receipt_usage_budget(
     run_root: Path, result: Mapping[str, Any]
 ) -> dict[str, Any] | None:
@@ -273,18 +298,13 @@ def _receipt_usage_budget(
     if not isinstance(budget, Mapping) and not estimate:
         return None
     telemetry = result.get("telemetry") if isinstance(result.get("telemetry"), Mapping) else {}
-    actual = telemetry.get("total_tokens")
-    if actual is None:
-        actual = telemetry.get("budget_observed_tokens")
-    missing = bool(telemetry.get("budget_usage_missing"))
+    actual, missing = _resolved_usage_actual(run_root, telemetry)
     stop = telemetry.get("budget_stop_reason") or result.get("stop_reason")
     ceiling = None
     if isinstance(budget, Mapping):
         ceiling = budget.get("max_total_tokens")
     if ceiling is None:
         ceiling = estimate.get("ceiling")
-    if missing:
-        actual = None
     return {
         "estimate": estimate.get("projected_total"),
         "ceiling": ceiling,
@@ -3261,17 +3281,15 @@ class ResearchService:
         campaign_snapshot = None
         if isinstance(campaign_binding, Mapping):
             telemetry = result_dict.get("telemetry") if isinstance(result_dict.get("telemetry"), Mapping) else {}
-            actual = telemetry.get("total_tokens")
-            if actual is None:
-                actual = telemetry.get("budget_observed_tokens")
+            actual, usage_missing = _resolved_usage_actual(archive.path, telemetry)
             self.catalog.settle_campaign_run(
                 owner_id=self.owner_id,
                 client_id=self.client_id,
                 campaign_id=str(campaign_binding["id"]),
                 cell_slot=str(campaign_binding["cell_slot"]),
                 run_id=run_id,
-                actual_tokens=actual if isinstance(actual, int) and not isinstance(actual, bool) else None,
-                usage_missing=bool(telemetry.get("budget_usage_missing")),
+                actual_tokens=actual,
+                usage_missing=usage_missing,
             )
             campaign_snapshot = self.catalog.campaign_capacity_snapshot(
                 owner_id=self.owner_id,

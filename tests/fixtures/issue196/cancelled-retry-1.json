@@ -1,0 +1,14 @@
+{
+  "stopReason": "cancelled",
+  "num_turns": 17,
+  "structuredOutput": null,
+  "structuredOutputError": "model did not produce structured output",
+  "usage": {
+    "input_tokens": 329868,
+    "cache_read_input_tokens": 1619712,
+    "cache_creation_input_tokens": 0,
+    "output_tokens": 8027,
+    "reasoning_tokens": 3900,
+    "total_tokens": 1957607
+  }
+}

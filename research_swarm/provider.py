@@ -2383,6 +2383,7 @@ class GrokCLIProvider:
         _write_once(provider_dir / "schema.json", _canonical_bytes(WORKER_OUTPUT_SCHEMA))
         _write_once(provider_dir / "preflight.json", _canonical_bytes(preflight))
         cli_stop_reasons: list[str] = []
+        invocation_usages: list[dict[str, Any]] = []
         attempt_retried = False
         attempt_retry_reason: str | None = None
         completed: subprocess.CompletedProcess[str] | None = None
@@ -2472,6 +2473,7 @@ class GrokCLIProvider:
             stop = _cli_stop_reason(envelope)
             if stop:
                 cli_stop_reasons.append(stop)
+            invocation_usages.append(_usage_from_terminal_output(completed.stdout or ""))
             if _envelope_is_retryable_cancellation(envelope) and call_index == 1:
                 self._persist_invocation_artifacts(
                     provider_dir,
@@ -2632,7 +2634,11 @@ class GrokCLIProvider:
                 "NONE trace must contain no tool receipts",
             )
         if _envelope_is_retryable_cancellation(envelope):
-            raise _worker_cancelled_error(envelope, retried=attempt_retried)
+            raise _worker_cancelled_error(
+                envelope,
+                retried=attempt_retried,
+                usage=_combine_invocation_usages(invocation_usages),
+            )
         output = WorkerOutput.from_mapping(_parse_worker_output(completed.stdout))
         trace_artifacts = tuple(
             _artifacts_from_trace(
@@ -2719,8 +2725,17 @@ class GrokCLIProvider:
                 artifacts = artifacts + tuple(recovered)
         finished = _utc_now()
         trace_usage = _usage_from_trace(trace_documents)
-        terminal_usage = _usage_from_terminal_output(completed.stdout)
-        usage = terminal_usage if terminal_usage["observed"] else trace_usage
+        terminal_usage = (
+            _combine_invocation_usages(invocation_usages)
+            if invocation_usages
+            else _usage_from_terminal_output(completed.stdout or "")
+        )
+        # A retried attempt with one unreadable envelope must stay unobserved.
+        # The trace of the last call must not hide that hole.
+        if terminal_usage["observed"] or len(invocation_usages) > 1:
+            usage = terminal_usage
+        else:
+            usage = trace_usage if trace_usage["observed"] else terminal_usage
         telemetry_source = (
             "terminal_output"
             if terminal_usage["observed"]
@@ -4484,6 +4499,81 @@ def _usage_from_terminal_output(stdout: str) -> dict[str, Any]:
     return terminal
 
 
+def _token_total(usage: Mapping[str, Any] | None) -> int | None:
+    if not isinstance(usage, Mapping):
+        return None
+    raw = usage.get("total_tokens")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return raw
+
+
+def _combine_invocation_usages(usages: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Sum one attempt's invocation totals. A hole makes the total unobserved."""
+
+    if len(usages) == 1:
+        return dict(usages[0])
+    if not usages or any(_token_total(item) is None for item in usages):
+        blank = {key: None for key in ("input_tokens", "output_tokens", "total_tokens", "cost")}
+        blank["observed"] = False
+        blank["missing_reason"] = (
+            "Provider terminal output contains no authoritative token or cost telemetry."
+        )
+        return blank
+
+    def _sum(key: str) -> int | float | None:
+        values = [item.get(key) for item in usages]
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in values):
+            return None
+        if key == "cost":
+            return sum(float(value) for value in values)
+        return sum(int(value) for value in values)
+
+    return {
+        "input_tokens": _sum("input_tokens"),
+        "output_tokens": _sum("output_tokens"),
+        "total_tokens": sum(int(item["total_tokens"]) for item in usages),
+        "cost": _sum("cost"),
+        "observed": True,
+        "missing_reason": None,
+    }
+
+
+def invocation_usage_from_envelopes(run_root: Path) -> dict[str, Any] | None:
+    """Sum usage.total_tokens across every provider/attempt-*/stdout*.json.
+
+    Returns None when the run has no invocation envelopes. A sealed receipt
+    is not rewritten; callers report this figure on the new receipt.
+    """
+
+    provider_root = run_root / "provider"
+    if not provider_root.is_dir():
+        return None
+    paths = sorted(
+        path for path in provider_root.glob("*/stdout*.json") if path.is_file()
+    )
+    if not paths:
+        return None
+    total = 0
+    missing = False
+    for path in paths:
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except OSError:
+            missing = True
+            continue
+        tokens = _token_total(_usage_from_terminal_output(raw))
+        if tokens is None:
+            missing = True
+            continue
+        total += tokens
+    return {
+        "actual": None if missing else total,
+        "usage_missing": missing,
+        "invocations": len(paths),
+    }
+
+
 def _iter_json_values(stdout: str) -> list[Any]:
     """Decode every complete JSON value, including concatenated objects."""
     decoder = json.JSONDecoder()
@@ -4590,22 +4680,29 @@ def _worker_cancelled_error(
     envelope: Mapping[str, Any] | None,
     *,
     retried: bool,
+    usage: Mapping[str, Any] | None = None,
 ) -> ProviderError:
     stop = _cli_stop_reason(envelope) or "cancelled"
     turns = _cli_num_turns(envelope)
     error = _cli_structured_output_error(envelope)
     turns_text = "unknown turns" if turns is None else f"{turns} turns"
     error_text = error or "none"
+    details: dict[str, Any] = {
+        "stop_reason": stop,
+        "num_turns": turns,
+        "structured_output_error": error,
+        "retried": retried,
+    }
+    total = _token_total(usage)
+    if total is not None:
+        details["total_tokens"] = total
+    if isinstance(usage, Mapping) and usage.get("missing_reason"):
+        details["usage_missing_reason"] = usage["missing_reason"]
     return ProviderError(
         "WORKER_CANCELLED",
         f"grok CLI envelope stopReason={stop} after {turns_text} "
         f"(structuredOutputError: {error_text})",
-        details={
-            "stop_reason": stop,
-            "num_turns": turns,
-            "structured_output_error": error,
-            "retried": retried,
-        },
+        details=details,
     )
 
 
