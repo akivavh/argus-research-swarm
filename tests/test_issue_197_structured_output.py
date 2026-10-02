@@ -7,6 +7,7 @@ command.json is the retry. Tool URLs already in the trace stay on the attempt.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import subprocess
@@ -57,7 +58,7 @@ def test_structured_output_retry_differs_in_command_retry_file(tmp_path: Path) -
         allow_unisolated_test_provider=True,
     )
     bound = replace(invocation(tmp_path), trace_dir=tmp_path / "provider")
-    provider.invoke(bound)
+    result = provider.invoke(bound)
     attempt_dir = tmp_path / "provider" / physical_attempt_slug(bound.attempt_id)
     first = _command_args(attempt_dir / "command.retry-1.json")
     second = _command_args(attempt_dir / "command.json")
@@ -68,9 +69,12 @@ def test_structured_output_retry_differs_in_command_retry_file(tmp_path: Path) -
     assert "--session-id" not in second
     live = runner.worker_commands
     assert _prompt_file_from_command(live[0]) != _prompt_file_from_command(live[1])
-    final_prompt = (attempt_dir / "prompt.final.md").read_text(encoding="utf-8")
-    assert "already retrieved" in final_prompt
-    assert final_prompt != (attempt_dir / "prompt.md").read_text(encoding="utf-8")
+    final_prompt = (attempt_dir / "prompt.final.md").read_bytes()
+    assert b"already retrieved" in final_prompt
+    assert final_prompt != (attempt_dir / "prompt.md").read_bytes()
+    assert result.receipt.prompt_sha256 == hashlib.sha256(final_prompt).hexdigest()
+    assert result.receipt.prompt_bytes == len(final_prompt)
+    assert Path(result.receipt.provider_artifact_paths["prompt"]).name == "prompt.final.md"
     counts = _attempts_by_stop_reason([], run_root=tmp_path)
     assert counts["structuredOutputError"] == 1
     assert counts.get("cancelled", 0) == 0
