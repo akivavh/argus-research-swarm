@@ -54,7 +54,9 @@ def _end_turn_envelope(**changes: Any) -> dict[str, Any]:
 def _session_id_from_command(command: list[str]) -> str:
     if "--session-id" in command:
         return command[command.index("--session-id") + 1]
-    raise AssertionError(f"worker command has no --session-id: {command!r}")
+    if "--resume" in command:
+        return command[command.index("--resume") + 1]
+    raise AssertionError(f"worker command has no session id: {command!r}")
 
 
 def _prompt_file_from_command(command: list[str]) -> str:
@@ -125,26 +127,25 @@ def test_cancelled_then_end_turn_retries_once_and_completes(tmp_path: Path) -> N
     commands = runner.worker_commands
     assert len(commands) == 1 + 1
     assert "--resume" not in commands[0]
-    assert "--resume" not in commands[1]
+    assert "--resume" in commands[1]
     first_session = _session_id_from_command(commands[0])
-    retry_session = _session_id_from_command(commands[1])
     assert first_session == bound.session_id
-    assert retry_session != first_session
-    uuid.UUID(retry_session)
-    assert _prompt_file_from_command(commands[0]) == _prompt_file_from_command(
+    assert commands[1][commands[1].index("--resume") + 1] == first_session
+    assert _prompt_file_from_command(commands[0]) != _prompt_file_from_command(
         commands[1]
     )
     prompt_path = Path(_prompt_file_from_command(commands[0]))
     assert prompt_path.is_file()
     assert result.receipt.attempt_retried is True
-    assert result.receipt.attempt_retry_reason == "cancelled"
-    assert result.receipt.session_id == retry_session
+    assert result.receipt.attempt_retry_reason == "structuredOutputError"
+    assert result.receipt.session_id == first_session
     assert list(result.receipt.cli_stop_reasons) == ["cancelled", "end_turn"]
     attempt_dir = tmp_path / physical_attempt_slug(bound.attempt_id)
     retried = json.loads(
         (attempt_dir / "attempt-retried.json").read_text(encoding="utf-8")
     )
-    assert retried["reason"] == "cancelled"
+    assert retried["reason"] == "structuredOutputError"
+    assert retried["stop_reason"] == "cancelled"
     assert retried["num_turns"] == 2
     assert retried["structured_output_error"] == (
         "model did not produce structured output"
@@ -197,7 +198,7 @@ def test_cancelled_twice_emits_worker_cancelled(tmp_path: Path) -> None:
     bound = invocation(tmp_path)
     with pytest.raises(ProviderError) as captured:
         provider.invoke(bound)
-    assert captured.value.code == "WORKER_CANCELLED"
+    assert captured.value.code == "STRUCTURED_OUTPUT_ERROR"
     assert captured.value.code != "WORKER_OUTPUT_MISSING"
     assert "2" in captured.value.message
     assert "model did not produce structured output" in captured.value.message
