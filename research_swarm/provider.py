@@ -5033,6 +5033,11 @@ def _paper_search_local_action(local: str) -> str | None:
     folded = local.strip().casefold()
     if not folded:
         return None
+    # Grok tool discovery is named search_tool. The allow prefix search_
+    # would otherwise classify it as a paper-search action (issue #206).
+    token = folded.replace("_", "").replace("-", "")
+    if token in _HOST_WRAPPER_TOOL_TOKENS:
+        return None
     if "scihub" in folded:
         return "deny"
     if folded in _PAPER_SEARCH_DENY_EXACT or folded.startswith(
@@ -5194,16 +5199,26 @@ def _skip_paper_search_receipt(
     if action is None:
         return False
     if action == "foreign" or not paper_search_search_allowed:
+        labels = [
+            item
+            for item in _paper_search_name_candidates(value)
+            if _paper_search_mcp_policy(item) is not None
+        ]
+        if not labels and _mapping_declares_mcp(value):
+            labels = ["mcp"]
         raise ProviderError(
             "TRACE_TOOL_POLICY_VIOLATION",
-            "trace contains a blocked paper-search-mcp or MCP tool call",
+            "trace contains a blocked paper-search-mcp or MCP tool call: "
+            + ", ".join(sorted(set(labels))),
         )
     return True
 
 
-# Grok host wrappers, not WEB receipts. ``use_tool`` is the MCP invocation
-# envelope; the substring ``tool`` would otherwise leak it into the unexpected
-# set. Do not add these names to WEB_TOOLS.
+# Grok host wrappers, not WEB receipts and not paper-search actions.
+# ``use_tool`` is the MCP invocation envelope; the substring ``tool`` would
+# otherwise leak it into the unexpected set. ``search_tool`` is tool
+# discovery and also matches the paper-search allow prefix ``search_``.
+# Do not add these names to WEB_TOOLS.
 _HOST_WRAPPER_TOOL_TOKENS = frozenset({"usetool", "todowrite", "searchtool"})
 
 
