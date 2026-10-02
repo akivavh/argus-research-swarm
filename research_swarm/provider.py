@@ -5070,6 +5070,11 @@ def _paper_search_local_action(local: str) -> str | None:
     folded = local.strip().casefold()
     if not folded:
         return None
+    # Grok tool discovery is named search_tool. The allow prefix search_
+    # would otherwise classify it as a paper-search action (issue #206).
+    token = folded.replace("_", "").replace("-", "")
+    if token in _HOST_WRAPPER_TOOL_TOKENS:
+        return None
     if "scihub" in folded:
         return "deny"
     if folded in _PAPER_SEARCH_DENY_EXACT or folded.startswith(
@@ -5114,6 +5119,24 @@ def _paper_search_mcp_policy(raw_name: str) -> str | None:
 
 
 def _looks_like_tool_record(value: Mapping[str, Any]) -> bool:
+    # use_tool arguments carry the target in tool_name beside tool_input.
+    # That payload is not itself an invocation.
+    if (
+        isinstance(value.get("tool_name"), str)
+        and "tool_input" in value
+        and not any(
+            value.get(key)
+            for key in (
+                "type",
+                "sessionUpdate",
+                "_meta",
+                "call_id",
+                "tool_call_id",
+                "toolCallId",
+            )
+        )
+    ):
+        return False
     if value.get("type") == "backend_tool_call":
         return True
     if value.get("sessionUpdate") in {"tool_call", "tool_call_update"}:
@@ -5216,32 +5239,88 @@ def _paper_search_action_from_mapping(value: Mapping[str, Any]) -> str | None:
 
 
 def _skip_paper_search_receipt(
-    value: Mapping[str, Any], *, paper_search_search_allowed: bool
+    value: Mapping[str, Any],
+    *,
+    paper_search_search_allowed: bool,
+    denied_host_wrappers: frozenset[str] = frozenset(),
 ) -> bool:
     """True when the record is paper-search/MCP and must not become a WEB receipt.
 
     On WEB, a CLI-denied paper-search download still appears in the trace
     because Grok attempted it. Skipping that name keeps the lens alive;
     raising would kill the member for a call the CLI already refused.
-    Foreign MCP always fails. NONE still fails any paper-search or MCP
-    action.
+    The same refusal applies when the attempt is a host ``use_tool`` whose
+    permission decision is deny and the wrapper never completes: the target
+    name in the title or arguments is not an executed call.
+    Foreign MCP always fails. A completed paper-search or MCP call still
+    fails when search is not allowed.
     """
 
+    host = _host_wrapper_token(value)
+    if host is not None and host in denied_host_wrappers:
+        return True
     action = _paper_search_action_from_mapping(value)
     if action is None:
         return False
     if action == "foreign" or not paper_search_search_allowed:
+        labels = [
+            item
+            for item in _paper_search_name_candidates(value)
+            if _paper_search_mcp_policy(item) is not None
+        ]
+        if not labels and _mapping_declares_mcp(value):
+            labels = ["mcp"]
         raise ProviderError(
             "TRACE_TOOL_POLICY_VIOLATION",
-            "trace contains a blocked paper-search-mcp or MCP tool call",
+            "trace contains a blocked paper-search-mcp or MCP tool call: "
+            + ", ".join(sorted(set(labels))),
         )
     return True
 
 
-# Grok host wrappers, not WEB receipts. ``use_tool`` is the MCP invocation
-# envelope; the substring ``tool`` would otherwise leak it into the unexpected
-# set. Do not add these names to WEB_TOOLS.
+# Grok host wrappers, not WEB receipts and not paper-search actions.
+# ``use_tool`` is the MCP invocation envelope; the substring ``tool`` would
+# otherwise leak it into the unexpected set. ``search_tool`` is tool
+# discovery and also matches the paper-search allow prefix ``search_``.
+# Do not add these names to WEB_TOOLS.
 _HOST_WRAPPER_TOOL_TOKENS = frozenset({"usetool", "todowrite", "searchtool"})
+
+
+def _host_wrapper_token(value: Mapping[str, Any]) -> str | None:
+    raw = value.get("tool_name")
+    if not isinstance(raw, str):
+        meta = value.get("_meta")
+        tool_meta = meta.get("x.ai/tool") if isinstance(meta, Mapping) else None
+        if isinstance(tool_meta, Mapping):
+            raw = tool_meta.get("name")
+    if not isinstance(raw, str):
+        return None
+    token = raw.replace("_", "").replace("-", "").casefold()
+    if token in _HOST_WRAPPER_TOOL_TOKENS:
+        return token
+    return None
+
+
+def _denied_host_wrappers(documents: Sequence[Any]) -> frozenset[str]:
+    """Wrappers the CLI denied that have no successful completion in the trace."""
+
+    completed: set[str] = set()
+    denied: set[str] = set()
+    for root in documents:
+        for value in _walk(root):
+            if not isinstance(value, Mapping):
+                continue
+            token = _host_wrapper_token(value)
+            if token is None:
+                continue
+            if value.get("type") == "tool_completed" and value.get("outcome") == "success":
+                completed.add(token)
+            elif (
+                value.get("type") == "permission_resolved"
+                and value.get("decision") == "deny"
+            ):
+                denied.add(token)
+    return frozenset(denied - completed)
 
 
 def _normalise_tool_name(value: str) -> str | None:
@@ -5322,6 +5401,7 @@ def _grok_native_search_record(
     value: Mapping[str, Any],
     *,
     paper_search_search_allowed: bool = True,
+    denied_host_wrappers: frozenset[str] = frozenset(),
 ) -> tuple[str, str, Mapping[str, Any], Any | None, str] | None:
     """Decode Grok 1.0's native WebSearch identity or canonical result.
 
@@ -5346,7 +5426,9 @@ def _grok_native_search_record(
         # MCP / paper-search must not hit the native-type raise. WebSearch
         # identity is classified below, after this skip returns False.
         if _skip_paper_search_receipt(
-            value, paper_search_search_allowed=paper_search_search_allowed
+            value,
+            paper_search_search_allowed=paper_search_search_allowed,
+            denied_host_wrappers=denied_host_wrappers,
         ):
             return None
         raw_tool_name = kind.get("tool_type")
@@ -5429,7 +5511,9 @@ def _grok_native_search_record(
         return "WebSearch", call_id, {}, None, "in_progress"
 
     if _skip_paper_search_receipt(
-        value, paper_search_search_allowed=paper_search_search_allowed
+        value,
+        paper_search_search_allowed=paper_search_search_allowed,
+        denied_host_wrappers=denied_host_wrappers,
     ):
         return None
 
@@ -5509,12 +5593,15 @@ def _tool_names_from_trace(
     documents: Sequence[Any], *, paper_search_search_allowed: bool = True
 ) -> set[str]:
     names: set[str] = set()
+    denied_host_wrappers = _denied_host_wrappers(documents)
     for root in documents:
         for value in _walk(root):
             if not isinstance(value, Mapping):
                 continue
             native_search = _grok_native_search_record(
-                value, paper_search_search_allowed=paper_search_search_allowed
+                value,
+                paper_search_search_allowed=paper_search_search_allowed,
+                denied_host_wrappers=denied_host_wrappers,
             )
             if native_search is not None:
                 names.add(native_search[0])
@@ -5538,12 +5625,15 @@ def _tool_receipts_from_trace(
 
     receipts: dict[str, dict[str, Any]] = {}
     order: list[str] = []
+    denied_host_wrappers = _denied_host_wrappers(documents)
     for root in documents:
         for value in _walk(root):
             if not isinstance(value, Mapping):
                 continue
             native_search = _grok_native_search_record(
-                value, paper_search_search_allowed=paper_search_search_allowed
+                value,
+                paper_search_search_allowed=paper_search_search_allowed,
+                denied_host_wrappers=denied_host_wrappers,
             )
             if native_search is not None:
                 tool_name, call_id, arguments, result, status = native_search
