@@ -1,9 +1,10 @@
 """Issue #184: an empty-lens retry must not repeat the same strategy.
 
 Attempt 2 searches the member starter queries, or emits from URLs the previous
-attempt already retrieved. Attempt 3 is aimed at a sibling that already has
-claims. A third empty plan is REASSIGNMENT_EMPTY, so
-initial_phase_empty_by_profile_id stays at 2.
+attempt already retrieved. Later in-cap retries keep that shape. The last
+attempt of the cap is aimed at a sibling that already has claims. That
+reassignment is REASSIGNMENT_EMPTY, so it stays out of
+initial_phase_empty_by_profile_id.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ def _profile_id(result, branch_id: str) -> str:
     return str(attempt.profile_ref["profile_id"])
 
 
-def test_second_empty_retry_is_seeded_and_third_is_reassigned(tmp_path: Path) -> None:
+def test_second_empty_retry_is_seeded_and_last_is_reassigned(tmp_path: Path) -> None:
     result, provider = _execute_two_member_panel(
         tmp_path,
         suffix="issue-184-strategy",
@@ -44,37 +45,35 @@ def test_second_empty_retry_is_seeded_and_third_is_reassigned(tmp_path: Path) ->
                     source_id="lib-lead",
                 )
             ],
-            "branch:roster:red-team": [
-                _hollow_envelope("tooling"),
-                _hollow_envelope("tooling"),
-                _hollow_envelope("tooling"),
-            ],
+            "branch:roster:red-team": [_hollow_envelope("tooling") for _ in range(5)],
         },
     )
     invocations = _red_team_invocations(provider)
-    assert len(invocations) == 3
-    assert invocations[1].retry_instruction != invocations[2].retry_instruction
+    assert len(invocations) == 5
+    assert invocations[1].retry_instruction != invocations[4].retry_instruction
     assert invocations[1].retry_instruction is not None
     assert invocations[1].retry_instruction.startswith("Engine seed for this retry:")
     assert "offline client-selected query" in invocations[1].retry_instruction
-    assert invocations[2].retry_instruction is not None
-    assert invocations[2].retry_instruction.startswith("Reassigned mission:")
-    assert "branch:roster:librarian" in invocations[2].retry_instruction
+    assert invocations[4].retry_instruction is not None
+    assert invocations[4].retry_instruction.startswith("Reassigned mission:")
+    assert "branch:roster:librarian" in invocations[4].retry_instruction
     second_prompt = _build_prompt(invocations[1])
-    third_prompt = _build_prompt(invocations[2])
+    last_prompt = _build_prompt(invocations[4])
     assert "stopped without using tools" not in second_prompt
-    assert "stopped without using tools" not in third_prompt
-    assert "https://example.com/issue-184-lib" in third_prompt
-    assert "seeded_sources" in third_prompt
+    assert "stopped without using tools" not in last_prompt
+    assert "https://example.com/issue-184-lib" in last_prompt
+    assert "seeded_sources" in last_prompt
     attempts = _red_team_attempts(result)
     assert [(attempt.outcome or {}).get("code") for attempt in attempts] == [
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "REASSIGNMENT_EMPTY",
     ]
     _terminal, _report, receipt = _seal_controller_result(tmp_path / "seal", result)
     profile_id = _profile_id(result, "branch:roster:red-team")
-    assert receipt["initial_phase_empty_by_profile_id"] == {profile_id: 2}
+    assert receipt["initial_phase_empty_by_profile_id"] == {profile_id: 4}
     assert receipt["lost_member_reassigned_to"]["branch_id"] == "branch:roster:red-team"
     assert receipt["lost_member_reassigned_to"]["reassigned_to"] == "branch:roster:librarian"
     assert receipt["seeded_sources"]["branch:roster:red-team"] >= 1
@@ -125,7 +124,7 @@ def test_retrieved_urls_change_the_second_attempt(tmp_path: Path) -> None:
     assert "stopped without using tools" not in _build_prompt(retry)
 
 
-def test_reassigned_third_attempt_can_still_merge(tmp_path: Path) -> None:
+def test_reassigned_last_attempt_can_still_merge(tmp_path: Path) -> None:
     result, provider = _execute_two_member_panel(
         tmp_path,
         suffix="issue-184-merge",
@@ -138,8 +137,7 @@ def test_reassigned_third_attempt_can_still_merge(tmp_path: Path) -> None:
                 )
             ],
             "branch:roster:red-team": [
-                _hollow_envelope("tooling"),
-                _hollow_envelope("tooling"),
+                *[_hollow_envelope("tooling") for _ in range(4)],
                 _librarian_envelope(
                     "https://example.com/issue-184-merge-red",
                     _QUOTE,
@@ -152,10 +150,10 @@ def test_reassigned_third_attempt_can_still_merge(tmp_path: Path) -> None:
     red = next(branch for branch in result.branches if branch.branch_id == "branch:roster:red-team")
     assert red.status == "MERGED"
     invocations = _red_team_invocations(provider)
-    assert invocations[1].retry_instruction != invocations[2].retry_instruction
-    assert str(invocations[2].retry_instruction).startswith("Reassigned mission:")
+    assert invocations[1].retry_instruction != invocations[4].retry_instruction
+    assert str(invocations[4].retry_instruction).startswith("Reassigned mission:")
     _terminal, _report, receipt = _seal_controller_result(tmp_path / "seal", result)
     assert receipt["roster_delivery"]["lost_members"] == []
     assert receipt["roster_delivery"]["merged"] == receipt["roster_delivery"]["declared"]
     profile_id = _profile_id(result, "branch:roster:red-team")
-    assert receipt["initial_phase_empty_by_profile_id"] == {profile_id: 2}
+    assert receipt["initial_phase_empty_by_profile_id"] == {profile_id: 4}

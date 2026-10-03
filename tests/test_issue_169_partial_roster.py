@@ -85,6 +85,8 @@ def _scripted_partial(tmp_path: Path):
                 _hollow_envelope("in_progress"),
                 _hollow_envelope("in_progress"),
                 _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
             ],
         },
     )
@@ -184,7 +186,7 @@ def test_exhausted_lens_seals_roster_delivery_and_banner(tmp_path: Path) -> None
     assert lost[0]["branch_id"] == "branch:roster:red-team"
     assert lost[0]["role"] == "red-team"
     assert lost[0]["code"] == "INITIAL_PHASE_EMPTY"
-    assert lost[0]["attempts"] == 3
+    assert lost[0]["attempts"] == 5
     assert lost[0]["focus"] == "Pinned offline fixture focus."
 
     assert receipt["capability_usage"]["roster_delivery"] == delivery
@@ -194,7 +196,7 @@ def test_exhausted_lens_seals_roster_delivery_and_banner(tmp_path: Path) -> None
     assert notice.startswith("ROSTER PARTIALLY DELIVERED: 1 of 2 members merged")
     assert "red-team" in notice
     assert "INITIAL_PHASE_EMPTY" in notice
-    assert "after 3 attempts" in notice
+    assert "after 5 attempts" in notice
     assert notice in report
     assert report.startswith("# Research result\n\n")
     assert "ROSTER PARTIALLY DELIVERED" in report.split("# Research result", 1)[1][:800]
@@ -322,6 +324,8 @@ def _preset_partial(tmp_path: Path, suffix: str = "issue-169-preset"):
                 _hollow_envelope("in_progress"),
                 _hollow_envelope("in_progress"),
                 _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
             ],
         },
     )
@@ -387,7 +391,7 @@ def test_preset_exhaustion_pauses_partial_roster(tmp_path: Path) -> None:
     red = next(b for b in result.branches if b.branch_id == "branch:roster:red-team")
     assert red.status == "WAITING_FOR_INPUT"
     assert not any(row.get("branch_id") == "branch:roster:red-team" for row in result.failed_branches)
-    assert len(_red_invocations(provider)) == 3
+    assert len(_red_invocations(provider)) == 5
 
 
 def _red_invocations(provider: Any) -> list[Any]:
@@ -458,7 +462,7 @@ def test_retry_member_relaunches_only_that_lens(tmp_path: Path) -> None:
     assert red.status == "MERGED"
     assert not any(row.get("branch_id") == "branch:roster:red-team" for row in resumed.failed_branches)
     assert len(_red_invocations(provider)) == 1
-    assert len(_red_invocations(first)) == 3
+    assert len(_red_invocations(first)) == 5
     _service, _terminal, report, receipt = _seal(tmp_path / "seal", resumed)
     assert receipt["roster_delivery"]["lost_members"] == []
     assert "ROSTER PARTIALLY DELIVERED" not in report
@@ -487,6 +491,8 @@ def test_provide_and_resume_dispatch_accept_partial(tmp_path: Path) -> None:
                 )
             ],
             "branch:roster:red-team": [
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
                 _hollow_envelope("in_progress"),
                 _hollow_envelope("in_progress"),
                 _hollow_envelope("in_progress"),

@@ -157,7 +157,7 @@ counts `capability_usage.search_result_urls_seen`. A follow-up turn is
 first-class: `continue_research` with the prior record.
 
 **Partial roster.** Preset members are non-substitutable. If a lens exhausts
-the empty-lens retry cap, the run parks `WAITING_FOR_INPUT` with kind
+the empty-lens retry cap of 5, the run parks `WAITING_FOR_INPUT` with kind
 `PARTIAL_ROSTER` (`accept_partial` or `retry_member`). Runs without a preset
 continue and seal `COMPLETED` with `roster_delivery` and a
 `ROSTER PARTIALLY DELIVERED` banner on `report.md` / `brief.md`. There is no

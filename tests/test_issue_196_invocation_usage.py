@@ -219,7 +219,7 @@ def _with_usage(envelope: dict[str, Any], total: int) -> dict[str, Any]:
 
 
 def test_initial_phase_empty_retries_count_each_attempt(tmp_path: Path) -> None:
-    hollow_totals = (100, 250, 400)
+    hollow_totals = (100, 250, 400, 80, 20)
     librarian_total = 50
     result, _provider = _execute_two_member_panel(
         tmp_path,
@@ -245,6 +245,8 @@ def test_initial_phase_empty_retries_count_each_attempt(tmp_path: Path) -> None:
         if attempt.branch_id == "branch:roster:red-team"
     ]
     assert [attempt.outcome["code"] for attempt in red] == [
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "REASSIGNMENT_EMPTY",
