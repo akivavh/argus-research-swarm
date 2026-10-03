@@ -898,6 +898,20 @@ def _ledger_sources_section(result: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _final_archive_ready(archive: Any) -> bool:
+    """True when a previous finalize wrote its terminal bytes and then died.
+
+    The receipt is the last artifact before the seal. Its presence means the
+    immutable files are already the finalize output; a later pass must seal
+    those bytes instead of regenerating them.
+    """
+
+    final = archive.path / "final"
+    return (final / "controller-result.v1.json").is_file() and (
+        final / "run-receipt.v1.json"
+    ).is_file()
+
+
 class ResearchService:
     """Thin lifecycle adapter; provider work never runs in a request handler."""
 
@@ -2689,8 +2703,22 @@ class ResearchService:
     def supervise(self, run_id: str) -> None:
         """Acquire a fenced lease, execute one run, archive, and seal it."""
 
+        try:
+            self._supervise_body(run_id)
+        except Exception as exc:
+            self._append_supervisor_log(run_id, exc)
+            raise
+
+    def _supervise_body(self, run_id: str) -> None:
+        self._capture_supervisor_stdio()
         record = self._get(run_id)
         archive = self.catalog.archive(run_id)
+        if not archive.sealed and _final_archive_ready(archive):
+            # The controller already finished and finalize persisted its bytes.
+            # Sealing them is not provider work, so a later engine checkout
+            # must not refuse or write an identity-mismatch file into the archive.
+            self._lease_and_seal_existing(run_id)
+            return
         if not archive.sealed:
             if not _plain(record).get("cancel_requested"):
                 self._refuse_mismatched_engine(run_id, archive)
@@ -2858,6 +2886,8 @@ class ResearchService:
         finally:
             stop_heartbeat.set()
             heartbeat_thread.join(timeout=5)
+        from .models import ArchiveError
+
         try:
             if state == "WAITING_FOR_INPUT":
                 self.catalog.update_run(
@@ -2868,9 +2898,148 @@ class ResearchService:
                     client_id=self.client_id,
                 )
             else:
-                self._finalize(run_id, state, result_data, token)
+                try:
+                    self._finalize(run_id, state, result_data, token)
+                except ArchiveError as exc:
+                    if "already has different bytes" not in str(exc):
+                        raise
+                    self._seal_existing_terminal_archive(run_id, token)
         finally:
             self._release_lease(run_id, supervisor_id, lease_token)
+
+    def _lease_and_seal_existing(self, run_id: str) -> None:
+        """Seal an already-written final archive and publish its terminal state."""
+
+        supervisor_id = f"sup-{uuid.uuid4().hex}"
+        try:
+            lease = self.catalog.acquire_lease(run_id, supervisor_id, ttl_seconds=900)
+        except Exception as exc:
+            translated = self._translate(exc)
+            if translated.code in {"LEASE_HELD", "RUN_TERMINAL"}:
+                return
+            raise translated from exc
+        lease_data = _plain(lease)
+        token = lease_data.get("fencing_token")
+        lease_token = str(lease_data.get("token") or "")
+        try:
+            current = str(_plain(self._get(run_id)).get("state") or "")
+            if current != "RUNNING":
+                self.catalog.update_run(
+                    run_id,
+                    state="RUNNING",
+                    owner_id=self.owner_id,
+                    fencing_token=token,
+                    client_id=self.client_id,
+                )
+            self._seal_existing_terminal_archive(run_id, token)
+        finally:
+            self._release_lease(run_id, supervisor_id, lease_token)
+
+    def _seal_existing_terminal_archive(self, run_id: str, fencing_token: Any) -> None:
+        """Seal the bytes already in final/ and leave the catalog terminal.
+
+        Regenerating those bytes is what wedges a run: write_once refuses a
+        second serialization that is not byte-identical. The on-disk controller
+        result is the outcome that gets published. A non-terminal archived
+        state still becomes FAILED, with a reported code, so the run cannot
+        stay RUNNING after its supervisor is gone.
+        """
+
+        archive = self.catalog.archive(run_id)
+        result_path = archive.path / "final" / "controller-result.v1.json"
+        result_data: dict[str, Any] | None = None
+        if result_path.is_file():
+            try:
+                loaded = json.loads(result_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                loaded = None
+            if isinstance(loaded, dict):
+                result_data = loaded
+        if result_data is None:
+            result_data = {
+                "run_id": run_id,
+                "state": "FAILED",
+                "error": {
+                    "code": "FINALIZE_ARCHIVE_UNREADABLE",
+                    "message": "final/controller-result.v1.json could not be read",
+                },
+            }
+        state = str(result_data.get("state") or "FAILED").upper()
+        if state not in TERMINAL_STATES:
+            state = "FAILED"
+            result_data = {
+                "run_id": run_id,
+                "state": "FAILED",
+                "error": {
+                    "code": "FINALIZE_NONTERMINAL_ARCHIVE",
+                    "message": "archived controller result was not terminal",
+                },
+            }
+        verification = self.catalog.seal_run(
+            run_id, owner_id=self.owner_id, client_id=self.client_id
+        )
+        if not getattr(verification, "valid", False):
+            state = "FAILED"
+            errors = getattr(verification, "errors", ())
+            result_data = {
+                "run_id": run_id,
+                "state": "FAILED",
+                "error": {
+                    "code": "SEALED_RUN_INVALID",
+                    "message": "; ".join(str(item) for item in errors),
+                },
+            }
+        published = dict(result_data)
+        published["seal"] = _plain(verification)
+        self.catalog.update_run(
+            run_id,
+            state=state,
+            result=published,
+            owner_id=self.owner_id,
+            fencing_token=fencing_token,
+            client_id=self.client_id,
+        )
+
+    def _supervisor_log_path(self, run_id: str) -> Path:
+        return self.root / "runs" / run_id / "runtime" / "supervisor.log"
+
+    def _capture_supervisor_stdio(self) -> None:
+        """Send a detached supervisor's stdout and stderr to its run log."""
+
+        raw = os.environ.get("RESEARCH_SWARM_SUPERVISOR_LOG", "").strip()
+        if not raw:
+            return
+        path = Path(raw)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            handle = path.open("a", encoding="utf-8")
+        except OSError:
+            return
+        sys.stdout = handle
+        sys.stderr = handle
+
+    def _append_supervisor_log(self, run_id: str, exc: BaseException) -> None:
+        """Record a supervisor failure under runtime/ before any seal."""
+
+        import traceback
+
+        try:
+            archive = self.catalog.archive(run_id)
+        except Exception:
+            return
+        if archive.sealed:
+            return
+        path = archive.path / "runtime" / "supervisor.log"
+        stamp = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace(
+            "+00:00", "Z"
+        )
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(f"{stamp} {type(exc).__name__}: {exc}\n")
+                traceback.print_exception(type(exc), exc, exc.__traceback__, file=handle)
+        except OSError:
+            return
 
     def _release_lease(self, run_id: str, supervisor_id: str, lease_token: str) -> None:
         try:
@@ -3075,6 +3244,11 @@ class ResearchService:
         """Write terminal artifacts and seal before publishing terminal state."""
 
         archive = self.catalog.archive(run_id)
+        if archive.sealed:
+            return
+        if _final_archive_ready(archive):
+            self._seal_existing_terminal_archive(run_id, fencing_token)
+            return
         from .engine_identity import (
             capture_engine_identity,
             load_engine_identity,
@@ -4475,11 +4649,14 @@ class ResearchService:
             "_supervise",
             run_id,
         ]
+        log_path = self._supervisor_log_path(run_id)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         child_env = {
             **os.environ,
             "RESEARCH_SWARM_ROOT": str(self.root),
             "RESEARCH_SWARM_OWNER_ID": self.owner_id,
             "RESEARCH_SWARM_CLIENT_ID": self.client_id,
+            "RESEARCH_SWARM_SUPERVISOR_LOG": str(log_path),
         }
         working_directory = os.getcwd()
         if os.name == "nt":
@@ -4520,12 +4697,13 @@ class ResearchService:
                     (completed.stderr or completed.stdout or "CIM process creation failed")[-2000:],
                 )
             return
+        log_handle = log_path.open("ab")
         try:
             subprocess.Popen(
                 command,
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=log_handle,
+                stderr=log_handle,
                 close_fds=True,
                 cwd=working_directory,
                 env=child_env,
@@ -4533,6 +4711,8 @@ class ResearchService:
             )
         except OSError as exc:
             raise ServiceError("SUPERVISOR_LAUNCH_FAILED", str(exc)) from exc
+        finally:
+            log_handle.close()
 
     @staticmethod
     def _ps_literal(value: str) -> str:
@@ -4551,6 +4731,9 @@ class ResearchService:
         target_lines = [
             f"$env:{key}={self._ps_literal(value)}" for key, value in exported.items()
         ]
+        # The child records its own stdout and stderr from
+        # RESEARCH_SWARM_SUPERVISOR_LOG. A PowerShell redirect would lock that
+        # file and the supervisor would die before the first attempt.
         target_lines.append(
             "& "
             + self._ps_literal(command[0])
@@ -4623,6 +4806,7 @@ class ResearchService:
             "RESEARCH_SWARM_TEST_PROVIDER_FIXTURE",
             "RESEARCH_SWARM_TEST_PROVIDER_BARRIER_FILE",
             "RESEARCH_SWARM_TEST_PROVIDER_BARRIER_TIMEOUT_SECONDS",
+            "RESEARCH_SWARM_SUPERVISOR_LOG",
         }
         return {
             key: value
