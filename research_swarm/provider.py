@@ -1239,6 +1239,10 @@ class ProviderInvocation:
     retry_instruction: str | None = None
     prior_research_record: Mapping[str, Any] | None = None
     seeded_source_urls: tuple[str, ...] = ()
+    # Issue #205: only a sole end_turn with zero executed tools uses the
+    # short execute-now resume prompt. Other empty-lens resumes keep the
+    # strategy prompt on the same session (issue #211).
+    empty_end_turn_resume: bool = False
 
     def __post_init__(self) -> None:
         try:
@@ -4078,6 +4082,8 @@ def _prompt_branch(branch: Mapping[str, Any]) -> dict[str, Any]:
 def _empty_end_turn_execute_now_prompt(invocation: ProviderInvocation) -> str | None:
     """Short resume turn for a zero-tool end_turn. Reassignment stays long."""
 
+    if not invocation.empty_end_turn_resume:
+        return None
     if not (
         invocation.resume
         and invocation.incomplete_retry

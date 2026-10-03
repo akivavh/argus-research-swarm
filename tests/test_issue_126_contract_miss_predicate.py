@@ -135,14 +135,9 @@ def _mixed_chain_script() -> dict[str, list[Any]]:
                 claim_id="mixed-orphan-claim",
                 quote="The mixed lens cites a ghost parent.",
             ),
-            _hollow_envelope("in_progress"),
-            _hollow_envelope("in_progress"),
+            *[_hollow_envelope("in_progress") for _ in range(4)],
         ],
-        EMPTY_BRANCH: [
-            _hollow_envelope("in_progress"),
-            _hollow_envelope("in_progress"),
-            _hollow_envelope("in_progress"),
-        ],
+        EMPTY_BRANCH: [_hollow_envelope("in_progress") for _ in range(5)],
         ORPHAN_BRANCH: [
             _orphan_envelope(
                 "https://example.test/issue126-orphan-first",
@@ -213,7 +208,7 @@ def _execute_and_seal(tmp_path: Path, *, suffix: str) -> tuple[Any, Any, str]:
 
 
 def _empty_then_parent_script(*, recover: bool) -> dict[str, list[Any]]:
-    """Two empty titles, then a malformed graph, then the one parent retry."""
+    """Four empty titles, then the reassignment's malformed graph, then one parent retry."""
 
     if recover:
         tail: list[Any] = [
@@ -243,8 +238,7 @@ def _empty_then_parent_script(*, recover: bool) -> dict[str, list[Any]]:
             )
         ],
         MIXED_BRANCH: [
-            _hollow_envelope("in_progress"),
-            _hollow_envelope("in_progress"),
+            *[_hollow_envelope("in_progress") for _ in range(4)],
             _orphan_envelope(
                 "https://example.test/issue184-parent-first",
                 source_id="parent-first",
@@ -277,7 +271,7 @@ def test_initial_phase_empty_then_source_parent_missing_is_retried_once(
 ) -> None:
     """Empty-lens misses do not consume the one parent-miss retry.
 
-    Two INITIAL_PHASE_EMPTY attempts already sit on the branch when the
+    Four INITIAL_PHASE_EMPTY attempts already sit on the branch when the
     reassignment raises SOURCE_PARENT_MISSING. That miss is still retried
     once. A second parent miss blocks, and the sibling lens stays merged.
     """
@@ -292,16 +286,20 @@ def test_initial_phase_empty_then_source_parent_missing_is_retried_once(
     assert [attempt.status for attempt in _attempts(result, MIXED_BRANCH)] == [
         "FAILED",
         "FAILED",
+        "FAILED",
+        "FAILED",
         "COMPLETED",
         "COMPLETED",
     ]
     assert _codes(result, MIXED_BRANCH) == [
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
         "SOURCE_PARENT_MISSING",
         "SOURCE_PARENT_MISSING",
     ]
-    assert _codes(result, MIXED_BRANCH).count("INITIAL_PHASE_EMPTY") == 2
+    assert _codes(result, MIXED_BRANCH).count("INITIAL_PHASE_EMPTY") == 4
     assert _branch(result, MIXED_BRANCH).status == "BLOCKED"
     assert _branch(result, MERGED_BRANCH).status == "MERGED"
     mixed = [
@@ -309,8 +307,8 @@ def test_initial_phase_empty_then_source_parent_missing_is_retried_once(
         for invocation in provider.invocations
         if invocation.branch["branch_id"] == MIXED_BRANCH
     ]
-    assert len(mixed) == 4
-    assert mixed[3].contract_retry_code == "SOURCE_PARENT_MISSING"
+    assert len(mixed) == 6
+    assert mixed[5].contract_retry_code == "SOURCE_PARENT_MISSING"
     failed = {row["branch_id"]: row["code"] for row in result.failed_branches}
     assert failed.get(MIXED_BRANCH) == "SOURCE_PARENT_MISSING"
 
@@ -325,7 +323,9 @@ def test_source_parent_missing_retry_after_empty_can_merge(
     )
 
     assert result.state == "COMPLETED"
-    assert _codes(result, MIXED_BRANCH)[:3] == [
+    assert _codes(result, MIXED_BRANCH)[:5] == [
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "SOURCE_PARENT_MISSING",
@@ -341,8 +341,8 @@ def test_source_parent_missing_retry_after_empty_can_merge(
         for invocation in provider.invocations
         if invocation.branch["branch_id"] == MIXED_BRANCH
     ]
-    assert len(mixed) == 4
-    assert mixed[3].contract_retry_code == "SOURCE_PARENT_MISSING"
+    assert len(mixed) == 6
+    assert mixed[5].contract_retry_code == "SOURCE_PARENT_MISSING"
     assert not any(
         row["branch_id"] == MIXED_BRANCH for row in result.failed_branches
     )
@@ -360,11 +360,15 @@ def test_source_parent_missing_then_initial_phase_empty_blocks_the_branch(
         "COMPLETED",
         "FAILED",
         "FAILED",
+        "FAILED",
+        "FAILED",
     ]
     assert _codes(result, MIXED_BRANCH) == [
         "SOURCE_PARENT_MISSING",
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "REASSIGNMENT_EMPTY",
     ]
     assert _branch(result, MIXED_BRANCH).status == "BLOCKED"
     assert any(row["branch_id"] == MIXED_BRANCH for row in result.failed_branches)
@@ -373,7 +377,7 @@ def test_source_parent_missing_then_initial_phase_empty_blocks_the_branch(
         for invocation in provider.invocations
         if invocation.branch["branch_id"] == MIXED_BRANCH
     ]
-    assert len(mixed_invocations) == 3
+    assert len(mixed_invocations) == 5
     assert mixed_invocations[1].contract_retry_code == "SOURCE_PARENT_MISSING"
 
 
@@ -408,7 +412,7 @@ def test_shared_predicate_counts_both_paths_alike(tmp_path: Path) -> None:
         1 for attempt in attempts if ResearchController._is_contract_retry_miss(attempt)
     )
     handler_count = ResearchController._contract_retry_miss_count(result, MIXED_BRANCH)
-    assert (handler_count, queue_count) == (3, 3)
+    assert (handler_count, queue_count) == (4, 4)
 
 
 def test_merged_sibling_and_single_code_controls_survive(tmp_path: Path) -> None:
@@ -423,6 +427,8 @@ def test_merged_sibling_and_single_code_controls_survive(tmp_path: Path) -> None
     )
     assert _branch(result, EMPTY_BRANCH).status == "BLOCKED"
     assert _codes(result, EMPTY_BRANCH) == [
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "REASSIGNMENT_EMPTY",
@@ -528,10 +534,10 @@ def _execute_archived_panel(
         ),
     )
     script = _envelopes_with_artifacts(payload["envelopes"])
-    # Issue #165 raised the empty-lens cap to 3; the archive only stored two
-    # attempts. A third hollow is required to reach BLOCKED under that cap.
+    # The archive stored two attempts. The sealed cap is 5, so three more
+    # hollows are required before a roster member blocks.
     for branch_id in (CHALLENGE_BRANCH, RULES_BRANCH):
-        script[branch_id].append(_hollow_envelope("in_progress"))
+        script[branch_id].extend(_hollow_envelope("in_progress") for _ in range(3))
     provider = ScriptedProvider(_script_by_branch(script))
     result = ResearchController(
         provider,
@@ -584,11 +590,15 @@ def test_archived_payload_reexecutes_the_failure_cycle(tmp_path: Path) -> None:
         "COMPLETED",
         "FAILED",
         "FAILED",
+        "FAILED",
+        "FAILED",
     ]
     assert _codes(result, CHALLENGE_BRANCH) == [
         "SOURCE_PARENT_MISSING",
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "REASSIGNMENT_EMPTY",
     ]
     assert _branch(result, CHALLENGE_BRANCH).status == "BLOCKED"
     assert _branch(result, META_BRANCH).status == "MERGED"
@@ -605,13 +615,13 @@ def test_archived_payload_reexecutes_the_failure_cycle(tmp_path: Path) -> None:
     handler_count = ResearchController._contract_retry_miss_count(
         result, CHALLENGE_BRANCH
     )
-    assert (handler_count, queue_count) == (3, 3)
+    assert (handler_count, queue_count) == (4, 4)
     challenge_invocations = [
         invocation
         for invocation in provider.invocations
         if invocation.branch["branch_id"] == CHALLENGE_BRANCH
     ]
-    assert len(challenge_invocations) == 3
+    assert len(challenge_invocations) == 5
     stranded = [
         branch.branch_id
         for branch in result.branches

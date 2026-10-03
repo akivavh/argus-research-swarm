@@ -125,14 +125,15 @@ CONTRACT_RETRY_CODES = frozenset(
 )
 EMPTY_LENS_RETRY_CODES = frozenset({"INITIAL_PHASE_EMPTY", "WORKER_OUTPUT_MISSING"})
 # Sealed cap of empty-lens attempts (first miss + in-session resumes).
-# Issue #165: #162 resumed once; a second plan JSON still sealed
-# INITIAL_PHASE_EMPTY. Three attempts is the owner-chosen ceiling.
-EMPTY_LENS_ATTEMPT_CAP = 3
+# Issue #211: five attempts. The first opens the session; every later
+# retry resumes it. On a roster without a preset the fifth attempt is the
+# reassignment. A preset parks PARTIAL_ROSTER instead of reassigning.
+EMPTY_LENS_ATTEMPT_CAP = 5
 EMPTY_LENS_RETRY_INSTRUCTION = (
     "Your first action must be a WebSearch or XSearch tool call. "
     "Do not emit any text, plan, or JSON until that tool has returned."
 )
-# Issue #184: the second and third misses must not repeat that nag.
+# Issue #184: an in-cap retry must not repeat that nag.
 EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION = (
     "Emit claims or gaps from the URLs already retrieved. "
     "Do not start a new search. Record a gap where the evidence is missing."
@@ -272,9 +273,8 @@ def _receipt_tool_count(receipt: Any) -> int:
 def _receipt_is_empty_cli_end_turn(receipt: Any) -> bool:
     """True when a finished CLI envelope announced work and called no tools.
 
-    Native ``--resume`` is only safe for this miss: zero tools and a sole
-    ``end_turn``. Cancelled, max_turns, timeout, and mixed stop lists stay on
-    a fresh session. SOURCE_PARENT_MISSING is not this predicate.
+    The resume turn for this miss is the short execute-now prompt. Other
+    empty-lens retries resume the session with the strategy prompt.
     """
 
     if receipt is None or _receipt_tool_count(receipt) != 0:
@@ -2035,6 +2035,9 @@ class ResearchController:
             retry_instruction=retry_instruction,
             prior_research_record=result.prior_research_record,
             seeded_source_urls=seeded_source_urls,
+            empty_end_turn_resume=self._prior_attempt_is_empty_end_turn(
+                result, attempt
+            ),
         )
 
     def _maybe_plan_intra_wave_retry(
@@ -2103,13 +2106,35 @@ class ResearchController:
         contract_failures = self._contract_retry_miss_count(result, branch.branch_id)
         if contract_failures >= self._empty_lens_cap(result, branch.branch_id) - 1:
             return None
+        next_ordinal = 1 + sum(
+            item.branch_id == branch.branch_id for item in result.attempts
+        )
+        if (
+            next_ordinal == self._empty_lens_cap(result, branch.branch_id)
+            and isinstance(outcome, ProviderResult)
+            and not invocation.local_source_documents
+            and not self._should_pause_partial_roster(result)
+        ):
+            sibling = self._reassign_sibling(result, branch)
+            retry_step = reassign_retry_instruction(
+                sibling or "", self._member_mission(result, branch)
+            )
+            self._remember_seed_urls(
+                result,
+                branch.branch_id,
+                self._sibling_source_urls(result, sibling),
+            )
+            self._note_reassignment(result, branch, sibling)
         branch.next_possible_step = retry_step
         branch.stop_reason = None
         if completed.receipt is None and not isinstance(outcome, ProviderError):
             completed.receipt = outcome.receipt.to_dict()
             completed.tool_receipts = tuple(deepcopy(outcome.receipt.tool_receipts))
         attempt = self._new_attempt(
-            result, branch, retry_of_attempt_id=completed.attempt_id
+            result,
+            branch,
+            retry_of_attempt_id=completed.attempt_id,
+            resume_prior_session=True,
         )
         self._consume_branch_inputs(result, branch, attempt)
         retry_invocation = self._build_provider_invocation(result, branch, attempt)
@@ -2633,7 +2658,8 @@ class ResearchController:
         """Park a preset member at the empty-lens cap instead of BLOCKED.
 
         Returns True when the branch was parked. After an owner-authorized
-        extra attempt the cap is higher than 3 and a further miss blocks.
+        extra attempt the cap is higher than the sealed cap and a further
+        miss blocks.
         """
 
         if not self._should_pause_partial_roster(result):
@@ -2933,23 +2959,18 @@ class ResearchController:
             "code": outcome_code,
             "message": message,
         }
-        empty_misses = sum(
-            1
-            for item in result.attempts
-            if item.branch_id == branch.branch_id
-            and (item.outcome or {}).get("code") == "INITIAL_PHASE_EMPTY"
-        )
         contract_misses = self._contract_retry_miss_count(result, branch.branch_id)
         cap = self._empty_lens_cap(result, branch.branch_id)
         if reassigned_attempt:
             retry_step = instruction
             retryable = False
         elif (
-            empty_misses >= 2
-            and contract_misses < cap
+            contract_misses == cap - 1
             and self._empty_retry_applies(result, branch)
             and not assigned_local_documents
+            and not self._should_pause_partial_roster(result)
         ):
+            # Last slot of the cap. Presets park instead of reassigning.
             sibling = self._reassign_sibling(result, branch)
             retry_step = reassign_retry_instruction(
                 sibling or "", self._member_mission(result, branch)
@@ -2960,15 +2981,12 @@ class ResearchController:
             self._note_reassignment(result, branch, sibling)
             retryable = True
         else:
-            retry_step = initial_phase_empty_retry_step(
-                output,
-                receipt,
-                assigned_local_documents=assigned_local_documents,
-            ) or (
-                "Read the assigned documents in the prompt and emit claims or gaps."
-                if assigned_local_documents
-                else EMPTY_LENS_RETRY_INSTRUCTION
-            )
+            if assigned_local_documents:
+                retry_step = (
+                    "Read the assigned documents in the prompt and emit claims or gaps."
+                )
+            else:
+                retry_step = self._empty_lens_strategy_step(result, branch, receipt)
             retryable = (
                 self._empty_retry_applies(result, branch) and contract_misses < cap
             )
@@ -4184,12 +4202,50 @@ class ResearchController:
             "attempt", ResearchController._attempt_identity_key(result, branch, ordinal)
         )
 
+    @staticmethod
+    def _prior_attempt_is_empty_end_turn(
+        result: ControllerResult, attempt: DynamicAttempt
+    ) -> bool:
+        if not attempt.retry_of_attempt_id:
+            return False
+        previous = next(
+            (
+                item
+                for item in result.attempts
+                if item.attempt_id == attempt.retry_of_attempt_id
+            ),
+            None,
+        )
+        if previous is None:
+            return False
+        return _receipt_is_empty_cli_end_turn(previous.receipt)
+
+    def _empty_lens_strategy_step(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        receipt: Any,
+    ) -> str:
+        """In-cap retry text: seed a search, or emit from URLs already retrieved.
+
+        The classifier's bare WebSearch nag is not this text. Issue #184.
+        """
+
+        if _tool_receipt_rows(receipt):
+            self._remember_seed_urls(
+                result, branch.branch_id, _result_urls_from_receipt(receipt)
+            )
+            return EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION
+        self._remember_seed_urls(result, branch.branch_id, [])
+        return seeded_retry_instruction(self._starter_queries(result, branch))
+
     def _new_attempt(
         self,
         result: ControllerResult,
         branch: DynamicBranch,
         *,
         retry_of_attempt_id: str | None = None,
+        resume_prior_session: bool = False,
     ) -> DynamicAttempt:
         if branch.branch_id == ROSTER_ROOT_BRANCH_ID:
             raise ControllerError(
@@ -4227,20 +4283,20 @@ class ResearchController:
             else None
         )
         # Isolation home/config is shared and immutable; only the leader socket
-        # is per attempt. Issue #205: a sole end_turn with zero executed tools
-        # resumes that session so the next turn can run the announced searches.
-        # Canary rs_01M2Q5R51M1NW19FN59WXVW4K6 showed that resuming the
-        # discovery prompt only writes another plan; the prompt for this miss
-        # is the short execute-now text. Reassignment (#184), SOURCE_PARENT_MISSING,
-        # cancelled, timeout, and a hollow miss that is not a sole end_turn stay
-        # on a fresh session. Cross-branch ids never mix. LEGACY_DYNAMIC still
-        # reuses a live branch session.
-        reuse_empty_end_turn = (
+        # is per attempt. Issue #211: every empty-lens retry after the first
+        # resumes that session. Reassignment stays on a fresh session.
+        # SOURCE_PARENT_MISSING, cancelled, and timeout stay fresh too.
+        # Cross-branch ids never mix. LEGACY_DYNAMIC still reuses a live
+        # branch session.
+        reuse_empty_session = (
             result.selection_mode == "CLIENT_SELECTED"
             and last_on_branch is not None
-            and _receipt_is_empty_cli_end_turn(last_on_branch.receipt)
             and not str(branch.next_possible_step or "").startswith(
                 "Reassigned mission:"
+            )
+            and (
+                resume_prior_session
+                or (last_on_branch.outcome or {}).get("code") in EMPTY_LENS_RETRY_CODES
             )
         )
         branch_session = None
@@ -4276,7 +4332,7 @@ class ResearchController:
                 else principal_session
                 if reuse_legacy_single
                 else last_on_branch.session_id
-                if reuse_empty_end_turn and last_on_branch is not None
+                if reuse_empty_session and last_on_branch is not None
                 else str(
                     uuid.uuid5(
                         uuid.NAMESPACE_URL,

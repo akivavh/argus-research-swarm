@@ -573,7 +573,7 @@ def _empty_resume_attempts_by_profile_id(
     """Count empty-lens attempts (plan JSON or parse-missing) per profile_id.
 
     Includes the first miss and each in-session resume, up to the sealed
-    cap of 3. Omits zeros. Sibling of ``initial_phase_empty_by_profile_id``;
+    cap of 5. Omits zeros. Sibling of ``initial_phase_empty_by_profile_id``;
     this field also counts ``WORKER_OUTPUT_MISSING``.
     """
 
