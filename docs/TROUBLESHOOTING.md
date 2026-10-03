@@ -95,6 +95,32 @@ from the worktree whose code should run; an editable `.pth` pointing at
 another checkout is not enough. Recreate the run from that tree — do not
 resume the mismatched one.
 
+### Windows Defender / antivirus blocks a raw source
+
+A retained page under `sources/raw/` can become unreadable after it was
+fetched. Microsoft Defender does this to shop pages that carry obfuscated
+third-party JavaScript: `path.read_bytes()` raises `OSError` errno 22
+(`Invalid argument`) and, before this behaviour, `_inventory` aborted the
+seal (`PROVIDER_ARCHIVE_INDEX_FAILED` on the controller result). Do not
+disable Defender, do not add an exclusion, and do not rename the file to
+slip past the scanner.
+
+The host records each unreadable raw file as `access_state:
+quarantined_by_host` with its path, errno, and reason. The file stays on
+disk and is left out of `seal-manifest.v1.json` `files`; the manifest lists
+it under `excluded` with that reason. `final/run-receipt.v1.json` repeats
+the row in `host_quarantined_sources`, including `source_id` when the
+retained artifact names one. `verify` still reports `MATCHED` while the
+file remains unreadable. A claim supported only by quarantined sources is
+not adopted: its evidence disposition leaves `adopt`, and the decision
+brief lists it under **Cuarentena del host** (English: **Host quarantine**).
+A claim that still has another retrieved source stays adopted.
+
+The frozen shared-research contract has no `quarantined_by_host` value.
+When a contract is emitted, that source is projected as an inaccessible
+lead so the enum and the material-source rule still hold. The receipt and
+`final/research-record.v1.json` keep `quarantined_by_host`.
+
 ### Unstamped legacy runs (no `engine-identity.v1.json`)
 
 Runs created before #39/#80 have no `runtime/engine-identity.v1.json`. A

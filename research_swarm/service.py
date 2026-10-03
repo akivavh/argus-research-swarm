@@ -3263,6 +3263,9 @@ class ResearchService:
         from .proposition_identity import apply_proposition_identity
 
         apply_proposition_identity(result_dict)
+        from .host_quarantine import apply_host_quarantine
+
+        apply_host_quarantine(result_dict, archive.host_blocked_raw_sources())
         contract_document: dict[str, Any] | None = None
         self._index_controller_evidence(run_id, result_dict)
         try:
@@ -3519,6 +3522,7 @@ class ResearchService:
             web_url_discovery_metrics,
             with_published_claim_contributions,
         )
+        from .host_quarantine import receipt_rows
         from .tool_policy import receipt_tool_policy
 
         sources = [
@@ -3606,6 +3610,7 @@ class ResearchService:
                 "code": "ROSTER_DELIVERY_EMPTY",
                 "message": str(block_error.get("message") or ""),
             }
+        host_quarantined_sources = receipt_rows(sources)
         receipt = {
             "schema_version": "run-receipt.v1",
             "run_id": run_id,
@@ -3654,6 +3659,11 @@ class ResearchService:
             ),
             "local_source_bundle_sha256": result_dict.get(
                 "local_source_bundle_sha256"
+            ),
+            **(
+                {"host_quarantined_sources": host_quarantined_sources}
+                if host_quarantined_sources
+                else {}
             ),
             "inaccessible_audit_source_count": len(inaccessible_audit_sources),
             "inaccessible_audit_source_ids": [
@@ -3813,16 +3823,27 @@ class ResearchService:
                 relative = retained.get(path_key)
                 digest = retained.get(hash_key)
                 if isinstance(relative, str) and isinstance(digest, str):
-                    self.catalog.register_existing_artifact(
-                        run_id,
-                        artifact_id(kind, relative),
-                        relative,
-                        artifact_media,
-                        digest,
-                        expected_size=retained.get(size_key),
-                        owner_id=self.owner_id,
-                        client_id=self.client_id,
-                    )
+                    try:
+                        self.catalog.register_existing_artifact(
+                            run_id,
+                            artifact_id(kind, relative),
+                            relative,
+                            artifact_media,
+                            digest,
+                            expected_size=retained.get(size_key),
+                            owner_id=self.owner_id,
+                            client_id=self.client_id,
+                        )
+                    except OSError as exc:
+                        if kind == "source-raw" and relative.startswith("sources/raw/"):
+                            from .archive import _host_quarantine_entry
+                            from .host_quarantine import apply_host_quarantine
+
+                            apply_host_quarantine(
+                                result, [_host_quarantine_entry(relative, exc)]
+                            )
+                            continue
+                        raise
         for receipt in result.get("provider_receipts", []):
             if not isinstance(receipt, Mapping):
                 continue

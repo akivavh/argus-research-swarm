@@ -1122,25 +1122,29 @@ def compile_shared_contract(
         }
         for claim in result.claims
     ]
-    contract_sources = [
-        {
-            "source_id": source["source_id"],
-            "parent_source_id": _contract_parent_source_id(
-                source, source_ids, result.source_aliases
-            ),
-            "kind": source["kind"],
-            "url": source["url"],
-            "locator": None,
-            "access_state": source["access_state"],
-            "artifact_ref": deepcopy(source["artifact_ref"]),
-            "publisher": source["publisher"],
-            "authority": source["authority"],
-            "scope": source["scope"],
-            "observed_at": source["observed_at"],
-            "exact_gap": source["exact_gap"],
-        }
-        for source in result.sources
-    ]
+    from ..host_quarantine import contract_source_projection
+
+    contract_sources = []
+    for source in result.sources:
+        projected = contract_source_projection(source)
+        contract_sources.append(
+            {
+                "source_id": source["source_id"],
+                "parent_source_id": _contract_parent_source_id(
+                    source, source_ids, result.source_aliases
+                ),
+                "kind": projected["kind"],
+                "url": source["url"],
+                "locator": None,
+                "access_state": projected["access_state"],
+                "artifact_ref": deepcopy(source["artifact_ref"]),
+                "publisher": source["publisher"],
+                "authority": source["authority"],
+                "scope": source["scope"],
+                "observed_at": source["observed_at"],
+                "exact_gap": projected["exact_gap"],
+            }
+        )
     contract_evidence = []
     for evidence in result.evidence:
         packet = {
