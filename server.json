@@ -28,15 +28,15 @@
       "environmentVariables": [
         {
           "name": "RESEARCH_SWARM_GROK_ISOLATION_ROOT",
-          "description": "Writable directory the engine seals as the worker home. It is not the interactive Grok config.",
-          "isRequired": true,
+          "description": "Optional override. When unset, the engine uses a per-interpreter directory under the Argus data root. It is not the interactive Grok config.",
+          "isRequired": false,
           "format": "string",
           "isSecret": false
         },
         {
           "name": "RESEARCH_SWARM_GROK_AUTH_PATH",
-          "description": "Reference to the Grok credential file. Authentication bytes are never read or copied.",
-          "isRequired": true,
+          "description": "Optional override. When unset, the engine uses ~/.grok/auth.json. Authentication bytes are never read or copied.",
+          "isRequired": false,
           "format": "filepath",
           "isSecret": false
         }

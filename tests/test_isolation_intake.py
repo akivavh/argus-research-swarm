@@ -1,13 +1,17 @@
-"""Intake must refuse a live start when isolation env is missing.
+"""Isolation defaults when the Grok env vars are unset.
 
-A clone that launches via MCP (command + args, no env block) currently creates
-a run, plans branches, then blocks every worker with BLOCKED_PROVIDER_ISOLATION.
-The operator-facing failure belongs at intake, before a run exists.
+An MCP registration of command + args, with no env block, used to die at
+intake with MISSING_ISOLATION_CONFIG. Auth now defaults to ~/.grok/auth.json
+and the isolation root to a per-interpreter directory under the Argus data
+root. Explicit variables still win. A missing default credential is refused
+before a run exists, and the message names that path. Credential bytes are
+never read.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -78,68 +82,94 @@ def _set_isolation_env(
     return root, auth
 
 
-def test_missing_isolation_root_fails_before_run_or_launch(
+def _point_home(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+    home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+
+
+def test_unset_isolation_root_uses_per_interpreter_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _set_isolation_env(tmp_path, monkeypatch)
     monkeypatch.delenv("RESEARCH_SWARM_GROK_ISOLATION_ROOT", raising=False)
-    launched: list[str] = []
-    service = _service(tmp_path, launcher=launched.append)
+    monkeypatch.setenv("RESEARCH_SWARM_ROOT", str(tmp_path / "data-root"))
+    provider = ScriptedProvider([_empty_output()], resolved_model="grok-4.6")
+    service = _service(tmp_path, provider_factory=lambda: provider)
 
-    with pytest.raises(ServiceError) as failure:
-        service.start_research(
-            _request(),
-            idempotency_key="missing-isolation-root",
-            roster=minimal_qualified_roster(),
-        )
+    started = service.start_research(
+        _request(),
+        idempotency_key="default-isolation-root",
+        roster=minimal_qualified_roster(),
+    )
+    service.supervise(started["run_id"])
+    terminal = service.get_research(started["run_id"])
 
-    assert failure.value.code == "MISSING_ISOLATION_CONFIG"
-    assert "RESEARCH_SWARM_GROK_ISOLATION_ROOT" in failure.value.message
-    assert launched == []
-    assert service.list_runs()["runs"] == []
+    from research_swarm.grok_isolation import default_isolation_root
+
+    expected = default_isolation_root()
+    assert os.environ["RESEARCH_SWARM_GROK_ISOLATION_ROOT"] == str(expected)
+    assert expected.parent.name == "isolation"
+    assert expected.name.startswith("default-")
+    assert len(expected.name.removeprefix("default-")) == 16
+    assert terminal["state"] == "COMPLETED"
 
 
-def test_missing_auth_path_fails_before_run_or_launch(
+def test_missing_default_credential_fails_before_run_or_launch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _set_isolation_env(tmp_path, monkeypatch)
     monkeypatch.delenv("RESEARCH_SWARM_GROK_AUTH_PATH", raising=False)
+    _point_home(monkeypatch, tmp_path / "empty-home")
     launched: list[str] = []
     service = _service(tmp_path, launcher=launched.append)
 
     with pytest.raises(ServiceError) as failure:
         service.start_research(
             _request(),
-            idempotency_key="missing-auth-path",
+            idempotency_key="missing-default-credential",
             roster=minimal_qualified_roster(),
         )
 
+    from research_swarm.grok_isolation import default_auth_path
+
+    expected = default_auth_path()
     assert failure.value.code == "MISSING_ISOLATION_CONFIG"
     assert "RESEARCH_SWARM_GROK_AUTH_PATH" in failure.value.message
+    assert str(expected) in failure.value.message
     assert launched == []
     assert service.list_runs()["runs"] == []
+    assert os.environ.get("RESEARCH_SWARM_GROK_AUTH_PATH", "") == ""
 
 
-def test_missing_both_isolation_vars_names_each_variable(
+def test_unset_config_names_the_missing_default_credential(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("RESEARCH_SWARM_GROK_ISOLATION_ROOT", raising=False)
     monkeypatch.delenv("RESEARCH_SWARM_GROK_AUTH_PATH", raising=False)
+    _point_home(monkeypatch, tmp_path / "empty-home")
+    monkeypatch.setenv("RESEARCH_SWARM_ROOT", str(tmp_path / "data-root"))
     launched: list[str] = []
     service = _service(tmp_path, launcher=launched.append)
 
     with pytest.raises(ServiceError) as failure:
         service.start_research(
             _request(),
-            idempotency_key="missing-both-isolation",
+            idempotency_key="missing-default-credential-both-unset",
             roster=minimal_qualified_roster(),
         )
 
+    from research_swarm.grok_isolation import default_auth_path
+
     assert failure.value.code == "MISSING_ISOLATION_CONFIG"
-    assert "RESEARCH_SWARM_GROK_ISOLATION_ROOT" in failure.value.message
     assert "RESEARCH_SWARM_GROK_AUTH_PATH" in failure.value.message
+    assert str(default_auth_path()) in failure.value.message
+    assert "RESEARCH_SWARM_GROK_ISOLATION_ROOT" not in failure.value.message
     assert launched == []
     assert service.list_runs()["runs"] == []
+    assert os.environ.get("RESEARCH_SWARM_GROK_ISOLATION_ROOT", "") == ""
+    assert os.environ.get("RESEARCH_SWARM_GROK_AUTH_PATH", "") == ""
 
 
 def test_isolation_config_present_reaches_completed(
@@ -165,24 +195,36 @@ def _doctor_check(payload: dict[str, Any], name: str) -> dict[str, Any]:
     return next(item for item in payload["checks"] if item["name"] == name)
 
 
-def test_doctor_names_missing_isolation_variables(
+def _fake_grok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    grok = tmp_path / "bin" / "grok.exe"
+    grok.parent.mkdir()
+    grok.write_bytes(b"fake-grok")
+    monkeypatch.setenv("PATH", str(grok.parent))
+
+
+def test_doctor_names_missing_default_credential(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.delenv("RESEARCH_SWARM_GROK_ISOLATION_ROOT", raising=False)
     monkeypatch.delenv("RESEARCH_SWARM_GROK_AUTH_PATH", raising=False)
-    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
+    _point_home(monkeypatch, tmp_path / "empty-home")
+    monkeypatch.setenv("RESEARCH_SWARM_ROOT", str(tmp_path / "data-root"))
+    _fake_grok(tmp_path, monkeypatch)
 
     assert main(["doctor"]) == 2
     payload = json.loads(capsys.readouterr().out)
     assert payload["status"] == "FAIL"
     auth = _doctor_check(payload, "auth_reference")
     root = _doctor_check(payload, "isolation_root")
+    from research_swarm.grok_isolation import default_auth_path, default_isolation_root
+
     assert auth["ok"] is False
-    assert "RESEARCH_SWARM_GROK_AUTH_PATH" in auth["detail"]
-    assert root["ok"] is False
-    assert "RESEARCH_SWARM_GROK_ISOLATION_ROOT" in root["detail"]
+    assert str(default_auth_path()) in auth["detail"]
+    assert root["ok"] is True
+    assert "default" in root["detail"]
+    assert str(default_isolation_root()) in root["detail"]
 
 
 def test_doctor_does_not_read_auth_bytes(
@@ -236,3 +278,129 @@ def test_doctor_reports_unwritable_isolation_root(
     assert report["status"] == "FAIL"
     assert root_check["ok"] is False
     assert "writable" in root_check["detail"].lower()
+
+
+def test_doctor_reports_defaults_when_credential_is_present(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv("RESEARCH_SWARM_GROK_ISOLATION_ROOT", raising=False)
+    monkeypatch.delenv("RESEARCH_SWARM_GROK_AUTH_PATH", raising=False)
+    home = tmp_path / "home"
+    _point_home(monkeypatch, home)
+    credential = home / ".grok" / "auth.json"
+    credential.parent.mkdir(parents=True)
+    credential.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("RESEARCH_SWARM_ROOT", str(tmp_path / "data-root"))
+    _fake_grok(tmp_path, monkeypatch)
+    original = Path.read_bytes
+
+    def guarded_read_bytes(self: Path) -> bytes:
+        if self.resolve() == credential.resolve():
+            raise AssertionError("credential bytes must never be read")
+        return original(self)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded_read_bytes)
+
+    assert main(["doctor"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    from research_swarm.grok_isolation import default_auth_path, default_isolation_root
+
+    auth = _doctor_check(payload, "auth_reference")
+    root = _doctor_check(payload, "isolation_root")
+    assert payload["status"] == "PASS"
+    assert auth["ok"] is True
+    assert "default" in auth["detail"]
+    assert str(default_auth_path()) in auth["detail"]
+    assert root["ok"] is True
+    assert "default" in root["detail"]
+    assert str(default_isolation_root()) in root["detail"]
+    assert os.environ.get("RESEARCH_SWARM_GROK_AUTH_PATH", "") == ""
+    assert os.environ.get("RESEARCH_SWARM_GROK_ISOLATION_ROOT", "") == ""
+
+
+def test_explicit_env_wins_over_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    _point_home(monkeypatch, home)
+    (home / ".grok").mkdir(parents=True)
+    (home / ".grok" / "auth.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("RESEARCH_SWARM_ROOT", str(tmp_path / "data-root"))
+    custom_root = tmp_path / "custom-isolation"
+    custom_auth = tmp_path / "custom-auth.json"
+    custom_auth.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("RESEARCH_SWARM_GROK_ISOLATION_ROOT", str(custom_root))
+    monkeypatch.setenv("RESEARCH_SWARM_GROK_AUTH_PATH", str(custom_auth))
+    _fake_grok(tmp_path, monkeypatch)
+
+    from research_swarm.grok_isolation import (
+        default_auth_path,
+        default_isolation_root,
+        diagnose_operator_isolation,
+    )
+
+    report = diagnose_operator_isolation()
+    auth = _doctor_check(report, "auth_reference")
+    root = _doctor_check(report, "isolation_root")
+    assert report["status"] == "PASS"
+    assert "explicit" in auth["detail"]
+    assert str(default_auth_path()) not in auth["detail"]
+    assert "explicit" in root["detail"]
+    assert str(custom_root.resolve()) in root["detail"]
+    assert str(default_isolation_root()) not in root["detail"]
+    assert custom_root.is_dir()
+    assert not default_isolation_root().exists()
+
+
+def test_two_interpreters_get_distinct_default_isolation_roots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RESEARCH_SWARM_ROOT", str(tmp_path / "data-root"))
+    from research_swarm.grok_isolation import (
+        GrokIsolationError,
+        default_isolation_root,
+        prepare_isolated_grok,
+    )
+
+    first = tmp_path / "interpreters" / "a" / "python.exe"
+    second = tmp_path / "interpreters" / "b" / "python.exe"
+    root_a = default_isolation_root(first)
+    root_b = default_isolation_root(second)
+    assert root_a != root_b
+    assert root_a.parent == root_b.parent
+    grok = tmp_path / "grok.exe"
+    grok.write_bytes(b"not-grok")
+    auth = tmp_path / "auth.json"
+    auth.write_text("{}", encoding="utf-8")
+    cwd = tmp_path / "work"
+    for root in (root_a, root_b):
+        try:
+            prepare_isolated_grok(
+                root=root, cwd=cwd, executable=grok, auth_path=auth
+            )
+        except GrokIsolationError as exc:
+            raise AssertionError(exc.code) from exc
+    assert (root_a / "config.toml").is_file()
+    assert (root_b / "config.toml").is_file()
+
+
+def test_readme_mcp_blocks_keep_env_as_an_override() -> None:
+    readme = Path(__file__).resolve().parents[1].joinpath("README.md").read_text(
+        encoding="utf-8"
+    )
+    blocks: list[str] = []
+    parts = readme.split("```")
+    for index, part in enumerate(parts):
+        if index % 2 == 0:
+            continue
+        body = part.split("\n", 1)[1] if "\n" in part else ""
+        if "mcpServers" in body:
+            blocks.append(body)
+    assert len(blocks) >= 2
+    for body in blocks:
+        assert "RESEARCH_SWARM_GROK_ISOLATION_ROOT" not in body
+        assert "RESEARCH_SWARM_GROK_AUTH_PATH" not in body
+    assert "RESEARCH_SWARM_GROK_ISOLATION_ROOT" in readme
+    assert "RESEARCH_SWARM_GROK_AUTH_PATH" in readme

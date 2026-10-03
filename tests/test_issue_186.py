@@ -14,7 +14,7 @@ SERVER = REPO / "server.json"
 WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 SCHEMA_ID = "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json"
 MCP_NAME = "io.github.akivavh/argus-research-swarm"
-REQUIRED_ENV = (
+OVERRIDE_ENV = (
     "RESEARCH_SWARM_GROK_ISOLATION_ROOT",
     "RESEARCH_SWARM_GROK_AUTH_PATH",
 )
@@ -43,7 +43,7 @@ def test_readme_carries_the_registry_name_and_pypi_install_first() -> None:
     assert section.index(pypi_line) < section.index("uv tool install .")
 
 
-def test_server_json_matches_the_registry_schema_and_required_env() -> None:
+def test_server_json_matches_the_registry_schema_and_optional_env() -> None:
     errors = validate_server_json()
     assert errors == []
     document = json.loads(SERVER.read_text(encoding="utf-8"))
@@ -63,11 +63,11 @@ def test_server_json_matches_the_registry_schema_and_required_env() -> None:
     assert arguments[0]["type"] == "positional"
     assert arguments[0]["value"] == "mcp"
     declared = {item["name"]: item for item in package["environmentVariables"]}
-    assert tuple(declared) == REQUIRED_ENV
-    for name in REQUIRED_ENV:
+    assert tuple(declared) == OVERRIDE_ENV
+    for name in OVERRIDE_ENV:
         item = declared[name]
         assert isinstance(item["description"], str) and item["description"].strip()
-        assert item["isRequired"] is True
+        assert item["isRequired"] is False
 
 
 def test_release_workflow_publishes_with_trusted_publishing() -> None:

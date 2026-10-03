@@ -13,10 +13,9 @@ from tests.roster_fixtures import ensure_minimal_roster_profile
 def _isolation_env_for_tests(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Give every test a sealed isolation root and auth reference.
+    """Pin isolation env so tests do not use the operator's real defaults.
 
-    Intake now refuses a start without these variables. Tests that assert the
-    missing-config path unset them explicitly.
+    Tests that cover an unset variable remove it explicitly.
     """
 
     root = tmp_path_factory.mktemp("grok-isolation")

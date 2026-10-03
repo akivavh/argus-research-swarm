@@ -90,10 +90,12 @@ From the JSON, keep the archive intact and build a **small** handoff:
 - Complement gaps the final Heavy reply left pending (on #158: contract
   `source_node` / citation bars) with local schema checks when the repo is at
   hand; do not spend a PANEL turn to re-open a file you can read.
-- New run via `start_research`. MCP hosts that register only `command`+`args`
-  need `RESEARCH_SWARM_GROK_ISOLATION_ROOT` and `RESEARCH_SWARM_GROK_AUTH_PATH`
-  in that process (`research-swarm doctor`); otherwise intake returns
-  `MISSING_ISOLATION_CONFIG`.
+- New run via `start_research`. With neither variable set, auth defaults to
+  `~/.grok/auth.json` and the isolation root to a per-interpreter directory
+  under the Argus data root. `RESEARCH_SWARM_GROK_ISOLATION_ROOT` and
+  `RESEARCH_SWARM_GROK_AUTH_PATH` override those defaults
+  (`research-swarm doctor`). A missing default credential returns
+  `MISSING_ISOLATION_CONFIG` and names the expected path.
 
 ## Provenance (do not backdate)
 
