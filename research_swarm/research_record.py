@@ -526,6 +526,7 @@ def _prepend_heading_notice(document: str, heading: str, notice: str) -> str:
 
 _BRIEF_STATUS_ORDER = (
     "adopt",
+    "quarantined_by_host",
     "reject",
     "followup_required",
     "unknown",
@@ -537,6 +538,7 @@ _BRIEF_STATUS_ORDER = (
 def _brief_status_label(status: str, *, es: bool) -> str:
     labels = {
         "adopt": ("adoptadas", "adopted"),
+        "quarantined_by_host": ("en cuarentena del host", "host-quarantined"),
         "reject": ("rechazadas", "rejected"),
         "followup_required": ("seguimiento requerido", "follow-up required"),
         "unknown": ("desconocidas", "unknown"),
@@ -551,6 +553,7 @@ def _brief_status_label(status: str, *, es: bool) -> str:
 
 def _brief_group_heading(status: str, *, es: bool) -> str:
     headings = {
+        "quarantined_by_host": ("Cuarentena del host", "Host quarantine"),
         "reject": ("Rechazadas", "Rejected"),
         "followup_required": ("Seguimiento requerido", "Follow-up required"),
         "unknown": ("Desconocidas", "Unknown"),
@@ -601,6 +604,12 @@ def _brief_bound_rows(
         claim_id = str(claim.get("claim_id") or "")
         evidence_rows = evidence_by_claim.get(claim_id, [])
         status = _claim_disposition(claim_id, evidence_rows, epistemic)
+        bound_source_ids = _claim_source_ids(claim, evidence_rows)
+        if bound_source_ids and all(
+            (sources.get(source_id) or {}).get("access_state") == "quarantined_by_host"
+            for source_id in bound_source_ids
+        ):
+            status = "quarantined_by_host"
         urls: list[str] = []
         dates: list[str] = []
         for source_id in _claim_source_ids(claim, evidence_rows):
