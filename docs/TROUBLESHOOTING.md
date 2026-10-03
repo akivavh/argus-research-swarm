@@ -111,7 +111,9 @@ disk and is left out of `seal-manifest.v1.json` `files`; the manifest lists
 it under `excluded` with that reason. `final/run-receipt.v1.json` repeats
 the row in `host_quarantined_sources`, including `source_id` when the
 retained artifact names one. `verify` still reports `MATCHED` while the
-file remains unreadable. A claim supported only by quarantined sources is
+file remains unreadable, and also after the host later allows the read:
+the sealed exclusion is not an unsealed file. Those bytes were not hashed.
+A claim supported only by quarantined sources is
 not adopted: its evidence disposition leaves `adopt`, and the decision
 brief lists it under **Cuarentena del host** (English: **Host quarantine**).
 A claim that still has another retrieved source stays adopted.

@@ -563,9 +563,16 @@ class RunArchive:
                 errors.append("seal manifest hash mismatch")
             expected = {entry["path"]: entry for entry in seal["files"]}
             actual = {entry["path"]: entry for entry in self._inventory()}
+            excluded_paths = {
+                str(entry["path"])
+                for entry in seal.get("excluded") or []
+                if isinstance(entry, dict)
+                and entry.get("access_state") == "quarantined_by_host"
+                and isinstance(entry.get("path"), str)
+            }
             for missing in sorted(set(expected) - set(actual)):
                 errors.append(f"sealed file missing: {missing}")
-            for extra in sorted(set(actual) - set(expected)):
+            for extra in sorted(set(actual) - set(expected) - excluded_paths):
                 errors.append(f"unsealed file present: {extra}")
             for relative in sorted(set(expected).intersection(actual)):
                 if expected[relative]["sha256"] != actual[relative]["sha256"]:

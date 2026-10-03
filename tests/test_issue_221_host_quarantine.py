@@ -194,3 +194,9 @@ def test_unreadable_raw_source_is_quarantined_and_its_claim_is_not_adopted(
     assert _BLOCKED_CLAIM in quarantined_section
     assert _KEPT_CLAIM not in quarantined_section
     assert blocked_path.is_file()
+
+    monkeypatch.undo()
+    released = service.verify_run(run.run_id)
+    assert released["valid"] is True
+    assert released["seal_digest_state"] == "MATCHED"
+    assert list(released["errors"]) == []
