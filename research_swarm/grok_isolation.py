@@ -1042,6 +1042,70 @@ def preflight_grok_isolation(
     return document
 
 
+def default_auth_path() -> Path:
+    """Grok's standard credential path. The file's bytes are never read."""
+
+    return Path.home() / ".grok" / "auth.json"
+
+
+def interpreter_isolation_token(
+    interpreter: str | os.PathLike[str] | None = None,
+) -> str:
+    """Short id of the interpreter that will seal an isolation home."""
+
+    raw = Path(sys.executable if interpreter is None else interpreter)
+    try:
+        identity = str(raw.resolve())
+    except OSError:
+        identity = str(raw)
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+
+
+def _data_root(source: Mapping[str, str]) -> Path:
+    configured = str(source.get("RESEARCH_SWARM_ROOT") or "").strip()
+    if configured:
+        return Path(configured).expanduser().resolve()
+    if os.name == "nt":
+        local = str(source.get("LOCALAPPDATA") or "").strip()
+        if local:
+            return (Path(local) / "ResearchSwarm").resolve()
+    xdg = str(source.get("XDG_DATA_HOME") or "").strip()
+    if xdg:
+        return (Path(xdg).expanduser() / "research-swarm").resolve()
+    return (Path.home() / ".local" / "share" / "research-swarm").resolve()
+
+
+def default_isolation_root(
+    interpreter: str | os.PathLike[str] | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> Path:
+    """Per-interpreter sealed home under the Argus data root.
+
+    A sealed ``config.toml`` pins the interpreter. Distinct directories keep
+    two interpreters from tripping ``BLOCKED_PROVIDER_ISOLATION``.
+    """
+
+    source = os.environ if environ is None else environ
+    token = interpreter_isolation_token(interpreter)
+    return _data_root(source) / "isolation" / f"default-{token}"
+
+
+def credential_is_regular_file(path: Path) -> bool:
+    """True when ``path`` is a regular, non-reparse file. Bytes are never read."""
+
+    try:
+        resolved = path.expanduser().resolve(strict=True)
+        metadata = resolved.lstat()
+    except OSError:
+        return False
+    if not resolved.is_file() or resolved.is_symlink():
+        return False
+    attributes = getattr(metadata, "st_file_attributes", 0)
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return not bool(attributes & reparse)
+
+
 def _doctor_check(name: str, ok: bool, detail: str) -> dict[str, Any]:
     return {"name": name, "ok": ok, "detail": detail}
 
@@ -1100,11 +1164,19 @@ def _diagnose_grok_binary(source: Mapping[str, str], executable: str) -> dict[st
 def _diagnose_auth_reference(source: Mapping[str, str]) -> dict[str, Any]:
     raw = str(source.get("RESEARCH_SWARM_GROK_AUTH_PATH") or "").strip()
     if not raw:
+        expected = default_auth_path()
+        if credential_is_regular_file(expected):
+            return _doctor_check(
+                "auth_reference",
+                True,
+                "default RESEARCH_SWARM_GROK_AUTH_PATH "
+                f"{expected} exists as a reference; bytes were not read",
+            )
         return _doctor_check(
             "auth_reference",
             False,
-            "RESEARCH_SWARM_GROK_AUTH_PATH is unset; it is a reference to the "
-            "Grok credential file whose bytes are never read",
+            "RESEARCH_SWARM_GROK_AUTH_PATH is unset; expected credential at "
+            f"{expected}",
         )
     path = Path(raw).expanduser()
     try:
@@ -1113,7 +1185,7 @@ def _diagnose_auth_reference(source: Mapping[str, str]) -> dict[str, Any]:
         return _doctor_check(
             "auth_reference",
             False,
-            "RESEARCH_SWARM_GROK_AUTH_PATH does not exist as a file",
+            "explicit RESEARCH_SWARM_GROK_AUTH_PATH does not exist as a file",
         )
     try:
         metadata = resolved.lstat()
@@ -1121,7 +1193,7 @@ def _diagnose_auth_reference(source: Mapping[str, str]) -> dict[str, Any]:
         return _doctor_check(
             "auth_reference",
             False,
-            "RESEARCH_SWARM_GROK_AUTH_PATH cannot be inspected",
+            "explicit RESEARCH_SWARM_GROK_AUTH_PATH cannot be inspected",
         )
     if not resolved.is_file() or resolved.is_symlink() or bool(
         getattr(metadata, "st_file_attributes", 0)
@@ -1130,25 +1202,24 @@ def _diagnose_auth_reference(source: Mapping[str, str]) -> dict[str, Any]:
         return _doctor_check(
             "auth_reference",
             False,
-            "RESEARCH_SWARM_GROK_AUTH_PATH must be a regular, non-reparse file",
+            "explicit RESEARCH_SWARM_GROK_AUTH_PATH must be a regular, non-reparse file",
         )
     return _doctor_check(
         "auth_reference",
         True,
-        "RESEARCH_SWARM_GROK_AUTH_PATH exists as a reference; bytes were not read",
+        "explicit RESEARCH_SWARM_GROK_AUTH_PATH exists as a reference; bytes were not read",
     )
 
 
 def _diagnose_isolation_root(source: Mapping[str, str]) -> dict[str, Any]:
     raw = str(source.get("RESEARCH_SWARM_GROK_ISOLATION_ROOT") or "").strip()
-    if not raw:
-        return _doctor_check(
-            "isolation_root",
-            False,
-            "RESEARCH_SWARM_GROK_ISOLATION_ROOT is unset; it is a writable "
-            "directory the engine seals",
-        )
-    path = Path(raw).expanduser()
+    explicit = bool(raw)
+    if explicit:
+        path = Path(raw).expanduser()
+        label = "explicit"
+    else:
+        path = default_isolation_root(environ=source)
+        label = "default"
     try:
         path.mkdir(parents=True, exist_ok=True)
         resolved = path.resolve(strict=True)
@@ -1156,7 +1227,7 @@ def _diagnose_isolation_root(source: Mapping[str, str]) -> dict[str, Any]:
         return _doctor_check(
             "isolation_root",
             False,
-            "RESEARCH_SWARM_GROK_ISOLATION_ROOT cannot be created",
+            f"{label} RESEARCH_SWARM_GROK_ISOLATION_ROOT {path} cannot be created",
         )
     try:
         metadata = resolved.lstat()
@@ -1164,7 +1235,7 @@ def _diagnose_isolation_root(source: Mapping[str, str]) -> dict[str, Any]:
         return _doctor_check(
             "isolation_root",
             False,
-            "RESEARCH_SWARM_GROK_ISOLATION_ROOT cannot be inspected",
+            f"{label} RESEARCH_SWARM_GROK_ISOLATION_ROOT {path} cannot be inspected",
         )
     if not resolved.is_dir() or resolved.is_symlink() or bool(
         getattr(metadata, "st_file_attributes", 0)
@@ -1173,7 +1244,7 @@ def _diagnose_isolation_root(source: Mapping[str, str]) -> dict[str, Any]:
         return _doctor_check(
             "isolation_root",
             False,
-            "RESEARCH_SWARM_GROK_ISOLATION_ROOT must be a regular directory",
+            f"{label} RESEARCH_SWARM_GROK_ISOLATION_ROOT {resolved} must be a regular directory",
         )
     probe = resolved / f".research-swarm-doctor-{uuid.uuid4().hex[:12]}"
     try:
@@ -1182,16 +1253,17 @@ def _diagnose_isolation_root(source: Mapping[str, str]) -> dict[str, Any]:
         return _doctor_check(
             "isolation_root",
             False,
-            "RESEARCH_SWARM_GROK_ISOLATION_ROOT is not writable",
+            f"{label} RESEARCH_SWARM_GROK_ISOLATION_ROOT {resolved} is not writable",
         )
     try:
         probe.unlink()
     except OSError:
         pass
+    shown = resolved if explicit else path
     return _doctor_check(
         "isolation_root",
         True,
-        "RESEARCH_SWARM_GROK_ISOLATION_ROOT is writable",
+        f"{label} RESEARCH_SWARM_GROK_ISOLATION_ROOT {shown} is writable",
     )
 
 
@@ -1201,6 +1273,9 @@ __all__ = [
     "GrokBinaryPin",
     "GrokIsolationContext",
     "GrokIsolationError",
+    "credential_is_regular_file",
+    "default_auth_path",
+    "default_isolation_root",
     "diagnose_operator_isolation",
     "isolation_env_probe",
     "preflight_grok_isolation",

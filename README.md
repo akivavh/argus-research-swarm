@@ -18,19 +18,13 @@ For developers running Claude Code or Codex who want a sealed run, not a chat tr
   "mcpServers": {
     "research-swarm": {
       "command": "research-swarm",
-      "args": ["mcp"],
-      "env": {
-        // Windows: D:\ResearchSwarm\isolation. POSIX: $HOME/research-swarm/isolation.
-        "RESEARCH_SWARM_GROK_ISOLATION_ROOT": "D:\\ResearchSwarm\\isolation",
-        // Windows: %USERPROFILE%\.grok\auth.json. POSIX: $HOME/.grok/auth.json.
-        "RESEARCH_SWARM_GROK_AUTH_PATH": "C:\\Users\\me\\.grok\\auth.json"
-      }
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-Missing `env` fails the first start with `MISSING_ISOLATION_CONFIG`. [Quickstart (MCP, 10 minutes)](#quickstart-mcp-10-minutes).
+No `env` block is required. Auth defaults to the credential from `grok login`, and the isolation root defaults to a per-interpreter directory under the Argus data root. Set `RESEARCH_SWARM_GROK_AUTH_PATH` or `RESEARCH_SWARM_GROK_ISOLATION_ROOT` only to override those paths. [Quickstart (MCP, 10 minutes)](#quickstart-mcp-10-minutes).
 
 ## What the runtime does
 
@@ -157,17 +151,14 @@ The archive lives at `%LOCALAPPDATA%\ResearchSwarm` on Windows, or `$XDG_DATA_HO
 
 ## Setup
 
-Live Grok workers need two environment variables. MCP clients such as Codex
-register the server as `command` + `args` only; they do not inherit a custom
-`env` block unless you add one. Export these in the process that launches
-`research-swarm mcp` (or in the shell before `research-swarm start`):
+Live Grok workers resolve two paths. When the variables are unset, `RESEARCH_SWARM_GROK_AUTH_PATH` defaults to the credential from `grok login` and `RESEARCH_SWARM_GROK_ISOLATION_ROOT` defaults to `<data-root>/isolation/default-<interpreter-hash>`. The hash is the interpreter that seals `config.toml`, so two interpreters do not share one home. The data root is `%LOCALAPPDATA%\ResearchSwarm` on Windows and `$XDG_DATA_HOME/research-swarm` or `~/.local/share/research-swarm` on POSIX. `RESEARCH_SWARM_ROOT` overrides that root. Set either variable to replace its default.
 
-| Variable | What it is | Windows | POSIX |
+| Variable | What it is | Windows default | POSIX default |
 | --- | --- | --- | --- |
-| `RESEARCH_SWARM_GROK_ISOLATION_ROOT` | A writable directory the engine seals as the worker home. It is not your interactive Grok config. | `%LOCALAPPDATA%\ResearchSwarm\isolation` | `$HOME/.local/share/research-swarm/isolation` |
+| `RESEARCH_SWARM_GROK_ISOLATION_ROOT` | A writable directory the engine seals as the worker home. It is not your interactive Grok config. | `%LOCALAPPDATA%\ResearchSwarm\isolation\default-<hash>` | `$HOME/.local/share/research-swarm/isolation/default-<hash>` |
 | `RESEARCH_SWARM_GROK_AUTH_PATH` | A **reference** to the Grok credential file. Authentication bytes are never copied or serialized; Grok's credential manager consumes the path. | `%USERPROFILE%\.grok\auth.json` | `$HOME/.grok/auth.json` |
 
-Without both, intake rejects the request with `MISSING_ISOLATION_CONFIG` before a run exists. `research-swarm doctor` checks the binary, the auth reference, and that the isolation root is writable.
+`research-swarm doctor` reports which values are defaults and which are explicit. When the default credential is not a regular file, doctor fails and names that path, and intake rejects the start with `MISSING_ISOLATION_CONFIG` before a run exists.
 
 Git worktrees: launch from the checkout that should run. The detached supervisor inherits that cwd (`Win32_Process.Create` `CurrentDirectory` on Windows) so `python -m research_swarm` does not silently pick up the editable install's tree. If the supervisor's engine identity does not match the snapshot sealed at creation, the run stays `QUEUED` with `ENGINE_IDENTITY_MISMATCH`. Details: [docs/operating-model.md](docs/operating-model.md#worktrees-and-the-editable-install).
 
@@ -251,10 +242,10 @@ start_research(
 Before that call:
 
 1. Install: `uv tool install .` from this checkout. A local interpreter is `.venv\Scripts\python.exe` on Windows and `.venv/bin/python` on POSIX.
-2. Register the server with the `env` block in [MCP](#mcp). Windows: isolation `%LOCALAPPDATA%\ResearchSwarm\isolation`, auth `%USERPROFILE%\.grok\auth.json`. POSIX: isolation `$HOME/.local/share/research-swarm/isolation`, auth `$HOME/.grok/auth.json`.
-3. `research-swarm doctor` must pass in that same environment.
+2. Register the server as command `research-swarm` and args `["mcp"]`. No `env` block is required.
+3. `research-swarm doctor` must pass. It reports the default credential and the per-interpreter isolation root, or names the expected credential path when that file is absent.
 
-`MISSING_ISOLATION_CONFIG` on that first call means the registration had no `env` block. Add both variables and use a new idempotency key.
+`MISSING_ISOLATION_CONFIG` on that first call means the default credential is not a regular file. Run `grok login`, or set `RESEARCH_SWARM_GROK_AUTH_PATH` to a regular file, and use a new idempotency key.
 
 ## MCP
 
@@ -265,19 +256,13 @@ The stdio server name is `research-swarm`. After `uv sync` or `uv tool install`,
   "mcpServers": {
     "research-swarm": {
       "command": "research-swarm",
-      "args": ["mcp"],
-      "env": {
-        // Writable worker home, not your interactive Grok config. Windows: %LOCALAPPDATA%\ResearchSwarm\isolation. POSIX: $HOME/.local/share/research-swarm/isolation.
-        "RESEARCH_SWARM_GROK_ISOLATION_ROOT": "%LOCALAPPDATA%\\ResearchSwarm\\isolation",
-        // Reference to the Grok credential file. Bytes are never copied. Windows: %USERPROFILE%\.grok\auth.json. POSIX: $HOME/.grok/auth.json.
-        "RESEARCH_SWARM_GROK_AUTH_PATH": "%USERPROFILE%\\.grok\\auth.json"
-      }
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-Wire that into Claude Code, Codex, or Cursor. Same tools, same archive.
+Wire that into Claude Code, Codex, or Cursor. Same tools, same archive. To override a default, set `RESEARCH_SWARM_GROK_ISOLATION_ROOT` or `RESEARCH_SWARM_GROK_AUTH_PATH` in the server `env` block. See [Setup](#setup).
 
 MCP tools on the default server: `list_presets`, `get_preset`, `start_research`, `get_research`, `provide_research_input`, `resume_research`, `continue_research`, `verify_run`, `cancel_research`.
 

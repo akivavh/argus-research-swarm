@@ -177,19 +177,16 @@ research-swarm verify <run_id>
 
 ### `MISSING_ISOLATION_CONFIG`
 
-Intake refused to create a run because `RESEARCH_SWARM_GROK_ISOLATION_ROOT`
-and/or `RESEARCH_SWARM_GROK_AUTH_PATH` are unset. The error names the missing
-variable. No run is created and no provider call is made.
+Intake refused to create a run because `RESEARCH_SWARM_GROK_AUTH_PATH` is
+unset and the default credential is not a regular file. The error names that
+path. Windows: `%USERPROFILE%\.grok\auth.json`. POSIX: `$HOME/.grok/auth.json`.
+No run is created and no provider call is made. Credential bytes are never read.
 
-`RESEARCH_SWARM_GROK_ISOLATION_ROOT` is a writable directory the engine seals
-as the worker home. Windows: `%LOCALAPPDATA%\ResearchSwarm\isolation`. POSIX:
-`$HOME/.local/share/research-swarm/isolation`. `RESEARCH_SWARM_GROK_AUTH_PATH`
-is a reference to the Grok credential file; those bytes are never read.
-Windows: `%USERPROFILE%\.grok\auth.json`. POSIX: `$HOME/.grok/auth.json`.
-MCP clients that register only `command` + `args` do not supply these unless
-the launching process already has them. Put both in the `env` block in
-[README MCP](../README.md#mcp), then `research-swarm doctor` to confirm
-binary, auth reference, and writability.
+When `RESEARCH_SWARM_GROK_ISOLATION_ROOT` is unset, the engine uses
+`<data-root>/isolation/default-<interpreter-hash>`, so two interpreters do not
+share one sealed home. Set either variable to override its default.
+`research-swarm doctor` reports which values are defaults and which are
+explicit, and names the expected credential path when that file is missing.
 
 ### `PANEL_INVALID` / `PROFILE_INVALID`
 
@@ -825,7 +822,9 @@ write-once. Switching between the global install and `uv run`, or between
 worktrees, against the same isolation home raises `BLOCKED_PROVIDER_ISOLATION`
 and names the expected interpreter and the one already sealed. Do not edit
 the sealed file. Point `RESEARCH_SWARM_GROK_ISOLATION_ROOT` at a separate
-directory for each interpreter and checkout.
+directory for each interpreter and checkout. When that variable is unset, the
+separate directory is already the default:
+`<data-root>/isolation/default-<interpreter-hash>`.
 
 
 

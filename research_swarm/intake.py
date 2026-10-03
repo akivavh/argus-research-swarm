@@ -225,28 +225,39 @@ AUTH_PATH_ENV = "RESEARCH_SWARM_GROK_AUTH_PATH"
 
 
 def require_isolation_config() -> None:
-    """Reject a start before a run exists when live isolation env is missing.
+    """Publish isolation defaults, or refuse before a run exists.
 
-    ``RESEARCH_SWARM_GROK_ISOLATION_ROOT`` is a writable directory the engine
-    seals as the worker home. ``RESEARCH_SWARM_GROK_AUTH_PATH`` is a reference
-    to the Grok credential file; those bytes are never read here.
+    Explicit ``RESEARCH_SWARM_GROK_*`` values win. When unset, auth defaults
+    to ``~/.grok/auth.json`` and the isolation root defaults to a
+    per-interpreter directory under the Argus data root. Accepted defaults
+    are written into the process environment so the supervisor and the
+    provider see them. Credential bytes are never read. A missing default
+    credential leaves the environment unchanged.
     """
 
-    missing = [
-        name
-        for name in (ISOLATION_ROOT_ENV, AUTH_PATH_ENV)
-        if not os.environ.get(name, "").strip()
-    ]
-    if not missing:
-        return
-    names = ", ".join(missing)
-    raise IntakeError(
-        f"{names} must be set before a run is created. "
-        f"{ISOLATION_ROOT_ENV} is a writable directory the engine seals; "
-        f"{AUTH_PATH_ENV} is a reference to the Grok credential file "
-        "whose bytes are never read.",
-        code="MISSING_ISOLATION_CONFIG",
+    from .grok_isolation import (
+        credential_is_regular_file,
+        default_auth_path,
+        default_isolation_root,
     )
+
+    auth_raw = os.environ.get(AUTH_PATH_ENV, "").strip()
+    root_raw = os.environ.get(ISOLATION_ROOT_ENV, "").strip()
+    publish_auth: str | None = None
+    if not auth_raw:
+        expected = default_auth_path()
+        if not credential_is_regular_file(expected):
+            raise IntakeError(
+                f"{AUTH_PATH_ENV} is unset and the default credential is not "
+                f"a regular file at {expected}. {AUTH_PATH_ENV} is a reference "
+                "to the Grok credential file whose bytes are never read.",
+                code="MISSING_ISOLATION_CONFIG",
+            )
+        publish_auth = str(expected)
+    if publish_auth is not None:
+        os.environ[AUTH_PATH_ENV] = publish_auth
+    if not root_raw:
+        os.environ[ISOLATION_ROOT_ENV] = str(default_isolation_root())
 
 
 def normalize_branch_budget(value: Any) -> dict[str, int | None] | None:
