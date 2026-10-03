@@ -524,6 +524,98 @@ def _prepend_heading_notice(document: str, heading: str, notice: str) -> str:
     return f"{notice}\n\n{document}"
 
 
+_BRIEF_STATUS_ORDER = (
+    "adopt",
+    "reject",
+    "followup_required",
+    "unknown",
+    "single_origin",
+    "single-origin",
+)
+
+
+def _brief_status_label(status: str, *, es: bool) -> str:
+    labels = {
+        "adopt": ("adoptadas", "adopted"),
+        "reject": ("rechazadas", "rejected"),
+        "followup_required": ("seguimiento requerido", "follow-up required"),
+        "unknown": ("desconocidas", "unknown"),
+        "single_origin": ("origen único", "single-origin"),
+        "single-origin": ("origen único", "single-origin"),
+    }
+    pair = labels.get(status)
+    if pair is None:
+        return status.replace("_", " ")
+    return pair[0] if es else pair[1]
+
+
+def _brief_group_heading(status: str, *, es: bool) -> str:
+    headings = {
+        "reject": ("Rechazadas", "Rejected"),
+        "followup_required": ("Seguimiento requerido", "Follow-up required"),
+        "unknown": ("Desconocidas", "Unknown"),
+        "single_origin": ("Origen único", "Single-origin"),
+        "single-origin": ("Origen único", "Single-origin"),
+    }
+    pair = headings.get(status)
+    if pair is None:
+        return _brief_status_label(status, es=es)
+    return pair[0] if es else pair[1]
+
+
+def _brief_cell(value: str) -> str:
+    return value.replace("\n", " ").replace("|", "\\|")
+
+
+def _brief_count_line(counts: dict[str, int], *, es: bool) -> str:
+    parts: list[str] = []
+    seen: set[str] = set()
+    ordered = list(_BRIEF_STATUS_ORDER) + sorted(
+        status for status in counts if status not in _BRIEF_STATUS_ORDER
+    )
+    for status in ordered:
+        count = counts.get(status, 0)
+        if not count or status in seen:
+            continue
+        seen.add(status)
+        parts.append(f"{count} {_brief_status_label(status, es=es)}")
+    if not parts:
+        return ""
+    return ", ".join(parts) + "."
+
+
+def _brief_bound_rows(
+    record: Mapping[str, Any],
+    claims: list[Mapping[str, Any]],
+    sources: Mapping[str, Mapping[str, Any]],
+    epistemic: Mapping[str, Any],
+) -> list[tuple[str, str, str, str]]:
+    """Rows of (text, urls, dates, status), adopted claims first."""
+
+    evidence_by_claim = _evidence_by_claim(record)
+    pending: list[tuple[int, str, str, str, str]] = []
+    for index, claim in enumerate(claims):
+        text = str(claim.get("text") or "").strip()
+        if not text:
+            continue
+        claim_id = str(claim.get("claim_id") or "")
+        evidence_rows = evidence_by_claim.get(claim_id, [])
+        status = _claim_disposition(claim_id, evidence_rows, epistemic)
+        urls: list[str] = []
+        dates: list[str] = []
+        for source_id in _claim_source_ids(claim, evidence_rows):
+            source = sources.get(source_id) or {}
+            url = str(source.get("url") or "").strip()
+            observed = str(source.get("observed_at") or "").strip()
+            if url and url not in urls:
+                urls.append(url)
+            if observed and observed not in dates:
+                dates.append(observed)
+        pending.append((index, text, ", ".join(urls), ", ".join(dates), status))
+    pending.sort(key=lambda item: (item[4] != "adopt", item[0]))
+    return [(text, urls, dates, status) for _, text, urls, dates, status in pending]
+
+
 def render_brief(record: Mapping[str, Any], *, language: str = "es") -> str:
     """Decision brief projected from the sealed record. Not a second source of truth."""
 
@@ -543,6 +635,11 @@ def render_brief(record: Mapping[str, Any], *, language: str = "es") -> str:
     summary = str(recommendation.get("summary") or "").strip()
     claims = [row for row in record.get("claims") or [] if isinstance(row, Mapping)]
     epistemic = record.get("epistemic") if isinstance(record.get("epistemic"), Mapping) else {}
+    bound_rows = _brief_bound_rows(record, claims, sources, epistemic)
+    status_counts: dict[str, int] = {}
+    for _text, _urls, _dates, status in bound_rows:
+        status_counts[status] = status_counts.get(status, 0) + 1
+    count_line = _brief_count_line(status_counts, es=es)
     followups = [
         row
         for row in record.get("followups") or []
@@ -569,19 +666,21 @@ def render_brief(record: Mapping[str, Any], *, language: str = "es") -> str:
         "",
         f"{decision}. {summary}".strip(),
         "",
-        "## Tabla de opciones" if es else "## Options",
-        "",
-        "| Figura | Fuente | Fecha |",
-        "|---|---|---|",
     ]
-    for claim in claims:
-        text = str(claim.get("text") or "").strip()
-        if not text:
-            continue
-        src = sources.get(str(claim.get("source_id") or ""))
-        url = str((src or {}).get("url") or "")
-        observed = str((src or {}).get("observed_at") or "")
-        lines.append(f"| {text} | {url} | {observed} |")
+    if count_line:
+        lines.extend([count_line, ""])
+    lines.extend(
+        [
+            "## Tabla de opciones" if es else "## Options",
+            "",
+            "| Figura | Fuente | Fecha |",
+            "|---|---|---|",
+        ]
+    )
+    for text, urls, dates, _status in bound_rows:
+        lines.append(
+            f"| {_brief_cell(text)} | {_brief_cell(urls)} | {_brief_cell(dates)} |"
+        )
     cheap = next(
         (
             str(row.get("text") or "").strip()
@@ -617,21 +716,38 @@ def render_brief(record: Mapping[str, Any], *, language: str = "es") -> str:
         observed = str(src.get("observed_at") or "").strip()
         lines.append(f"- {url}" + (f" ({observed})" if observed else ""))
     lines.extend(["", "## No verificado" if es else "## Not verified", ""])
-    unverified = [
-        str(row.get("text") or "").strip()
-        for row in limitations
-        if str(row.get("text") or "").strip()
-    ]
-    for claim in claims:
-        cid = str(claim.get("claim_id") or "")
-        if epistemic.get(cid) in {"unknown", "followup_required", "unverified"}:
-            text = str(claim.get("text") or "").strip()
-            if text and text not in unverified:
-                unverified.append(text)
-    if unverified:
-        for item in unverified:
-            lines.append(f"- {item}")
-    else:
+    grouped: dict[str, list[str]] = {}
+    for text, _urls, _dates, status in bound_rows:
+        if status == "adopt":
+            continue
+        grouped.setdefault(status, []).append(text)
+    listed: set[str] = set()
+    group_order = [status for status in _BRIEF_STATUS_ORDER if status != "adopt"]
+    group_order.extend(sorted(status for status in grouped if status not in group_order))
+    for status in group_order:
+        items = grouped.get(status) or []
+        if not items:
+            continue
+        lines.append(f"### {_brief_group_heading(status, es=es)}")
+        lines.append("")
+        for text in items:
+            if text in listed:
+                continue
+            listed.add(text)
+            lines.append(f"- {text}")
+        lines.append("")
+    for row in limitations:
+        text = str(row.get("text") or "").strip()
+        claim_id = str(row.get("claim_id") or "")
+        if not text or text in listed:
+            continue
+        if claim_id and _claim_disposition(
+            claim_id, _evidence_by_claim(record).get(claim_id, []), epistemic
+        ) == "adopt":
+            continue
+        listed.add(text)
+        lines.append(f"- {text}")
+    if not listed:
         lines.append("- " + ("Ningún hueco explícito en el ledger." if es else "No explicit gap in the ledger."))
     brief = "\n".join(lines) + "\n"
     roster_notice = str(record.get("roster_partial_notice") or "")
