@@ -168,7 +168,7 @@ MUTATING = ToolAnnotations(
 )
 
 MCP_INSTRUCTIONS = (
-    "Argus runs durable source-first research and seals the evidence. "
+    "Argus (research-swarm) runs durable source-first research and seals the evidence. "
     "Default path: start_research(request, idempotency_key, preset=...). "
     "A run may park at WAITING_FOR_INPUT; provide_research_input and resume_research continue it. "
     "verify_run checks the seal. Roster authoring is behind --advanced. "
@@ -231,7 +231,7 @@ def create_server(
 
     server = MCPServer(
         name="research-swarm",
-        title="Adaptive Research Swarm",
+        title="Argus Research Swarm",
         description="Durable, source-first adaptive research with a shared evidence archive.",
         instructions=MCP_INSTRUCTIONS,
         version=__version__,

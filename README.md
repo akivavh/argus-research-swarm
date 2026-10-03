@@ -16,7 +16,7 @@ For developers running Claude Code or Codex who want a sealed run, not a chat tr
 ```jsonc
 {
   "mcpServers": {
-    "research-swarm": {
+    "argus": {
       "command": "research-swarm",
       "args": ["mcp"]
     }
@@ -242,19 +242,19 @@ start_research(
 Before that call:
 
 1. Install: `uv tool install .` from this checkout. A local interpreter is `.venv\Scripts\python.exe` on Windows and `.venv/bin/python` on POSIX.
-2. Register the server as command `research-swarm` and args `["mcp"]`. No `env` block is required.
+2. Register the server under the key `argus`, with command `research-swarm` and args `["mcp"]`. Tools then surface as `argus__start_research`. No `env` block is required.
 3. `research-swarm doctor` must pass. It reports the default credential and the per-interpreter isolation root, or names the expected credential path when that file is absent.
 
 `MISSING_ISOLATION_CONFIG` on that first call means the default credential is not a regular file. Run `grok login`, or set `RESEARCH_SWARM_GROK_AUTH_PATH` to a regular file, and use a new idempotency key.
 
 ## MCP
 
-The stdio server name is `research-swarm`. After `uv sync` or `uv tool install`, paste this block into Claude Code or Codex. Walkthrough: [Quickstart (MCP, 10 minutes)](#quickstart-mcp-10-minutes).
+Register the client under the key `argus` so tools surface as `argus__start_research`. The package, the CLI, and the protocol server name stay `research-swarm`. After `uv sync` or `uv tool install`, paste this block into Claude Code or Codex. Walkthrough: [Quickstart (MCP, 10 minutes)](#quickstart-mcp-10-minutes).
 
 ```jsonc
 {
   "mcpServers": {
-    "research-swarm": {
+    "argus": {
       "command": "research-swarm",
       "args": ["mcp"]
     }
