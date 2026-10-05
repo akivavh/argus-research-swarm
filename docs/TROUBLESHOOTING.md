@@ -26,7 +26,7 @@ frozen contract and the report **without paying for a new run** — see
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
 | `runtime/checkpoint.v1.json` | live state while the run is executing |
 | `runtime/engine-identity.v1.json` | Snapshot of tree hash, package version, `source`, and git fields taken at run **creation**. The receipt copies this; a later checkout does not rewrite it. |
-| `runtime/engine-identity-mismatch.v1.json` | Written when the supervisor's identity differs from the creation snapshot. The run stays `QUEUED`; no provider call is made. |
+| `runtime/engine-identity-mismatch.v1.json` | Written when the supervisor's identity differs from the creation snapshot. A run that never left `QUEUED` stays `QUEUED`. A run already in flight is sealed and moves to `BLOCKED`. No provider call is made. |
 
 ## Engine identity
 
@@ -46,7 +46,10 @@ wheels of the same version are distinguished by `distribution_tree_sha256`.
 `catalog.py` writes `runtime/engine-identity.v1.json` when the run is created
 (CLI and MCP both go through `create_run`). The supervisor recaptures its own
 identity at start and compares the receipt fields; a mismatch fails with
-`ENGINE_IDENTITY_MISMATCH` before any provider call. A missing stamp (runs
+`ENGINE_IDENTITY_MISMATCH` before any provider call. A run that is still
+`QUEUED` stays `QUEUED`. A run that had already left `QUEUED` is sealed and
+moves to `BLOCKED` (see [Upgrading Argus with runs in flight](#upgrading-argus-with-runs-in-flight)).
+A missing stamp (runs
 created before #39/#80) is not a mismatch: the supervisor adopts its live
 identity, writes the file, records `engine_identity_adopted`, and continues.
 The receipt copies the creation snapshot at seal (`receipt_engine` in
@@ -77,9 +80,14 @@ python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='
 The supervisor that picked up the run is not the engine that created it. The
 creation snapshot (`runtime/engine-identity.v1.json`) and the supervisor's
 live identity differ on a receipt field (`distribution_tree_sha256`,
-`package_version`, `source`, `commit`, `branch`, or `dirty`). The run stays
-`QUEUED`. The mismatch is in `runtime/engine-identity-mismatch.v1.json`, the
-event journal, and `get_research` → `result.error`. No provider call is made.
+`package_version`, `source`, `commit`, `branch`, or `dirty`). A run that is
+still `QUEUED` stays `QUEUED`. A run already in flight (`RUNNING`,
+`WAITING_FOR_INPUT`, or `PAUSED`) is sealed and moves to `BLOCKED`. The
+mismatch is in `runtime/engine-identity-mismatch.v1.json`, the event journal,
+and `get_research` → `result.error`. The message names the sealed engine
+identity, the current engine identity, and the remedy: reinstall the sealed
+version to resume, or continue the run on the new engine. No provider call
+is made.
 
 Typical cause on Windows: `_launch_detached` used to create the supervisor
 through `Win32_Process.Create` without `CurrentDirectory`. WMI does not
@@ -92,8 +100,42 @@ dies with that session's Job Object when the turn ends, leaving `QUEUED` with
 The launcher now passes `CurrentDirectory` as the caller's cwd and still uses
 `Win32_Process.Create` so the supervisor is outside the Job Object. Launch
 from the worktree whose code should run; an editable `.pth` pointing at
-another checkout is not enough. Recreate the run from that tree — do not
-resume the mismatched one.
+another checkout is not enough. Recreate a `QUEUED` run from that tree — do not
+resume the mismatched one. An in-flight run follows the upgrade steps below.
+
+### Upgrading Argus with runs in flight
+
+Switching a worktree branch, installing another commit, or upgrading the
+package while a run is `RUNNING` is an engine change. The next `get` asks
+recovery to start. Recovery compares the creation snapshot with the process
+that is starting. When they differ, that `get` seals the archive and leaves
+the run `BLOCKED` with `ENGINE_IDENTITY_MISMATCH`. `verify <run_id>` then
+reports a matched seal. Evidence written before the refusal stays in the
+archive. `resume` does not restart a `BLOCKED` run.
+
+The error message names both identities (`source`, `package_version`,
+`commit`, `branch`, `dirty`, `distribution_tree_sha256`) and the remedy:
+reinstall the sealed version to resume, or continue the run on the new engine.
+
+1. Read the sealed identity on `result.error.expected` (the same fields are
+   in the message and in `runtime/engine-identity.v1.json`).
+2. To go on with the engine that created the run, check out or reinstall that
+   sealed commit, then `continue` the blocked run from that tree. The
+   continuation stamps the sealed engine. The blocked run itself stays
+   `BLOCKED`.
+3. To go on with the engine you have now, `continue` the blocked run from
+   this checkout. The continuation stamps the new identity.
+
+A run that never left `QUEUED` is not sealed by this path. It stays `QUEUED`
+with the same code, and `get` does not launch another supervisor while the
+mismatch remains. Recreate it from the checkout that should run.
+
+`runtime/supervisor.log` records the supervisor that handled the refusal: a
+`supervisor start` line and a `supervisor exit code=ENGINE_IDENTITY_MISMATCH`
+line. A supervisor that finishes any other way also writes a start line and
+an exit line with a code. An empty log is a supervisor that died before it
+could write those lines. Recovery of an in-flight mismatch writes them before
+the seal, so `verify` covers the log.
 
 ### Windows Defender / antivirus blocks a raw source
 

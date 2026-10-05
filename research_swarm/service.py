@@ -34,6 +34,7 @@ from .usage_ledger import UsageLedgerComputer, attach_list_summaries
 TERMINAL_STATES = frozenset(
     {"COMPLETED", "BLOCKED", "FAILED", "CANCELLED", "STALE_EXTERNAL_ARCHIVE"}
 )
+_IN_FLIGHT_RECOVERY_STATES = frozenset({"RUNNING", "WAITING_FOR_INPUT", "PAUSED"})
 POLL_AFTER_MS = 2_000
 DEFAULT_ARTIFACT_CHUNK_BYTES = 256 * 1024
 MAX_ARTIFACT_CHUNK_BYTES = 1024 * 1024
@@ -898,6 +899,40 @@ def _ledger_sources_section(result: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _engine_identity_phrase(identity: Mapping[str, Any]) -> str:
+    return (
+        f"source={identity.get('source')} "
+        f"package_version={identity.get('package_version')} "
+        f"commit={identity.get('commit')} "
+        f"branch={identity.get('branch')} "
+        f"dirty={identity.get('dirty')} "
+        f"distribution_tree_sha256={identity.get('distribution_tree_sha256')}"
+    )
+
+
+def _engine_mismatch_message(
+    expected: Mapping[str, Any], actual: Mapping[str, Any]
+) -> str:
+    return (
+        "supervisor engine identity does not match the identity sealed "
+        "when the run was created; "
+        f"sealed engine identity ({_engine_identity_phrase(expected)}); "
+        f"current engine identity ({_engine_identity_phrase(actual)}); "
+        "reinstall the sealed version to resume, or continue the run on the new engine"
+    )
+
+
+def _supervisor_exit_code(state: str, result: Mapping[str, Any] | None) -> str:
+    if isinstance(result, Mapping):
+        error = result.get("error")
+        if isinstance(error, Mapping):
+            code = str(error.get("code") or "").strip()
+            if code:
+                return code
+    text = str(state or "").strip()
+    return text or "0"
+
+
 def _final_archive_ready(archive: Any) -> bool:
     """True when a previous finalize wrote its terminal bytes and then died.
 
@@ -1728,7 +1763,24 @@ class ResearchService:
                         response["progress"]["input_required"]
                     )
             if not satellite and self._run_needs_recovery(record):
-                if not self._has_engine_identity_mismatch(run_id, record):
+                state = str(response["state"])
+                if (
+                    state in _IN_FLIGHT_RECOVERY_STATES
+                    and self._live_engine_mismatch(run_id) is not None
+                ):
+                    # Recovery is refused in this process. A detached supervisor
+                    # is what left these runs RUNNING with an empty log.
+                    try:
+                        self.supervise(run_id)
+                    except ServiceError as exc:
+                        if exc.code != "ENGINE_IDENTITY_MISMATCH":
+                            raise
+                    response = self._run_response(
+                        self._get(run_id),
+                        catalog=catalog,
+                        satellite=satellite,
+                    )
+                elif not self._has_engine_identity_mismatch(run_id, record):
                     self._launcher(run_id)
                     response["recovery_requested"] = True
         return response
@@ -2565,14 +2617,13 @@ class ResearchService:
             return
         if identities_match(expected, actual):
             return
+        expected_receipt = receipt_engine(expected)
+        actual_receipt = receipt_engine(actual)
         error = {
             "code": "ENGINE_IDENTITY_MISMATCH",
-            "message": (
-                "supervisor engine identity does not match the identity sealed "
-                "when the run was created"
-            ),
-            "expected": receipt_engine(expected),
-            "actual": receipt_engine(actual),
+            "message": _engine_mismatch_message(expected_receipt, actual_receipt),
+            "expected": expected_receipt,
+            "actual": actual_receipt,
         }
         payload = {
             "code": error["code"],
@@ -2580,21 +2631,99 @@ class ResearchService:
             "actual": error["actual"],
         }
         write_engine_identity_mismatch(archive, payload)
-        archive.append_event(
-            "ENGINE_IDENTITY_MISMATCH",
-            payload,
-            event_id=f"evt_engine-identity-mismatch-{run_id}",
-        )
-        try:
-            self.catalog.update_run(
-                run_id,
-                result={"run_id": run_id, "state": "QUEUED", "error": error},
-                owner_id=self.owner_id,
-                client_id=self.client_id,
-            )
-        except Exception:
-            pass
+        self._record_engine_mismatch_event(archive, run_id, payload)
+        state = str(_plain(self._get(run_id)).get("state") or "")
+        if state in _IN_FLIGHT_RECOVERY_STATES:
+            self._seal_blocked_engine_mismatch(run_id, error)
+        else:
+            try:
+                self.catalog.update_run(
+                    run_id,
+                    result={"run_id": run_id, "state": "QUEUED", "error": error},
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                )
+            except Exception:
+                pass
         raise ServiceError(error["code"], error["message"])
+
+    def _record_engine_mismatch_event(
+        self, archive: Any, run_id: str, payload: Mapping[str, Any]
+    ) -> None:
+        """Journal the refusal once. A prior get may already hold this event id."""
+
+        from .archive import ArchiveError
+
+        try:
+            archive.append_event(
+                "ENGINE_IDENTITY_MISMATCH",
+                payload,
+                event_id=f"evt_engine-identity-mismatch-{run_id}",
+            )
+        except ArchiveError as exc:
+            if "reused with different content" not in str(exc):
+                raise
+
+    def _live_engine_mismatch(self, run_id: str) -> dict[str, Any] | None:
+        from .engine_identity import (
+            capture_engine_identity,
+            identities_match,
+            load_engine_identity,
+            receipt_engine,
+        )
+
+        expected = load_engine_identity(self.catalog.archive(run_id))
+        if expected is None:
+            return None
+        actual = capture_engine_identity()
+        if identities_match(expected, actual):
+            return None
+        return {
+            "expected": receipt_engine(expected),
+            "actual": receipt_engine(actual),
+        }
+
+    def _seal_blocked_engine_mismatch(
+        self, run_id: str, error: Mapping[str, Any]
+    ) -> None:
+        """Seal an in-flight run whose recovery the engine identity refused."""
+
+        record = _plain(self._get(run_id))
+        request = record.get("request")
+        result = {
+            "run_id": run_id,
+            "request": dict(request) if isinstance(request, Mapping) else {},
+            "state": "BLOCKED",
+            "route_mode": "SINGLE",
+            "route_reason": "Engine identity refused recovery.",
+            "branches": [],
+            "attempts": [],
+            "sources": [],
+            "claims": [],
+            "evidence": [],
+            "followups": [],
+            "coverage": [],
+            "retained_artifacts": [],
+            "source_aliases": {},
+            "staged_results": {},
+            "provider_receipts": [],
+            "summaries": [],
+            "warnings": [],
+            "stop_reason": "ENGINE_IDENTITY_MISMATCH",
+            "error": dict(error),
+        }
+        supervisor_id = f"sup-{uuid.uuid4().hex}"
+        try:
+            lease = self.catalog.acquire_lease(run_id, supervisor_id, ttl_seconds=900)
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        lease_data = _plain(lease)
+        token = lease_data.get("fencing_token")
+        lease_token = str(lease_data.get("token") or "")
+        try:
+            self._finalize(run_id, "BLOCKED", result, token)
+        finally:
+            self._release_lease(run_id, supervisor_id, lease_token)
 
     def _refuse_invalid_roster_profiles(self, run_id: str) -> None:
         """Abort before the provider factory when a live registry file is unusable."""
@@ -2720,11 +2849,16 @@ class ResearchService:
     def supervise(self, run_id: str) -> None:
         """Acquire a fenced lease, execute one run, archive, and seal it."""
 
+        exit_code = "0"
+        self._append_supervisor_marker(run_id, "start")
         try:
             self._supervise_body(run_id)
         except Exception as exc:
+            exit_code = str(getattr(exc, "code", "") or "") or type(exc).__name__
             self._append_supervisor_log(run_id, exc)
             raise
+        finally:
+            self._append_supervisor_marker(run_id, "exit", exit_code)
 
     def _supervise_body(self, run_id: str) -> None:
         self._capture_supervisor_stdio()
@@ -2992,6 +3126,11 @@ class ResearchService:
                     "message": "archived controller result was not terminal",
                 },
             }
+        self._append_supervisor_marker(
+            run_id,
+            "exit",
+            _supervisor_exit_code(state, result_data),
+        )
         verification = self.catalog.seal_run(
             run_id, owner_id=self.owner_id, client_id=self.client_id
         )
@@ -3034,6 +3173,36 @@ class ResearchService:
             return
         sys.stdout = handle
         sys.stderr = handle
+
+    def _append_supervisor_marker(
+        self, run_id: str, kind: str, code: str | None = None
+    ) -> None:
+        """Write a start or exit line before the archive is sealed.
+
+        The line has to land before ``seal_run``. A write after the seal
+        shows up as an unsealed file and ``verify`` fails.
+        """
+
+        try:
+            archive = self.catalog.archive(run_id)
+        except Exception:
+            return
+        if archive.sealed:
+            return
+        path = archive.path / "runtime" / "supervisor.log"
+        stamp = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace(
+            "+00:00", "Z"
+        )
+        if kind == "start":
+            line = f"{stamp} supervisor start\n"
+        else:
+            line = f"{stamp} supervisor exit code={code or '0'}\n"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(line)
+        except OSError:
+            return
 
     def _append_supervisor_log(self, run_id: str, exc: BaseException) -> None:
         """Record a supervisor failure under runtime/ before any seal."""
@@ -3754,6 +3923,11 @@ class ResearchService:
             owner_id=self.owner_id,
             relative_path="final/run-receipt.v1.json",
             client_id=self.client_id,
+        )
+        self._append_supervisor_marker(
+            run_id,
+            "exit",
+            _supervisor_exit_code(state, result_dict),
         )
         verification = self.catalog.seal_run(
             run_id, owner_id=self.owner_id, client_id=self.client_id

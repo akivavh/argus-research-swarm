@@ -312,8 +312,10 @@ tree a detached supervisor runs. On Windows the launcher creates the
 supervisor with `Win32_Process.Create` and sets `CurrentDirectory` to the
 caller's cwd, so `python -m research_swarm` imports that tree. The supervisor
 then compares its `engine_identity` with the snapshot sealed at creation and
-refuses `ENGINE_IDENTITY_MISMATCH` if they differ — the run stays `QUEUED`
-and the provider is not called.
+refuses `ENGINE_IDENTITY_MISMATCH` if they differ — a run that is still
+`QUEUED` stays `QUEUED` and the provider is not called. A run that had
+already left `QUEUED` is sealed and moves to `BLOCKED`; see
+[Upgrading Argus with runs in flight](TROUBLESHOOTING.md#upgrading-argus-with-runs-in-flight).
 
 Launch from the worktree whose commit should execute. `engine.commit` on the
 receipt is that tree's HEAD, not the editable checkout's. See
