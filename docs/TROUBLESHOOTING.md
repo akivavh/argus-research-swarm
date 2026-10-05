@@ -647,7 +647,11 @@ so the attempt was sealed as a trace failure even though the research happened.
 Both variants are recognized as legitimate WebSearch results in current
 versions. A WebFetch (or other WEB call) that has identity but no result
 record is dropped from the receipt and does not fail the attempt
-(`rs_01M2Q6SA0CP2EWHZBENJF66T0M`). On old runs that still sealed
+(`rs_01M2Q6SA0CP2EWHZBENJF66T0M`). A native `Web search:` update whose own
+status is not `completed` (observed `failed` on the update and on
+`rawOutput`, beside completed siblings) is dropped the same way. A completed
+update whose id does not match, or a completed `open_page` / `find_in_page`
+without a URL or pattern, still fails closed. On old runs that still sealed
 `TRACE_TOOL_RECEIPT_ORPHAN` for a missing result: reprocess. A genuinely
 unknown tool identity still fails — that part is deliberate.
 
@@ -657,8 +661,11 @@ Grok 1.0.46 exports payloadless `tool_completed` telemetry with lifecycle
 IDs distinct from the payload-bearing WebFetch calls. Treating those notices
 as source evidence made artifact parsing reject otherwise bound responses.
 The parser now ignores completion telemetry only when it contains neither
-request arguments nor response payload. A real WebFetch payload without a
-matching receipt still fails closed. Keep the original sealed run untouched;
+request arguments nor response payload. A WebFetch whose native `Fetch:`
+update never completes (no status, no rawOutput; the chat-history request
+remains) is dropped with the result-less WEB calls and does not fail the
+attempt. A real WebFetch payload that is not that incomplete update, and is
+not bound to a receipt, still fails closed. Keep the original sealed run untouched;
 validate retained traces offline before starting a linked continuation.
 
 ### `ATTEMPT_ID_COLLISION`

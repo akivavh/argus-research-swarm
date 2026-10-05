@@ -1,0 +1,14 @@
+{
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "ws_550c04ed-593d-9976-a217-a3c969021a26_call-5510e69a-374a-4821-8761-5a7777cacedf-16",
+  "status": "failed",
+  "title": "Web search:",
+  "rawOutput": {
+    "action": {
+      "type": "open_page",
+      "url": "https://link.springer.com/content/pdf/10.1007/s11251-021-09541-w.pdf"
+    },
+    "id": "ws_550c04ed-593d-9976-a217-a3c969021a26_call-5510e69a-374a-4821-8761-5a7777cacedf-16",
+    "status": "failed"
+  }
+}

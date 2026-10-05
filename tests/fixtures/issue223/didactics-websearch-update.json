@@ -1,0 +1,14 @@
+{
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "ws_04dc2424-0a43-908b-ab18-e81dfd987b06_call-a57cde28-8ba5-422a-bb1b-0a8ff0f506d6-29",
+  "status": "failed",
+  "title": "Web search:",
+  "rawOutput": {
+    "action": {
+      "type": "open_page",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/16393035/"
+    },
+    "id": "ws_04dc2424-0a43-908b-ab18-e81dfd987b06_call-a57cde28-8ba5-422a-bb1b-0a8ff0f506d6-29",
+    "status": "failed"
+  }
+}
