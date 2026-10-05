@@ -5527,14 +5527,20 @@ def _grok_native_search_record(
         return None
     call_id = value.get("toolCallId")
     raw_output = value.get("rawOutput")
+    # A failed or partial completion is not a receipt. Didactics and reality
+    # canaries carried one ``status: failed`` update beside completed
+    # siblings; raising here lost the lens. The in-progress start, if any,
+    # has no result and is omitted with the other result-less WEB calls.
+    # A completed update whose id does not match still fails closed.
     if (
         not isinstance(call_id, str)
         or not call_id
         or value.get("status") != "completed"
         or not isinstance(raw_output, Mapping)
-        or raw_output.get("id") != call_id
         or raw_output.get("status") != "completed"
     ):
+        return None
+    if raw_output.get("id") != call_id:
         raise ProviderError(
             "TRACE_TOOL_RECEIPT_ORPHAN",
             "native WebSearch completion update is incomplete",
@@ -5865,6 +5871,50 @@ def _choose_retrieved_artifact_owner(
     return sorted(retrieved_candidates)[0]
 
 
+def _incomplete_native_fetch_ids(documents: Sequence[Any]) -> frozenset[str]:
+    """Fetch call ids whose native update never completed.
+
+    rs_01M4206K46ZF6BRTH9A8WBAPY1 constraints: the chat-history request
+    remains, and the ``Fetch:`` update has no status and no rawOutput.
+    That call is not a receipt. A later completed update for the same id
+    keeps the call eligible for fail-closed binding.
+    """
+
+    incomplete: set[str] = set()
+    completed: set[str] = set()
+    for root in documents:
+        for value in _walk(root):
+            if not isinstance(value, Mapping):
+                continue
+            if value.get("sessionUpdate") != "tool_call_update":
+                continue
+            title = value.get("title")
+            kind = value.get("kind")
+            raw_input = value.get("rawInput")
+            variant = (
+                raw_input.get("variant") if isinstance(raw_input, Mapping) else None
+            )
+            if not (
+                (isinstance(title, str) and title.startswith("Fetch:"))
+                or kind == "fetch"
+                or variant == "WebFetch"
+            ):
+                continue
+            call_id = value.get("toolCallId")
+            if not isinstance(call_id, str) or not call_id:
+                continue
+            raw_output = value.get("rawOutput")
+            if (
+                value.get("status") == "completed"
+                and isinstance(raw_output, Mapping)
+                and raw_output.get("status") == "completed"
+            ):
+                completed.add(call_id)
+            else:
+                incomplete.add(call_id)
+    return frozenset(incomplete - completed)
+
+
 def _artifacts_from_trace(
     documents: Sequence[Any],
     output: WorkerOutput,
@@ -5877,6 +5927,7 @@ def _artifacts_from_trace(
         for receipt in (tool_receipts or _tool_receipts_from_trace(documents))
         if receipt.get("tool_name") == "WebFetch"
     }
+    incomplete_fetches = _incomplete_native_fetch_ids(documents)
     source_id_by_url: dict[str, set[str]] = {}
     original_url_by_id: dict[str, str] = {}
     retrieved_source_ids: set[str] = set()
@@ -5923,6 +5974,8 @@ def _artifacts_from_trace(
                     # can participate in artifact binding.
                     continue
                 if direct_call_id not in receipt_by_call:
+                    if direct_call_id in incomplete_fetches:
+                        continue
                     raise ProviderError(
                         "TRACE_ARTIFACT_RECEIPT_MISSING",
                         "WebFetch call is not bound to a completed tool receipt",
