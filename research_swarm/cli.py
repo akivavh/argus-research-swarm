@@ -184,6 +184,36 @@ def _request_from_args(args: argparse.Namespace) -> dict[str, Any]:
     return request
 
 
+def _apply_continue_ceiling_flag(
+    args: argparse.Namespace, request: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Put ``--max-total-tokens`` on a continue request built from flags or JSON.
+
+    A request body that already names ``max_total_tokens`` is the caller's
+    ceiling. The flag cannot silently override it.
+    """
+
+    ceiling = getattr(args, "max_total_tokens", None)
+    if ceiling is None:
+        return dict(request)
+    if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 1:
+        raise ServiceError(
+            "INVALID_REQUEST",
+            "--max-total-tokens must be a positive integer",
+        )
+    existing = request.get("usage_budget")
+    if isinstance(existing, Mapping) and "max_total_tokens" in existing:
+        raise ServiceError(
+            "INVALID_REQUEST",
+            "--max-total-tokens conflicts with usage_budget.max_total_tokens in --request",
+        )
+    updated = dict(request)
+    budget = dict(existing) if isinstance(existing, Mapping) else {}
+    budget["max_total_tokens"] = ceiling
+    updated["usage_budget"] = budget
+    return updated
+
+
 def _add_request_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--request",
@@ -324,6 +354,15 @@ def build_parser() -> argparse.ArgumentParser:
     continuation.add_argument(
         "--roster-sha256",
         help="inherit prior roster by exact sha256; mutually exclusive with --roster",
+    )
+    continuation.add_argument(
+        "--max-total-tokens",
+        type=int,
+        default=None,
+        help=(
+            "explicit usage ceiling in tokens; when omitted, an explicit parent "
+            "ceiling is inherited in full (not the unused remainder)"
+        ),
     )
 
     cancel = sub.add_parser("cancel")
@@ -908,7 +947,7 @@ def _dispatch(args: argparse.Namespace, service: ResearchService) -> dict[str, A
             )
         return service.continue_research(
             args.run_id,
-            _request_from_args(args),
+            _apply_continue_ceiling_flag(args, _request_from_args(args)),
             idempotency_key=args.idempotency_key,
             roster=roster,
             roster_sha256=roster_sha,
