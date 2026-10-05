@@ -110,6 +110,94 @@ def normalize_usage_budget(value: Any) -> dict[str, Any]:
     }
 
 
+def _explicit_parent_ceiling(parent_request: Mapping[str, Any] | None) -> int | None:
+    if not isinstance(parent_request, Mapping):
+        return None
+    budget = parent_request.get("usage_budget")
+    if not isinstance(budget, Mapping):
+        return None
+    if budget.get("ceiling_source") != "explicit":
+        return None
+    raw = budget.get("max_total_tokens")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        return None
+    return raw
+
+
+def inherit_parent_explicit_ceiling(
+    request: Mapping[str, Any],
+    parent_request: Mapping[str, Any] | None,
+) -> tuple[dict[str, Any], bool]:
+    """Copy the parent's full explicit ceiling when the caller omitted one.
+
+    The sealed budget is per run, so the continuation receives the parent's
+    ``max_total_tokens`` and does not subtract tokens the parent already spent.
+    ``acknowledge_over_estimate`` is not copied. A ``usage_budget`` already
+    present on ``request`` is the caller's ceiling and is left unchanged.
+    The sealed ``ceiling_source`` stays ``explicit`` (the schema enum has no
+    separate inherited value).
+    """
+
+    updated = dict(request)
+    if isinstance(updated.get("usage_budget"), Mapping):
+        return updated, False
+    parent_max = _explicit_parent_ceiling(parent_request)
+    if parent_max is None:
+        return updated, False
+    updated["usage_budget"] = {"max_total_tokens": parent_max}
+    return updated, True
+
+
+def continuation_ceiling_notice(
+    *,
+    sealed_budget: Mapping[str, Any],
+    parent_request: Mapping[str, Any] | None,
+    inherited: bool,
+) -> dict[str, Any]:
+    """Describe whether the continuation carried the parent's explicit ceiling."""
+
+    parent_budget: Mapping[str, Any] = {}
+    if isinstance(parent_request, Mapping):
+        raw_parent = parent_request.get("usage_budget")
+        if isinstance(raw_parent, Mapping):
+            parent_budget = raw_parent
+    parent_source = parent_budget.get("ceiling_source")
+    parent_max = parent_budget.get("max_total_tokens")
+    readable = _explicit_parent_ceiling(parent_request) is not None
+    child_max = sealed_budget.get("max_total_tokens")
+    child_source = sealed_budget.get("ceiling_source")
+    if inherited:
+        applied = "inherited"
+    elif child_source == "default":
+        applied = "default"
+    else:
+        applied = "explicit"
+    warning = None
+    if parent_source == "explicit" and not readable:
+        warning = (
+            "the parent run's explicit usage ceiling could not be read; "
+            f"this continuation uses {child_max} tokens (ceiling_source={child_source})"
+        )
+    elif readable and not inherited and child_max != parent_max:
+        warning = (
+            f"the parent run's explicit usage ceiling of {parent_max} tokens "
+            "was not carried over; "
+            f"this continuation uses {child_max} tokens (ceiling_source={child_source})"
+        )
+    return {
+        "applied": applied,
+        "max_total_tokens": child_max,
+        "ceiling_source": child_source,
+        "parent_ceiling_source": parent_source if isinstance(parent_source, str) else None,
+        "parent_max_total_tokens": (
+            parent_max
+            if isinstance(parent_max, int) and not isinstance(parent_max, bool)
+            else None
+        ),
+        "warning": warning,
+    }
+
+
 def recommended_width(max_total_tokens: int) -> int:
     """Documented sizing rule mapped to a width, never a runtime roster default."""
 

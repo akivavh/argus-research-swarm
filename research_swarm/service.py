@@ -1800,7 +1800,20 @@ class ResearchService:
         roster_sha256: str | None = None,
     ) -> dict[str, Any]:
         prior_run = self._get(run_id)
-        parsed = _request(request)
+        prior_request = (
+            prior_run.request
+            if isinstance(getattr(prior_run, "request", None), Mapping)
+            else {}
+        )
+        from .usage_budget import (
+            continuation_ceiling_notice,
+            inherit_parent_explicit_ceiling,
+        )
+
+        request_in, inherited_ceiling = inherit_parent_explicit_ceiling(
+            request, prior_request
+        )
+        parsed = _request(request_in)
         try:
             prior = self.catalog.load_roster(run_id)
         except Exception as exc:
@@ -1827,7 +1840,6 @@ class ResearchService:
             )
         request_dict = _request_dict(parsed)
         prior_campaign = None
-        prior_request = prior_run.request if isinstance(getattr(prior_run, "request", None), Mapping) else {}
         if isinstance(prior_request, Mapping) and isinstance(prior_request.get("campaign"), Mapping):
             prior_campaign = prior_request["campaign"]
         local_source_loader = self._start_attachment_loader(parsed, validated_roster)
@@ -1894,6 +1906,11 @@ class ResearchService:
         response["context_budget"] = self._intake_context_budget(response["run_id"])
         response["retrieval"] = self._retrieval_notice(request)
         response["usage_estimate"] = estimate
+        response["usage_ceiling"] = continuation_ceiling_notice(
+            sealed_budget=parsed.usage_budget or {},
+            parent_request=prior_request,
+            inherited=inherited_ceiling,
+        )
         return response
 
     def cancel_research(self, run_id: str, *, idempotency_key: str) -> dict[str, Any]:

@@ -104,7 +104,15 @@ need a fresh `idempotency_key` for the intended operation. Poll `get_research`
 no faster than `poll_after_ms`. While a run is active the ledger is the
 record; when it is terminal, consume `final/research-record.v1.json`, not
 `report.md`. `continue_research` ingests that record as
-`prior_research_record`. Social content is a discovery signal, not final
+`prior_research_record`. A continuation that omits `usage_budget` inherits
+the parent run's explicit `max_total_tokens` in full: the sealed budget is
+per run, so tokens the parent already spent are not subtracted, and the
+sealed `ceiling_source` stays `explicit`. CLI `continue --max-total-tokens`
+(or a `usage_budget` on the request) sets another ceiling. The continue
+response field `usage_ceiling.warning` is set when that choice drops the
+parent's explicit ceiling, or when an explicit parent ceiling cannot be
+read. A parent whose ceiling is the documented default leaves the
+continuation on that default. Social content is a discovery signal, not final
 authority. `BATCH` is the legacy wire name for `BATCHES`.
 
 **CLI.** `research-swarm start --roster` is required unless `--preset` expands
