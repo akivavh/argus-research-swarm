@@ -338,9 +338,11 @@ def test_get_research_matched_record_exposes_record_seal(tmp_path: Path) -> None
     service, run_id, _roster = _completed_parent(tmp_path)
     got = service.get_research(run_id)
     parent = service.catalog.get_run(run_id)
+    assert "research_record" not in got
     assert got["record_seal"]["seal_digest_state"] == "MATCHED"
     assert got["record_seal"]["seal_sha256"] == parent.seal_sha256
-    assert got["research_record"]["schema_version"] == "research-record.v1"
+    explicit = service.get_research(run_id, include_record=True)
+    assert explicit["research_record"]["schema_version"] == "research-record.v1"
 
 
 def test_get_research_legacy_without_anchor_flags_unrecorded_legacy(
@@ -349,9 +351,11 @@ def test_get_research_legacy_without_anchor_flags_unrecorded_legacy(
     service, run_id, _roster = _completed_parent(tmp_path)
     _clear_recorded_digest(service.catalog, run_id)
     got = service.get_research(run_id)
-    assert "research_record" in got
+    assert "research_record" not in got
     assert got["record_seal"]["seal_digest_state"] == "UNRECORDED_LEGACY"
     assert got["record_seal"]["seal_sha256"] is None
+    explicit = service.get_research(run_id, include_record=True)
+    assert explicit["research_record"]["schema_version"] == "research-record.v1"
 
 
 def test_get_research_terminal_without_inventoried_record_keeps_state(

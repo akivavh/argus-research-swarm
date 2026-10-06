@@ -38,7 +38,40 @@ _IN_FLIGHT_RECOVERY_STATES = frozenset({"RUNNING", "WAITING_FOR_INPUT", "PAUSED"
 POLL_AFTER_MS = 2_000
 DEFAULT_ARTIFACT_CHUNK_BYTES = 256 * 1024
 MAX_ARTIFACT_CHUNK_BYTES = 1024 * 1024
+# A terminal controller result plus the canonical record is megabytes.
+# Clients that inline that payload never see the brief. #229.
+GET_RESEARCH_MAX_BYTES = 64 * 1024
 _IDENTITY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_CLIENT_ARTIFACTS = (
+    ("brief", "brief-md"),
+    ("report", "report-md"),
+    ("record", "research-record-v1"),
+)
+
+
+def _utf8_json_bytes(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
+_COMPACT_RESULT_KEYS = (
+    "completed_at",
+    "created_at",
+    "error",
+    "executed_topology",
+    "failed_branches",
+    "provider_kind",
+    "route_mode",
+    "run_id",
+    "selection_mode",
+    "state",
+    "stop_reason",
+    "test_mode",
+    "verification",
+)
+
+
+def _compact_result(result: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: result[key] for key in _COMPACT_RESULT_KEYS if key in result}
 
 
 class ServiceError(RuntimeError):
@@ -1674,61 +1707,126 @@ class ResearchService:
         response["usage_estimate"] = estimate
         return response
 
-    def get_research(self, run_id: str) -> dict[str, Any]:
+    def _load_terminal_record(
+        self,
+        catalog: Any,
+        record: Any,
+        run_id: str,
+        satellite: bool,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        from .catalog import Catalog
+        from .models import CatalogError
+        from .research_record import (
+            RECORD_ARTIFACT_ID,
+            RECORD_RELATIVE_PATH,
+            parse_canonical_record,
+        )
+
+        owner_id, client_id = self._catalog_scope(satellite)
+        try:
+            recorded = Catalog._recorded_seal_digest(record)
+            if recorded:
+                from .archive import (
+                    anchored_seal_inventory,
+                    read_inventoried_bytes,
+                )
+
+                inventory = anchored_seal_inventory(catalog.archive(run_id), recorded)
+                if RECORD_RELATIVE_PATH not in inventory:
+                    return None, None
+                raw = read_inventoried_bytes(
+                    catalog.archive(run_id),
+                    RECORD_RELATIVE_PATH,
+                    inventory,
+                )
+                return parse_canonical_record(raw), {
+                    "seal_sha256": recorded,
+                    "seal_digest_state": "MATCHED",
+                }
+            try:
+                artifact = catalog.read_artifact(
+                    run_id,
+                    RECORD_ARTIFACT_ID,
+                    owner_id=owner_id,
+                    client_id=client_id,
+                )
+            except CatalogError:
+                return None, None
+            return parse_canonical_record(artifact["content"]), {
+                "seal_sha256": None,
+                "seal_digest_state": "UNRECORDED_LEGACY",
+            }
+        except Exception as exc:
+            raise self._translate(exc) from exc
+
+    def _seal_verified_record_bytes(
+        self, catalog: Any, record: Any, run_id: str
+    ) -> bytes | None:
+        from .archive import read_path_against_recorded_seal
+        from .catalog import Catalog
+        from .research_record import RECORD_RELATIVE_PATH
+
+        recorded = Catalog._recorded_seal_digest(record)
+        if not recorded:
+            return None
+        try:
+            return read_path_against_recorded_seal(
+                catalog.archive(run_id),
+                RECORD_RELATIVE_PATH,
+                recorded,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+
+    def _terminal_artifact_refs(self, run_id: str) -> dict[str, Any]:
+        listed = self.list_artifacts(run_id)
+        by_id = {
+            str(item.get("artifact_id") or ""): item
+            for item in listed.get("artifacts") or []
+            if isinstance(item, Mapping)
+        }
+        refs: dict[str, Any] = {}
+        for name, artifact_id in _CLIENT_ARTIFACTS:
+            item = by_id.get(artifact_id)
+            if item is None:
+                continue
+            refs[name] = {
+                "artifact_id": artifact_id,
+                "uri": item.get("uri") or self._artifact_uri(run_id, artifact_id),
+            }
+        return refs
+
+    def get_research(
+        self, run_id: str, *, include_record: bool = False
+    ) -> dict[str, Any]:
         catalog, record, satellite = self._resolve_run(run_id)
         response = self._run_response(record, catalog=catalog, satellite=satellite)
         if response["state"] in TERMINAL_STATES:
-            from .catalog import Catalog
-            from .models import CatalogError
-            from .research_record import (
-                RECORD_ARTIFACT_ID,
-                RECORD_RELATIVE_PATH,
-                parse_canonical_record,
+            parsed, seal = self._load_terminal_record(
+                catalog, record, run_id, satellite
             )
+            if seal is not None:
+                response["record_seal"] = seal
+            if parsed is not None:
+                from .research_record import research_client_summary
 
-            owner_id, client_id = self._catalog_scope(satellite)
-            try:
-                recorded = Catalog._recorded_seal_digest(record)
-                if recorded:
-                    from .archive import (
-                        anchored_seal_inventory,
-                        read_inventoried_bytes,
-                    )
-
-                    inventory = anchored_seal_inventory(
-                        catalog.archive(run_id), recorded
-                    )
-                    if RECORD_RELATIVE_PATH in inventory:
-                        raw = read_inventoried_bytes(
-                            catalog.archive(run_id),
-                            RECORD_RELATIVE_PATH,
-                            inventory,
-                        )
-                        response["research_record"] = parse_canonical_record(raw)
-                        response["record_seal"] = {
-                            "seal_sha256": recorded,
-                            "seal_digest_state": "MATCHED",
-                        }
-                else:
-                    try:
-                        artifact = catalog.read_artifact(
-                            run_id,
-                            RECORD_ARTIFACT_ID,
-                            owner_id=owner_id,
-                            client_id=client_id,
-                        )
-                    except CatalogError:
-                        pass
-                    else:
-                        response["research_record"] = parse_canonical_record(
-                            artifact["content"]
-                        )
-                        response["record_seal"] = {
-                            "seal_sha256": None,
-                            "seal_digest_state": "UNRECORDED_LEGACY",
-                        }
-            except Exception as exc:
-                raise self._translate(exc) from exc
+                response["research_summary"] = research_client_summary(parsed)
+                if include_record:
+                    response["research_record"] = parsed
+            response["artifacts"] = self._terminal_artifact_refs(run_id)
+            if (
+                not include_record
+                and _utf8_json_bytes(response) >= GET_RESEARCH_MAX_BYTES
+            ):
+                # The controller result is the multi-MB body. Keep the small
+                # status fields; the summary and artifact URIs name the brief.
+                full_result = response.get("result")
+                if isinstance(full_result, Mapping):
+                    response["result"] = _compact_result(full_result)
+                if _utf8_json_bytes(response) >= GET_RESEARCH_MAX_BYTES:
+                    response.pop("result", None)
+                if _utf8_json_bytes(response) >= GET_RESEARCH_MAX_BYTES:
+                    response.pop("roster_members", None)
         if response["state"] not in TERMINAL_STATES:
             owner_id, client_id = self._catalog_scope(satellite)
             try:
@@ -2219,7 +2317,7 @@ class ResearchService:
                 "INVALID_ARTIFACT_RANGE",
                 f"length must be between 1 and {MAX_ARTIFACT_CHUNK_BYTES} bytes",
             )
-        catalog, _record, satellite = self._resolve_run(run_id)
+        catalog, run_record, satellite = self._resolve_run(run_id)
         owner_id, client_id = self._catalog_scope(satellite)
         try:
             artifact = catalog.read_artifact(
@@ -2234,6 +2332,10 @@ class ResearchService:
         raw = value.pop("content", value.pop("bytes", value.pop("data", None)))
         if isinstance(raw, str):
             raw = raw.encode("utf-8")
+        if artifact_id == "research-record-v1":
+            sealed = self._seal_verified_record_bytes(catalog, run_record, run_id)
+            if sealed is not None:
+                raw = sealed
         if isinstance(raw, bytes):
             total_size = len(raw)
             chunk = raw[offset : offset + length]

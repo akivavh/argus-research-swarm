@@ -168,7 +168,7 @@ def test_continue_sealed_panel_keeps_round_two_claims_and_distinct_attempt_ids(
         roster=roster1,
     )
     service.supervise(started["run_id"])
-    round1 = service.get_research(started["run_id"])
+    round1 = service.get_research(started["run_id"], include_record=True)
     assert round1["state"] == "COMPLETED"
     parent_ids = {
         attempt.attempt_id
@@ -192,7 +192,7 @@ def test_continue_sealed_panel_keeps_round_two_claims_and_distinct_attempt_ids(
         roster=roster2,
     )
     service.supervise(continued["run_id"])
-    round2 = service.get_research(continued["run_id"])
+    round2 = service.get_research(continued["run_id"], include_record=True)
     assert round2["state"] == "COMPLETED", round2.get("result")
     record = round2["research_record"]
     texts = {str(row.get("text") or "") for row in record["claims"]}
@@ -275,7 +275,7 @@ def test_continue_merges_child_source_linked_to_parent_source(tmp_path: Path) ->
         roster=roster1,
     )
     service.supervise(started["run_id"])
-    round1 = service.get_research(started["run_id"])
+    round1 = service.get_research(started["run_id"], include_record=True)
     assert round1["state"] == "COMPLETED"
     round1_source_ids = [
         row.get("source_id") for row in (round1["research_record"].get("sources") or [])
@@ -298,7 +298,7 @@ def test_continue_merges_child_source_linked_to_parent_source(tmp_path: Path) ->
         roster=roster2,
     )
     service.supervise(continued["run_id"])
-    round2 = service.get_research(continued["run_id"])
+    round2 = service.get_research(continued["run_id"], include_record=True)
     assert round2["state"] == "COMPLETED", round2.get("result")
     record = round2["research_record"]
     texts = {str(row.get("text") or "") for row in record["claims"]}
@@ -573,7 +573,7 @@ def test_catalog_source_parent_miss_after_retrieval_does_not_empty_the_seal(
         roster=roster,
     )
     service.supervise(started["run_id"])
-    terminal = service.get_research(started["run_id"])
+    terminal = service.get_research(started["run_id"], include_record=True)
     assert terminal["state"] == "COMPLETED", terminal.get("result")
     error = (terminal.get("result") or {}).get("error") or {}
     assert error.get("code") != "SUPERVISOR_FAILED"

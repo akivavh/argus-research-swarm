@@ -168,12 +168,13 @@ MUTATING = ToolAnnotations(
 )
 
 MCP_INSTRUCTIONS = (
-    "Argus (research-swarm) runs durable source-first research and seals the evidence. "
+    "Argus (research-swarm) seals source-first research. "
     "Default path: start_research(request, idempotency_key, preset=...). "
     "A run may park at WAITING_FOR_INPUT; provide_research_input and resume_research continue it. "
     "verify_run checks the seal. Roster authoring is behind --advanced. "
-    "When the run is about the owner, put every line describing them in request.owner_context, "
-    "tagged owner_stated, inferred_by_client, or derived_from_session with source_ref."
+    "Owner lines go in request.owner_context, tagged owner_stated, inferred_by_client, "
+    "or derived_from_session with source_ref. "
+    "A terminal get_research returns the brief URI; read_resource that URI."
 )
 
 START_RESEARCH_DESCRIPTION = (
@@ -397,7 +398,7 @@ def create_server(
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     def get_research(run_id: str) -> dict[str, Any]:
-        """Get current run state, progress, gaps, and the canonical research_record when terminal."""
+        """Return run state. A terminal run stays under 64 KB: confidence, ledger counts, stop reason, decision, and URIs for the brief, report, and record. Read the brief with read_resource on artifacts.brief.uri. The full record is artifacts.record.uri, paged with read_artifact and checked against the seal."""
 
         return current_service().get_research(run_id)
 
@@ -508,15 +509,20 @@ def create_server(
         description="A retained artifact addressed by its stable research URI.",
         mime_type="application/octet-stream",
     )
-    def artifact_resource(run_id: str, artifact_id: str) -> bytes:
+    def artifact_resource(run_id: str, artifact_id: str) -> bytes | str:
         artifact = current_service().read_artifact(run_id, artifact_id, length=1048576)
         if artifact.get("eof") is False:
             raise ValueError(
                 "artifact exceeds the resource transport limit; use read_artifact with offset/length"
             )
         if "data_base64" in artifact:
-            return base64.b64decode(artifact["data_base64"], validate=True)
-        return str(artifact.get("text", "")).encode("utf-8")
+            raw = base64.b64decode(artifact["data_base64"], validate=True)
+        else:
+            raw = str(artifact.get("text", "")).encode("utf-8")
+        media = str(artifact.get("media_type") or "")
+        if media.startswith("text/") or media == "application/json":
+            return raw.decode("utf-8")
+        return raw
 
     if not advanced:
         for name in _ADVANCED_TOOL_NAMES:
