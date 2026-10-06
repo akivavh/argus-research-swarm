@@ -1084,6 +1084,15 @@ On BATCHES, intake should already have rejected an over-budget lot as
 or any prompt that grew past the estimate. Shrink the lot or the synthesis
 payload.
 
+A lens retry trims carried peer material (`known_sources`,
+`current_dispositions`, `known_claims`, and the same kind of ledger on
+`failed_lots` or `prior_research_record`) until the prompt fits.
+`prompt_trim` in that prompt records each trimmed section's before and after
+byte counts. The request, the branch, the method, and seeded URLs are not
+trimmed. A prompt that still exceeds the budget keeps `prompt.md` and writes
+`provider/<attempt>/prompt-sections.v1.json`. The error `details.sections`
+maps every section to its byte size, and the message names the largest one.
+
 Look at `provider/attempt-*/prompt.md` size and the error `details`.
 
 ### `WORKER_OUTPUT_MISSING`
