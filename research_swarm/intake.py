@@ -24,7 +24,13 @@ from .local_sources import (
     declared_local_source_paths,
     reject_undeclared_local_source_mentions,
 )
-from .models import IntakeError, ResearchMode, ResearchRequest, Visibility
+from .models import (
+    IntakeError,
+    ResearchMode,
+    ResearchRequest,
+    Visibility,
+    unsupported_fields_message,
+)
 from .campaign_policy import normalize_campaign
 from .context_budget import normalize_context_budget
 from .usage_budget import (
@@ -139,7 +145,9 @@ def _time_window(value: Any) -> Mapping[str, str] | None:
         raise IntakeError("time_window must be an object with start/end")
     unknown = set(value) - {"start", "end"}
     if unknown:
-        raise IntakeError(f"time_window contains unsupported fields: {sorted(unknown)}")
+        raise IntakeError(
+            unsupported_fields_message("time_window", unknown, {"start", "end"})
+        )
     if not value or ("start" not in value and "end" not in value):
         raise IntakeError("time_window must contain start, end, or both")
     normalized: dict[str, str] = {}
@@ -176,7 +184,11 @@ def _owner_context(value: Any) -> tuple[Mapping[str, str], ...]:
             raise IntakeError(f"{label} must be an object")
         unknown = set(item) - {"statement", "provenance", "source_ref"}
         if unknown:
-            raise IntakeError(f"{label} contains unsupported fields: {sorted(unknown)}")
+            raise IntakeError(
+                unsupported_fields_message(
+                    label, unknown, {"statement", "provenance", "source_ref"}
+                )
+            )
         statement = _text(item.get("statement"), f"{label}.statement", maximum=2_000)
         provenance = str(item.get("provenance", "")).strip()
         if provenance not in OWNER_CONTEXT_PROVENANCE:
@@ -276,9 +288,7 @@ def normalize_branch_budget(value: Any) -> dict[str, int | None] | None:
     allowed = {"max_per_lens", "max_total", "max_waves"}
     unknown = set(value) - allowed
     if unknown:
-        raise IntakeError(
-            f"branch_budget contains unsupported fields: {sorted(unknown)}"
-        )
+        raise IntakeError(unsupported_fields_message("branch_budget", unknown, allowed))
     normalized: dict[str, int | None] = {}
     for key in ("max_per_lens", "max_total", "max_waves"):
         raw = value.get(key, 0)
@@ -381,7 +391,9 @@ def normalize_preset_identity(value: Any) -> dict[str, str] | None:
         raise IntakeError(f"preset missing {missing}")
     unknown = set(value) - set(required)
     if unknown:
-        raise IntakeError(f"preset contains unsupported fields: {sorted(unknown)}")
+        raise IntakeError(
+            unsupported_fields_message("preset", unknown, required)
+        )
     identity: dict[str, str] = {}
     for name in required:
         text = value.get(name)
@@ -414,7 +426,9 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         )
     unknown = set(value) - ALLOWED_FIELDS
     if unknown:
-        raise IntakeError(f"research request contains unsupported fields: {sorted(unknown)}")
+        raise IntakeError(
+            unsupported_fields_message("research request", unknown, ALLOWED_FIELDS)
+        )
     try:
         reject_untyped_owner_provenance(value)
     except PolicyViolation as exc:

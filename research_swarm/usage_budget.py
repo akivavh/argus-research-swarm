@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .models import IntakeError
+from .models import IntakeError, unsupported_fields_message
 
 
 REQUEST_SCHEMA_V1 = "research-request.v1"
@@ -79,9 +79,7 @@ def normalize_usage_budget(value: Any) -> dict[str, Any]:
     allowed = {"max_total_tokens", "acknowledge_over_estimate", "ceiling_source"}
     unknown = set(value) - allowed
     if unknown:
-        raise IntakeError(
-            f"usage_budget contains unsupported fields: {sorted(unknown)}"
-        )
+        raise IntakeError(unsupported_fields_message("usage_budget", unknown, allowed))
     if "max_total_tokens" not in value:
         raise IntakeError(
             "usage_budget.max_total_tokens is required when usage_budget is present; "

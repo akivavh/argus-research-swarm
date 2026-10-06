@@ -407,7 +407,7 @@ def test_idempotency_includes_roster_hash(tmp_path: Path) -> None:
         )
 
 
-def test_continue_requires_roster_or_inheritance(tmp_path: Path) -> None:
+def test_continue_inherits_roster_when_the_caller_omits_it(tmp_path: Path) -> None:
     root = tmp_path / "archive"
     service = ResearchService(
         root=root,
@@ -422,12 +422,12 @@ def test_continue_requires_roster_or_inheritance(tmp_path: Path) -> None:
         idempotency_key="continue-base",
         roster=roster,
     )
-    with pytest.raises(ServiceError, match="ROSTER_REQUIRED"):
-        service.continue_research(
-            started["run_id"],
-            {"question": "q2", "deliverable": "d2"},
-            idempotency_key="continue-missing",
-        )
+    inherited = service.continue_research(
+        started["run_id"],
+        {"question": "q2", "deliverable": "d2"},
+        idempotency_key="continue-missing",
+    )
+    assert inherited["roster_sha256"] == roster["roster_sha256"]
     continued = service.continue_research(
         started["run_id"],
         {"question": "q2", "deliverable": "d2"},

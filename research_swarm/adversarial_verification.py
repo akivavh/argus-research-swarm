@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .models import IntakeError
+from .models import IntakeError, unsupported_fields_message
 from .proposition_identity import proposition_id_for_key, proposition_key
 from .source_origin import VERIFICATION_CLASSES, claim_verification_class
 
@@ -41,9 +41,7 @@ def normalize_verification(value: Any) -> dict[str, Any] | None:
         raise IntakeError("verification must be an object")
     unknown = set(value) - _ALLOWED
     if unknown:
-        raise IntakeError(
-            f"verification contains unsupported fields: {sorted(unknown)}"
-        )
+        raise IntakeError(unsupported_fields_message("verification", unknown, _ALLOWED))
     mode = value.get("mode")
     if not isinstance(mode, str) or not mode.strip():
         raise IntakeError("verification.mode must be a non-empty string")
@@ -108,7 +106,7 @@ def _positive_object(
         raise IntakeError(f"{label} must be an object")
     unknown = set(value) - set(keys)
     if unknown:
-        raise IntakeError(f"{label} contains unsupported fields: {sorted(unknown)}")
+        raise IntakeError(unsupported_fields_message(label, unknown, keys))
     normalized: dict[str, int] = {}
     for key in keys:
         raw = value.get(key)

@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from .models import IntakeError
+from .models import IntakeError, unsupported_fields_message
 
 
 NATIVE_RESEARCH_TOOLS = ("WebSearch", "WebFetch", "XSearch")
@@ -89,7 +89,7 @@ def _layer(value: Any, field: str, *, allow_members: bool = False) -> dict[str, 
     allowed_keys = {"allow", "deny", "members"} if allow_members else {"allow", "deny"}
     unknown = set(value) - allowed_keys
     if unknown:
-        raise IntakeError(f"{field} contains unsupported fields: {sorted(unknown)}")
+        raise IntakeError(unsupported_fields_message(field, unknown, allowed_keys))
     layer: dict[str, Any] = {}
     if "allow" in value:
         layer["allow"] = _tool_name_list(value.get("allow"), f"{field}.allow")

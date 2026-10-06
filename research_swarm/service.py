@@ -74,6 +74,13 @@ def _compact_result(result: Mapping[str, Any]) -> dict[str, Any]:
     return {key: result[key] for key in _COMPACT_RESULT_KEYS if key in result}
 
 
+_CONTINUE_ROSTER_REQUIRED = (
+    "continue_research inherits the prior run roster when roster and "
+    "roster_sha256 are omitted. Pass roster_sha256=<prior> to pin that digest, "
+    "or pass roster to replace it. This prior run has no roster.v1 to inherit."
+)
+
+
 class ServiceError(RuntimeError):
     """Stable error returned by every public adapter."""
 
@@ -1970,24 +1977,15 @@ class ResearchService:
             raise self._translate(exc) from exc
         if roster is not None:
             validated_roster = self._require_roster(roster)
-        elif roster_sha256 is not None:
-            if prior is None:
-                raise ServiceError(
-                    "ROSTER_REQUIRED",
-                    "prior run has no roster.v1 to inherit; pass an explicit replacement roster",
-                )
-            if prior.get("roster_sha256") != roster_sha256:
-                raise ServiceError(
-                    "ROSTER_MISMATCH",
-                    "roster_sha256 does not match the prior run roster",
-                )
-            validated_roster = self._require_roster(prior)
-        else:
+        elif prior is None:
+            raise ServiceError("ROSTER_REQUIRED", _CONTINUE_ROSTER_REQUIRED)
+        elif roster_sha256 is not None and prior.get("roster_sha256") != roster_sha256:
             raise ServiceError(
-                "ROSTER_REQUIRED",
-                "continue_research requires either roster or roster_sha256 inheritance. "
-                + ROSTER_REQUIRED_GUIDANCE,
+                "ROSTER_MISMATCH",
+                "roster_sha256 does not match the prior run roster",
             )
+        else:
+            validated_roster = self._require_roster(prior)
         request_dict = _request_dict(parsed)
         prior_campaign = None
         if isinstance(prior_request, Mapping) and isinstance(prior_request.get("campaign"), Mapping):

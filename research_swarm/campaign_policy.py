@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .archive import canonical_json, sha256_bytes
-from .models import CatalogError, IntakeError
+from .models import CatalogError, IntakeError, unsupported_fields_message
 
 
 CAMPAIGN_CELL_SLOT_USED = "CAMPAIGN_CELL_SLOT_USED"
@@ -45,7 +45,7 @@ def normalize_campaign(value: Any) -> dict[str, Any] | None:
     allowed = {"id", "cell_slot", "policy_digest", "policy"}
     unknown = set(value) - allowed
     if unknown:
-        raise IntakeError(f"campaign contains unsupported fields: {sorted(unknown)}")
+        raise IntakeError(unsupported_fields_message("campaign", unknown, allowed))
     campaign_id = value.get("id")
     cell_slot = value.get("cell_slot")
     if not isinstance(campaign_id, str) or not campaign_id.strip():
@@ -91,7 +91,7 @@ def _normalize_policy(value: Any) -> dict[str, Any]:
     unknown = set(value) - allowed
     if unknown:
         raise IntakeError(
-            f"campaign.policy contains unsupported fields: {sorted(unknown)}"
+            unsupported_fields_message("campaign.policy", unknown, allowed)
         )
     required = {
         "max_runs",
