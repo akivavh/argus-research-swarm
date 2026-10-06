@@ -392,7 +392,10 @@ def _resolve_executable(executable: str | os.PathLike[str], env: Mapping[str, st
     return resolved
 
 
-_COMMAND_ASSIGNMENT = re.compile(r'(?m)^command = "((?:\\.|[^"\\])*)"\s*$')
+_PINNED_ASSIGNMENT = re.compile(
+    r'(?m)^(?P<key>[A-Za-z0-9_.-]+) = '
+    r'(?P<value>"(?:\\.|[^"\\])*"|[^#\n]+?)\s*$'
+)
 
 
 def _toml_basic_unescape(value: str) -> str:
@@ -404,25 +407,39 @@ def _toml_basic_unescape(value: str) -> str:
     )
 
 
-def _sealed_stdio_command(payload: bytes) -> str | None:
+def _pinned_assignments(payload: bytes) -> dict[str, str]:
     try:
         text = payload.decode("utf-8")
     except UnicodeError:
-        return None
-    match = _COMMAND_ASSIGNMENT.search(text)
-    if match is None:
-        return None
-    return _toml_basic_unescape(match.group(1))
+        return {}
+    found: dict[str, str] = {}
+    for match in _PINNED_ASSIGNMENT.finditer(text):
+        raw = match.group("value")
+        if raw.startswith('"') and raw.endswith('"') and len(raw) >= 2:
+            found[match.group("key")] = _toml_basic_unescape(raw[1:-1])
+        else:
+            found[match.group("key")] = raw
+    return found
 
 
-def _sealed_config_mismatch_message(existing: bytes, sealed: bytes) -> str:
+def _sealed_config_mismatch_message(existing: bytes, expected: bytes) -> str:
     message = "an existing isolation config differs from the sealed contract"
-    found = _sealed_stdio_command(existing)
-    expected = _sealed_stdio_command(sealed)
-    if not found or not expected or found == expected:
+    sealed_values = _pinned_assignments(existing)
+    expected_values = _pinned_assignments(expected)
+    parts: list[str] = []
+    for key in list(sealed_values) + list(expected_values):
+        if any(part.startswith(f"{key} ") for part in parts):
+            continue
+        sealed_value = sealed_values.get(key)
+        expected_value = expected_values.get(key)
+        if sealed_value == expected_value:
+            continue
+        parts.append(f"{key} sealed {sealed_value} expected {expected_value}")
+    if not parts:
         return message
+    detail = "; ".join(parts)
     return (
-        f"{message}; expected interpreter {expected}; found interpreter {found}. "
+        f"{message}; {detail}. "
         "The sealed home pins the Python interpreter and the checkout "
         "PYTHONPATH. Use a separate RESEARCH_SWARM_GROK_ISOLATION_ROOT for "
         "each interpreter and checkout."
@@ -1048,17 +1065,47 @@ def default_auth_path() -> Path:
     return Path.home() / ".grok" / "auth.json"
 
 
-def interpreter_isolation_token(
-    interpreter: str | os.PathLike[str] | None = None,
-) -> str:
-    """Short id of the interpreter that will seal an isolation home."""
-
+def _interpreter_identity(interpreter: str | os.PathLike[str] | None) -> str:
     raw = Path(sys.executable if interpreter is None else interpreter)
     try:
-        identity = str(raw.resolve())
+        return str(raw.resolve())
     except OSError:
-        identity = str(raw)
+        return str(raw)
+
+
+def _resolved_repo_root(repo_root: str | os.PathLike[str] | None) -> str:
+    raw = (
+        Path(__file__).resolve().parent.parent
+        if repo_root is None
+        else Path(repo_root)
+    )
+    try:
+        resolved = raw.expanduser().resolve()
+    except OSError:
+        resolved = raw.expanduser()
+    return resolved.as_posix()
+
+
+def _legacy_interpreter_token(
+    interpreter: str | os.PathLike[str] | None = None,
+) -> str:
+    """Pre-#233 directory key: the resolved interpreter path alone."""
+
+    identity = _interpreter_identity(interpreter)
     return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+
+
+def interpreter_isolation_token(
+    interpreter: str | os.PathLike[str] | None = None,
+    *,
+    repo_root: str | os.PathLike[str] | None = None,
+) -> str:
+    """Short id of the interpreter and checkout that seal an isolation home."""
+
+    identity = _interpreter_identity(interpreter)
+    checkout = _resolved_repo_root(repo_root)
+    material = f"interpreter={identity}\nrepo_root={checkout}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
 
 
 def _data_root(source: Mapping[str, str]) -> Path:
@@ -1075,20 +1122,52 @@ def _data_root(source: Mapping[str, str]) -> Path:
     return (Path.home() / ".local" / "share" / "research-swarm").resolve()
 
 
+def _legacy_home_matches_seal(home: Path, source: Mapping[str, str]) -> bool:
+    """True when an old interpreter-only home already seals this checkout.
+
+    Reads ``config.toml`` and does not write it. A byte match is what lets
+    ``prepare_isolated_grok`` reuse the directory without rewriting the seal.
+    """
+
+    config = home / "config.toml"
+    if not home.exists() or not config.is_file():
+        return False
+    if home.is_symlink() or config.is_symlink():
+        return False
+    try:
+        if _is_reparse_or_symlink(home) or _is_reparse_or_symlink(config):
+            return False
+        existing = config.read_bytes()
+    except (OSError, GrokIsolationError):
+        return False
+    email = _unpaywall_email(source)
+    expected = _sterile_config_text(unpaywall_email=email).encode("utf-8")
+    return existing == expected
+
+
 def default_isolation_root(
     interpreter: str | os.PathLike[str] | None = None,
     *,
     environ: Mapping[str, str] | None = None,
+    repo_root: str | os.PathLike[str] | None = None,
 ) -> Path:
-    """Per-interpreter sealed home under the Argus data root.
+    """Per-interpreter, per-checkout sealed home under the Argus data root.
 
-    A sealed ``config.toml`` pins the interpreter. Distinct directories keep
-    two interpreters from tripping ``BLOCKED_PROVIDER_ISOLATION``.
+    The token hashes the resolved interpreter and the resolved checkout
+    (``repo_root``, sealed as ``PYTHONPATH``). A directory already named
+    ``default-<interpreter-hash>`` keeps serving the checkout whose sealed
+    bytes still match. This function does not rewrite that file.
     """
 
     source = os.environ if environ is None else environ
-    token = interpreter_isolation_token(interpreter)
-    return _data_root(source) / "isolation" / f"default-{token}"
+    parent = _data_root(source) / "isolation"
+    checkout = _resolved_repo_root(repo_root)
+    if checkout == _resolved_repo_root(None):
+        legacy = parent / f"default-{_legacy_interpreter_token(interpreter)}"
+        if _legacy_home_matches_seal(legacy, source):
+            return legacy
+    token = interpreter_isolation_token(interpreter, repo_root=checkout)
+    return parent / f"default-{token}"
 
 
 def credential_is_regular_file(path: Path) -> bool:

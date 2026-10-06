@@ -253,8 +253,13 @@ path. Windows: `%USERPROFILE%\.grok\auth.json`. POSIX: `$HOME/.grok/auth.json`.
 No run is created and no provider call is made. Credential bytes are never read.
 
 When `RESEARCH_SWARM_GROK_ISOLATION_ROOT` is unset, the engine uses
-`<data-root>/isolation/default-<interpreter-hash>`, so two interpreters do not
-share one sealed home. Set either variable to override its default.
+`<data-root>/isolation/default-<token>`. The token hashes the resolved
+interpreter and the resolved checkout (`repo_root`, sealed as `PYTHONPATH`).
+Two interpreters do not share one sealed home, and neither do two checkouts
+that share one interpreter. A home already sealed as
+`default-<interpreter-hash>` keeps serving the checkout recorded in its
+`config.toml`. The engine does not rewrite that file. Set either variable to
+override its default.
 `research-swarm doctor` reports which values are defaults and which are
 explicit, and names the expected credential path when that file is missing.
 
@@ -896,12 +901,16 @@ binary/auth, or discovery drift.
 The sealed `config.toml` also pins the Python interpreter (`command`) and the
 checkout (`PYTHONPATH`) of the paper-search stdio server. Those bytes are
 write-once. Switching between the global install and `uv run`, or between
-worktrees, against the same isolation home raises `BLOCKED_PROVIDER_ISOLATION`
-and names the expected interpreter and the one already sealed. Do not edit
+worktrees, against the same isolation home raises `BLOCKED_PROVIDER_ISOLATION`.
+The message names the field that differs (`command`, `PYTHONPATH`, or any
+other pinned key), the sealed value, and the expected value. Do not edit
 the sealed file. Point `RESEARCH_SWARM_GROK_ISOLATION_ROOT` at a separate
 directory for each interpreter and checkout. When that variable is unset, the
 separate directory is already the default:
-`<data-root>/isolation/default-<interpreter-hash>`.
+`<data-root>/isolation/default-<token>`, where `<token>` hashes the resolved
+interpreter and the resolved checkout. An existing
+`default-<interpreter-hash>` home still serves the checkout that sealed it,
+and that file is not rewritten.
 
 
 

@@ -241,8 +241,8 @@ def require_isolation_config() -> None:
 
     Explicit ``RESEARCH_SWARM_GROK_*`` values win. When unset, auth defaults
     to ``~/.grok/auth.json`` and the isolation root defaults to a
-    per-interpreter directory under the Argus data root. Accepted defaults
-    are written into the process environment so the supervisor and the
+    per-interpreter, per-checkout directory under the Argus data root.
+    Accepted defaults are written into the process environment so the supervisor and the
     provider see them. Credential bytes are never read. A missing default
     credential leaves the environment unchanged.
     """

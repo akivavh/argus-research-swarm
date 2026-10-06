@@ -151,7 +151,7 @@ The archive lives at `%LOCALAPPDATA%\ResearchSwarm` on Windows, or `$XDG_DATA_HO
 
 ## Setup
 
-Live Grok workers resolve two paths. When the variables are unset, `RESEARCH_SWARM_GROK_AUTH_PATH` defaults to the credential from `grok login` and `RESEARCH_SWARM_GROK_ISOLATION_ROOT` defaults to `<data-root>/isolation/default-<interpreter-hash>`. The hash is the interpreter that seals `config.toml`, so two interpreters do not share one home. The data root is `%LOCALAPPDATA%\ResearchSwarm` on Windows and `$XDG_DATA_HOME/research-swarm` or `~/.local/share/research-swarm` on POSIX. `RESEARCH_SWARM_ROOT` overrides that root. Set either variable to replace its default.
+Live Grok workers resolve two paths. When the variables are unset, `RESEARCH_SWARM_GROK_AUTH_PATH` defaults to the credential from `grok login` and `RESEARCH_SWARM_GROK_ISOLATION_ROOT` defaults to `<data-root>/isolation/default-<token>`. The token hashes the interpreter and the checkout (`repo_root`) that seal `config.toml`, so two interpreters, or two checkouts that share one interpreter, do not share one home. A directory already sealed as `default-<interpreter-hash>` keeps serving the checkout in that file; it is not rewritten. The data root is `%LOCALAPPDATA%\ResearchSwarm` on Windows and `$XDG_DATA_HOME/research-swarm` or `~/.local/share/research-swarm` on POSIX. `RESEARCH_SWARM_ROOT` overrides that root. Set either variable to replace its default.
 
 | Variable | What it is | Windows default | POSIX default |
 | --- | --- | --- | --- |
