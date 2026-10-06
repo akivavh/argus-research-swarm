@@ -764,3 +764,60 @@ def render_brief(record: Mapping[str, Any], *, language: str = "es") -> str:
     brief = _prepend_heading_notice(brief, "# Brief", roster_notice)
     brief = _prepend_heading_notice(brief, "# Brief", inaccessible_audit_notice)
     return brief
+
+
+_DECISION_TEXT_MAX_CHARS = 4000
+_LEDGER_COUNT_KEYS = {
+    "adopt": "adopted",
+    "followup_required": "follow_up",
+    "unknown": "unknown",
+}
+
+
+def research_client_summary(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Fields a client can read without the canonical record body."""
+
+    synthesis = record.get("synthesis") if isinstance(record.get("synthesis"), Mapping) else {}
+    recommendation = (
+        synthesis.get("recommendation")
+        if isinstance(synthesis.get("recommendation"), Mapping)
+        else {}
+    )
+    decision = str(recommendation.get("decision") or "").strip()
+    summary = str(recommendation.get("summary") or "").strip()
+    if decision and summary:
+        decision_text = f"{decision}. {summary}"
+    else:
+        decision_text = decision or summary
+    truncated = len(decision_text) > _DECISION_TEXT_MAX_CHARS
+    if truncated:
+        decision_text = decision_text[:_DECISION_TEXT_MAX_CHARS]
+    confidence = synthesis.get("confidence")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        confidence_value: float | None = None
+    else:
+        confidence_value = float(confidence)
+    stop = synthesis.get("stop_reason")
+    if not isinstance(stop, str) or not stop.strip():
+        stop = record.get("stop_reason")
+    stop_reason = stop.strip() if isinstance(stop, str) and stop.strip() else None
+    sources = {
+        str(row.get("source_id")): row
+        for row in record.get("sources") or []
+        if isinstance(row, Mapping) and row.get("source_id")
+    }
+    claims = [row for row in record.get("claims") or [] if isinstance(row, Mapping)]
+    epistemic = record.get("epistemic") if isinstance(record.get("epistemic"), Mapping) else {}
+    counts = {"adopted": 0, "follow_up": 0, "unknown": 0}
+    for _text, _urls, _dates, status in _brief_bound_rows(record, claims, sources, epistemic):
+        key = _LEDGER_COUNT_KEYS.get(status, status)
+        counts[key] = counts.get(key, 0) + 1
+    payload: dict[str, Any] = {
+        "confidence": confidence_value,
+        "stop_reason": stop_reason,
+        "ledger_counts": counts,
+        "decision": decision_text,
+    }
+    if truncated:
+        payload["decision_truncated"] = True
+    return payload

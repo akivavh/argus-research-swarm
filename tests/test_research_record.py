@@ -315,7 +315,7 @@ def test_get_research_returns_the_canonical_record(tmp_path: Path) -> None:
         roster=minimal_qualified_roster(),
     )
     service.supervise(started["run_id"])
-    got = service.get_research(started["run_id"])
+    got = service.get_research(started["run_id"], include_record=True)
 
     assert got["state"] == "COMPLETED"
     assert got["research_record"]["schema_version"] == "research-record.v1"
@@ -425,7 +425,7 @@ def test_continue_ingests_prior_research_record_into_the_next_run(
     assert seen[-1].prior_research_record["claims"][0]["text"] == (
         "The retained document states the finding."
     )
-    terminal = service.get_research(continued["run_id"])
+    terminal = service.get_research(continued["run_id"], include_record=True)
     assert terminal["state"] == "COMPLETED"
     assert terminal["continuation_of"] == started["run_id"]
     assert terminal["research_record"]["schema_version"] == "research-record.v1"
