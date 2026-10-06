@@ -2,16 +2,19 @@
 
 An MCP registration of command + args, with no env block, used to die at
 intake with MISSING_ISOLATION_CONFIG. Auth now defaults to ~/.grok/auth.json
-and the isolation root to a per-interpreter directory under the Argus data
-root. Explicit variables still win. A missing default credential is refused
-before a run exists, and the message names that path. Credential bytes are
+and the isolation root to a per-interpreter, per-checkout directory under
+the Argus data root. Explicit variables still win. A missing default
+credential is refused before a run exists, and the message names that path.
+Credential bytes are
 never read.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -404,3 +407,89 @@ def test_readme_mcp_blocks_keep_env_as_an_override() -> None:
         assert "RESEARCH_SWARM_GROK_AUTH_PATH" not in body
     assert "RESEARCH_SWARM_GROK_ISOLATION_ROOT" in readme
     assert "RESEARCH_SWARM_GROK_AUTH_PATH" in readme
+
+
+def _historical_interpreter_token(interpreter: Path) -> str:
+    """Pre-#233 key: sha256 of the resolved interpreter path only."""
+
+    try:
+        identity = str(interpreter.resolve())
+    except OSError:
+        identity = str(interpreter)
+    return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+
+
+def test_same_interpreter_different_checkouts_get_distinct_default_homes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RESEARCH_SWARM_ROOT", str(tmp_path / "data-root"))
+    from research_swarm.grok_isolation import default_isolation_root
+
+    interpreter = tmp_path / "interpreters" / "shared" / "python.exe"
+    checkout_a = tmp_path / "checkout-a"
+    checkout_b = tmp_path / "checkout-b"
+    root_a = default_isolation_root(interpreter, repo_root=checkout_a)
+    root_b = default_isolation_root(interpreter, repo_root=checkout_b)
+    assert root_a != root_b
+    assert root_a.parent == root_b.parent
+    assert root_a.name.startswith("default-")
+    assert len(root_a.name.removeprefix("default-")) == 16
+    assert default_isolation_root(interpreter, repo_root=checkout_a) == root_a
+    other = tmp_path / "interpreters" / "other" / "python.exe"
+    assert default_isolation_root(other, repo_root=checkout_a) != root_a
+
+
+def test_legacy_interpreter_hash_home_still_serves_its_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("RESEARCH_SWARM_ROOT", str(tmp_path / "data-root"))
+    monkeypatch.delenv("PAPER_SEARCH_MCP_UNPAYWALL_EMAIL", raising=False)
+    from research_swarm.grok_isolation import (
+        default_isolation_root,
+        interpreter_isolation_token,
+        prepare_isolated_grok,
+    )
+
+    grok = tmp_path / "grok.exe"
+    grok.write_bytes(b"not-grok")
+    auth = tmp_path / "auth.json"
+    auth.write_text("{}", encoding="utf-8")
+    scratch = tmp_path / "scratch-home"
+    prepared = prepare_isolated_grok(
+        root=scratch,
+        cwd=tmp_path / "work",
+        executable=grok,
+        auth_path=auth,
+        inherited_env={"PATH": os.environ.get("PATH", ""), "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")},
+    )
+    sealed = (prepared.home / "config.toml").read_bytes()
+    legacy = (
+        tmp_path
+        / "data-root"
+        / "isolation"
+        / f"default-{_historical_interpreter_token(Path(sys.executable))}"
+    )
+    legacy.mkdir(parents=True)
+    config = legacy / "config.toml"
+    config.write_bytes(sealed)
+    before = config.read_bytes()
+    mtime = config.stat().st_mtime_ns
+
+    resolved = default_isolation_root()
+    assert resolved == legacy.resolve()
+    assert resolved.name != f"default-{interpreter_isolation_token()}"
+
+    prepare_isolated_grok(
+        root=resolved,
+        cwd=tmp_path / "work",
+        executable=grok,
+        auth_path=auth,
+        inherited_env={"PATH": os.environ.get("PATH", ""), "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")},
+    )
+    assert config.read_bytes() == before
+    assert config.stat().st_mtime_ns == mtime
+
+    other = default_isolation_root(repo_root=tmp_path / "other-checkout")
+    assert other != legacy.resolve()
+    assert config.read_bytes() == before
+    assert config.stat().st_mtime_ns == mtime

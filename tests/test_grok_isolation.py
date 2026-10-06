@@ -286,6 +286,28 @@ def test_sealed_home_names_expected_and_found_interpreter(tmp_path: Path) -> Non
     assert "RESEARCH_SWARM_GROK_ISOLATION_ROOT" in message
 
 
+def test_sealed_home_names_pythonpath_sealed_and_expected(tmp_path: Path) -> None:
+    context = context_fixture(tmp_path)
+    config_path = context.home / "config.toml"
+    expected = Path(__file__).resolve().parents[1].as_posix()
+    sealed = "D:/sealed-checkout"
+    needle = f'PYTHONPATH = "{expected}"'
+    text = config_path.read_text(encoding="utf-8")
+    assert needle in text
+    config_path.write_text(
+        text.replace(needle, f'PYTHONPATH = "{sealed}"', 1), encoding="utf-8"
+    )
+
+    with pytest.raises(GrokIsolationError) as drift:
+        context_fixture(tmp_path)
+
+    message = str(drift.value)
+    assert drift.value.code == "BLOCKED_PROVIDER_ISOLATION"
+    assert "PYTHONPATH" in message
+    assert sealed in message
+    assert expected in message
+
+
 def test_pinned_marketplace_init_is_a_byte_stable_no_source_noop(tmp_path: Path) -> None:
     context = context_fixture(tmp_path)
     config_path = context.home / "config.toml"
