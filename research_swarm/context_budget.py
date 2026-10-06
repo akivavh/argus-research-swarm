@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .local_sources import GROK_46_INPUT_BUDGET_TOKENS, LOCAL_SOURCE_BUNDLE_PATH
-from .models import IntakeError
+from .models import IntakeError, unsupported_fields_message
 
 
 CONTEXT_BUDGET_SCHEMA = "context-budget.v1"
@@ -62,7 +62,7 @@ def normalize_context_budget(value: Any) -> dict[str, float]:
     unknown = set(value) - {"warn_threshold"}
     if unknown:
         raise IntakeError(
-            f"context_budget contains unsupported fields: {sorted(unknown)}"
+            unsupported_fields_message("context_budget", unknown, {"warn_threshold"})
         )
     if "warn_threshold" not in value:
         return {"warn_threshold": DEFAULT_WARN_THRESHOLD}

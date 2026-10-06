@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .local_sources import declared_local_source_paths
-from .models import IntakeError, ResearchMode, is_batch_mode
+from .models import IntakeError, ResearchMode, is_batch_mode, unsupported_fields_message
 
 BATCHES_SYNTHESIS_BRANCH_ID = "branch:batches-synthesis"
 
@@ -87,7 +87,11 @@ def normalize_lots(
         extra = set(raw) - {"lot_id", "local_sources", "seed_urls", "member_id"}
         if extra:
             raise IntakeError(
-                f"{label} contains unsupported fields: {sorted(extra)}",
+                unsupported_fields_message(
+                    label,
+                    extra,
+                    {"lot_id", "local_sources", "seed_urls", "member_id"},
+                ),
                 code="INVALID_LOTS",
             )
         lot_id = str(raw.get("lot_id") or "").strip()

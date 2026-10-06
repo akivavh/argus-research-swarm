@@ -126,6 +126,15 @@ class RouteValidationError(ResearchSwarmError, ValueError):
     pass
 
 
+def unsupported_fields_message(label: str, unknown: Any, allowed: Any) -> str:
+    """Name the rejected keys and the accepted set in one client-facing error."""
+
+    return (
+        f"{label} contains unsupported fields: {sorted(unknown)}; "
+        f"accepted fields: {sorted(allowed)}"
+    )
+
+
 class CatalogError(ResearchSwarmError):
     pass
 
@@ -971,7 +980,7 @@ def validate_pending_input_request(
         unknown = set(value) - allowed
         if unknown:
             raise RouteValidationError(
-                f"pending input request contains unsupported fields: {sorted(unknown)}"
+                unsupported_fields_message("pending input request", unknown, allowed)
             )
         try:
             request = PendingInputRequest(
@@ -1061,7 +1070,7 @@ def validate_research_input_binding(
         unknown = set(value) - allowed
         if unknown:
             raise RouteValidationError(
-                f"research input binding contains unsupported fields: {sorted(unknown)}"
+                unsupported_fields_message("research input binding", unknown, allowed)
             )
         try:
             binding = ResearchInputBinding(
@@ -1140,7 +1149,9 @@ def validate_evidence_branch(value: EvidenceBranch | Mapping[str, Any]) -> Evide
         }
         unknown = set(value) - allowed
         if unknown:
-            raise RouteValidationError(f"branch contains unsupported fields: {sorted(unknown)}")
+            raise RouteValidationError(
+                unsupported_fields_message("branch", unknown, allowed)
+            )
         try:
             branch = EvidenceBranch(
                 branch_id=str(value["branch_id"]),
@@ -1214,7 +1225,9 @@ def validate_branch_attempt(value: BranchAttempt | Mapping[str, Any]) -> BranchA
         }
         unknown = set(value) - allowed
         if unknown:
-            raise RouteValidationError(f"attempt contains unsupported fields: {sorted(unknown)}")
+            raise RouteValidationError(
+                unsupported_fields_message("attempt", unknown, allowed)
+            )
         try:
             attempt = BranchAttempt(
                 attempt_id=str(value["attempt_id"]),

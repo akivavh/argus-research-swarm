@@ -11,6 +11,7 @@ import base64
 import json
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Literal, NotRequired, TypedDict
 
 from mcp.server import MCPServer
@@ -181,7 +182,7 @@ START_RESEARCH_DESCRIPTION = (
     "Start a durable run with request, idempotency_key, and preset, or an exact roster. "
     "Missing required owner inputs park at WAITING_FOR_INPUT unless per_case is true. "
     "Owner lines go in request.owner_context with provenance; local files go in request.local_sources. "
-    "Details: docs/operating-model.md."
+    "Details: research://docs/operating-model.md."
 )
 
 RESOLVE_ROSTER_DESCRIPTION = (
@@ -189,8 +190,10 @@ RESOLVE_ROSTER_DESCRIPTION = (
     "client_kind is CODEX, CLAUDE, CURSOR, CLI, or OTHER. "
     "Explicit members need profile_content_sha256 from get_profile. "
     "Missing focus fails ROSTER_FOCUS_REQUIRED. "
-    "Details: docs/operating-model.md."
+    "Details: research://docs/operating-model.md."
 )
+
+_OPERATING_MODEL_PATH = Path(__file__).resolve().parents[1] / "docs" / "operating-model.md"
 
 _ADVANCED_TOOL_NAMES = (
     "capabilities",
@@ -358,7 +361,7 @@ def create_server(
         topology: RosterTopology | None = None,
         panel_non_substitutability_reason: str | None = None,
     ) -> ResolveRosterResult:
-        """Resolve a CLIENT_SELECTED roster.v2. Details: docs/operating-model.md."""
+        """Resolve a CLIENT_SELECTED roster.v2. Details: research://docs/operating-model.md."""
 
         return current_service().resolve_roster(
             selecting_client=_json_object(selecting_client),
@@ -385,7 +388,7 @@ def create_server(
         owner_inputs: dict[str, str] | None = None,
         per_case: bool = False,
     ) -> dict[str, Any]:
-        """Start a durable run. Details: docs/operating-model.md."""
+        """Start a durable run. Details: research://docs/operating-model.md."""
 
         return current_service().start_research(
             request,
@@ -432,6 +435,7 @@ def create_server(
     ) -> dict[str, Any]:
         """Create a new durable run linked to a prior run as continuation_of.
 
+        Omitting roster and roster_sha256 inherits the prior run's roster.
         A terminal prior run's research-record.v1 is ingested as worker input.
         Do not copy findings from report.md; the structured record is the product.
         """
@@ -493,6 +497,15 @@ def create_server(
         """Verify the terminal run seal and every retained file digest."""
 
         return current_service().verify_run(run_id)
+
+    @server.resource(
+        "research://docs/operating-model.md",
+        name="operating-model",
+        description="Operator model for modes, presets, ceilings, and follow-up turns.",
+        mime_type="text/markdown",
+    )
+    def operating_model_resource() -> str:
+        return _OPERATING_MODEL_PATH.read_text(encoding="utf-8")
 
     @server.resource(
         "research://runs/{run_id}",
