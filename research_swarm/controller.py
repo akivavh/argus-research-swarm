@@ -189,6 +189,10 @@ _UNFINISHED_STOP_PREFIXES = (
     "inspecting",
     "continuing",
 )
+# Exact title only. A longer sentence that starts with the word is a
+# finished description ("searching official pages..."). The bare title
+# is the plan the WEB prompt forbids (canary rs_01M4AN7D1R27CGBC4CPJ1768VB).
+_UNFINISHED_EXACT = frozenset({"searching"})
 # Canary rs_01M12GCEZA0SZJD406Z4CY8RKC: Grok offloaded a 150-207 KB prompt
 # and the worker named that truncation as a gap. That is not a finished lot.
 _UNFINISHED_STOP_TOKENS = ("offload", "truncat", "before emitting")
@@ -222,6 +226,8 @@ def _stop_reason_is_unfinished(stop: str) -> bool:
     if raw in INITIAL_PHASE_EMPTY_STOP_REASONS:
         return True
     normalized = _normalize_stop_reason(raw)
+    if normalized.rstrip(".…") in _UNFINISHED_EXACT and len(normalized.split()) == 1:
+        return True
     if normalized in {"in progress", "tooling"}:
         return True
     if any(token in normalized for token in _UNFINISHED_STOP_TOKENS):

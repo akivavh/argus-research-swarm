@@ -609,6 +609,10 @@ def test_attempt_is_incomplete_matrix() -> None:
         "Filling remaining gaps before emitting the comparison.",
         "research_pass_started",
         "Continuing live retrieval of remaining pages",
+        # rs_01M4AN7D1R27CGBC4CPJ1768VB: stop_reason "searching" after
+        # searches and zero fetches. The WEB prompt already forbids it.
+        "searching",
+        "searching...",
     ):
         assert _stop_reason_is_unfinished(title) is True
         assert (
