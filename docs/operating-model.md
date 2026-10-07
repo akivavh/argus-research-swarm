@@ -176,7 +176,15 @@ Shipped: `everyday-decision` (four lenses: `PRIMARY_DOC_ANALYSIS`,
 `QUANTITATIVE_ANALYSIS` market, `QUANTITATIVE_ANALYSIS` cost/alternatives,
 `ADVERSARIAL_CHECK`; default ceiling 10 M tokens). Also
 `source-first-question`, `capability-audit`, and `option-comparison`
-(three lenses each, default ceiling 6 M tokens). `XSearch` is on the
+(three lenses each, default ceiling 6 M tokens). Also `contract-dispute`
+(four lenses: statutes and regulator pages, the provider's own terms,
+dated user outcomes, and an adversarial verifier; owner inputs
+`jurisdiction`, `provider`, `contract_dates`, `promised_vs_written`,
+`as_of`; default ceiling 6 M tokens). Its starter queries do not ask for
+shop listings. The preset tells the owner to redact names, contract
+numbers, and addresses; the lenses do not need them. The verifier must
+open the provider's primary document, including the withdrawal notice,
+before accepting a third-party claim about that provider. `XSearch` is on the
 community or user-report lens of those presets, not on every lens.
 Authoring template: [`templates/team-preset.template.json`](../templates/team-preset.template.json).
 
