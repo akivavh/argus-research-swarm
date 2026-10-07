@@ -127,7 +127,9 @@ def test_named_tool_without_executed_receipt_is_empty_and_retries() -> None:
     )
 
 
-def test_same_stop_with_an_executed_receipt_is_not_empty() -> None:
+def test_same_stop_with_an_executed_receipt_and_empty_payload_retries() -> None:
+    """Issue #240: a receipt plus an empty payload is a miss, not a finish."""
+
     shape = _load_fixture()
     receipt = _receipt(
         shape,
@@ -141,7 +143,11 @@ def test_same_stop_with_an_executed_receipt_is_not_empty() -> None:
         ),
     )
     assert _receipt_tool_count(receipt) == 1
-    assert initial_phase_empty_retry_step(_output(shape), receipt) is None
+    assert _stop_reason_is_unfinished(shape["stop_reason"]) is False
+    assert (
+        initial_phase_empty_retry_step(_output(shape), receipt)
+        == EMPTY_LENS_RETRY_INSTRUCTION
+    )
 
 
 def test_named_tool_without_receipts_but_with_claims_is_not_empty() -> None:

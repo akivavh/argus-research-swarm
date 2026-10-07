@@ -126,10 +126,15 @@ def test_failed_websearch_update_is_dropped_and_sibling_stays(fixture_name: str)
     assert receipts[0]["tool_name"] == "WebSearch"
     assert receipts[0]["result_sha256"]
     kept = _receipt(receipts)
-    assert initial_phase_empty_retry_step(
-        {"stop_reason": _STOP, "claims": [], "sources": [], "gaps": []},
-        kept,
-    ) is None
+    # The failed search is gone. The kept receipt still has an empty payload,
+    # so issue #240 retries it. The title is not what decides.
+    assert (
+        initial_phase_empty_retry_step(
+            {"stop_reason": _STOP, "claims": [], "sources": [], "gaps": []},
+            kept,
+        )
+        == EMPTY_LENS_RETRY_INSTRUCTION
+    )
 
 
 @pytest.mark.parametrize(

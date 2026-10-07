@@ -103,7 +103,7 @@ Author a new preset from [`templates/team-preset.template.json`](templates/team-
 
 ## Empty-lens retries
 
-A lens that stops after one turn, or returns a plan with no tool receipts, is not a finished title. The controller retries that member on the same session, up to a sealed cap of 5 attempts. The first attempt opens the session; every later retry resumes it. After that cap, a team preset parks `PARTIAL_ROSTER`. A roster without a preset spends the fifth attempt as a reassignment onto a sibling that already has claims. The run's usage ceiling is unchanged. The receipt still reports `initial_phase_empty_by_profile_id`.
+A lens that stops after one turn, returns a plan with no tool receipts, or uses tools and still returns no claims, no gaps, and no retrieved sources is not a finished title, whatever `stop_reason` says. A gap is the explicit nothing-to-report; the title is not. The controller retries that member on the same session, up to a sealed cap of 5 attempts. The first attempt opens the session; every later retry resumes it. After that cap, a team preset parks `PARTIAL_ROSTER`. A roster without a preset spends the fifth attempt as a reassignment onto a sibling that already has claims. The run's usage ceiling is unchanged. The receipt still reports `initial_phase_empty_by_profile_id`.
 
 ## Requirements
 
