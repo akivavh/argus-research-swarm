@@ -769,8 +769,10 @@ run. Three observed causes:
 3. A malformed `source_id` (e.g. an empty prefix producing `SRC--<hash>`).
 
 The runtime retries `SOURCE_PARENT_MISSING` **once** at the worker boundary
-(`CONTRACT_RETRY_CODES` in `controller.py`). A second miss blocks that
-branch alone; siblings are preserved. The budget is shared across the
+(`CONTRACT_RETRY_CODES` in `controller.py`). Sources appended earlier in
+that same rejected batch are rolled back with it. They are not part of the
+run ledger, and a later lens retry does not carry their source ids. A
+second miss blocks that branch alone; siblings are preserved. The budget is shared across the
 contract codes: a `SOURCE_PARENT_MISSING` followed by an
 `INITIAL_PHASE_EMPTY` is two misses on that branch, not one each. Retrieval
 has already sealed the attempt `COMPLETED`; the retry is a new attempt id.

@@ -4909,9 +4909,11 @@ class ResearchController:
                 self._validate_source_graph(
                     source_index, result.source_aliases, roots=roots
                 )
-        except ControllerError as exc:
-            if exc.code == "SOURCE_GRAPH_CYCLE":
-                _restore_source_merge()
+        except ControllerError:
+            # A rejected batch must not leave the nodes it appended. A later
+            # lens retry copies result.sources into its prompt and cites those
+            # ids; the parent then exists only on the failed attempt (#238).
+            _restore_source_merge()
             raise
         return added
 
