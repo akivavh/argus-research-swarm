@@ -241,6 +241,37 @@ def test_real_undeclared_local_locator_still_fails_closed(locator: str) -> None:
     assert failure.value.code == "UNDECLARED_LOCAL_SOURCE"
 
 
+def test_price_per_month_and_slash_word_are_not_local_paths() -> None:
+    parsed = validate_research_request(
+        _request(
+            "The written price is 39,99 €/mes after the promo. "
+            "The notice points at /word for the definition."
+        )
+    )
+
+    assert parsed.local_sources == ()
+
+
+@pytest.mark.parametrize(
+    "locator",
+    [
+        r"C:\Users\akiva\notes.md",
+        "/tmp/notes.md",
+        "/etc/passwd",
+    ],
+)
+def test_prose_price_does_not_hide_a_real_local_path(locator: str) -> None:
+    with pytest.raises(IntakeError) as failure:
+        validate_research_request(
+            _request(f"The written price is 39,99 €/mes. Audit {locator}.")
+        )
+
+    assert failure.value.code == "UNDECLARED_LOCAL_SOURCE"
+    text = str(failure.value)
+    assert "/mes" not in text
+    assert "/word" not in text
+
+
 def test_different_absolute_source_with_same_basename_is_not_declared(
     tmp_path: Path,
 ) -> None:

@@ -81,7 +81,7 @@ _WINDOWS_DRIVE_AUDIT = re.compile(
     re.IGNORECASE,
 )
 _POSIX_AUDIT_ABSOLUTE = re.compile(
-    r"(?<![\w:])/(?!/)[^<>\r\n\"'`]*?\.(?:canvas|md|json|pdf)\b",
+    r"(?<![\w:])/(?!/)[^\s<>\r\n\"'`]*?\.(?:canvas|md|json|pdf)\b",
     re.IGNORECASE,
 )
 _WINDOWS_ABSOLUTE = re.compile(r"(?<![\w:])(?:[A-Za-z]:[\\/]|\\\\)[^\s<>\"'`|]+")
@@ -650,6 +650,11 @@ def _looks_like_local_path(value: str) -> bool:
         # the rule intentionally covers every other bare filename as well.
         return False
     posix = PurePosixPath(value)
+    # `39,99 €/mes` and an in-prose `/word` are one slash plus one word.
+    # A locator has another segment (`/tmp/notes.md`, `/etc/passwd`) or a suffix.
+    names = [part for part in posix.parts if part != "/"]
+    if posix.is_absolute() and len(names) == 1 and not posix.suffix:
+        return False
     return bool(
         windows.is_absolute()
         or posix.is_absolute()

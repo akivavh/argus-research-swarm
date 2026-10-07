@@ -83,7 +83,7 @@ A preset is a frozen roster plus a request skeleton for one topology (currently 
 
 It expands at intake into an exact `roster.v2` and a full request: four lenses, standing constraints, a 10 M token ceiling, an owner-input questionnaire, and a brief-shaped deliverable. The sealed `request.v1.json` records `preset.preset_id`, `preset.version` and `preset.content_sha256`.
 
-Shipped presets: `everyday-decision` (a purchase: constraints, live prices, cost, verifier); `source-first-question` (primary sources and dated community reports); `capability-audit` (what a named tool can do beyond current usage); `option-comparison` (named options for one purpose).
+Shipped presets: `everyday-decision` (a purchase: constraints, live prices, cost, verifier); `source-first-question` (primary sources and dated community reports); `capability-audit` (what a named tool can do beyond current usage); `option-comparison` (named options for one purpose); `contract-dispute` (a consumer-contract dispute: statutes and regulator pages, the provider's own terms, dated user outcomes, and a verifier that opens the provider's primary document before accepting a third-party claim).
 
 ```bash
 research-swarm presets list

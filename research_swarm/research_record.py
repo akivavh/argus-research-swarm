@@ -443,6 +443,43 @@ def write_prior_research_record(archive: Any, ingest: Mapping[str, Any]) -> None
     archive.write_atomic(PRIOR_RECORD_RELATIVE_PATH, dict(ingest))
 
 
+_PRIMARY_PAGE_KINDS = frozenset({"material", "corroborating", "contradictory"})
+
+
+def primary_page_claim_count(record: Mapping[str, Any]) -> int:
+    """Claims whose evidence was retrieved from a retained primary page.
+
+    Adoption counts a second-lens cross-check. This counts a different fact:
+    the claim is bound to a page that was opened and kept (material,
+    corroborating, or contradictory), not to a lead or an unopened snippet.
+    """
+
+    sources: dict[str, Mapping[str, Any]] = {}
+    for row in record.get("sources") or []:
+        if not isinstance(row, Mapping):
+            continue
+        source_id = str(row.get("source_id") or "").strip()
+        if source_id:
+            sources[source_id] = row
+    counted: set[str] = set()
+    for packet in record.get("evidence") or []:
+        if not isinstance(packet, Mapping) or packet.get("retrieved") is not True:
+            continue
+        claim_id = str(packet.get("claim_id") or "").strip()
+        source_id = str(packet.get("source_id") or "").strip()
+        if not claim_id or not source_id or claim_id in counted:
+            continue
+        source = sources.get(source_id)
+        if not isinstance(source, Mapping):
+            continue
+        if source.get("access_state") != "retrieved":
+            continue
+        if source.get("kind") not in _PRIMARY_PAGE_KINDS:
+            continue
+        counted.add(claim_id)
+    return len(counted)
+
+
 def render_report(record: Mapping[str, Any]) -> str:
     """Project the canonical record into the human markdown view."""
 
@@ -455,7 +492,8 @@ def render_report(record: Mapping[str, Any]) -> str:
         report = (
             f"# Research result\n\n{recommendation['summary']}\n\n"
             f"Decision: `{recommendation['decision']}`\n\n"
-            f"Confidence: {synthesis['confidence']:.3f}\n\n"
+            f"Confidence: {synthesis['confidence']:.3f} · "
+            f"Primary-page claims: {primary_page_claim_count(record)}\n\n"
             f"Stop reason: {synthesis['stop_reason']}\n"
             f"{ResearchService._owner_context_section(record)}"
             f"{ResearchService._ledger_findings_section(record)}"
