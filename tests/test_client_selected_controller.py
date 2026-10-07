@@ -2889,8 +2889,23 @@ def test_client_selected_in_progress_with_fabricated_claims_is_not_completed(
 def test_client_selected_genuine_empty_search_is_completed_absence(
     tmp_path: Path,
 ) -> None:
+    """A gap is the explicit nothing-to-report. A bare empty payload is #240."""
+
     genuine_empty = {
-        "output": output(stop_reason="No novel useful next action remains."),
+        "output": output(
+            stop_reason="No novel useful next action remains.",
+            gaps=[
+                {
+                    "gap_id": "nothing-open",
+                    "claim_id": None,
+                    "source_ids": [],
+                    "cause": "Open sources do not contain a citable page for this question.",
+                    "exact_action": "Record the open-source search as empty and do not invent a source.",
+                    "decision_change": "The panel can seal without a citation from this lens.",
+                    "actionable": True,
+                }
+            ],
+        ),
         "tool_names": ["WebSearch"],
         "num_turns": 2,
     }

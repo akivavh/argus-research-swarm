@@ -517,17 +517,30 @@ empty. Either way the member is listed in `failed_branches`.
 
 `stop_reason` is **not** a closed enum. The worker schema declares it as a
 free string (`minLength: 1`) so a finished title can carry information an
-enum would drop. Classification is `initial_phase_empty_retry_step` in
-`controller.py`, three cooperating checks:
+enum would drop. The schema also has no field for "open sources were
+checked and there is nothing to report". That declaration is a gap. A
+finished-sounding title and a progress title are the same payload when
+claims, gaps, verification results, and retrieved sources are all absent.
+Classification is `initial_phase_empty_retry_step` in `controller.py`:
 
 1. Exact literals `in_progress` and `tooling` (`INITIAL_PHASE_EMPTY_STOP_REASONS`).
 2. `_stop_reason_is_unfinished`: those literals after normalization, plus
    progress titles (`Starting…`, `Reading assigned…`, `Inspecting…`) and
-   tokens `offload` / `truncat`.
-3. Fallback: zero tools and `num_turns <= 1`. For `grok-cli`, zero tools
+   tokens `offload` / `truncat`. The prefix list is not extended for new
+   verbs. Issue #234's bare `searching` title is the empty-payload rule
+   below, not another prefix.
+3. An executed tool receipt whose payload has no claims, no gaps, no
+   verification results, no branch proposals, no coverage rows, and no
+   source with `access_state: retrieved`. The title does not matter
+   (`Fetching …` on #240, `searching` on #234, or any other sentence).
+   A gap, a claim, a proposal, a coverage row, or a retrieved source
+   paired with a claim or a gap is not this miss.
+4. Fallback: zero tools and `num_turns <= 1`. For `grok-cli`, zero tools
    regardless of turn count. This is what caught `init` and
    `Starting retrieval…` on `rs_01M1GHD893X0ZRY3H31TCC1VAB` — those
-   strings are not in the literal set.
+   strings are not in the literal set. `TOOL_CONTRACT_NONE` stays a
+   finished lot when it was not handed local documents: that contract
+   cannot search open sources.
 
 If you see many of these, the worker returned a plan or a progress title
 instead of using tools. `final/run-receipt.v1.json` counts them per

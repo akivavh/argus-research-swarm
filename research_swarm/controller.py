@@ -189,10 +189,6 @@ _UNFINISHED_STOP_PREFIXES = (
     "inspecting",
     "continuing",
 )
-# Exact title only. A longer sentence that starts with the word is a
-# finished description ("searching official pages..."). The bare title
-# is the plan the WEB prompt forbids (canary rs_01M4AN7D1R27CGBC4CPJ1768VB).
-_UNFINISHED_EXACT = frozenset({"searching"})
 # Canary rs_01M12GCEZA0SZJD406Z4CY8RKC: Grok offloaded a 150-207 KB prompt
 # and the worker named that truncation as a gap. That is not a finished lot.
 _UNFINISHED_STOP_TOKENS = ("offload", "truncat", "before emitting")
@@ -226,8 +222,6 @@ def _stop_reason_is_unfinished(stop: str) -> bool:
     if raw in INITIAL_PHASE_EMPTY_STOP_REASONS:
         return True
     normalized = _normalize_stop_reason(raw)
-    if normalized.rstrip(".…") in _UNFINISHED_EXACT and len(normalized.split()) == 1:
-        return True
     if normalized in {"in progress", "tooling"}:
         return True
     if any(token in normalized for token in _UNFINISHED_STOP_TOKENS):
@@ -245,10 +239,11 @@ def _worker_output_fails_contract(
     """True when a finished-looking lens left no ingestible contract payload.
 
     A retrieved source with neither a claim nor a gap spent the lens and
-    wrote nothing a downstream run can ingest. An honest empty search has
-    no retrieved sources. A BATCHES worker that was handed
-    local_source_documents is not a search: zero claims and zero gaps
-    means it did not look at its lot.
+    wrote nothing a downstream run can ingest. A payload with no retrieved
+    sources is not this miss: when tools ran, that payload is the empty-lens
+    retry. A gap is the explicit nothing-to-report. A BATCHES worker that
+    was handed local_source_documents is not a search: zero claims and zero
+    gaps means it did not look at its lot.
     """
 
     claims = output.get("claims") or []
@@ -259,6 +254,31 @@ def _worker_output_fails_contract(
         return True
     sources = output.get("sources") or []
     return any(
+        isinstance(row, Mapping) and row.get("access_state") == "retrieved"
+        for row in sources
+    )
+
+
+def _executed_payload_is_empty(output: Mapping[str, Any]) -> bool:
+    """True when the payload has nothing a downstream run can ingest.
+
+    The schema cannot say "open sources were checked and there is nothing
+    to report" except with a gap. ``stop_reason`` is a free string, so the
+    title is not that declaration. A branch proposal or a coverage row is a
+    structured result, not this miss. Issue #234's bare ``searching`` title
+    is this same empty payload, not another prefix.
+    """
+
+    if (
+        output.get("claims")
+        or output.get("gaps")
+        or output.get("verification_results")
+        or output.get("branch_proposals")
+        or output.get("coverage")
+    ):
+        return False
+    sources = output.get("sources") or []
+    return not any(
         isinstance(row, Mapping) and row.get("access_state") == "retrieved"
         for row in sources
     )
@@ -309,9 +329,12 @@ def initial_phase_empty_retry_step(
     sent for one reason and recorded for another.
 
     The worker schema leaves `stop_reason` a free string. Classification is
-    the literal set, `_stop_reason_is_unfinished`, and the structural
-    fallback: zero executed receipts and no claims. Named tools and the
-    wording of a progress title are not that fallback.
+    the literal set, `_stop_reason_is_unfinished`, an executed tool receipt
+    whose payload has no claims, gaps, verification results, proposals,
+    coverage, or retrieved sources, and the structural fallback of zero
+    executed receipts and no
+    claims. The prefix list is not extended for new verbs. Named tools are
+    not that fallback.
     """
 
     if _worker_output_fails_contract(
@@ -328,6 +351,8 @@ def initial_phase_empty_retry_step(
     if receipt.tool_contract == TOOL_CONTRACT_NONE:
         return None
     tools = _receipt_tool_count(receipt)
+    if tools > 0 and _executed_payload_is_empty(output):
+        return EMPTY_LENS_RETRY_INSTRUCTION
     num_turns = receipt.num_turns
     claims = output.get("claims") or []
     if tools == 0 and not claims:
@@ -2574,13 +2599,16 @@ class ResearchController:
         Frozen NONE never retries for missing tools: that path has no tools
         by contract. A BATCHES NONE worker handed local_source_documents
         still fails if it emits neither a claim nor a gap — that is not an
-        honest empty search. Scripted fixtures that omit num_turns stay
-        COMPLETED unless the assigned-document contract fails. Grok-cli
-        with zero executed receipts and no claims is incomplete even if
-        stop_reason looks finished. Named tools are not receipts. A
-        plan-like stop_reason is incomplete even after tools. ASSIGNED
-        always has URLs, so zero executed receipts is incomplete the same
-        as WEB.
+        honest empty search. An explicit nothing-to-report is a gap. An
+        executed receipt whose payload has no claims, gaps, verification
+        results, proposals, coverage, or retrieved sources is empty
+        whatever the title says.
+        Scripted fixtures that omit num_turns stay COMPLETED unless the
+        assigned-document contract fails. Grok-cli with zero executed
+        receipts and no claims is incomplete even if stop_reason looks
+        finished. Named tools are not receipts. A plan-like stop_reason is
+        incomplete even after tools. ASSIGNED always has URLs, so zero
+        executed receipts is incomplete the same as WEB.
         """
 
         return (
