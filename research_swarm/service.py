@@ -1807,6 +1807,9 @@ class ResearchService:
         self, run_id: str, *, include_record: bool = False
     ) -> dict[str, Any]:
         catalog, record, satellite = self._resolve_run(run_id)
+        if not satellite and self._cancel_without_live_lease(record):
+            self._finalize_orphaned_cancel(run_id)
+            record = self._get(run_id)
         response = self._run_response(record, catalog=catalog, satellite=satellite)
         if response["state"] in TERMINAL_STATES:
             parsed, seal = self._load_terminal_record(
@@ -2089,6 +2092,10 @@ class ResearchService:
         except Exception as exc:
             raise self._translate(exc) from exc
         for record in records:
+            if self._cancel_without_live_lease(record):
+                orphan_id = str(_plain(record)["run_id"])
+                self._finalize_orphaned_cancel(orphan_id)
+                record = self._get(orphan_id)
             response = self._run_response(record, catalog=self.catalog, satellite=False)
             seen.add(response["run_id"])
             merged.append(response)
@@ -2892,6 +2899,93 @@ class ResearchService:
             return True
         return expires <= now
 
+    def _cancel_without_live_lease(self, record: Any) -> bool:
+        """True when cancel was requested and no supervisor still holds the run."""
+
+        value = _plain(record)
+        if not value.get("cancel_requested"):
+            return False
+        if str(value.get("state", "")).upper() not in {"QUEUED", "RUNNING"}:
+            return False
+        return not self._supervisor_lease_is_live(value)
+
+    @staticmethod
+    def _supervisor_lease_is_live(value: Mapping[str, Any]) -> bool:
+        if not value.get("lease_owner"):
+            return False
+        expires_at = value.get("lease_expires_at")
+        if not isinstance(expires_at, str) or not expires_at.strip():
+            return False
+        try:
+            expires = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        return expires > datetime.now(timezone.utc)
+
+    def _finalize_orphaned_cancel(self, run_id: str) -> None:
+        """Seal CANCELLED when the supervisor that would have stopped workers is gone.
+
+        Does not construct a provider and does not call the launcher.
+        """
+
+        record = self._get(run_id)
+        if not self._cancel_without_live_lease(record):
+            return
+        supervisor_id = f"sup-{uuid.uuid4().hex}"
+        try:
+            lease = self.catalog.acquire_lease(run_id, supervisor_id, ttl_seconds=60)
+        except Exception as exc:
+            translated = self._translate(exc)
+            if translated.code in {"LEASE_HELD", "RUN_TERMINAL"}:
+                return
+            raise translated from exc
+        lease_data = _plain(lease)
+        token = lease_data.get("fencing_token")
+        lease_token = str(lease_data.get("token") or "")
+        try:
+            current = _plain(self._get(run_id))
+            # The lease just acquired is ours. Liveness here would always be true.
+            if not current.get("cancel_requested"):
+                return
+            if str(current.get("state", "")).upper() not in {"QUEUED", "RUNNING"}:
+                return
+            try:
+                checkpoint = self.catalog.load_checkpoint(
+                    run_id,
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                )
+            except Exception:
+                checkpoint = None
+            result = dict(checkpoint) if isinstance(checkpoint, dict) else {"run_id": run_id}
+            result["state"] = "CANCELLED"
+            result["stop_reason"] = result.get("stop_reason") or "cooperative cancellation"
+            result["reason"] = "cancel requested and the supervisor lease is not live"
+            if not isinstance(result.get("request"), Mapping):
+                request_path = self.catalog.archive(run_id).path / "request.v1.json"
+                try:
+                    loaded = json.loads(request_path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                    loaded = None
+                if isinstance(loaded, dict):
+                    result["request"] = loaded
+            now = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+            attempts = result.get("attempts")
+            if isinstance(attempts, list):
+                for attempt in attempts:
+                    if isinstance(attempt, dict) and attempt.get("status") in {"PLANNED", "RUNNING"}:
+                        attempt["status"] = "CANCELLED"
+                        attempt["finished_at"] = now
+                        attempt["outcome"] = {
+                            "code": "RUN_CANCELLED",
+                            "message": "operator cancel sealed this attempt after the supervisor lease ended",
+                        }
+            self._finalize(run_id, "CANCELLED", result, token)
+        finally:
+            self._release_lease(run_id, supervisor_id, lease_token)
+
     def verify_run(self, run_id: str) -> dict[str, Any]:
         try:
             result = self.catalog.verify_run(
@@ -3041,11 +3135,35 @@ class ResearchService:
             finally:
                 self._release_lease(run_id, supervisor_id, lease_token)
             return
+        cancel_event = threading.Event()
+        stop_cancel_watch = threading.Event()
+
+        def watch_cancel() -> None:
+            from .provider import CANCEL_POLL_INTERVAL_SECONDS
+
+            while not stop_cancel_watch.is_set():
+                try:
+                    current = _plain(
+                        self.catalog.get_run(
+                            run_id,
+                            owner_id=self.owner_id,
+                            client_id=self.client_id,
+                        )
+                    )
+                except Exception:
+                    current = {}
+                if current.get("cancel_requested"):
+                    cancel_event.set()
+                    return
+                if stop_cancel_watch.wait(CANCEL_POLL_INTERVAL_SECONDS):
+                    return
+
         controller = self._make_controller(
             run_id,
             supervisor_id=supervisor_id,
             lease_token=lease_token,
             fencing_token=token,
+            cancel_requested=cancel_event.is_set,
         )
         checkpoint = self.catalog.load_checkpoint(
             run_id,
@@ -3080,6 +3198,12 @@ class ResearchService:
             daemon=True,
         )
         heartbeat_thread.start()
+        cancel_thread = threading.Thread(
+            target=watch_cancel,
+            name=f"research-swarm-cancel-{run_id}",
+            daemon=True,
+        )
+        cancel_thread.start()
         try:
             try:
                 result = controller.execute(
@@ -3092,11 +3216,26 @@ class ResearchService:
                     prior_research_record=prior_research_record,
                 )
             except _CooperativeCancel:
-                result = {
-                    "run_id": run_id,
-                    "state": "CANCELLED",
-                    "reason": "cooperative cancellation",
-                }
+                try:
+                    preserved = self.catalog.load_checkpoint(
+                        run_id,
+                        owner_id=self.owner_id,
+                        client_id=self.client_id,
+                    )
+                except Exception:
+                    preserved = None
+                if isinstance(preserved, dict) and preserved.get("attempts"):
+                    result = dict(preserved)
+                    result["state"] = "CANCELLED"
+                    result["stop_reason"] = (
+                        result.get("stop_reason") or "cooperative cancellation"
+                    )
+                else:
+                    result = {
+                        "run_id": run_id,
+                        "state": "CANCELLED",
+                        "reason": "cooperative cancellation",
+                    }
             if heartbeat_errors:
                 raise ServiceError(
                     "LEASE_HEARTBEAT_FAILED",
@@ -3136,7 +3275,9 @@ class ResearchService:
                 result_data["error"] = error
         finally:
             stop_heartbeat.set()
+            stop_cancel_watch.set()
             heartbeat_thread.join(timeout=5)
+            cancel_thread.join(timeout=2)
         from .models import ArchiveError
 
         try:
@@ -3342,6 +3483,7 @@ class ResearchService:
         supervisor_id: str,
         lease_token: str,
         fencing_token: int,
+        cancel_requested: Callable[[], bool] | None = None,
     ) -> Any:
         if self._controller_factory is not None:
             return self._controller_factory(self.root, self.catalog)
@@ -3479,6 +3621,7 @@ class ResearchService:
                     cwd=provider_workspace,
                     timeout_seconds=None,
                     artifact_fetcher=HostSourceFetcher(),
+                    cancel_requested=cancel_requested,
                 )
 
         from .profiles import ProfileRegistry
@@ -4724,6 +4867,7 @@ class ResearchService:
             "run_id": run_id,
             "uri": f"research://runs/{run_id}",
             "state": state,
+            "cancel_requested": bool(value.get("cancel_requested")),
             "poll_after_ms": 0 if state in TERMINAL_STATES else POLL_AFTER_MS,
             "continuation_of": value.get("continuation_of"),
             "created_at": value.get("created_at"),

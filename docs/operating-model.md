@@ -972,6 +972,13 @@ Terminal states include COMPLETED, FAILED, BLOCKED, CANCELLED. FAILED and
 BLOCKED usually keep the ledger; see
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md#reprocessing-a-failed-run).
 
+`cancel_research` sets `cancel_requested`. A live supervisor terminates that
+run's in-flight worker process tree within about one second; the termination
+call is bounded by 30 seconds. The run seals `CANCELLED` without waiting for
+the attempt, and each cut attempt keeps the usage flushed before the cut.
+`get` keeps showing `cancel_requested`. When the supervisor lease is missing
+or expired, the next `get` or `list` seals `CANCELLED` and does not start workers.
+
 Canonical product: `final/research-record.v1.json`. Also present:
 `final/claims.json`, `final/sources.json`, `final/gaps.json`,
 `final/run-receipt.v1.json`. `verify_run` checks the seal; it is not a
