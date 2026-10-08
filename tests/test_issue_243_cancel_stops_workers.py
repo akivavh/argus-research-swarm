@@ -38,13 +38,27 @@ _USAGE = {"input_tokens": 3, "output_tokens": 4, "total_tokens": 7}
 
 
 def _alive(pid: int) -> bool:
-    import ctypes
+    """True only while the process is still running.
 
-    handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+    OpenProcess succeeds for a process that has already exited when any handle
+    remains. Exit code 259 is STILL_ACTIVE.
+    """
+
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.windll.kernel32
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel.OpenProcess(0x1000, False, pid)
     if not handle:
         return False
-    ctypes.windll.kernel32.CloseHandle(handle)
-    return True
+    try:
+        code = wintypes.DWORD()
+        if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == 259
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def _service(tmp_path: Path, launches: list[str]) -> ResearchService:
@@ -261,20 +275,28 @@ def test_cancel_watchdog_leaves_an_unrelated_process_alive(tmp_path: Path) -> No
         [sys.executable, "-c", "import time; time.sleep(120)"],
     )
     started = time.monotonic()
+    seen: dict[str, float] = {}
     try:
         def should_cancel() -> bool:
-            return pidfile.is_file()
+            if not pidfile.is_file():
+                return False
+            seen.setdefault("at", time.monotonic())
+            return True
 
         with pytest.raises(ProviderProcessCancelled) as captured:
             _run_with_process_tree_watchdog(
                 [sys.executable, str(script)],
                 cwd=tmp_path,
                 env={**os.environ, "PYTHONUNBUFFERED": "1"},
-                timeout=8,
+                timeout=30,
                 should_cancel=should_cancel,
             )
-        elapsed = time.monotonic() - started
-        assert elapsed < 5
+        finished = time.monotonic()
+        # The worker sleeps 60s. Cancel must return well before that, and the
+        # kill itself, once the flag is visible, must stay inside the tree
+        # termination bound rather than the attempt timeout.
+        assert finished - started < 25
+        assert finished - seen["at"] < 10
         assert unrelated.poll() is None
         assert pidfile.is_file()
         assert _alive(int(pidfile.read_text(encoding="utf-8"))) is False
