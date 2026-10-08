@@ -131,6 +131,9 @@ EMPTY_END_TURN_EXECUTE_NOW_ASSIGNED = (
 )
 PROCESS_TREE_TERMINATION_TIMEOUT_SECONDS = 30
 PROCESS_TREE_DRAIN_TIMEOUT_SECONDS = 5
+# Supervisor and in-flight worker polls. The termination call itself is bounded
+# by PROCESS_TREE_TERMINATION_TIMEOUT_SECONDS.
+CANCEL_POLL_INTERVAL_SECONDS = 1.0
 # Security rules once: host flags enforce sandbox/Sci-Hub; prose stays short.
 TRUNCATED_FETCH_INSTRUCTION = (
     "A truncated WebFetch (TRUNCATED, or grok web_fetch content truncated) "
@@ -414,14 +417,48 @@ def _terminate_process_tree(process: subprocess.Popen[str]) -> str:
         return "posix_process_kill_fallback"
 
 
+def _raise_process_cancelled(process: subprocess.Popen[str]) -> None:
+    """Terminate this Popen tree and raise with whatever stdout was flushed."""
+
+    termination = _terminate_process_tree(process)
+    drain_state = "complete"
+    try:
+        stdout, stderr = process.communicate(timeout=PROCESS_TREE_DRAIN_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as drain_exc:
+        drain_state = "timed_out"
+        stdout = drain_exc.output or ""
+        stderr = drain_exc.stderr or ""
+        try:
+            process.kill()
+        except OSError:
+            pass
+        for stream in (getattr(process, "stdout", None), getattr(process, "stderr", None)):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+    raise ProviderProcessCancelled(
+        stdout=stdout or "",
+        stderr=stderr or "",
+        termination=termination,
+        drain=drain_state,
+    )
+
+
 def _run_with_process_tree_watchdog(
     command: Sequence[str],
     *,
     cwd: Path | None,
     env: Mapping[str, str],
     timeout: int,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a production CLI process with a hard, tree-aware watchdog."""
+    """Run a production CLI process with a hard, tree-aware watchdog.
+
+    ``should_cancel`` polls about once a second. When it is true, only this
+    process tree is terminated (PID and descendants, never by executable name).
+    """
 
     popen_options: dict[str, Any] = {
         "cwd": cwd,
@@ -434,8 +471,31 @@ def _run_with_process_tree_watchdog(
         popen_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         popen_options["start_new_session"] = True
+    if should_cancel is not None and should_cancel():
+        raise ProviderProcessCancelled(
+            stdout="",
+            stderr="",
+            termination="not_started",
+            drain="complete",
+        )
     process = subprocess.Popen(list(command), **popen_options)
     try:
+        if should_cancel is not None:
+            deadline = time.monotonic() + timeout
+            while True:
+                if should_cancel():
+                    _raise_process_cancelled(process)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(list(command), timeout)
+                slice_timeout = min(CANCEL_POLL_INTERVAL_SECONDS, remaining)
+                try:
+                    stdout, stderr = process.communicate(timeout=slice_timeout)
+                except subprocess.TimeoutExpired:
+                    continue
+                return subprocess.CompletedProcess(
+                    list(command), process.returncode, stdout, stderr
+                )
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         termination = _terminate_process_tree(process)
@@ -768,6 +828,24 @@ class ProviderError(RuntimeError):
         self.ambiguous = ambiguous
         self.details = details
         super().__init__(f"{code}: {message}")
+
+
+class ProviderProcessCancelled(Exception):
+    """Operator cancel terminated one provider process tree by its own PID."""
+
+    def __init__(
+        self,
+        *,
+        stdout: str,
+        stderr: str,
+        termination: str,
+        drain: str,
+    ) -> None:
+        self.stdout = stdout
+        self.stderr = stderr
+        self.termination = termination
+        self.drain = drain
+        super().__init__(termination)
 
 
 def _provider_error_from_isolation(exc: GrokIsolationError) -> ProviderError:
@@ -1747,6 +1825,7 @@ class GrokCLIProvider:
         isolation_context: GrokIsolationContext | None = None,
         allow_unisolated_test_provider: bool = False,
         invocation_authorizer: Callable[[ProviderInvocation], Mapping[str, Any]] | None = None,
+        cancel_requested: Callable[[], bool] | None = None,
     ) -> None:
         if requested_model != REQUESTED_MODEL:
             raise ProviderError(
@@ -1776,6 +1855,7 @@ class GrokCLIProvider:
         self._isolation_context = isolation_context
         self._allow_unisolated_test_provider = allow_unisolated_test_provider
         self._invocation_authorizer = invocation_authorizer
+        self._cancel_requested = cancel_requested
         if allow_unisolated_test_provider and (
             runner is subprocess.run or (catalog_runner is None or catalog_runner is subprocess.run)
         ):
@@ -2017,15 +2097,18 @@ class GrokCLIProvider:
         env: Mapping[str, str],
         timeout: int | None = None,
         catalog: bool = False,
+        honor_cancel: bool = False,
     ) -> subprocess.CompletedProcess[str]:
         runner = self._catalog_runner if catalog else self._runner
         effective_timeout = timeout or self.timeout_seconds
+        should_cancel = self._cancel_requested if honor_cancel else None
         if runner is subprocess.run:
             return _run_with_process_tree_watchdog(
                 command,
                 cwd=self.cwd,
                 env=env,
                 timeout=effective_timeout,
+                should_cancel=should_cancel,
             )
         # Injectable runners keep the boundary deterministic and zero-network
         # in tests; production always takes the Popen/tree-watchdog path above.
@@ -2517,7 +2600,61 @@ class GrokCLIProvider:
 
         for call_index in (1, 2):
             try:
-                completed = self._run_command(command, env=env)
+                completed = self._run_command(command, env=env, honor_cancel=True)
+            except ProviderProcessCancelled as exc:
+                raw_stdout = (exc.stdout or "").encode("utf-8")
+                stderr_bytes = (exc.stderr or "").encode("utf-8")
+                usage = _usage_from_terminal_output(exc.stdout or "")
+                tokens = usage.get("total_tokens")
+                _write_once(provider_dir / "stdout.captured.txt", raw_stdout)
+                if isinstance(tokens, int) and not isinstance(tokens, bool):
+                    envelope: dict[str, Any] = {
+                        "stopReason": "cancelled",
+                        "usage": {
+                            "input_tokens": usage.get("input_tokens"),
+                            "output_tokens": usage.get("output_tokens"),
+                            "total_tokens": tokens,
+                        },
+                    }
+                    cost = usage.get("cost")
+                    if isinstance(cost, (int, float)) and not isinstance(cost, bool):
+                        envelope["total_cost_usd"] = cost
+                    stdout_bytes = (
+                        json.dumps(envelope, ensure_ascii=False, separators=(",", ":")) + "\n"
+                    ).encode("utf-8")
+                else:
+                    stdout_bytes = b""
+                persist_identity()
+                if not isinstance(tokens, int) or isinstance(tokens, bool):
+                    captured_stdout = provider_dir / "stdout.json"
+                    if captured_stdout.is_file():
+                        captured_stdout.unlink()
+                _write_once(
+                    provider_dir / "terminal.json",
+                    _canonical_bytes(
+                        {
+                            "state": "cancelled",
+                            "process_tree_termination": exc.termination,
+                            "process_tree_drain": exc.drain,
+                            "stdout_sha256": _sha256_bytes(stdout_bytes),
+                            "stderr_sha256": _sha256_bytes(stderr_bytes),
+                            "finished_at": _utc_now(),
+                        }
+                    ),
+                )
+                details: dict[str, Any] = {
+                    "usage": usage,
+                    "process_tree_termination": exc.termination,
+                }
+                if isinstance(tokens, int) and not isinstance(tokens, bool):
+                    details["total_tokens"] = tokens
+                elif usage.get("missing_reason"):
+                    details["usage_missing_reason"] = usage.get("missing_reason")
+                raise ProviderError(
+                    "RUN_CANCELLED",
+                    "operator cancel terminated the in-flight worker process tree",
+                    details=details,
+                ) from exc
             except subprocess.TimeoutExpired as exc:
                 stdout_bytes = _subprocess_timeout_bytes(exc.output)
                 stderr_bytes = _subprocess_timeout_bytes(exc.stderr)

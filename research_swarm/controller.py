@@ -1363,6 +1363,12 @@ class ResearchController:
                 # the trace rather than blindly repeat the call.
                 self._checkpoint(result)
                 outcomes = self._invoke_wave(result, wave)
+                if any(
+                    isinstance(outcome, ProviderError) and outcome.code == "RUN_CANCELLED"
+                    for outcome in outcomes.values()
+                ):
+                    self._finish_operator_cancel(result, wave, outcomes)
+                    return result
                 provider_failures = False
                 halt = result.telemetry.get("budget_stop_reason")
                 if halt:
@@ -2344,6 +2350,12 @@ class ResearchController:
                     self._note_retrieved_usage(
                         result, outcomes[attempt_id], attempt_id=attempt_id
                     )
+                    if (
+                        isinstance(outcomes[attempt_id], ProviderError)
+                        and outcomes[attempt_id].code == "RUN_CANCELLED"
+                    ):
+                        unsubmitted.clear()
+                        continue
                     halt = self._budget_halt_reason(result)
                     if halt:
                         result.telemetry["budget_stop_reason"] = halt
@@ -2435,6 +2447,81 @@ class ResearchController:
                         "discovered_by": [],
                     }
                 )
+
+    def _finish_operator_cancel(
+        self,
+        result: ControllerResult,
+        wave: list[tuple[DynamicBranch, DynamicAttempt, ProviderInvocation]],
+        outcomes: Mapping[str, ProviderResult | ProviderError],
+    ) -> None:
+        """Record cut attempts and stop the run. Do not start further work."""
+
+        now = _utc_now()
+        for branch, attempt, _invocation in wave:
+            outcome = outcomes.get(attempt.attempt_id)
+            if isinstance(outcome, ProviderError) and outcome.code == "RUN_CANCELLED":
+                self._mark_operator_cancelled(result, branch, attempt, outcome)
+            elif attempt.status in {"PLANNED", "RUNNING"}:
+                attempt.status = "CANCELLED"
+                attempt.finished_at = now
+                attempt.outcome = {
+                    "code": "RUN_CANCELLED",
+                    "message": "operator cancel stopped this attempt before it finished",
+                }
+                branch.status = "STOPPED"
+                branch.stop_reason = "operator cancel terminated in-flight workers"
+                branch.updated_at = now
+        for attempt in result.attempts:
+            if attempt.status in {"PLANNED", "RUNNING"}:
+                attempt.status = "CANCELLED"
+                attempt.finished_at = now
+                attempt.outcome = {
+                    "code": "RUN_CANCELLED",
+                    "message": "operator cancel stopped this attempt before it finished",
+                }
+        for branch in result.branches:
+            if branch.status in {"PENDING", "LEASED", "RUNNING"}:
+                branch.status = "STOPPED"
+                branch.stop_reason = "operator cancel terminated in-flight workers"
+                branch.updated_at = now
+        result.state = "CANCELLED"
+        result.stop_reason = "cooperative cancellation"
+
+    def _mark_operator_cancelled(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        exc: ProviderError,
+    ) -> None:
+        now = _utc_now()
+        details = dict(exc.details) if isinstance(exc.details, Mapping) else {}
+        attempt.status = "CANCELLED"
+        attempt.finished_at = now
+        attempt.outcome = {
+            "code": "RUN_CANCELLED",
+            "message": exc.message,
+            "ambiguous": False,
+        }
+        if details:
+            attempt.outcome["details"] = details
+        tokens = details.get("total_tokens")
+        if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0:
+            usage = details.get("usage") if isinstance(details.get("usage"), Mapping) else {}
+            receipt: dict[str, Any] = {
+                "total_tokens": tokens,
+                "provider_call_count": 1,
+                "tool_receipts": [],
+            }
+            for key in ("input_tokens", "output_tokens", "cost"):
+                value = usage.get(key) if isinstance(usage, Mapping) else None
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    receipt[key] = value
+            attempt.receipt = receipt
+            result.provider_receipts.append(dict(receipt))
+        branch.status = "STOPPED"
+        branch.stop_reason = "operator cancel terminated the in-flight worker"
+        branch.updated_at = now
 
     def _block_provider_failure(
         self,

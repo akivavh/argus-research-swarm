@@ -174,17 +174,24 @@ as the stamp, records `engine_identity_adopted` in the event journal, and
 continues. A previous supervisor that wrote `engine-identity-mismatch.v1.json`
 against `expected: null` does not block recovery.
 
-`research-swarm cancel <run_id>` only sets `cancel_requested=1`. Cooperative
-cancellation runs inside the supervisor, which honours that flag **before**
-comparing identities and **without** constructing the provider:
+`research-swarm cancel <run_id>` sets `cancel_requested`. A live supervisor
+notices within about one second and terminates only that run's in-flight
+worker process tree (the worker PID and its descendants, never by executable
+name). The termination call is bounded by 30 seconds. A responsive tree
+stops in a few seconds, and the run reaches `CANCELLED` without waiting for
+an attempt to finish. Each cut attempt is stored `CANCELLED` with the usage
+flushed before the cut. Work that has not started does not start.
+
+`get` exposes `cancel_requested: true` while the state may still be
+`RUNNING`. If the supervisor is gone and the lease is missing or expired,
+the next `get` or `list` seals `CANCELLED` and does not start workers. A
+cancel already set when supervision starts is still honoured before the
+identity comparison and without constructing the provider:
 
 ```text
 research-swarm cancel <run_id> --idempotency-key <key>
 research-swarm get <run_id>
 ```
-
-`get` relaunches recovery when the lease is expired or null. The recovered
-supervisor takes the run to `CANCELLED` (event journal and `final/run-receipt.v1.json`).
 
 `profiles normalize` counts as active only runs whose `lease_expires_at` is
 in the future. `QUEUED`/`RUNNING` with a null or expired lease are ignored
