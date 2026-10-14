@@ -2,8 +2,8 @@
 
 Canary rs_01M3YRBDMPZP6R5RPEY2E6JEV8, lens constraints, attempt 1: the CLI
 named WebFetch, executed nothing, and stopped on end_turn. The retry must
-``--resume`` that session and send an execute-now prompt, not a fresh
-discovery prompt.
+``--resume`` that session and send a short prompt that names one WebSearch
+call, not a fresh discovery prompt.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 from research_swarm.provider import (
-    EMPTY_END_TURN_EXECUTE_NOW_WEB,
     GrokCLIProvider,
     _build_prompt,
     _sha256_bytes,
@@ -134,9 +133,12 @@ def test_empty_end_turn_fixture_resumes_with_execute_now_prompt(tmp_path: Path) 
     assert retry_command[retry_command.index("--resume") + 1] == invocations[0].session_id
     discovery_prompt = _build_prompt(invocations[0])
     retry_prompt = _build_prompt(invocations[1])
-    assert retry_prompt == EMPTY_END_TURN_EXECUTE_NOW_WEB
+    assert retry_prompt == invocations[1].retry_instruction + "\n"
+    assert retry_prompt.startswith("Your first action is a WebSearch tool call")
+    assert "offline client-selected query" in retry_prompt
     assert retry_prompt != discovery_prompt
     assert "Engine seed" not in retry_prompt
+    assert "you just announced" not in retry_prompt
     discovery_hash = _sha256_bytes(discovery_prompt.encode("utf-8"))
     retry_hash = _sha256_bytes(retry_prompt.encode("utf-8"))
     assert attempts[0].receipt["prompt_sha256"] == discovery_hash

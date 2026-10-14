@@ -208,7 +208,7 @@ def _execute_and_seal(tmp_path: Path, *, suffix: str) -> tuple[Any, Any, str]:
 
 
 def _empty_then_parent_script(*, recover: bool) -> dict[str, list[Any]]:
-    """Two zero-tool plans, then the reassignment's malformed graph, then one parent retry."""
+    """Two zero-tool plans, then the resume's malformed graph, then one parent retry."""
 
     if recover:
         tail: list[Any] = [
@@ -272,7 +272,7 @@ def test_initial_phase_empty_then_source_parent_missing_is_retried_once(
     """Empty-lens misses do not consume the one parent-miss retry.
 
     Two INITIAL_PHASE_EMPTY attempts already sit on the branch when the
-    reassignment raises SOURCE_PARENT_MISSING. That miss is still retried
+    resume returns SOURCE_PARENT_MISSING. That miss is still retried
     once. A second parent miss blocks, and the sibling lens stays merged.
     """
 
@@ -420,11 +420,7 @@ def test_merged_sibling_and_single_code_controls_survive(tmp_path: Path) -> None
         for source in result.sources
     )
     assert _branch(result, EMPTY_BRANCH).status == "BLOCKED"
-    assert _codes(result, EMPTY_BRANCH) == [
-        "INITIAL_PHASE_EMPTY",
-        "INITIAL_PHASE_EMPTY",
-        "REASSIGNMENT_EMPTY",
-    ]
+    assert _codes(result, EMPTY_BRANCH) == ["INITIAL_PHASE_EMPTY"] * 5
     assert _branch(result, ORPHAN_BRANCH).status == "BLOCKED"
     assert _codes(result, ORPHAN_BRANCH) == [
         "SOURCE_PARENT_MISSING",
