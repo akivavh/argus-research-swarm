@@ -1464,6 +1464,7 @@ class ProviderReceipt:
     attempt_retried: bool = False
     attempt_retry_reason: str | None = None
     cli_stop_reasons: tuple[str, ...] = ()
+    output_salvage: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         value = asdict(self)
@@ -2859,7 +2860,10 @@ class GrokCLIProvider:
                 ),
                 tool_receipts=tool_receipts if structured_error else None,
             )
-        output = WorkerOutput.from_mapping(_parse_worker_output(completed.stdout))
+        salvage_notes: list[dict[str, Any]] = []
+        output = WorkerOutput.from_mapping(
+            _parse_worker_output(completed.stdout, salvage_notes=salvage_notes)
+        )
         trace_artifacts = tuple(
             _artifacts_from_trace(
                 trace_documents,
@@ -3047,6 +3051,7 @@ class GrokCLIProvider:
             attempt_retried=attempt_retried,
             attempt_retry_reason=attempt_retry_reason,
             cli_stop_reasons=tuple(cli_stop_reasons),
+            output_salvage=salvage_notes[-1] if salvage_notes else None,
         )
         _write_once(provider_dir / "receipt.json", _canonical_bytes(receipt.to_dict()))
         # A caller-supplied trace directory preserves the export.  Temporary
@@ -5163,10 +5168,65 @@ def _worker_cancelled_error(
     )
 
 
-def _parse_worker_output(stdout: str) -> Mapping[str, Any]:
+def _is_structured_output_json_parse_error(message: str | None) -> bool:
+    """True when the CLI rejected the model text as JSON.
+
+    "model did not produce structured output" is a different failure and
+    must not be read as a parse error.
+    """
+
+    if not message:
+        return False
+    folded = message.casefold()
+    markers = (
+        "not valid json",
+        "invalid json",
+        "trailing characters",
+        "extra data",
+        "jsondecodeerror",
+        "expecting value",
+        "unterminated string",
+    )
+    return any(marker in folded for marker in markers)
+
+
+def _structured_output_field_is_null(envelope: Mapping[str, Any]) -> bool:
+    if "structuredOutput" in envelope:
+        return envelope.get("structuredOutput") is None
+    if "structured_output" in envelope:
+        return envelope.get("structured_output") is None
+    return False
+
+
+def _envelope_text_for_json_salvage(document: Mapping[str, Any]) -> str | None:
+    """Return envelope text that holds the worker objects the CLI rejected.
+
+    Issue #248: structuredOutput is null and structuredOutputError names a
+    JSON parse failure, so the concatenated objects exist only in text.
+    """
+
+    if not _structured_output_field_is_null(document):
+        return None
+    if not _is_structured_output_json_parse_error(
+        _cli_structured_output_error(document)
+    ):
+        return None
+    text = document.get("text")
+    if isinstance(text, str) and text.strip():
+        return text
+    return None
+
+
+def _parse_worker_output(
+    stdout: str,
+    *,
+    salvage_notes: list[dict[str, Any]] | None = None,
+    _allow_text_salvage: bool = True,
+) -> Mapping[str, Any]:
     required = set(WORKER_OUTPUT_SCHEMA["required"])
     sequential_valid: list[Mapping[str, Any]] = []
     sequential_malformed: list[Mapping[str, Any]] = []
+    last_text_salvage: tuple[Mapping[str, Any], dict[str, Any]] | None = None
 
     def collect(
         value: Any,
@@ -5245,8 +5305,40 @@ def _parse_worker_output(stdout: str) -> Mapping[str, Any]:
             )
         if unique:
             sequential_malformed.append(next(iter(unique.values())))
+            continue
+        if not _allow_text_salvage or not isinstance(document, Mapping):
+            continue
+        text = _envelope_text_for_json_salvage(document)
+        if text is None:
+            continue
+        try:
+            salvaged = _parse_worker_output(text, _allow_text_salvage=False)
+        except ProviderError as exc:
+            if exc.code != "WORKER_OUTPUT_MISSING":
+                raise
+            continue
+        if not Draft202012Validator(WORKER_OUTPUT_SCHEMA).is_valid(dict(salvaged)):
+            sequential_malformed.append(salvaged)
+            continue
+        sequential_valid.append(salvaged)
+        last_text_salvage = (
+            salvaged,
+            {
+                "source": "text",
+                "reason": "structured_output_json_parse_error",
+                "structured_output_error": _cli_structured_output_error(document),
+                "selected": "last_schema_valid",
+                "json_value_count": len(_iter_json_values(text)),
+            },
+        )
 
     if sequential_valid:
+        if (
+            salvage_notes is not None
+            and last_text_salvage is not None
+            and sequential_valid[-1] is last_text_salvage[0]
+        ):
+            salvage_notes.append(last_text_salvage[1])
         return sequential_valid[-1]
     if sequential_malformed:
         # Preserve the more precise WORKER_SCHEMA_INVALID error emitted by
