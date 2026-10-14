@@ -4259,6 +4259,15 @@ _CARRIED_RETRY_SECTIONS = (
     "failed_lots",
     "prior_research_record",
 )
+# Issue #246. The #235 trim stops at MAX_WORKER_PROMPT_BYTES. An emit retry
+# at 1_062_236 bytes was still under that budget, and the live session
+# compacted away the pages it had already fetched. Dropping the peer ledger
+# leaves the mission, the method, and the seeded URLs. 64 KiB covers the
+# non-ledger remainder of that prompt (about 21 KB) and a longer URL list.
+EMIT_FROM_RETRIEVED_PROMPT_PREFIX = (
+    "Emit claims or gaps from the URLs already retrieved."
+)
+EMIT_FROM_RETRIEVED_PROMPT_BYTES = 64 * 1024
 _TOP_LEVEL_KEY = re.compile(r'^  "([^"]+)":', re.M)
 _TRIM_RECORD_RESERVE_BYTES = 4_096
 
@@ -4381,6 +4390,67 @@ def _prompt_trim_record(
             }
         )
     return {"limit_bytes": MAX_WORKER_PROMPT_BYTES, "sections": sections}
+
+
+def _fit_emit_from_retrieved_prompt(
+    prefix_lines: Sequence[str],
+    payload: dict[str, Any],
+    tail: str = "",
+) -> str:
+    """Drop the peer ledger so an emit retry cannot compact the session.
+
+    The URLs already retrieved stay in ``seeded_sources``. The request, the
+    branch, and the method stay whole. ``prompt_trim`` records the drop.
+    A seeded URL list that still exceeds the emit ceiling is halved. One
+    remaining URL is kept even when that single URL is past the ceiling.
+    """
+
+    def render(body: Mapping[str, Any]) -> str:
+        return _render_worker_prompt(prefix_lines, body, tail)
+
+    before_counts = _carried_counts(payload)
+    before_bytes = _prompt_section_bytes(render(payload))
+    for name in _CARRIED_RETRY_SECTIONS:
+        payload.pop(name, None)
+    after_bytes = _prompt_section_bytes(render(payload))
+    record = _prompt_trim_record(payload, before_counts, before_bytes, after_bytes)
+    record["limit_bytes"] = EMIT_FROM_RETRIEVED_PROMPT_BYTES
+    record["reason"] = "emit_from_retrieved"
+    seeded = payload.get("seeded_sources")
+    seeded_before_count = len(seeded) if isinstance(seeded, list) else 0
+    seeded_before_bytes = int(after_bytes.get("seeded_sources", 0))
+
+    def publish() -> str:
+        if record["sections"]:
+            payload["prompt_trim"] = record
+        else:
+            payload.pop("prompt_trim", None)
+        return render(payload)
+
+    text = publish()
+    for _ in range(16):
+        if len(text.encode("utf-8")) <= EMIT_FROM_RETRIEVED_PROMPT_BYTES:
+            return text
+        seeded = payload.get("seeded_sources")
+        if not isinstance(seeded, list) or len(seeded) <= 1:
+            return text
+        payload["seeded_sources"] = seeded[: len(seeded) // 2]
+        payload.pop("prompt_trim", None)
+        size = int(_prompt_section_bytes(render(payload)).get("seeded_sources", 0))
+        record["sections"] = [
+            row for row in record["sections"] if row["section"] != "seeded_sources"
+        ]
+        record["sections"].append(
+            {
+                "section": "seeded_sources",
+                "before_count": seeded_before_count,
+                "after_count": len(payload["seeded_sources"]),
+                "before_bytes": seeded_before_bytes,
+                "after_bytes": size,
+            }
+        )
+        text = publish()
+    return text
 
 
 def _fit_incomplete_retry_prompt(
@@ -4618,7 +4688,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
     changed_empty_retry = (invocation.retry_instruction or "").startswith(
         (
             "Engine seed for this retry:",
-            "Emit claims or gaps from the URLs already retrieved.",
+            EMIT_FROM_RETRIEVED_PROMPT_PREFIX,
             "Reassigned mission:",
         )
     )
@@ -4677,6 +4747,10 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             ),
         ]
         tail = "\n\n" + _render_untrusted_local_sources(local_documents, fence)
+    if invocation.incomplete_retry and str(
+        invocation.retry_instruction or ""
+    ).startswith(EMIT_FROM_RETRIEVED_PROMPT_PREFIX):
+        return _fit_emit_from_retrieved_prompt(prefix_lines, payload, tail)
     if invocation.incomplete_retry:
         return _fit_incomplete_retry_prompt(prefix_lines, payload, tail)
     return _render_worker_prompt(prefix_lines, payload, tail)

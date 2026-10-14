@@ -1115,7 +1115,42 @@ trimmed. A prompt that still exceeds the budget keeps `prompt.md` and writes
 `provider/<attempt>/prompt-sections.v1.json`. The error `details.sections`
 maps every section to its byte size, and the message names the largest one.
 
+An emit-from-retrieved retry (the instruction begins `Emit claims or gaps
+from the URLs already retrieved`) does not trim that ledger down to the
+provider budget. It drops the ledger. The ceiling is
+`EMIT_FROM_RETRIEVED_PROMPT_BYTES` (64 KiB). `prompt_trim.reason` is
+`emit_from_retrieved` and each dropped section has `after_count: 0`. Seeded
+URLs stay. One remaining seeded URL is kept even if that single URL is past
+the ceiling.
+
 Look at `provider/attempt-*/prompt.md` size and the error `details`.
+
+### `PROVIDER_INVOCATION_AMBIGUOUS`
+
+The grok watchdog expired and its process tree was terminated. The provider
+writes `terminal.json` with `state: watchdog_timeout` and
+`reconciliation.json`. Trace export is read-only: it does not start another
+inference call. `trace_exported` says whether that export succeeded.
+
+The controller then reconciles the preassigned session. Retrieved URLs from
+that trace and from earlier attempts on the same lens are kept as observed
+leads before the lens can be listed in `failed_branches`. The attempt
+outcome `reconciliation` records `consulted`, `reconciled`, `sources_kept`,
+and `recorded_before_lost`.
+
+When those URLs exist and the empty-lens cap still has room, the next
+attempt is an emit-from-retrieved retry on that session, not a lost lens.
+At the cap, the lens is marked lost only after that reconcile. The branch
+`stop_reason` names the URL count. It does not ask the operator to authorize
+a reconcile that already ran.
+
+This is not `PROMPT_EXCEEDS_PROVIDER_BUDGET` (the prompt was accepted and
+the process was killed) and not `BLOCKED_MODEL_OR_TRACE` (trace export
+failed after a call that itself finished).
+
+Inspect `provider/attempt-*/terminal.json`, `reconciliation.json`, the
+attempt outcome `reconciliation`, and source rows with
+`access_state: observed` on that branch.
 
 ### `WORKER_OUTPUT_MISSING`
 
