@@ -1395,10 +1395,10 @@ class ResearchController:
                                 if branch.status == "BLOCKED":
                                     provider_failures = True
                                 continue
-                            self._block_provider_failure(
+                            if self._block_provider_failure(
                                 result, branch, attempt, outcome
-                            )
-                            provider_failures = True
+                            ):
+                                provider_failures = True
                             continue
                         self._stage_provider_result(
                             result,
@@ -2523,13 +2523,111 @@ class ResearchController:
         branch.stop_reason = "operator cancel terminated the in-flight worker"
         branch.updated_at = now
 
+    def _urls_kept_from_trace(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        reconciled: ProviderReceipt | None,
+    ) -> dict[str, Any]:
+        """Keep retrieved URLs, then record that this happened before a loss.
+
+        Prior attempts on the lens and the reconciled preassigned session
+        both count. The flag is false only when this attempt is already in
+        ``failed_branches``.
+        """
+
+        rows: list[Mapping[str, Any]] = []
+        for previous in result.attempts:
+            if (
+                previous.branch_id != branch.branch_id
+                or previous.attempt_id == attempt.attempt_id
+            ):
+                continue
+            for row in previous.tool_receipts or ():
+                if isinstance(row, Mapping):
+                    rows.append(row)
+        if reconciled is not None:
+            kept_rows = tuple(
+                dict(item)
+                for item in reconciled.tool_receipts
+                if isinstance(item, Mapping)
+            )
+            attempt.tool_receipts = kept_rows
+            rows.extend(kept_rows)
+        before = sum(
+            1
+            for row in result.sources
+            if str(row.get("branch_id") or "") == branch.branch_id
+        )
+        already_lost = any(
+            row.get("attempt_id") == attempt.attempt_id
+            for row in result.failed_branches
+        )
+        self._keep_partial_trace_sources(result, branch, tuple(rows))
+        after = sum(
+            1
+            for row in result.sources
+            if str(row.get("branch_id") or "") == branch.branch_id
+        )
+        return {
+            "consulted": True,
+            "session_id": attempt.session_id,
+            "reconciled": reconciled is not None,
+            "sources_kept": max(0, after - before),
+            "recorded_before_lost": not already_lost,
+        }
+
+    def _schedule_emit_after_ambiguous(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        *,
+        sources_kept: int,
+    ) -> bool:
+        """Plan an emit retry when the cap still has room and URLs were kept."""
+
+        attempt_count = sum(
+            1 for item in result.attempts if item.branch_id == branch.branch_id
+        )
+        if sources_kept < 1 or not self._empty_retry_applies(result, branch):
+            return False
+        if attempt_count >= self._empty_lens_cap(result, branch.branch_id):
+            return False
+        if str(branch.next_possible_step or "").startswith("Reassigned mission:"):
+            return False
+        if any(
+            existing.retry_of_attempt_id == attempt.attempt_id
+            for existing in result.attempts
+        ):
+            return False
+        urls = [
+            str(row.get("url"))
+            for row in result.sources
+            if str(row.get("branch_id") or "") == branch.branch_id
+            and isinstance(row.get("url"), str)
+        ]
+        self._remember_seed_urls(result, branch.branch_id, urls)
+        branch.next_possible_step = EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION
+        branch.stop_reason = None
+        branch.status = "RUNNING"
+        self._new_attempt(
+            result,
+            branch,
+            retry_of_attempt_id=attempt.attempt_id,
+            resume_prior_session=True,
+        )
+        self._checkpoint(result)
+        return True
+
     def _block_provider_failure(
         self,
         result: ControllerResult,
         branch: DynamicBranch,
         attempt: DynamicAttempt,
         exc: ProviderError,
-    ) -> None:
+    ) -> bool:
         details = exc.details if isinstance(exc.details, Mapping) else {}
         if details.get("retried"):
             self._emit(
@@ -2583,16 +2681,44 @@ class ResearchController:
                     dict(item) for item in receipts if isinstance(item, Mapping)
                 )
                 self._keep_partial_trace_sources(result, branch, attempt.tool_receipts)
+        reconciliation = None
+        if exc.code == "PROVIDER_INVOCATION_AMBIGUOUS":
+            reconciliation = self._urls_kept_from_trace(
+                result,
+                branch,
+                attempt,
+                reconciled if exc.ambiguous else None,
+            )
+            attempt.outcome["reconciliation"] = reconciliation
+            if self._schedule_emit_after_ambiguous(
+                result,
+                branch,
+                attempt,
+                sources_kept=int(reconciliation["sources_kept"]),
+            ):
+                return False
         branch.status = "BLOCKED"
-        branch.stop_reason = (
-            "Provider execution could not be safely reconciled; retry would risk "
-            "duplicating external work."
-        )
-        branch.next_possible_step = (
-            "Provide explicit authorization to inspect/reconcile the provider session."
-            if exc.ambiguous
-            else "Resolve the provider/model/access failure, then explicitly resume this run."
-        )
+        if reconciliation is not None:
+            kept = int(reconciliation["sources_kept"])
+            branch.stop_reason = (
+                "PROVIDER_INVOCATION_AMBIGUOUS: reconciled the preassigned session "
+                f"and kept {kept} retrieved URL(s) before marking this lens lost."
+            )
+            branch.next_possible_step = (
+                "The preassigned session was reconciled. Retrieved URLs are on the ledger."
+                if kept
+                else "The preassigned session was reconciled and held no retrieved URL."
+            )
+        else:
+            branch.stop_reason = (
+                "Provider execution could not be safely reconciled; retry would risk "
+                "duplicating external work."
+            )
+            branch.next_possible_step = (
+                "Provide explicit authorization to inspect/reconcile the provider session."
+                if exc.ambiguous
+                else "Resolve the provider/model/access failure, then explicitly resume this run."
+            )
         failure = {
             "branch_id": branch.branch_id,
             "attempt_id": attempt.attempt_id,
@@ -2607,6 +2733,7 @@ class ResearchController:
             self._emit("tool_policy_violation", failure)
         self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
         self._checkpoint(result)
+        return True
 
     def _fail_worker_output_missing(
         self,
