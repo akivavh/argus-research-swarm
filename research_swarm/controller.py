@@ -66,6 +66,7 @@ from .provider import (
     REQUESTED_MODEL,
     concrete_tool_retry_instruction,
     fresh_session_tool_instruction,
+    assigned_off_lot_retry_instruction,
     TOOL_CONTRACT_ASSIGNED,
     TOOL_CONTRACT_NONE,
     TOOL_CONTRACT_WEB,
@@ -2135,12 +2136,16 @@ class ResearchController:
             if str(invocation.retry_instruction or "").startswith("Reassigned mission:"):
                 return None
             if _tool_receipt_rows(outcome.receipt):
-                retry_step = EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION
-                self._remember_seed_urls(
-                    result,
-                    branch.branch_id,
-                    _result_urls_from_receipt(outcome.receipt),
+                retry_step = self._assigned_off_lot_retry_step(
+                    result, branch, outcome.receipt
                 )
+                if retry_step is None:
+                    retry_step = EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION
+                    self._remember_seed_urls(
+                        result,
+                        branch.branch_id,
+                        _result_urls_from_receipt(outcome.receipt),
+                    )
             else:
                 retry_step = self._empty_lens_strategy_step(
                     result, branch, outcome.receipt
@@ -4608,6 +4613,32 @@ class ResearchController:
             return False
         return _receipt_is_empty_cli_end_turn(previous.receipt)
 
+    def _assigned_off_lot_retry_step(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        receipt: Any,
+    ) -> str | None:
+        """Retry text when the attempt only fetched URLs outside the lot."""
+
+        audit = getattr(receipt, "assigned_fetch_audit", None)
+        if audit is None and isinstance(receipt, Mapping):
+            audit = receipt.get("assigned_fetch_audit")
+        if not isinstance(audit, Mapping):
+            return None
+        dropped = [
+            str(item) if isinstance(item, str) else str(item.get("url") or "")
+            for item in (audit.get("dropped_off_lot") or [])
+        ]
+        dropped = [item for item in dropped if item]
+        if not dropped:
+            return None
+        if audit.get("kept_in_lot") or audit.get("pagination_continuations"):
+            return None
+        assigned = [str(item) for item in (audit.get("assigned_urls") or []) if item]
+        self._remember_seed_urls(result, branch.branch_id, assigned)
+        return assigned_off_lot_retry_instruction(dropped, assigned)
+
     def _empty_lens_strategy_step(
         self,
         result: ControllerResult,
@@ -4620,6 +4651,9 @@ class ResearchController:
         """
 
         if _tool_receipt_rows(receipt):
+            off_lot = self._assigned_off_lot_retry_step(result, branch, receipt)
+            if off_lot is not None:
+                return off_lot
             self._remember_seed_urls(
                 result, branch.branch_id, _result_urls_from_receipt(receipt)
             )

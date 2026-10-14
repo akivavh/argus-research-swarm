@@ -386,7 +386,12 @@ def test_assigned_command_allows_webfetch_without_discovery(
         command[index + 1]
         for index, value in enumerate(command)
         if value == "--allow"
-    ] == ["WebFetch"]
+    ] == ["WebFetch(domain:example.com)"]
+    assert "WebFetch(*)" in [
+        command[index + 1]
+        for index, value in enumerate(command)
+        if value == "--deny"
+    ]
     assert "WebSearch" not in command
     assert "XSearch" not in command
     assert GrokCLIProvider()._base_env(TOOL_CONTRACT_ASSIGNED)["GROK_WEB_FETCH"] == "1"

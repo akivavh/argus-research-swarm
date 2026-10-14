@@ -214,7 +214,12 @@ by bytes.
 
 A lot worker is `ASSIGNED` when the lot lists `seed_urls` (fetch those URLs,
 no search) and `NONE` when `seed_urls` is empty — no tools, typical of an
-all-local lot. Synthesis is always `NONE`. SINGLE and PANEL use `NONE` the
+all-local lot. Each ASSIGNED invocation passes `--allow WebFetch(domain:<host>)`
+for the lot's hosts and `--deny WebFetch(*)`. Off-lot WebFetch that still
+happens is dropped from evidence, not a fatal attempt; a paginated
+continuation of an assigned URL (same origin and path, same query plus
+`cursor` / `page`) counts as in-lot. Unexpected retrieval tools (WebSearch,
+XSearch, MCP) still fail the attempt. Synthesis is always `NONE`. SINGLE and PANEL use `NONE` the
 same way when the run has local files and empty `seed_urls`. After every lot
 finishes, a synthesis worker reasons over the combined ledger — unifying
 agreements and naming contradictions — instead of concatenating summaries.
