@@ -6169,6 +6169,32 @@ def _grok_native_search_record(
     return "WebSearch", call_id, arguments, action["sources"], "completed"
 
 
+# Payload keys that mark a Grok call written as ``{id, name, arguments}``.
+# A fetched server or package object has ``name`` and no call payload.
+_CALL_PAYLOAD_KEYS = ("arguments", "args", "input", "result", "output", "content")
+
+
+def _name_is_on_call_record(value: Mapping[str, Any], normalised: str) -> bool:
+    """True when ``name`` identifies a call, not a string inside fetched content.
+
+    ``_tool_receipts_from_trace`` pairs ``call_id`` / ``tool_call_id``, and
+    uses ``id`` when the name is a WEB tool. Grok also writes a non-WEB call
+    as ``{id, name, arguments}``. A registry ``name`` such as
+    ``com.example/research-tools`` has neither (issue #258).
+    """
+
+    for key in ("call_id", "tool_call_id"):
+        raw = value.get(key)
+        if isinstance(raw, str) and raw:
+            return True
+    direct_id = value.get("id")
+    if not isinstance(direct_id, str) or not direct_id:
+        return False
+    if normalised in WEB_TOOLS:
+        return True
+    return any(key in value for key in _CALL_PAYLOAD_KEYS)
+
+
 def _tool_names_from_trace(
     documents: Sequence[Any], *, paper_search_search_allowed: bool = True
 ) -> set[str]:
@@ -6187,10 +6213,16 @@ def _tool_names_from_trace(
                 names.add(native_search[0])
             for key in ("tool_name", "toolName", "name"):
                 candidate = value.get(key)
-                if isinstance(candidate, str):
-                    normalised = _normalise_tool_name(candidate)
-                    if normalised:
-                        names.add(normalised)
+                if not isinstance(candidate, str):
+                    continue
+                normalised = _normalise_tool_name(candidate)
+                if not normalised:
+                    continue
+                # ``tool_name`` / ``toolName`` are call fields. Bare ``name``
+                # is also a server, package, or schema title inside a result.
+                if key == "name" and not _name_is_on_call_record(value, normalised):
+                    continue
+                names.add(normalised)
     return names
 
 
