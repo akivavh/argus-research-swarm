@@ -176,7 +176,10 @@ Shipped: `everyday-decision` (four lenses: `PRIMARY_DOC_ANALYSIS`,
 `QUANTITATIVE_ANALYSIS` market, `QUANTITATIVE_ANALYSIS` cost/alternatives,
 `ADVERSARIAL_CHECK`; default ceiling 10 M tokens). Also
 `source-first-question`, `capability-audit`, and `option-comparison`
-(three lenses each, default ceiling 6 M tokens). Also `contract-dispute`
+(three lenses each, default ceiling 6 M tokens). Their `starter_queries` are
+`{question}` and `{owner:key}` placeholders. Intake replaces them from the
+question and the supplied owner inputs, and drops a query whose owner key was
+not supplied, so an example from another topic is not a roster seed. Also `contract-dispute`
 (four lenses: statutes and regulator pages, the provider's own terms,
 dated user outcomes, and an adversarial verifier; owner inputs
 `jurisdiction`, `provider`, `contract_dates`, `promised_vs_written`,

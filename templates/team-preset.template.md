@@ -16,7 +16,10 @@ exact `roster.v2` and a full request.
 - `topology`: `PANEL` (`TEAM` is not accepted until that topology lands)
 - `members`: at least two. Each row pins `profile_id` / `profile_version` /
   `profile_content_sha256` and carries default `mission`, `focus` and
-  `starter_queries`
+  `starter_queries`. A general preset uses `{question}` and `{owner:key}`
+  in `starter_queries`. Intake replaces those tokens and drops a query whose
+  owner key was not supplied. An example query from another topic stays out
+  of `starter_queries`, because that field is the roster seed.
 - `non_substitutability_reason`
 - `request_skeleton.deliverable`, `constraints`, `usage_budget.max_total_tokens`
 - `owner_inputs`: ordered `{key, prompt, required, per_case_instruction}`
