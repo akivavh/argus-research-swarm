@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import unicodedata
 
 
 def strip_repeated_prefix(prefix: str, value: str) -> str:
@@ -25,9 +26,18 @@ def safe_id(prefix: str, value: str) -> str:
     while rest.startswith(marker):
         rest = rest[len(marker) :]
     seed = rest if rest else value
+    # Contract ids are ASCII [A-Za-z0-9._:-]. str.isalnum() keeps ó.
+    decomposed = unicodedata.normalize("NFKD", rest)
+    without_marks = "".join(
+        character
+        for character in decomposed
+        if not unicodedata.combining(character)
+    )
     clean = "".join(
-        character if character.isalnum() or character in "._:-" else "-"
-        for character in rest
+        character
+        if character.isascii() and (character.isalnum() or character in "._:-")
+        else "-"
+        for character in without_marks
     )
     clean = clean.strip("-._:")
     if not clean:
