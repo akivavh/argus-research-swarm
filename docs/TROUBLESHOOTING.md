@@ -1130,7 +1130,12 @@ The **message** tells the two cases apart:
 This is not `WORKER_SCHEMA_INVALID` (one unambiguous object that failed the
 schema) and not `WORKER_OUTPUT_AMBIGUOUS` (more than one distinct candidate).
 Pretty-printed concatenated objects are accepted; the last valid one wins
-(see #33). Inspect `provider/attempt-*/stdout.json`. `num_turns = 1` with
+(see #33). The same salvage runs on an envelope whose `structuredOutput`
+is null when `structuredOutputError` reports a JSON parse error (for
+example `trailing characters`): the objects are in `text`, and the last
+schema-valid one wins. The attempt receipt records that salvage in
+`output_salvage` (`source: text`, `selected: last_schema_valid`). See #248.
+Inspect `provider/attempt-*/stdout.json`. `num_turns = 1` with
 ~1–2 KB often means the worker answered without investigating.
 
 ### `WORKER_CANCELLED`
