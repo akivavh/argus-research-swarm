@@ -208,7 +208,7 @@ def _execute_and_seal(tmp_path: Path, *, suffix: str) -> tuple[Any, Any, str]:
 
 
 def _empty_then_parent_script(*, recover: bool) -> dict[str, list[Any]]:
-    """Four empty titles, then the reassignment's malformed graph, then one parent retry."""
+    """Two zero-tool plans, then the reassignment's malformed graph, then one parent retry."""
 
     if recover:
         tail: list[Any] = [
@@ -238,7 +238,7 @@ def _empty_then_parent_script(*, recover: bool) -> dict[str, list[Any]]:
             )
         ],
         MIXED_BRANCH: [
-            *[_hollow_envelope("in_progress") for _ in range(4)],
+            *[_hollow_envelope("in_progress") for _ in range(2)],
             _orphan_envelope(
                 "https://example.test/issue184-parent-first",
                 source_id="parent-first",
@@ -271,7 +271,7 @@ def test_initial_phase_empty_then_source_parent_missing_is_retried_once(
 ) -> None:
     """Empty-lens misses do not consume the one parent-miss retry.
 
-    Four INITIAL_PHASE_EMPTY attempts already sit on the branch when the
+    Two INITIAL_PHASE_EMPTY attempts already sit on the branch when the
     reassignment raises SOURCE_PARENT_MISSING. That miss is still retried
     once. A second parent miss blocks, and the sibling lens stays merged.
     """
@@ -286,20 +286,16 @@ def test_initial_phase_empty_then_source_parent_missing_is_retried_once(
     assert [attempt.status for attempt in _attempts(result, MIXED_BRANCH)] == [
         "FAILED",
         "FAILED",
-        "FAILED",
-        "FAILED",
         "COMPLETED",
         "COMPLETED",
     ]
     assert _codes(result, MIXED_BRANCH) == [
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
-        "INITIAL_PHASE_EMPTY",
-        "INITIAL_PHASE_EMPTY",
         "SOURCE_PARENT_MISSING",
         "SOURCE_PARENT_MISSING",
     ]
-    assert _codes(result, MIXED_BRANCH).count("INITIAL_PHASE_EMPTY") == 4
+    assert _codes(result, MIXED_BRANCH).count("INITIAL_PHASE_EMPTY") == 2
     assert _branch(result, MIXED_BRANCH).status == "BLOCKED"
     assert _branch(result, MERGED_BRANCH).status == "MERGED"
     mixed = [
@@ -307,8 +303,8 @@ def test_initial_phase_empty_then_source_parent_missing_is_retried_once(
         for invocation in provider.invocations
         if invocation.branch["branch_id"] == MIXED_BRANCH
     ]
-    assert len(mixed) == 6
-    assert mixed[5].contract_retry_code == "SOURCE_PARENT_MISSING"
+    assert len(mixed) == 4
+    assert mixed[3].contract_retry_code == "SOURCE_PARENT_MISSING"
     failed = {row["branch_id"]: row["code"] for row in result.failed_branches}
     assert failed.get(MIXED_BRANCH) == "SOURCE_PARENT_MISSING"
 
@@ -323,9 +319,7 @@ def test_source_parent_missing_retry_after_empty_can_merge(
     )
 
     assert result.state == "COMPLETED"
-    assert _codes(result, MIXED_BRANCH)[:5] == [
-        "INITIAL_PHASE_EMPTY",
-        "INITIAL_PHASE_EMPTY",
+    assert _codes(result, MIXED_BRANCH)[:3] == [
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "SOURCE_PARENT_MISSING",
@@ -341,8 +335,8 @@ def test_source_parent_missing_retry_after_empty_can_merge(
         for invocation in provider.invocations
         if invocation.branch["branch_id"] == MIXED_BRANCH
     ]
-    assert len(mixed) == 6
-    assert mixed[5].contract_retry_code == "SOURCE_PARENT_MISSING"
+    assert len(mixed) == 4
+    assert mixed[3].contract_retry_code == "SOURCE_PARENT_MISSING"
     assert not any(
         row["branch_id"] == MIXED_BRANCH for row in result.failed_branches
     )
@@ -427,8 +421,6 @@ def test_merged_sibling_and_single_code_controls_survive(tmp_path: Path) -> None
     )
     assert _branch(result, EMPTY_BRANCH).status == "BLOCKED"
     assert _codes(result, EMPTY_BRANCH) == [
-        "INITIAL_PHASE_EMPTY",
-        "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "REASSIGNMENT_EMPTY",

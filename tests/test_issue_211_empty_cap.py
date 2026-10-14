@@ -1,8 +1,9 @@
 """Issue #211: empty-lens cap is 5, and retries resume the same session.
 
-Four empty attempts and a fifth success merge. Five empties park
-PARTIAL_ROSTER on a preset, or reach reassignment on a roster without one.
-The README and the troubleshooting notes state that cap.
+A zero-tool plan reassigns on the third attempt (issue #184). That success
+merges. Five zero-tool empties are not run: the third is the reassignment.
+Five empties on a preset still park PARTIAL_ROSTER. The README and the
+troubleshooting notes state the cap of 5.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ def test_empty_lens_cap_constant_is_five() -> None:
     assert EMPTY_LENS_ATTEMPT_CAP == 5
 
 
-def test_four_empty_attempts_and_a_fifth_success_merge(tmp_path: Path) -> None:
+def test_two_empty_plans_and_a_reassignment_success_merge(tmp_path: Path) -> None:
     result, provider = _execute_two_member_panel(
         tmp_path,
         suffix="issue-211-recover",
@@ -52,7 +53,7 @@ def test_four_empty_attempts_and_a_fifth_success_merge(tmp_path: Path) -> None:
                 )
             ],
             "branch:roster:red-team": [
-                *_hollows(4),
+                *_hollows(2),
                 _librarian_envelope(
                     "https://example.com/issue-211-red",
                     _QUOTE,
@@ -67,19 +68,17 @@ def test_four_empty_attempts_and_a_fifth_success_merge(tmp_path: Path) -> None:
     assert [attempt.status for attempt in attempts] == [
         "FAILED",
         "FAILED",
-        "FAILED",
-        "FAILED",
         "COMPLETED",
     ]
-    assert len({attempt.session_id for attempt in attempts[:4]}) == 1
+    assert attempts[1].session_id == attempts[0].session_id
     invocations = _red_team_invocations(provider)
-    assert len(invocations) == 5
+    assert len(invocations) == 3
     assert invocations[0].resume is False
-    assert all(item.resume is True for item in invocations[1:4])
-    assert all(item.session_id == invocations[0].session_id for item in invocations[1:4])
-    assert invocations[4].resume is False
-    assert invocations[4].session_id != invocations[0].session_id
-    assert str(invocations[4].retry_instruction or "").startswith("Reassigned mission:")
+    assert invocations[1].resume is True
+    assert invocations[1].session_id == invocations[0].session_id
+    assert invocations[2].resume is False
+    assert invocations[2].session_id != invocations[0].session_id
+    assert str(invocations[2].retry_instruction or "").startswith("Reassigned mission:")
 
 
 def test_five_empties_on_a_preset_park_partial_roster(tmp_path: Path) -> None:
@@ -142,24 +141,22 @@ def test_five_empties_on_a_roster_reach_reassignment(tmp_path: Path) -> None:
     assert [(attempt.outcome or {}).get("code") for attempt in attempts] == [
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
-        "INITIAL_PHASE_EMPTY",
-        "INITIAL_PHASE_EMPTY",
         "REASSIGNMENT_EMPTY",
     ]
-    assert len({attempt.session_id for attempt in attempts[:4]}) == 1
-    assert attempts[4].session_id != attempts[0].session_id
+    assert attempts[1].session_id == attempts[0].session_id
+    assert attempts[2].session_id != attempts[0].session_id
     invocations = _red_team_invocations(provider)
-    assert len(invocations) == 5
-    assert all(item.resume is True for item in invocations[1:4])
-    assert invocations[4].resume is False
-    assert str(invocations[4].retry_instruction or "").startswith("Reassigned mission:")
-    assert "branch:roster:librarian" in str(invocations[4].retry_instruction)
+    assert len(invocations) == 3
+    assert invocations[1].resume is True
+    assert invocations[2].resume is False
+    assert str(invocations[2].retry_instruction or "").startswith("Reassigned mission:")
+    assert "branch:roster:librarian" in str(invocations[2].retry_instruction)
     noted = result.telemetry["lost_member_reassigned_to"]
     assert noted["branch_id"] == "branch:roster:red-team"
     assert noted["reassigned_to"] == "branch:roster:librarian"
     _terminal, _report, receipt = _seal_controller_result(tmp_path / "seal", result)
     profile_id = str(attempts[0].profile_ref["profile_id"])
-    assert receipt["initial_phase_empty_by_profile_id"] == {profile_id: 4}
+    assert receipt["initial_phase_empty_by_profile_id"] == {profile_id: 2}
 
 
 def test_readme_and_docs_state_empty_lens_cap_of_five() -> None:

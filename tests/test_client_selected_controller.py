@@ -2245,8 +2245,13 @@ def test_client_selected_initial_phase_empty_is_failed_not_stopped(
     assert librarian_branch.status == "MERGED"
     assert hollow_branch.status == "BLOCKED"
     hollow_attempts = _red_team_attempts(result)
-    assert len(hollow_attempts) == 5
+    assert len(hollow_attempts) == 3
     assert all(attempt.status == "FAILED" for attempt in hollow_attempts)
+    assert [(attempt.outcome or {}).get("code") for attempt in hollow_attempts] == [
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "REASSIGNMENT_EMPTY",
+    ]
     assert hollow_attempts[1].retry_of_attempt_id == hollow_attempts[0].attempt_id
     assert hollow_attempts[2].retry_of_attempt_id == hollow_attempts[1].attempt_id
     librarian_attempt = next(
@@ -2262,10 +2267,17 @@ def test_client_selected_initial_phase_empty_is_failed_not_stopped(
         "CLIENT_SELECTED member(s) failed" in warning for warning in result.warnings
     )
     red_invocations = _red_team_invocations(provider)
-    assert len(red_invocations) == 5
+    assert len(red_invocations) == 3
     assert red_invocations[0].incomplete_retry is False
     assert red_invocations[1].incomplete_retry is True
-    assert red_invocations[4].incomplete_retry is True
+    assert red_invocations[1].resume is True
+    assert red_invocations[1].session_id == red_invocations[0].session_id
+    assert red_invocations[2].incomplete_retry is True
+    assert red_invocations[2].resume is False
+    assert red_invocations[2].session_id != red_invocations[0].session_id
+    assert str(red_invocations[2].retry_instruction or "").startswith(
+        "Reassigned mission:"
+    )
 
 
 def test_client_selected_incomplete_retry_then_tools_merges(
@@ -2408,17 +2420,24 @@ def test_client_selected_empty_end_turn_twice_stays_blocked(tmp_path: Path) -> N
         row.get("code") == "INITIAL_PHASE_EMPTY" for row in result.failed_branches
     )
     red_attempts = _red_team_attempts(result)
-    assert len(red_attempts) == 5
+    assert len(red_attempts) == 3
     assert all(attempt.status == "FAILED" for attempt in red_attempts)
+    assert [(attempt.outcome or {}).get("code") for attempt in red_attempts] == [
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "REASSIGNMENT_EMPTY",
+    ]
     assert red_attempts[1].session_id == red_attempts[0].session_id
-    assert red_attempts[3].session_id == red_attempts[0].session_id
-    assert red_attempts[4].session_id != red_attempts[0].session_id
+    assert red_attempts[2].session_id != red_attempts[0].session_id
     assert red_attempts[0].attempt_id != red_attempts[1].attempt_id
     red_invocations = _red_team_invocations(provider)
     assert red_invocations[1].resume is True
-    assert red_invocations[4].resume is False
+    assert red_invocations[2].resume is False
     assert red_invocations[1].session_id == red_invocations[0].session_id
-    assert red_invocations[4].session_id != red_invocations[0].session_id
+    assert red_invocations[2].session_id != red_invocations[0].session_id
+    assert str(red_invocations[2].retry_instruction or "").startswith(
+        "Reassigned mission:"
+    )
     first_receipt_ids = [
         row["attempt_id"]
         for row in result.provider_receipts
@@ -2451,15 +2470,16 @@ def test_client_selected_hollow_without_end_turn_resumes_until_reassignment(
     )
 
     red_invocations = _red_team_invocations(provider)
-    assert len(red_invocations) == 5
+    assert len(red_invocations) == 3
     assert red_invocations[1].resume is True
-    assert red_invocations[3].resume is True
     assert red_invocations[1].session_id == red_invocations[0].session_id
-    assert red_invocations[3].session_id == red_invocations[0].session_id
-    assert red_invocations[4].resume is False
-    assert red_invocations[4].session_id != red_invocations[0].session_id
+    assert red_invocations[2].resume is False
+    assert red_invocations[2].session_id != red_invocations[0].session_id
     assert red_invocations[1].incomplete_retry is True
-    assert red_invocations[4].incomplete_retry is True
+    assert red_invocations[2].incomplete_retry is True
+    assert str(red_invocations[2].retry_instruction or "").startswith(
+        "Reassigned mission:"
+    )
     assert result.state == "COMPLETED"
 
 
@@ -2656,7 +2676,7 @@ def test_run_receipt_counts_initial_phase_empty_by_profile_id(
     blocked_red = _profile_id(blocked, "branch:roster:red-team")
     blocked_lib = _profile_id(blocked, "branch:roster:librarian")
     blocked_counts = blocked_receipt["initial_phase_empty_by_profile_id"]
-    assert blocked_counts == {blocked_red: 4}
+    assert blocked_counts == {blocked_red: 2}
     assert blocked_lib not in blocked_counts
 
     _terminal, _report, recovered_receipt = _seal_controller_result(
@@ -2879,8 +2899,13 @@ def test_client_selected_in_progress_with_fabricated_claims_is_not_completed(
     )
     assert red_branch.status == "BLOCKED"
     red_attempts = _red_team_attempts(result)
-    assert len(red_attempts) == 5
+    assert len(red_attempts) == 3
     assert all(attempt.status == "FAILED" for attempt in red_attempts)
+    assert [(attempt.outcome or {}).get("code") for attempt in red_attempts] == [
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "REASSIGNMENT_EMPTY",
+    ]
     assert not any(
         attempt.status == "COMPLETED" for attempt in red_attempts
     )
@@ -3006,8 +3031,13 @@ def test_client_selected_one_turn_zero_tools_is_not_a_finished_title(
     )
     assert red_branch.status == "BLOCKED"
     red_attempts = _red_team_attempts(result)
-    assert len(red_attempts) == 5
+    assert len(red_attempts) == 3
     assert all(attempt.status == "FAILED" for attempt in red_attempts)
+    assert [(attempt.outcome or {}).get("code") for attempt in red_attempts] == [
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "REASSIGNMENT_EMPTY",
+    ]
 
 
 def test_ledger_findings_one_canonical_per_question_preserves_dissent() -> None:

@@ -87,20 +87,20 @@ def test_two_empty_plans_then_tools_merges_on_third_attempt(tmp_path: Path) -> N
     assert attempts[2].retry_of_attempt_id == attempts[1].attempt_id
     # Issue #211: retries before the reassignment slot resume one session.
     assert attempts[1].session_id == attempts[0].session_id
-    assert attempts[2].session_id == attempts[0].session_id
+    assert attempts[2].session_id != attempts[0].session_id
     invocations = _red_team_invocations(provider)
     assert len(invocations) == 3
     assert invocations[0].resume is False
     assert invocations[1].resume is True
     assert invocations[1].session_id == invocations[0].session_id
-    assert invocations[2].resume is True
-    assert invocations[2].session_id == invocations[0].session_id
+    assert invocations[2].resume is False
+    assert invocations[2].session_id != invocations[0].session_id
     retry_text = invocations[1].retry_instruction
     assert retry_text is not None
     assert retry_text.startswith("Engine seed for this retry:")
     assert "WebSearch" in retry_text
     assert invocations[2].retry_instruction is not None
-    assert invocations[2].retry_instruction.startswith("Engine seed for this retry:")
+    assert invocations[2].retry_instruction.startswith("Reassigned mission:")
 
 
 def test_three_empty_plans_block_at_sealed_cap(tmp_path: Path) -> None:
@@ -127,12 +127,10 @@ def test_three_empty_plans_block_at_sealed_cap(tmp_path: Path) -> None:
     red = _red_branch(result)
     assert red.status == "BLOCKED"
     attempts = _red_team_attempts(result)
-    assert len(attempts) == 5
+    assert len(attempts) == 3
     assert all(attempt.status == "FAILED" for attempt in attempts)
     reasons = [(attempt.outcome or {}).get("code") for attempt in attempts]
     assert reasons == [
-        "INITIAL_PHASE_EMPTY",
-        "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
         "REASSIGNMENT_EMPTY",
@@ -141,11 +139,11 @@ def test_three_empty_plans_block_at_sealed_cap(tmp_path: Path) -> None:
         row.get("code") == "INITIAL_PHASE_EMPTY" for row in result.failed_branches
     )
     invocations = _red_team_invocations(provider)
-    assert len(invocations) == 5
-    assert all(item.resume is True for item in invocations[1:4])
-    assert all(item.session_id == invocations[0].session_id for item in invocations[1:4])
-    assert invocations[4].resume is False
-    assert invocations[4].session_id != invocations[0].session_id
+    assert len(invocations) == 3
+    assert invocations[1].resume is True
+    assert invocations[1].session_id == invocations[0].session_id
+    assert invocations[2].resume is False
+    assert invocations[2].session_id != invocations[0].session_id
 
 
 def test_worker_output_missing_first_attempt_retries_then_merges(
@@ -268,8 +266,8 @@ def test_receipt_counts_empty_resume_attempts_by_profile_id(tmp_path: Path) -> N
         tmp_path / "seal-blocked", blocked
     )
     blocked_red = _profile_id(blocked, "branch:roster:red-team")
-    assert blocked_receipt["empty_resume_attempts_by_profile_id"] == {blocked_red: 4}
-    assert blocked_receipt["initial_phase_empty_by_profile_id"] == {blocked_red: 4}
+    assert blocked_receipt["empty_resume_attempts_by_profile_id"] == {blocked_red: 2}
+    assert blocked_receipt["initial_phase_empty_by_profile_id"] == {blocked_red: 2}
 
     _terminal, _report, recovered_receipt = _seal_controller_result(
         tmp_path / "seal-recovered", recovered
