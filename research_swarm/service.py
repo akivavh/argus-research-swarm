@@ -297,6 +297,27 @@ def _receipt_branch_budget(request: Mapping[str, Any] | None) -> dict[str, int |
     return effective_branch_budget(raw)
 
 
+def _receipt_template_identity(request: Mapping[str, Any] | None) -> dict[str, str] | None:
+    """Receipt block for a start that was expanded from a roster template."""
+
+    if not isinstance(request, Mapping):
+        return None
+    template = request.get("template")
+    if not isinstance(template, Mapping):
+        return None
+    template_id = template.get("template_id")
+    digest = template.get("content_sha256")
+    version = template.get("version")
+    if not isinstance(template_id, str) or not template_id.strip():
+        return None
+    if not isinstance(digest, str) or len(digest) != 64:
+        return None
+    block = {"template_id": template_id, "content_sha256": digest}
+    if isinstance(version, str) and version.strip():
+        block["version"] = version.strip()
+    return block
+
+
 def _resolved_usage_actual(
     run_root: Path, telemetry: Mapping[str, Any]
 ) -> tuple[int | None, bool]:
@@ -1206,6 +1227,181 @@ class ResearchService:
         except ClientCatalogError as exc:
             raise ServiceError(exc.code, exc.message) from exc
 
+    def list_templates(self) -> dict[str, Any]:
+        from .roster_template import TemplateError, list_templates
+
+        try:
+            return {"templates": list_templates(self.root)}
+        except TemplateError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def get_template(self, template_id: str, version: str | None = None) -> dict[str, Any]:
+        from .roster_template import TemplateError, read_template
+
+        try:
+            return {"template": read_template(self.root, template_id, version)}
+        except TemplateError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def save_template(
+        self, run_id: str, *, source_root: Path | str | None = None
+    ) -> dict[str, Any]:
+        """Save a topic-free template. A foreign source root is read, never written."""
+
+        from .archive import RunArchive
+        from .roster_template import (
+            TemplateError,
+            assemble_template_from_run_dir,
+            assert_template_source,
+            read_catalog_seal_row,
+            verified_seal_digest,
+            write_template,
+        )
+
+        try:
+            if source_root is None:
+                record = self.catalog.get_run(run_id, self.owner_id, self.client_id)
+                state = str(record.state)
+                if state != "COMPLETED":
+                    assert_template_source(
+                        state=state, declared=1, merged=1, seal_matched=True
+                    )
+                verification = self.catalog.verify_run(
+                    run_id, self.owner_id, self.client_id
+                )
+                matched = bool(
+                    verification.valid
+                    and verification.seal_digest_state == "MATCHED"
+                    and verification.seal_sha256
+                )
+                if not matched:
+                    assert_template_source(
+                        state=state, declared=1, merged=1, seal_matched=False
+                    )
+                archive = self.catalog.archive(run_id)
+                document = assemble_template_from_run_dir(
+                    run_id=run_id,
+                    run_dir=archive.path,
+                    state=state,
+                    seal_sha256=str(verification.seal_sha256),
+                    seal_matched=True,
+                )
+            else:
+                root = Path(source_root).expanduser().resolve()
+                state, recorded = read_catalog_seal_row(root, run_id)
+                if str(state).strip().upper() != "COMPLETED":
+                    assert_template_source(
+                        state=state, declared=1, merged=1, seal_matched=True
+                    )
+                archive = RunArchive(root, run_id)
+                seal = verified_seal_digest(archive, recorded)
+                document = assemble_template_from_run_dir(
+                    run_id=run_id,
+                    run_dir=archive.path,
+                    state=state,
+                    seal_sha256=seal,
+                    seal_matched=True,
+                )
+            stored = write_template(self.root, document)
+        except TemplateError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+        except ServiceError:
+            raise
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        return {"template": stored}
+
+    def expand_template(
+        self,
+        template_id: str,
+        *,
+        request: Mapping[str, Any] | None = None,
+        topic_slots: Sequence[str] | None = None,
+        width: int | None = None,
+        version: str | None = None,
+    ) -> dict[str, Any]:
+        from .roster import build_roster, seal_roster_member
+        from .roster_template import TemplateError, plan_template_start, read_template
+
+        client = dict(request or {})
+        if client.get("preset"):
+            raise ServiceError(
+                "INVALID_START_ARGS",
+                "pass template, preset, or roster, not a combination",
+            )
+        try:
+            document = read_template(self.root, template_id, version)
+            plan = plan_template_start(
+                document,
+                question=str(client.get("question") or ""),
+                topic_slots=topic_slots,
+                width=width,
+                usage_budget=client.get("usage_budget"),
+                branch_budget=client.get("branch_budget"),
+                context_budget=client.get("context_budget"),
+                tool_policy=client.get("tool_policy"),
+            )
+        except TemplateError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+        members: list[dict[str, Any]] = []
+        try:
+            for snapshot, slot_id, topic in zip(
+                plan["snapshots"], plan["slot_ids"], plan["topics"]
+            ):
+                stored = self.client_catalog.create_profile(snapshot)["profile"]
+                members.append(
+                    seal_roster_member(
+                        member_id=slot_id,
+                        profile=stored,
+                        focus=topic,
+                        mission=str(stored["mission"]),
+                        starter_queries=[topic],
+                    )
+                )
+            roster = build_roster(
+                roster_id=plan["roster_id"],
+                topology=plan["topology"],
+                selecting_client=self._selecting_client(),
+                members=members,
+                selection_reason=plan["selection_reason"],
+                panel_non_substitutability_reason=plan["non_substitutability_reason"],
+            )
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+        merged: dict[str, Any] = {}
+        for key in (
+            "deliverable",
+            "constraints",
+            "social_scope",
+            "time_window",
+            "seed_urls",
+            "retrieval",
+            "local_sources",
+            "lots",
+            "owner_context",
+            "visibility",
+            "verification",
+            "campaign",
+            "prior_projection_tokens",
+        ):
+            if key in client and client[key] is not None:
+                merged[key] = client[key]
+        merged["question"] = plan["question"]
+        merged.setdefault(
+            "deliverable",
+            "Evidence-grounded answer with citations and explicit gaps.",
+        )
+        client_mode = str(client.get("mode") or "AUTO").upper()
+        merged["mode"] = plan["topology"] if client_mode == "AUTO" else client_mode
+        merged["usage_budget"] = plan["usage_budget"]
+        merged["branch_budget"] = plan["branch_budget"]
+        merged["context_budget"] = plan["context_budget"]
+        if plan.get("tool_policy"):
+            merged["tool_policy"] = plan["tool_policy"]
+        merged["template"] = plan["template"]
+        parsed = _request(merged)
+        return {"request": parsed.to_dict(), "roster": roster}
+
     def _park_for_owner_inputs(
         self, run_id: str, expanded: Mapping[str, Any]
     ) -> None:
@@ -1606,13 +1802,32 @@ class ResearchService:
         owner_inputs: Mapping[str, str] | None = None,
         per_case: bool = False,
         preset_version: str | None = None,
+        template: str | None = None,
+        topic_slots: Sequence[str] | None = None,
+        width: int | None = None,
+        template_version: str | None = None,
     ) -> dict[str, Any]:
-        if preset and roster is not None:
+        exclusive = [name for name, present in (
+            ("template", template),
+            ("preset", preset),
+            ("roster", roster is not None),
+        ) if present]
+        if len(exclusive) > 1:
             raise ServiceError(
                 "INVALID_START_ARGS",
-                "pass either preset or roster, not both",
+                "pass template, preset, or roster, not a combination",
             )
         expanded: dict[str, Any] | None = None
+        if template:
+            expanded_template = self.expand_template(
+                template,
+                request=request,
+                topic_slots=topic_slots,
+                width=width,
+                version=template_version,
+            )
+            request = expanded_template["request"]
+            roster = expanded_template["roster"]
         if preset:
             expanded = self.expand_preset(
                 preset,
@@ -4122,6 +4337,15 @@ class ResearchService:
             **({"tool_policy": echoed_policy} if echoed_policy else {}),
             "branch_budget": _receipt_branch_budget(
                 request_payload if isinstance(request_payload, Mapping) else None
+            ),
+            **(
+                {"template": template_block}
+                if (
+                    template_block := _receipt_template_identity(
+                        request_payload if isinstance(request_payload, Mapping) else None
+                    )
+                )
+                else {}
             ),
             "proposals": _receipt_proposals(result_dict),
             "verification": _receipt_verification(result_dict),

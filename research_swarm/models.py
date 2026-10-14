@@ -648,6 +648,9 @@ class ResearchRequest:
     # Pinned team-preset identity when the request was expanded from a catalog
     # preset. Omitted on hand-built requests; present on v1.2 seals.
     preset: Mapping[str, str] | None = None
+    # Pinned roster-template identity when the request was expanded from a
+    # saved template. Omitted on hand-built requests; present on v1.2 seals.
+    template: Mapping[str, str] | None = None
     mode: ResearchMode = ResearchMode.AUTO
     visibility: Visibility = Visibility.SHARED
     schema_version: str = "research-request.v1.1"
@@ -704,6 +707,8 @@ class ResearchRequest:
                 value["campaign"]["policy"] = dict(policy)
         if self.preset:
             value["preset"] = dict(self.preset)
+        if self.template:
+            value["template"] = dict(self.template)
         return value
 
 

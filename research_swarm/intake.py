@@ -71,6 +71,7 @@ ALLOWED_FIELDS = frozenset(
         "mode",
         "visibility",
         "preset",
+        "template",
     }
 )
 
@@ -406,6 +407,32 @@ def normalize_preset_identity(value: Any) -> dict[str, str] | None:
     return identity
 
 
+def normalize_template_identity(value: Any) -> dict[str, str] | None:
+    """Accept an omitted template, or a pinned {template_id, version, content_sha256}."""
+
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise IntakeError("template must be an object")
+    required = ("template_id", "version", "content_sha256")
+    missing = [name for name in required if name not in value]
+    if missing:
+        raise IntakeError(f"template missing {missing}")
+    unknown = set(value) - set(required)
+    if unknown:
+        raise IntakeError(unsupported_fields_message("template", unknown, required))
+    identity: dict[str, str] = {}
+    for name in required:
+        text = value.get(name)
+        if not isinstance(text, str) or not text.strip():
+            raise IntakeError(f"template.{name} must be a non-empty string")
+        identity[name] = text.strip()
+    digest = identity["content_sha256"]
+    if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+        raise IntakeError("template.content_sha256 must be a lowercase sha256 hex digest")
+    return identity
+
+
 def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> ResearchRequest:
     """Validate and normalize an owner-authored request.
 
@@ -469,6 +496,9 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     )
     require_isolation_config()
     preset = normalize_preset_identity(value.get("preset"))
+    template = normalize_template_identity(value.get("template"))
+    if preset is not None and template is not None:
+        raise IntakeError("pass template or preset, not both")
 
     from .adversarial_verification import normalize_verification
 
@@ -505,6 +535,9 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         ),
         mode=mode,
         visibility=visibility,
-        schema_version=REQUEST_SCHEMA_V1_2 if preset is not None else REQUEST_SCHEMA_V1_1,
+        schema_version=(
+            REQUEST_SCHEMA_V1_2 if preset is not None or template is not None else REQUEST_SCHEMA_V1_1
+        ),
         preset=preset,
+        template=template,
     )

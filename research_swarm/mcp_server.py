@@ -179,9 +179,7 @@ MCP_INSTRUCTIONS = (
 )
 
 START_RESEARCH_DESCRIPTION = (
-    "Start a durable run with request, idempotency_key, and preset, or an exact roster. "
-    "Missing required owner inputs park at WAITING_FOR_INPUT unless per_case is true. "
-    "Owner lines go in request.owner_context with provenance; local files go in request.local_sources. "
+    "Start a durable run with request, idempotency_key, and preset, template, or a roster. "
     "Details: research://docs/operating-model.md."
 )
 
@@ -211,6 +209,7 @@ _ADVANCED_TOOL_NAMES = (
     "search_evidence",
     "list_artifacts",
     "read_artifact",
+    "save_template",
 )
 
 
@@ -345,6 +344,24 @@ def create_server(
 
         return current_service().get_preset(preset_id, version)
 
+    @server.tool(annotations=READ_ONLY, structured_output=False)
+    def list_templates() -> dict[str, Any]:
+        """List saved roster templates."""
+
+        return current_service().list_templates()
+
+    @server.tool(annotations=READ_ONLY, structured_output=False)
+    def get_template(template_id: str, version: str | None = None) -> dict[str, Any]:
+        """Fetch one roster template by id."""
+
+        return current_service().get_template(template_id, version)
+
+    @server.tool(annotations=MUTATING, structured_output=False)
+    def save_template(run_id: str, source_root: str | None = None) -> dict[str, Any]:
+        """Save a topic-free roster template from a sealed COMPLETED run."""
+
+        return current_service().save_template(run_id, source_root=source_root)
+
     @server.tool(
         annotations=READ_ONLY,
         structured_output=True,
@@ -385,6 +402,9 @@ def create_server(
         idempotency_key: str,
         roster: dict[str, Any] | None = None,
         preset: str | None = None,
+        template: str | None = None,
+        width: int | None = None,
+        topic_slots: list[str] | None = None,
         owner_inputs: dict[str, str] | None = None,
         per_case: bool = False,
     ) -> dict[str, Any]:
@@ -395,6 +415,9 @@ def create_server(
             idempotency_key=idempotency_key,
             roster=roster,
             preset=preset,
+            template=template,
+            width=width,
+            topic_slots=topic_slots,
             owner_inputs=owner_inputs,
             per_case=per_case,
         )

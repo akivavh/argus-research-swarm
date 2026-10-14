@@ -29,6 +29,8 @@ DESCRIPTION_LIMIT_CHARS = 400
 DEFAULT_TOOLS = {
     "list_presets",
     "get_preset",
+    "list_templates",
+    "get_template",
     "start_research",
     "get_research",
     "provide_research_input",
@@ -53,6 +55,7 @@ ADVANCED_TOOLS = DEFAULT_TOOLS | {
     "search_evidence",
     "list_artifacts",
     "read_artifact",
+    "save_template",
 }
 
 
@@ -73,14 +76,14 @@ def _service(tmp_path: Path) -> ResearchService:
     )
 
 
-def test_default_mcp_exposes_exactly_the_nine_tools() -> None:
+def test_default_mcp_exposes_exactly_the_first_contact_tools() -> None:
     assert _names(False) == DEFAULT_TOOLS
-    assert len(DEFAULT_TOOLS) == 9
+    assert len(DEFAULT_TOOLS) == 11
 
 
 def test_advanced_mcp_exposes_the_full_tool_set() -> None:
     assert _names(True) == ADVANCED_TOOLS
-    assert len(ADVANCED_TOOLS) == 24
+    assert len(ADVANCED_TOOLS) == 27
 
 
 def test_instructions_are_preset_first_and_within_500_characters() -> None:
@@ -138,7 +141,7 @@ def test_measure_script_prints_the_default_surface() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     payload = json.loads(proc.stdout)
-    assert payload["tool_count"] == 9
+    assert payload["tool_count"] == 11
     assert payload["total_bytes"] <= SURFACE_LIMIT_BYTES
     assert payload["approx_tokens"] == payload["total_bytes"] // 4
 
