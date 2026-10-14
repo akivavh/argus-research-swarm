@@ -211,7 +211,9 @@ def test_named_tool_without_receipts_dispatches_the_184_retry(tmp_path: Path) ->
     invocations = _red_team_invocations(provider)
     assert len(invocations) == 2
     assert invocations[1].retry_instruction is not None
-    assert invocations[1].retry_instruction.startswith("Engine seed for this retry:")
+    assert invocations[1].retry_instruction.startswith(
+        "Your first action is a WebSearch tool call"
+    )
     red = next(
         branch for branch in result.branches if branch.branch_id == "branch:roster:red-team"
     )

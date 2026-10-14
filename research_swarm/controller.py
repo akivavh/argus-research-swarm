@@ -64,6 +64,8 @@ from .provider import (
     ProviderReceipt,
     ProviderResult,
     REQUESTED_MODEL,
+    concrete_tool_retry_instruction,
+    fresh_session_tool_instruction,
     TOOL_CONTRACT_ASSIGNED,
     TOOL_CONTRACT_NONE,
     TOOL_CONTRACT_WEB,
@@ -127,9 +129,12 @@ EMPTY_LENS_RETRY_CODES = frozenset({"INITIAL_PHASE_EMPTY", "WORKER_OUTPUT_MISSIN
 # Sealed cap of empty-lens attempts (first miss + in-session resumes).
 # Issue #211: five attempts. The first opens the session; every later
 # retry resumes it. A preset parks PARTIAL_ROSTER instead of reassigning.
-# Issue #184: two zero-tool plans on a roster without a preset reassign
-# the third attempt onto a sibling. Tool-using empty payloads still use
-# the fifth attempt as that reassignment.
+# Issue #184: the second attempt of a zero-tool streak resumes the session
+# with one host WebSearch. If that resume is still empty, later attempts
+# open a new session so a profile that says "ignore later messages" cannot
+# veto the call. A preset's fifth attempt reassigns onto a sibling. A
+# tool-using empty payload on a roster without a preset still uses the
+# fifth attempt as that reassignment.
 EMPTY_LENS_ATTEMPT_CAP = 5
 EMPTY_LENS_RETRY_INSTRUCTION = (
     "Your first action must be a WebSearch or XSearch tool call. "
@@ -143,12 +148,9 @@ EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION = (
 
 
 def seeded_retry_instruction(queries: Sequence[str]) -> str:
-    listed = "; ".join(item for item in queries if item) or "the member starter queries"
-    return (
-        "Engine seed for this retry: the first action is a WebSearch of each starter query ("
-        + listed
-        + "). Do not return a plan JSON."
-    )
+    """In-session retry after a zero-tool plan. The profile does not supply the call."""
+
+    return concrete_tool_retry_instruction(queries)
 
 
 def reassign_retry_instruction(sibling_branch_id: str, mission: str) -> str:
@@ -2128,19 +2130,21 @@ class ResearchController:
             )
             if classified is None:
                 return None
-            # The sibling attempt is the last strategy. Another empty plan
-            # does not open a fourth copy. Issue #184.
+            # A reassigned attempt is the last strategy for a tool-using empty.
+            # Another empty plan does not open a copy after it. Issue #184.
             if str(invocation.retry_instruction or "").startswith("Reassigned mission:"):
                 return None
             if _tool_receipt_rows(outcome.receipt):
                 retry_step = EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION
-                seed_urls = _result_urls_from_receipt(outcome.receipt)
-            else:
-                retry_step = seeded_retry_instruction(
-                    self._starter_queries(result, branch)
+                self._remember_seed_urls(
+                    result,
+                    branch.branch_id,
+                    _result_urls_from_receipt(outcome.receipt),
                 )
-                seed_urls = []
-            self._remember_seed_urls(result, branch.branch_id, seed_urls)
+            else:
+                retry_step = self._empty_lens_strategy_step(
+                    result, branch, outcome.receipt
+                )
         if (
             result.selection_mode != "CLIENT_SELECTED"
             and in_flight >= self.max_concurrent_workers
@@ -2161,35 +2165,17 @@ class ResearchController:
         ):
             return None
         contract_failures = self._contract_retry_miss_count(result, branch.branch_id)
-        if contract_failures >= self._empty_lens_cap(result, branch.branch_id) - 1:
-            return None
-        next_ordinal = 1 + sum(
-            item.branch_id == branch.branch_id for item in result.attempts
+        shown_attempts = sum(
+            1 for item in result.attempts if item.branch_id == branch.branch_id
         )
-        plan_only_repeat = (
-            isinstance(outcome, ProviderResult)
-            and not invocation.local_source_documents
-            and self._repeat_plan_needs_sibling(result, branch, completed, outcome.receipt)
-        )
+        # Recorded misses lag this wave: the attempt that just returned is
+        # not staged yet. Count attempts already opened so the fifth slot
+        # is planned only by `_fail_initial_phase_empty` (reassign or resume).
         if (
-            (
-                next_ordinal == self._empty_lens_cap(result, branch.branch_id)
-                or plan_only_repeat
-            )
-            and isinstance(outcome, ProviderResult)
-            and not invocation.local_source_documents
-            and not self._should_pause_partial_roster(result)
+            contract_failures >= self._empty_lens_cap(result, branch.branch_id) - 1
+            or shown_attempts >= self._empty_lens_cap(result, branch.branch_id) - 1
         ):
-            sibling = self._reassign_sibling(result, branch)
-            retry_step = reassign_retry_instruction(
-                sibling or "", self._member_mission(result, branch)
-            )
-            self._remember_seed_urls(
-                result,
-                branch.branch_id,
-                self._sibling_source_urls(result, sibling),
-            )
-            self._note_reassignment(result, branch, sibling)
+            return None
         branch.next_possible_step = retry_step
         branch.stop_reason = None
         if completed.receipt is None and not isinstance(outcome, ProviderError):
@@ -3134,10 +3120,11 @@ class ResearchController:
         attempt: DynamicAttempt,
         receipt: Any,
     ) -> bool:
-        """True when this zero-tool plan is the second one on the branch.
+        """True when this attempt and every prior one on the branch called no tools.
 
-        The next attempt is the sibling reassignment. A tool receipt, a
-        preset, or a prior attempt that did call tools keeps the longer cap.
+        That streak resumes through the cap. A tool receipt, a preset, or a
+        prior attempt that did call tools leaves the fifth-attempt reassignment
+        available for a tool-using empty payload.
         """
 
         if self._should_pause_partial_roster(result):
@@ -3326,13 +3313,15 @@ class ResearchController:
             retry_step = instruction
             retryable = False
         elif (
-            self._repeat_plan_needs_sibling(result, branch, attempt, receipt)
+            contract_misses == cap - 1
+            and not self._repeat_plan_needs_sibling(result, branch, attempt, receipt)
             and self._empty_retry_applies(result, branch)
             and not assigned_local_documents
             and not self._should_pause_partial_roster(result)
         ):
-            # Second zero-tool plan. The next attempt is the sibling, not
-            # another copy of the seed. Issue #184.
+            # Last slot, and this streak is not pure zero-tool. A zero-tool
+            # streak stays off the sibling path except for the preset case
+            # below. Presets used to park with no sibling at all.
             sibling = self._reassign_sibling(result, branch)
             retry_step = reassign_retry_instruction(
                 sibling or "", self._member_mission(result, branch)
@@ -3343,12 +3332,22 @@ class ResearchController:
             self._note_reassignment(result, branch, sibling)
             retryable = True
         elif (
-            contract_misses == cap - 1
+            self._should_pause_partial_roster(result)
+            and contract_misses == cap - 1
+            and _receipt_tool_count(receipt) == 0
+            and all(
+                _receipt_tool_count(item.receipt) == 0
+                for item in result.attempts
+                if item.branch_id == branch.branch_id
+            )
             and self._empty_retry_applies(result, branch)
             and not assigned_local_documents
-            and not self._should_pause_partial_roster(result)
         ):
-            # Last slot of the cap. Presets park instead of reassigning.
+            # rs_01M4XTG602FZ22MFDX67KDTHVH: preset source-first-question
+            # left community empty for five same-session resumes, then
+            # parked PARTIAL_ROSTER. The end_turn short prompt had dropped
+            # the seeded WebSearch. The fifth attempt now borrows a sibling.
+            # An empty reassignment still parks below.
             sibling = self._reassign_sibling(result, branch)
             retry_step = reassign_retry_instruction(
                 sibling or "", self._member_mission(result, branch)
@@ -4626,6 +4625,15 @@ class ResearchController:
             )
             return EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION
         self._remember_seed_urls(result, branch.branch_id, [])
+        opened = [
+            item
+            for item in result.attempts
+            if item.branch_id == branch.branch_id
+        ]
+        if len(opened) >= 2 and all(
+            _receipt_tool_count(item.receipt) == 0 for item in opened
+        ):
+            return fresh_session_tool_instruction(self._starter_queries(result, branch))
         return seeded_retry_instruction(self._starter_queries(result, branch))
 
     def _new_attempt(
@@ -4681,7 +4689,7 @@ class ResearchController:
             result.selection_mode == "CLIENT_SELECTED"
             and last_on_branch is not None
             and not str(branch.next_possible_step or "").startswith(
-                "Reassigned mission:"
+                ("Reassigned mission:", "Open a new session.")
             )
             and (
                 resume_prior_session

@@ -517,13 +517,47 @@ attempt failed and retries it — it never counts as a completed sibling.
 The retry budget is shared with the other codes in `CONTRACT_RETRY_CODES`,
 not per code: `_contract_retry_miss_count` counts every contract miss on the
 branch, including a `SOURCE_PARENT_MISSING` retrieval recorded `COMPLETED`
-with `staged: false`. The sealed empty-lens cap is 5 attempts. A preset
-that uses all 5 parks `PARTIAL_ROSTER`. A roster without a preset reassigns
-a second zero-tool plan on the third attempt, or a tool-using empty payload
-on the fifth. The reassignment runs with the sibling's method and stores
-the mission's claims on that sibling, so the member is delivered. It is
-`BLOCKED` if that attempt is also empty. Either way a still-lost member is
-listed in `failed_branches`.
+with `staged: false`. The sealed empty-lens cap is 5 attempts. The second attempt of a zero-tool
+plan resumes the same session. Its user message is only a host `WebSearch`
+of the member's starter query. That line does not come from the profile
+method. If that resume is still empty, later attempts open a new session
+and the user message is only that same call, so a profile that says to
+ignore later messages in the session cannot veto the tool. Canary
+`rs_01M4XV0XW2XDXPA375HT1CQWPT` (`canary-184-plan-only@0.1.0`) resumed four
+times with that call and still returned the plan, because the first turn
+had told the session to ignore later search instructions.
+
+A preset does not skip that strategy change. On `rs_01M4XTG602FZ22MFDX67KDTHVH`
+(`source-first-question@1.0.1`) `branch:roster:community` stayed empty for
+five attempts on one session. Attempts 2 to 5 received only the vague
+"Execute now" line: the checkpoint still held `Engine seed for this retry`,
+and the end_turn short prompt dropped it. The controller then parked
+`PARTIAL_ROSTER` and did not reassign, because a preset used to skip the
+sibling branch. The fifth attempt of a preset zero-tool streak now
+reassigns onto a sibling. If that attempt is also empty, the branch still
+parks `PARTIAL_ROSTER`.
+
+Wide client-selected runs sealed before PR #255 (roster of at least 8,
+created before 2026-10-14T17:40:22Z) recovered 119 empty lenses by
+resumption: 96 on attempt 2, 14 on attempt 3, 5 on attempt 4, and 3 on
+attempt 5. Of those, 21 recovered on attempts 3 to 5 in the same session
+after two zero-tool plans. One more, `branch:roster:plan-encoding` on
+`rs_01M4D4HG2H2R726ZTWJQNJ6RFW`, recovered on attempt 5 in a new session.
+Reassigning after two plans would have replaced those 21 resumes, so a
+non-preset zero-tool streak still does not reassign.
+
+A tool-using empty payload, on a roster without a preset, still reassigns
+the fifth attempt onto a sibling. That attempt is a new session and uses
+the sibling's method. Claims from that attempt are credited to the sibling:
+their `owner_branch_id` is `lost_member_reassigned_to.reassigned_to`, not
+the branch that ran the attempt. `roster_delivery` does not count claim
+owners. It counts sealed roster branches whose status is MERGED
+(`declared` / `merged` / `lost_members`). When the reassigned attempt
+delivers, the original member's branch is MERGED, so `merged` includes
+that member and `lost_members` does not. The member can be merged while
+the mission's claims sit on the sibling. When that reassigned attempt is also empty, its code is
+`REASSIGNMENT_EMPTY` and the branch is `BLOCKED`. A still-lost
+member is listed in `failed_branches`.
 
 `stop_reason` is **not** a closed enum. The worker schema declares it as a
 free string (`minLength: 1`) so a finished title can carry information an
