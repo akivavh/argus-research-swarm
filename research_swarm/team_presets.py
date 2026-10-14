@@ -7,6 +7,7 @@ host-executed instructions. Shipped snapshots live under catalogs/team-presets/.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -221,6 +222,66 @@ def load_shipped_profiles(preset_id: str, root: Path | None = None) -> list[dict
     return snapshots
 
 
+def compact_question(question: str, *, limit: int = 180) -> str:
+    compact = " ".join(str(question).split())
+    if not compact or len(compact) <= limit:
+        return compact
+    return compact[: limit - 3] + "..."
+
+
+_STARTER_TOKEN = re.compile(r"\{(question|owner:([A-Za-z_][A-Za-z0-9_]*))\}")
+
+
+def resolve_starter_placeholders(
+    queries: list[str],
+    *,
+    question: str,
+    owner_inputs: Mapping[str, str] | None = None,
+) -> list[str]:
+    """Replace ``{question}`` and ``{owner:key}`` before a query can be searched.
+
+    A query that still names a missing owner input is dropped. Literal queries
+    with no placeholder are kept, so a domain preset can still ship its own seeds.
+    """
+
+    short = compact_question(question)
+    supplied = {
+        str(key): " ".join(str(value).split())
+        for key, value in dict(owner_inputs or {}).items()
+        if str(value).strip()
+    }
+    resolved: list[str] = []
+    for raw in queries:
+        text = str(raw).strip()
+        if not text:
+            continue
+        if "{" not in text and "}" not in text:
+            resolved.append(text)
+            continue
+        missing = False
+
+        def replace(match: re.Match[str]) -> str:
+            nonlocal missing
+            if match.group(1) == "question":
+                if not short:
+                    missing = True
+                    return ""
+                return short
+            value = supplied.get(match.group(2) or "", "")
+            if not value:
+                missing = True
+                return ""
+            return value
+
+        replaced = _STARTER_TOKEN.sub(replace, text)
+        if missing or "{" in replaced or "}" in replaced:
+            continue
+        replaced = " ".join(replaced.split())
+        if replaced:
+            resolved.append(replaced)
+    return resolved
+
+
 def question_starter_queries(question: str, *, market_seeds: bool = True) -> list[str]:
     """Derive per-run search seeds from the question so generic lenses actually search.
 
@@ -228,10 +289,9 @@ def question_starter_queries(question: str, *, market_seeds: bool = True) -> lis
     steered into shop and price queries.
     """
 
-    compact = " ".join(str(question).split())
-    if not compact:
+    short = compact_question(question)
+    if not short:
         return []
-    short = compact if len(compact) <= 180 else compact[:177] + "..."
     if not market_seeds:
         return [
             short,

@@ -54,6 +54,7 @@ from .team_presets import (
     merge_starter_queries,
     preset_content_sha256,
     preset_use_when,
+    resolve_starter_placeholders,
     validate_team_preset,
 )
 
@@ -933,7 +934,11 @@ class ClientCatalog:
                 "mission": item["mission"],
                 "focus": item["focus"],
                 "starter_queries": merge_starter_queries(
-                    list(item["starter_queries"]),
+                    resolve_starter_placeholders(
+                        list(item["starter_queries"]),
+                        question=str(merged.get("question") or ""),
+                        owner_inputs=owner_inputs,
+                    ),
                     str(merged.get("question") or ""),
                     market_seeds=str(preset.get("preset_id") or "") == "everyday-decision",
                 ),
