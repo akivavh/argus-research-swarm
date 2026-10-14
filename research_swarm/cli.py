@@ -318,6 +318,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="resolved roster.v1 JSON object, @path, or - for stdin",
     )
     start.add_argument("--preset", help="preset id; expands roster and request at intake")
+    start.add_argument("--template", help="roster template id; expands a topic-free roster")
+    start.add_argument("--width", type=int, default=None, help="template seats to keep")
+    start.add_argument(
+        "--topic-slot",
+        action="append",
+        default=None,
+        help="topic text for one selected seat; repeat once per seat",
+    )
     start.add_argument(
         "--owner-input",
         action="append",
@@ -570,6 +578,23 @@ def build_parser() -> argparse.ArgumentParser:
     preset_show = preset_sub.add_parser("show", help="show one preset")
     preset_show.add_argument("preset_id")
     preset_show.add_argument("--version")
+
+    templates = sub.add_parser("template", help="save, list, or show roster templates")
+    template_sub = templates.add_subparsers(dest="template_command", required=True)
+    template_save = template_sub.add_parser(
+        "save", help="save a template from a sealed COMPLETED run"
+    )
+    template_save.add_argument("run_id")
+    template_save.add_argument(
+        "--source-root",
+        type=Path,
+        default=None,
+        help="read a sealed run from this archive root; the template is written here",
+    )
+    template_sub.add_parser("list", help="list roster templates")
+    template_show = template_sub.add_parser("get", help="show one roster template")
+    template_show.add_argument("template_id")
+    template_show.add_argument("--version")
 
     mcp_parser = sub.add_parser(
         "mcp",
@@ -890,18 +915,32 @@ def _dispatch(args: argparse.Namespace, service: ResearchService) -> dict[str, A
         if args.preset_command == "list":
             return service.list_presets()
         return service.get_preset(args.preset_id, version=getattr(args, "version", None))
+    if command == "template":
+        if args.template_command == "list":
+            return service.list_templates()
+        if args.template_command == "save":
+            return service.save_template(
+                args.run_id, source_root=getattr(args, "source_root", None)
+            )
+        return service.get_template(args.template_id, version=getattr(args, "version", None))
     if command == "start":
         roster_arg = getattr(args, "roster", None)
         preset = getattr(args, "preset", None)
-        if not preset and not roster_arg:
+        template = getattr(args, "template", None)
+        chosen = [name for name, present in (
+            ("--template", template),
+            ("--preset", preset),
+            ("--roster", roster_arg),
+        ) if present]
+        if not chosen:
             raise ServiceError(
                 "ROSTER_REQUIRED",
-                "start requires --roster or --preset",
+                "start requires --roster, --preset, or --template",
             )
-        if preset and roster_arg:
+        if len(chosen) > 1:
             raise ServiceError(
                 "INVALID_START_ARGS",
-                "pass either --preset or --roster, not both",
+                "pass template, preset, or roster, not a combination",
             )
         owner_inputs = None
         if getattr(args, "owner_input", None):
@@ -917,6 +956,14 @@ def _dispatch(args: argparse.Namespace, service: ResearchService) -> dict[str, A
         }
         if preset:
             start_kwargs["preset"] = preset
+        if template:
+            start_kwargs["template"] = template
+        width = getattr(args, "width", None)
+        if width is not None:
+            start_kwargs["width"] = width
+        topic_slots = getattr(args, "topic_slot", None)
+        if topic_slots:
+            start_kwargs["topic_slots"] = list(topic_slots)
         if owner_inputs:
             start_kwargs["owner_inputs"] = owner_inputs
         if getattr(args, "per_case", False):
