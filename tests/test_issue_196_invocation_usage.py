@@ -247,12 +247,12 @@ def test_initial_phase_empty_retries_count_each_attempt(tmp_path: Path) -> None:
     assert [attempt.outcome["code"] for attempt in red] == [
         "INITIAL_PHASE_EMPTY",
         "INITIAL_PHASE_EMPTY",
-        "INITIAL_PHASE_EMPTY",
-        "INITIAL_PHASE_EMPTY",
         "REASSIGNMENT_EMPTY",
     ]
+    # The two unused hollow envelopes stay in the script. Only the attempts
+    # that ran, including the fresh reassignment, add their tokens.
     assert result.telemetry["budget_observed_tokens"] == librarian_total + sum(
-        hollow_totals
+        hollow_totals[:3]
     )
     assert result.telemetry.get("budget_usage_missing") is not True
 

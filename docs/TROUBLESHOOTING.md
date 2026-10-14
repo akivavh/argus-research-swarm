@@ -518,9 +518,12 @@ The retry budget is shared with the other codes in `CONTRACT_RETRY_CODES`,
 not per code: `_contract_retry_miss_count` counts every contract miss on the
 branch, including a `SOURCE_PARENT_MISSING` retrieval recorded `COMPLETED`
 with `staged: false`. The sealed empty-lens cap is 5 attempts. A preset
-that uses all 5 parks `PARTIAL_ROSTER`. A roster without a preset uses the
-fifth attempt as a reassignment and is `BLOCKED` if that attempt is also
-empty. Either way the member is listed in `failed_branches`.
+that uses all 5 parks `PARTIAL_ROSTER`. A roster without a preset reassigns
+a second zero-tool plan on the third attempt, or a tool-using empty payload
+on the fifth. The reassignment runs with the sibling's method and stores
+the mission's claims on that sibling, so the member is delivered. It is
+`BLOCKED` if that attempt is also empty. Either way a still-lost member is
+listed in `failed_branches`.
 
 `stop_reason` is **not** a closed enum. The worker schema declares it as a
 free string (`minLength: 1`) so a finished title can carry information an

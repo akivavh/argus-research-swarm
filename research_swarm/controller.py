@@ -126,8 +126,10 @@ CONTRACT_RETRY_CODES = frozenset(
 EMPTY_LENS_RETRY_CODES = frozenset({"INITIAL_PHASE_EMPTY", "WORKER_OUTPUT_MISSING"})
 # Sealed cap of empty-lens attempts (first miss + in-session resumes).
 # Issue #211: five attempts. The first opens the session; every later
-# retry resumes it. On a roster without a preset the fifth attempt is the
-# reassignment. A preset parks PARTIAL_ROSTER instead of reassigning.
+# retry resumes it. A preset parks PARTIAL_ROSTER instead of reassigning.
+# Issue #184: two zero-tool plans on a roster without a preset reassign
+# the third attempt onto a sibling. Tool-using empty payloads still use
+# the fifth attempt as that reassignment.
 EMPTY_LENS_ATTEMPT_CAP = 5
 EMPTY_LENS_RETRY_INSTRUCTION = (
     "Your first action must be a WebSearch or XSearch tool call. "
@@ -2027,6 +2029,20 @@ class ResearchController:
                         self._remember_seed_urls(
                             result, branch.branch_id, seeded_source_urls
                         )
+        if str(retry_instruction or "").startswith("Reassigned mission:"):
+            borrowed = self._sibling_method_for_reassignment(result, branch.branch_id)
+            if borrowed is not None:
+                method, sha = borrowed
+                # The attempt stays on the lost branch, so the method's
+                # capability has to name that branch. The mission and the
+                # checklist are the sibling's: the plan-only method stays off
+                # this prompt.
+                adapted = dict(method)
+                adapted["capability"] = str(branch.capability)
+                profile_selection = {
+                    "specialist_method": adapted,
+                    "profile_ref": {"content_sha256": sha},
+                }
         return ProviderInvocation(
             run_id=result.run_id,
             attempt_id=attempt.attempt_id,
@@ -2112,6 +2128,10 @@ class ResearchController:
             )
             if classified is None:
                 return None
+            # The sibling attempt is the last strategy. Another empty plan
+            # does not open a fourth copy. Issue #184.
+            if str(invocation.retry_instruction or "").startswith("Reassigned mission:"):
+                return None
             if _tool_receipt_rows(outcome.receipt):
                 retry_step = EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION
                 seed_urls = _result_urls_from_receipt(outcome.receipt)
@@ -2146,8 +2166,16 @@ class ResearchController:
         next_ordinal = 1 + sum(
             item.branch_id == branch.branch_id for item in result.attempts
         )
+        plan_only_repeat = (
+            isinstance(outcome, ProviderResult)
+            and not invocation.local_source_documents
+            and self._repeat_plan_needs_sibling(result, branch, completed, outcome.receipt)
+        )
         if (
-            next_ordinal == self._empty_lens_cap(result, branch.branch_id)
+            (
+                next_ordinal == self._empty_lens_cap(result, branch.branch_id)
+                or plan_only_repeat
+            )
             and isinstance(outcome, ProviderResult)
             and not invocation.local_source_documents
             and not self._should_pause_partial_roster(result)
@@ -3099,6 +3127,91 @@ class ResearchController:
         text = str(binding.get("mission") or binding.get("focus") or branch.objective or "")
         return " ".join(text.split())
 
+    def _repeat_plan_needs_sibling(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        receipt: Any,
+    ) -> bool:
+        """True when this zero-tool plan is the second one on the branch.
+
+        The next attempt is the sibling reassignment. A tool receipt, a
+        preset, or a prior attempt that did call tools keeps the longer cap.
+        """
+
+        if self._should_pause_partial_roster(result):
+            return False
+        if (result.telemetry.get("reassignment_attempt_by_branch") or {}).get(branch.branch_id):
+            return False
+        if _receipt_tool_count(receipt) != 0:
+            return False
+        prior = [
+            item
+            for item in result.attempts
+            if item.branch_id == branch.branch_id and item.attempt_id != attempt.attempt_id
+        ]
+        if not prior:
+            return False
+        return all(_receipt_tool_count(item.receipt) == 0 for item in prior)
+
+    def _sibling_method_for_reassignment(
+        self, result: ControllerResult, origin_branch_id: str
+    ) -> tuple[Mapping[str, Any], str] | None:
+        """Sibling method for a reassignment prompt. The plan-only method stays off it."""
+
+        noted = result.telemetry.get("lost_member_reassigned_to") or {}
+        if not isinstance(noted, Mapping) or noted.get("branch_id") != origin_branch_id:
+            return None
+        sibling = noted.get("reassigned_to")
+        if not isinstance(sibling, str) or not sibling:
+            return None
+        selected = [
+            item
+            for item in result.profile_selections
+            if item.get("branch_id") == sibling and isinstance(item.get("specialist_method"), Mapping)
+        ]
+        if not selected:
+            return None
+        item = selected[-1]
+        ref = item.get("profile_ref") if isinstance(item.get("profile_ref"), Mapping) else {}
+        sha = ref.get("content_sha256")
+        if not isinstance(sha, str) or not sha:
+            return None
+        return item["specialist_method"], sha
+
+    def _assign_reassigned_claims_to_sibling(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        claim_ids_before: set[str],
+    ) -> bool:
+        """Store this attempt's claims on the sibling. Returns True when any moved."""
+
+        planned = (result.telemetry.get("reassignment_attempt_by_branch") or {}).get(
+            branch.branch_id
+        )
+        if planned != attempt.attempt_id:
+            return False
+        noted = result.telemetry.get("lost_member_reassigned_to") or {}
+        sibling = (
+            noted.get("reassigned_to")
+            if isinstance(noted, Mapping) and noted.get("branch_id") == branch.branch_id
+            else None
+        )
+        if not isinstance(sibling, str) or not sibling:
+            return False
+        moved = False
+        for claim in result.claims:
+            if claim.get("claim_id") in claim_ids_before:
+                continue
+            if claim.get("owner_branch_id") != branch.branch_id:
+                continue
+            claim["owner_branch_id"] = sibling
+            moved = True
+        return moved
+
     def _reassign_sibling(
         self, result: ControllerResult, branch: DynamicBranch
     ) -> str | None:
@@ -3212,6 +3325,23 @@ class ResearchController:
         if reassigned_attempt:
             retry_step = instruction
             retryable = False
+        elif (
+            self._repeat_plan_needs_sibling(result, branch, attempt, receipt)
+            and self._empty_retry_applies(result, branch)
+            and not assigned_local_documents
+            and not self._should_pause_partial_roster(result)
+        ):
+            # Second zero-tool plan. The next attempt is the sibling, not
+            # another copy of the seed. Issue #184.
+            sibling = self._reassign_sibling(result, branch)
+            retry_step = reassign_retry_instruction(
+                sibling or "", self._member_mission(result, branch)
+            )
+            self._remember_seed_urls(
+                result, branch.branch_id, self._sibling_source_urls(result, sibling)
+            )
+            self._note_reassignment(result, branch, sibling)
+            retryable = True
         elif (
             contract_misses == cap - 1
             and self._empty_retry_applies(result, branch)
@@ -3824,10 +3954,12 @@ class ResearchController:
                 new_sources = self._merge_sources(
                     tuple(output["sources"]), branch, result, source_index
                 )
+                moved_to_sibling = False
                 if verification_branch_id(branch.branch_id):
                     added = []
                     input_requests = []
                 else:
+                    claim_ids_before = {row["claim_id"] for row in result.claims}
                     self._merge_claims(
                     tuple(output["claims"]),
                     branch,
@@ -3836,6 +3968,9 @@ class ResearchController:
                     source_index,
                     retained_index,
                 )
+                    moved_to_sibling = self._assign_reassigned_claims_to_sibling(
+                        result, branch, attempt, claim_ids_before
+                    )
                     input_requests = self._merge_gaps(
                     tuple(output["gaps"]),
                     branch,
@@ -3865,7 +4000,13 @@ class ResearchController:
                     if input_requests
                     else self._terminal_branch_status(output, result, branch)
                 )
-                branch.stop_reason = str(output["stop_reason"])
+                if moved_to_sibling and not input_requests:
+                    branch.status = "MERGED"
+                    branch.stop_reason = (
+                        "Reassigned mission merged on the sibling that already had claims."
+                    )
+                else:
+                    branch.stop_reason = str(output["stop_reason"])
                 branch.next_possible_step = next(
                     (
                         gap["exact_action"]
@@ -4610,6 +4751,10 @@ class ResearchController:
         branch.updated_at = _utc_now()
         branch.physical_attempts += 1
         result.attempts.append(attempt)
+        if str(branch.next_possible_step or "").startswith("Reassigned mission:"):
+            result.telemetry.setdefault("reassignment_attempt_by_branch", {})[
+                branch.branch_id
+            ] = attempt.attempt_id
         return attempt
 
     def _bind_professional_profile(

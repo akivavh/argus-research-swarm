@@ -186,7 +186,7 @@ def test_exhausted_lens_seals_roster_delivery_and_banner(tmp_path: Path) -> None
     assert lost[0]["branch_id"] == "branch:roster:red-team"
     assert lost[0]["role"] == "red-team"
     assert lost[0]["code"] == "INITIAL_PHASE_EMPTY"
-    assert lost[0]["attempts"] == 5
+    assert lost[0]["attempts"] == 3
     assert lost[0]["focus"] == "Pinned offline fixture focus."
 
     assert receipt["capability_usage"]["roster_delivery"] == delivery
@@ -196,7 +196,7 @@ def test_exhausted_lens_seals_roster_delivery_and_banner(tmp_path: Path) -> None
     assert notice.startswith("ROSTER PARTIALLY DELIVERED: 1 of 2 members merged")
     assert "red-team" in notice
     assert "INITIAL_PHASE_EMPTY" in notice
-    assert "after 5 attempts" in notice
+    assert "after 3 attempts" in notice
     assert notice in report
     assert report.startswith("# Research result\n\n")
     assert "ROSTER PARTIALLY DELIVERED" in report.split("# Research result", 1)[1][:800]
