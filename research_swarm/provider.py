@@ -6387,22 +6387,59 @@ def _json_mapping(value: Any) -> Mapping[str, Any] | None:
     return decoded if isinstance(decoded, Mapping) else None
 
 
+_PAYLOAD_ENVELOPE_KEYS = frozenset(
+    {
+        "content",
+        "body",
+        "text",
+        "markdown",
+        "final_url",
+        "finalUrl",
+        "resolved_url",
+        "media_type",
+        "mime_type",
+        "content_type",
+    }
+)
+
+
 def _tool_payload_text(value: Any) -> tuple[str | None, str | None, str | None]:
     """Extract provider-rendered text and response metadata from a tool result.
 
     Grok traces normally put the call and ``tool_result`` in different JSONL
-    records.  A result may be a plain Markdown string or a small mapping.  It
-    is never treated as the raw HTTP response unless a future trace format
-    proves that property explicitly.
+    records.  A result may be a plain Markdown string, a small envelope
+    mapping, or the fetched document itself.  A JSON object string with no
+    envelope field is the body (registry pages are ``servers`` / ``metadata``).
+    Decoding that string and finding no envelope field must not drop it.
+    The string stays provider-rendered text, not origin HTTP bytes, unless a
+    trace field states the media type.
     """
 
+    original_document = value if isinstance(value, str) and value.strip() else None
     mapping = _json_mapping(value)
     if mapping is None:
         return (value, None, None) if isinstance(value, str) and value else (None, None, None)
     text = _find_string(mapping, ("content", "body", "text", "markdown"))
     final_url = _find_string(mapping, ("final_url", "finalUrl", "resolved_url"))
     media_type = _find_string(mapping, ("media_type", "mime_type", "content_type"))
+    if (
+        text is None
+        and original_document is not None
+        and not any(key in mapping for key in _PAYLOAD_ENVELOPE_KEYS)
+    ):
+        return original_document, None, "application/json"
     return text, final_url, media_type
+
+
+def _artifact_media_type(reported: str | None) -> str:
+    """Keep a declared text or JSON type; otherwise the rendered-text default."""
+
+    if not isinstance(reported, str) or not reported.strip():
+        return "text/plain"
+    base = reported.partition(";")[0].strip().casefold()
+    if base in {"application/json", "application/ld+json"} or base.startswith("text/"):
+        return base
+    return "text/plain"
 
 
 def _choose_retrieved_artifact_owner(
@@ -6606,7 +6643,7 @@ def _artifacts_from_trace(
                 "WebFetch payload is not bound to a completed tool receipt",
             )
         result_value = results.get(call_id, call.get("combined_result"))
-        text, final_url, _reported_media_type = _tool_payload_text(result_value)
+        text, final_url, reported_media_type = _tool_payload_text(result_value)
         original_url = call.get("original_url")
         if not text or not (original_url or final_url):
             continue
@@ -6649,7 +6686,9 @@ def _artifacts_from_trace(
             # Grok's WebFetch trace contains a rendered text/Markdown result,
             # not the origin server's raw response bytes.  Calling this PDF or
             # HTML would make retention both inaccurate and parser-unsafe.
-            media_type="text/plain",
+            # A JSON document string is the exception: the trace names
+            # application/json, and retention already accepts that type.
+            media_type=_artifact_media_type(reported_media_type),
             raw_bytes=payload,
             tool_name="WebFetch",
             trace_verified=True,
