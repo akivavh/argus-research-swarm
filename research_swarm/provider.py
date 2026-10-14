@@ -201,6 +201,7 @@ ASSIGNED_SYSTEM_PROMPT = (
 )
 ASSIGNED_PAGINATION_QUERY_KEYS = frozenset({"cursor", "page"})
 ASSIGNED_OFF_LOT_RETRY_PREFIX = "Off-lot WebFetch of"
+ASSIGNED_WEBFETCH_DENY_RULE = "WebFetch(*)"
 BATCHES_NONE_SYSTEM_PROMPT = (
     "You are one worker inside a host-controlled source-first research run. "
     "No tools are available. Analyze only material already in this prompt "
@@ -251,6 +252,35 @@ def _system_prompt_for(invocation: "ProviderInvocation") -> str:
 
 UNTRUSTED_LOCAL_SOURCE_BEGIN = "<<<BEGIN_UNTRUSTED_LOCAL_SOURCE"
 UNTRUSTED_LOCAL_SOURCE_END = "<<<END_UNTRUSTED_LOCAL_SOURCE"
+
+
+def _assigned_url_host(url: str) -> str | None:
+    text = str(url).strip()
+    if not text:
+        return None
+    try:
+        host = urlsplit(text).hostname
+    except ValueError:
+        return None
+    if not host:
+        return None
+    return host.casefold()
+
+
+def assigned_webfetch_permission_rules(
+    assigned_urls: Sequence[str],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Per-invocation WebFetch allow/deny rules from the lot's hosts."""
+
+    allows: list[str] = []
+    seen: set[str] = set()
+    for url in assigned_urls:
+        host = _assigned_url_host(url)
+        if not host or host in seen:
+            continue
+        seen.add(host)
+        allows.append(f"WebFetch(domain:{host})")
+    return tuple(allows), (ASSIGNED_WEBFETCH_DENY_RULE,)
 
 
 def _canonical_url_key(url: str) -> str:
@@ -2542,11 +2572,18 @@ class GrokCLIProvider:
             for pattern in PAPER_SEARCH_MCP_DENY:
                 command.extend(["--deny", pattern])
         elif invocation.tool_contract == TOOL_CONTRACT_ASSIGNED:
-            if (
+            allows, denies = assigned_webfetch_permission_rules(
+                invocation.assigned_urls
+            )
+            assigned_fetch_allowed = (
                 invocation.allowed_native_tools is None
                 or "WebFetch" in invocation.allowed_native_tools
-            ):
-                command.extend(["--allow", "WebFetch"])
+            )
+            if assigned_fetch_allowed:
+                for pattern in allows:
+                    command.extend(["--allow", pattern])
+            for pattern in denies:
+                command.extend(["--deny", pattern])
             command.extend(["--deny", PAPER_SEARCH_MCP_DENY_ALL])
         else:
             command.extend(["--deny", PAPER_SEARCH_MCP_DENY_ALL])
@@ -6114,6 +6151,76 @@ def _denied_host_wrappers(documents: Sequence[Any]) -> frozenset[str]:
     return frozenset(denied - completed)
 
 
+def _mapping_names_webfetch(value: Mapping[str, Any]) -> bool:
+    for key in ("tool_name", "toolName", "name"):
+        candidate = value.get(key)
+        if isinstance(candidate, str) and _normalise_tool_name(candidate) == "WebFetch":
+            return True
+    pattern = value.get("pattern")
+    if isinstance(pattern, str) and "WebFetch" in pattern:
+        return True
+    title = value.get("title")
+    if isinstance(title, str) and title.startswith("Fetch:"):
+        return True
+    return False
+
+
+def _mapping_call_id(value: Mapping[str, Any]) -> str | None:
+    for key in ("call_id", "tool_call_id", "toolCallId", "id"):
+        raw = value.get(key)
+        if isinstance(raw, str) and raw:
+            return raw
+    return None
+
+
+def _webfetch_result_is_permission_deny(result: Any) -> bool:
+    if result is None:
+        return False
+    if isinstance(result, str):
+        text = result
+    else:
+        try:
+            text = json.dumps(result)
+        except TypeError:
+            text = str(result)
+    lowered = text.casefold()
+    if "permission" not in lowered:
+        return False
+    return any(token in lowered for token in ("deny", "denied", "not allowed"))
+
+
+def _denied_webfetch_ids(documents: Sequence[Any]) -> frozenset[str]:
+    """WebFetch call ids the CLI denied; they are not completed fetches."""
+
+    denied: set[str] = set()
+    completed: set[str] = set()
+    for root in documents:
+        for value in _walk(root):
+            if not isinstance(value, Mapping):
+                continue
+            if not _mapping_names_webfetch(value):
+                continue
+            call_id = _mapping_call_id(value)
+            if call_id is None:
+                continue
+            if (
+                value.get("type") == "permission_resolved"
+                and str(value.get("decision") or "").casefold() == "deny"
+            ):
+                denied.add(call_id)
+                continue
+            result = value.get("result", value.get("output", value.get("content")))
+            if _webfetch_result_is_permission_deny(result):
+                denied.add(call_id)
+                continue
+            if (
+                value.get("type") == "tool_completed"
+                and value.get("outcome") == "success"
+            ):
+                completed.add(call_id)
+    return frozenset(denied - completed)
+
+
 def _normalise_tool_name(value: str) -> str | None:
     if _paper_search_mcp_policy(value) is not None:
         return None
@@ -6455,6 +6562,7 @@ def _tool_receipts_from_trace(
     receipts: dict[str, dict[str, Any]] = {}
     order: list[str] = []
     denied_host_wrappers = _denied_host_wrappers(documents)
+    denied_webfetch = _denied_webfetch_ids(documents)
     for root in documents:
         for value in _walk(root):
             if not isinstance(value, Mapping):
@@ -6493,6 +6601,8 @@ def _tool_receipts_from_trace(
                     # Grok lifecycle, permission and display metadata name the
                     # tool but do not identify a call.  They cannot safely be
                     # paired and therefore must not manufacture call counts.
+                    continue
+                if call_id in denied_webfetch:
                     continue
                 if tool_name is None and raw_named:
                     # Host-side Grok plan/display tools (todo_write) name a
@@ -6782,6 +6892,7 @@ def _artifacts_from_trace(
         if receipt.get("tool_name") == "WebFetch"
     }
     incomplete_fetches = _incomplete_native_fetch_ids(documents)
+    denied_webfetch = _denied_webfetch_ids(documents)
     source_id_by_url: dict[str, set[str]] = {}
     original_url_by_id: dict[str, str] = {}
     retrieved_source_ids: set[str] = set()
@@ -6828,7 +6939,10 @@ def _artifacts_from_trace(
                     # can participate in artifact binding.
                     continue
                 if direct_call_id not in receipt_by_call:
-                    if direct_call_id in incomplete_fetches:
+                    if (
+                        direct_call_id in incomplete_fetches
+                        or direct_call_id in denied_webfetch
+                    ):
                         continue
                     raise ProviderError(
                         "TRACE_ARTIFACT_RECEIPT_MISSING",
@@ -7169,7 +7283,9 @@ __all__ = [
     "classify_assigned_fetch",
     "apply_assigned_lot_contract",
     "assigned_off_lot_retry_instruction",
+    "assigned_webfetch_permission_rules",
     "ASSIGNED_OFF_LOT_RETRY_PREFIX",
+    "ASSIGNED_WEBFETCH_DENY_RULE",
     "WEB_TOOLS",
     "WORKER_OUTPUT_SCHEMA",
     "WorkerOutput",

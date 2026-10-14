@@ -8,23 +8,32 @@ and the assigned URLs. Unexpected retrieval tools stay fatal.
 
 from __future__ import annotations
 
+import uuid
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from research_swarm.lots import BATCHES_SYNTHESIS_BRANCH_ID
 from research_swarm.provider import (
+    GrokCLIProvider,
+    PAPER_SEARCH_MCP_DENY_ALL,
     ProviderError,
     ProviderInvocation,
     ScriptedProvider,
+    TOOL_CONTRACT_ASSIGNED,
     WorkerOutput,
+    _artifacts_from_trace,
+    _tool_receipts_from_trace,
     apply_assigned_lot_contract,
     assigned_off_lot_retry_instruction,
+    assigned_webfetch_permission_rules,
     classify_assigned_fetch,
     require_assigned_fetches,
 )
 from tests.test_batches_lots import _batches_roster, _controller
 from tests.test_dynamic_controller import artifact, claim, output, source
+from tests.test_runtime_contract_policy import frozen_invocation, invocation as web_invocation
 
 
 ASSIGNED = "https://registry.example/v0/servers?search=research"
@@ -86,6 +95,136 @@ def test_classify_pagination_of_assigned_url_is_in_lot() -> None:
         )
         == "off_lot"
     )
+
+
+def _allow_list(command: list[str]) -> list[str]:
+    return [
+        command[index + 1]
+        for index, value in enumerate(command)
+        if value == "--allow"
+    ]
+
+
+def _deny_list(command: list[str]) -> list[str]:
+    return [
+        command[index + 1]
+        for index, value in enumerate(command)
+        if value == "--deny"
+    ]
+
+
+def _assigned_invocation(
+    tmp_path: Path, assigned_urls: tuple[str, ...]
+) -> ProviderInvocation:
+    return ProviderInvocation(
+        run_id="run-assigned",
+        attempt_id="attempt:assigned",
+        session_id=str(uuid.uuid4()),
+        branch={"branch_id": "branch:lot-a", "capability": "DISCOVERY"},
+        request={"question": "Digest this lot.", "deliverable": "Notes."},
+        tool_contract=TOOL_CONTRACT_ASSIGNED,
+        assigned_urls=assigned_urls,
+        trace_dir=tmp_path,
+    )
+
+
+def test_assigned_permission_rules_come_from_lot_hosts() -> None:
+    allows, denies = assigned_webfetch_permission_rules((ASSIGNED, ASSIGNED_SIBLING))
+    assert allows == ("WebFetch(domain:registry.example)",)
+    assert denies == ("WebFetch(*)",)
+    allows, denies = assigned_webfetch_permission_rules(
+        (ASSIGNED, "https://docs.other.example/readme")
+    )
+    assert allows == (
+        "WebFetch(domain:registry.example)",
+        "WebFetch(domain:docs.other.example)",
+    )
+    assert denies == ("WebFetch(*)",)
+
+
+def test_assigned_command_allows_lot_hosts_and_denies_other_webfetch(
+    tmp_path: Path,
+) -> None:
+    command = GrokCLIProvider().build_command(
+        _assigned_invocation(tmp_path, (ASSIGNED,)),
+        tmp_path / "prompt.md",
+    )
+    assert command[command.index("--tools") + 1] == "WebFetch"
+    assert _allow_list(command) == ["WebFetch(domain:registry.example)"]
+    assert _deny_list(command) == ["WebFetch(*)", PAPER_SEARCH_MCP_DENY_ALL]
+    assert "WebSearch" not in command
+    assert "XSearch" not in command
+
+
+def test_none_and_web_commands_do_not_gain_assigned_host_rules(
+    tmp_path: Path,
+) -> None:
+    none_command = GrokCLIProvider().build_command(
+        frozen_invocation(tmp_path), tmp_path / "prompt.md"
+    )
+    assert "--allow" not in none_command
+    assert "WebFetch(domain:" not in " ".join(none_command)
+    web_command = GrokCLIProvider().build_command(
+        web_invocation(tmp_path), tmp_path / "prompt.md"
+    )
+    assert "WebFetch(domain:" not in " ".join(web_command)
+    assert "WebFetch(*)" not in _deny_list(web_command)
+
+
+def test_denied_off_host_webfetch_is_not_counted_as_a_fetch() -> None:
+    documents = [
+        {
+            "type": "tool_started",
+            "tool_name": "WebFetch",
+            "call_id": "call-in-lot",
+            "arguments": {"url": ASSIGNED},
+        },
+        {
+            "type": "tool_completed",
+            "tool_name": "WebFetch",
+            "call_id": "call-in-lot",
+            "status": "completed",
+            "outcome": "success",
+            "result": {"content": IN_LOT_QUOTE, "url": ASSIGNED},
+        },
+        {
+            "type": "tool_started",
+            "tool_name": "WebFetch",
+            "call_id": "call-off-host",
+            "arguments": {"url": OFF_LOT},
+        },
+        {
+            "type": "permission_resolved",
+            "tool_name": "WebFetch",
+            "call_id": "call-off-host",
+            "decision": "deny",
+        },
+    ]
+    receipts = _tool_receipts_from_trace(
+        documents, paper_search_search_allowed=False
+    )
+    assert {row["call_id"] for row in receipts} == {"call-in-lot"}
+    worker = WorkerOutput.from_mapping(
+        output(
+            sources=[
+                source(
+                    "lot-page",
+                    ASSIGNED,
+                    kind="material",
+                    authority="primary_publisher",
+                    access_state="retrieved",
+                )
+            ],
+            claims=[claim("lot-claim", "lot-page", IN_LOT_QUOTE, IN_LOT_QUOTE)],
+        )
+    )
+    artifacts = tuple(
+        _artifacts_from_trace(documents, worker, tool_receipts=receipts)
+    )
+    assert {item.url for item in artifacts} == {ASSIGNED}
+    _, _, audit = apply_assigned_lot_contract(worker, artifacts, (ASSIGNED,))
+    assert OFF_LOT not in audit["dropped_off_lot"]
+    assert ASSIGNED in audit["kept_in_lot"]
 
 
 def test_omitted_webfetch_url_still_fails_closed() -> None:

@@ -411,11 +411,14 @@ worker ceiling is the grok-4.6 input budget of 475 424 tokens (the
 `[input_too_large]` figure observed 2026-08-28/29). A lot that does not fit
 fails at intake naming that lot (`LOT_EXCEEDS_WORKER_BUDGET`). A lot worker is
 `ASSIGNED` when the lot lists `seed_urls` (fetch those URLs, no search) and
-`NONE` when `seed_urls` is empty. Off-lot WebFetch is dropped from evidence
-and recorded on the provider receipt (`assigned_fetch_audit`); the lens
-merges when in-lot evidence remains. Pagination of an assigned URL (same
-origin and path, same query plus `cursor` / `page`) is in-lot. WebSearch,
-XSearch, and MCP under ASSIGNED still fail (`TRACE_TOOL_POLICY_VIOLATION`).
+`NONE` when `seed_urls` is empty. Each ASSIGNED invocation allows WebFetch
+only for the lot's hosts (`--allow WebFetch(domain:<host>)` plus
+`--deny WebFetch(*)`). Off-lot WebFetch that still happens is dropped from
+evidence and recorded on the provider receipt (`assigned_fetch_audit`); the
+lens merges when in-lot evidence remains. A CLI-denied off-host fetch is not
+a completed fetch. Pagination of an assigned URL (same origin and path, same
+query plus `cursor` / `page`) is in-lot. WebSearch, XSearch, and MCP under
+ASSIGNED still fail (`TRACE_TOOL_POLICY_VIOLATION`).
 See the README BATCHES section for the token-ceiling detail.
 
 A BATCHES roster without `lots` is rejected at intake (`LOTS_REQUIRED`) before
