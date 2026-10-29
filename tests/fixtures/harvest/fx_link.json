@@ -1,0 +1,60 @@
+{
+ "code": 200,
+ "message": "OK",
+ "tweet": {
+  "url": "https://x.com/AGTPinsights/status/2114884598232666269",
+  "id": "2114884598232666269",
+  "text": "@alihcevik We actually covered this as part of the Argon launch, which includes the new Gemini API CLI for agents like Claude Code and Codex to generate images, audio and more. https://x.com/AGTPinsights/status/2114876473626743182",
+  "raw_text": {
+   "text": "@alihcevik We actually covered this as part of the Argon launch, which includes the new Gemini API CLI for agents like Claude Code and Codex to generate images, audio and more. https://t.co/X21FREfz2R",
+   "display_text_range": [
+    11,
+    200
+   ],
+   "facets": [
+    {
+     "type": "mention",
+     "indices": [
+      0,
+      10
+     ],
+     "original": "alihcevik",
+     "id": "100512497"
+    },
+    {
+     "type": "url",
+     "indices": [
+      177,
+      200
+     ],
+     "original": "https://t.co/X21FREfz2R",
+     "replacement": "https://x.com/AGTPinsights/status/2114876473626743182",
+     "display": "x.com/AGTPinsights/s…"
+    }
+   ]
+  },
+  "author": {
+   "screen_name": "AGTPinsights",
+   "id": "2013613489798160388",
+   "followers": 5222,
+   "name": "AGTP"
+  },
+  "replies": 0,
+  "retweets": 0,
+  "likes": 0,
+  "bookmarks": 0,
+  "quotes": 0,
+  "created_at": "Tue Oct 27 00:59:15 +0000 2026",
+  "created_timestamp": 1793062755,
+  "views": 120,
+  "lang": "en",
+  "replying_to": "alihcevik",
+  "replying_to_status": "2114853170820387186",
+  "quote": {
+   "url": "https://x.com/AGTPinsights/status/2114876473626743182",
+   "id": "2114876473626743182",
+   "text": "Google's Gemma team just used Gemini 4 Argon to speed up Gemma inference 2.85x. Here's what you need to know.\n\nGoogle Gemma posted that Argon sped up gemma-4-E2B-it on an A100 through vLLM. Throughput went from about 37,900 to over 108,000 tokens per second. The work was done in days, not months, and spread across 8 pull requests. Google says the output has 100% token parity and zero quality drop.\n\nThe post has 80.1K views. Developers called it a big gain for AI startups serving open models, since roughly 3x more tokens per second with the same output cuts serving cost. Google's Patrick Loeber credited Luciano Martins for the work.\n\nIt lands alongside a new Google DeepMind paper. Four Gemini 4 Argon agents beat Minecraft with no human help, defeating the Ender Dragon in 27 hours 14 minutes. They wrote 2,783 programs, split the work themselves and used only the standard Mineflayer library. No one assigned roles, wrote game logic or scouted a seed. The team died 605 times on Easy difficulty.\n\nGoogle also launched the Gemini API CLI, an experimental tool that lets agents like Claude Code, Codex, Antigravity and Cursor generate images, video, speech and music, and analyze PDFs, using an AI Studio API key.\n\nThere is pushback too. 9to5Google reports Google's own ranking puts Argon well behind Claude and GPT-6 on Android coding.\n\nKey numbers:\n- 2.85x speedup on an A100 via vLLM\n- ~37,900 to 108,000+ tokens/sec on gemma-4-E2B-it\n- 8 PRs, 100% token parity\n- Minecraft beaten in 27h 14m, 2,783 programs, 605 deaths on Easy\n\nGoogle says Argon now helps speed up Google's own open models, not only its own products.",
+   "created_at": "Tue Oct 27 00:26:58 +0000 2026"
+  }
+ }
+}

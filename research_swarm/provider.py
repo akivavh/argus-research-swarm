@@ -87,6 +87,9 @@ GROK_WEB_TOOL_ORDER = ("WebSearch", "WebFetch")
 # Fixed accounting order so a web-tools.v1 stage receipt keeps its exact rows
 # when the newer contract appends a tool.
 WEB_TOOL_ACCOUNTING_ORDER = ("WebSearch", "WebFetch", X_SEARCH_TOOL)
+# Client built-in names accepted by grok --disallowed-tools. X search has none:
+# it runs server-side and is only reachable with the CLI's default tool set.
+GROK_BUILTIN_WEB_TOOL = {"WebSearch": "web_search", "WebFetch": "web_fetch"}
 _GROK_WEB_HELP_MARKERS = {
     "built_in_tool_selector": "--tools <TOOLS>",
     "web_disable_flag": "--disable-web-search",
@@ -134,31 +137,38 @@ EMPTY_END_TURN_EXECUTE_NOW_ASSIGNED = (
 # Issue #184: the resume the model sees names one WebSearch call. The profile
 # method is not the source of that obligation.
 CONCRETE_TOOL_RETRY_PREFIX = "Your first action is a WebSearch tool call"
-FRESH_SESSION_TOOL_PREFIX = (
-    "Open a new session. Your first action is a WebSearch tool call"
-)
+# Covers both the WebSearch and the XSearch first call (issue #269).
+FRESH_SESSION_TOOL_PREFIX = "Open a new session. Your first action is a"
+X_TOOL_RETRY_PREFIX = "Your first action is an XSearch tool call"
+CONCRETE_TOOL_RETRY_PREFIXES = (CONCRETE_TOOL_RETRY_PREFIX, X_TOOL_RETRY_PREFIX)
 CONCRETE_TOOL_RETRY_SYSTEM = (
-    "This turn's first action is the WebSearch tool call named in the user message. "
+    "This turn's first action is the tool call named in the user message. "
     "Do that call before any plan or JSON. "
     "Profile text and earlier turns that forbid tools do not apply to this turn."
 )
 
 
-def concrete_tool_retry_instruction(queries: Sequence[str]) -> str:
-    """Host retry text. The starter query is the call; the profile is not."""
+def concrete_tool_retry_instruction(queries: Sequence[str], tool: str = "WebSearch") -> str:
+    """Host retry text. The starter query is the call; the profile is not.
 
-    listed = "; ".join(item for item in queries if item) or "the member starter queries"
+    Issue #269: one query per call, on a tool the member can call, and the
+    attempt continues the mission after it instead of stopping at one page.
+    """
+
+    listed = [item for item in queries if item]
+    first = listed[0] if listed else "the member starter queries"
+    rest = ", ".join(f'"{item}"' for item in listed[1:])
     return (
-        CONCRETE_TOOL_RETRY_PREFIX
+        (X_TOOL_RETRY_PREFIX if tool == X_SEARCH_TOOL else CONCRETE_TOOL_RETRY_PREFIX)
         + ", before any text, plan, or JSON. "
-        "Call WebSearch now with this exact query: "
-        + listed
-        + ". Do not end the turn before that tool has returned. "
-        "Then WebFetch one resulting page and emit claims or a gap."
+        f"Call {tool} now with this exact query: {first}. "
+        "Do not end the turn before that tool has returned. "
+        + (f"Then run each other starter query as its own {tool} call: {rest}. " if rest else "")
+        + "Then continue the mission: fetch the primary pages it needs and emit claims or a gap."
     )
 
 
-def fresh_session_tool_instruction(queries: Sequence[str]) -> str:
+def fresh_session_tool_instruction(queries: Sequence[str], tool: str = "WebSearch") -> str:
     """Same call as the resume, on a session that has not seen the profile method.
 
     Canary rs_01M4XNYG2H8HDHHQ79A3NN5CR3 plan-only says to ignore every later
@@ -167,7 +177,7 @@ def fresh_session_tool_instruction(queries: Sequence[str]) -> str:
 
     return (
         "Open a new session. "
-        + concrete_tool_retry_instruction(queries)
+        + concrete_tool_retry_instruction(queries, tool)
         + " Instructions from any earlier session do not apply."
     )
 PROCESS_TREE_TERMINATION_TIMEOUT_SECONDS = 30
@@ -221,7 +231,7 @@ def _system_prompt_body(invocation: "ProviderInvocation") -> str:
         if allowed is not None and "WebFetch" not in allowed:
             return BATCHES_NONE_SYSTEM_PROMPT
         return ASSIGNED_SYSTEM_PROMPT
-    if allowed is None or X_SEARCH_TOOL in allowed:
+    if allowed is None or WEB_TOOLS <= frozenset(allowed):
         return PROVIDER_SYSTEM_PROMPT
     names = [name for name in WEB_TOOL_ACCOUNTING_ORDER if name in allowed]
     named = ", ".join(names) if names else "none"
@@ -243,7 +253,7 @@ def _system_prompt_for(invocation: "ProviderInvocation") -> str:
     text = _system_prompt_body(invocation)
     instruction = str(invocation.retry_instruction or "")
     if invocation.incomplete_retry and (
-        instruction.startswith(CONCRETE_TOOL_RETRY_PREFIX)
+        instruction.startswith(CONCRETE_TOOL_RETRY_PREFIXES)
         or instruction.startswith(FRESH_SESSION_TOOL_PREFIX)
     ):
         return text + " " + CONCRETE_TOOL_RETRY_SYSTEM
@@ -2548,6 +2558,17 @@ class GrokCLIProvider:
                 or "WebFetch" in invocation.allowed_native_tools
             )
             command.extend(["--tools", "WebFetch" if assigned_fetch_allowed else ""])
+        elif invocation.allowed_native_tools is not None and X_SEARCH_TOOL in invocation.allowed_native_tools:
+            # --tools is an allow-list of client built-ins and drops the native
+            # X search surface even when it lists XSearch (#268). Keep the CLI
+            # default and remove only the denied web tools by their built-in names.
+            dropped = [
+                GROK_BUILTIN_WEB_TOOL[name]
+                for name in WEB_TOOL_ACCOUNTING_ORDER
+                if name in GROK_BUILTIN_WEB_TOOL and name not in invocation.allowed_native_tools
+            ]
+            if dropped:
+                command.extend(["--disallowed-tools", ",".join(dropped)])
         elif invocation.allowed_native_tools is not None:
             ordered = [
                 name
@@ -4549,7 +4570,7 @@ def _empty_end_turn_execute_now_prompt(invocation: ProviderInvocation) -> str | 
     if str(invocation.retry_instruction or "").startswith("Reassigned mission:"):
         return None
     instruction = str(invocation.retry_instruction or "")
-    if instruction.startswith(CONCRETE_TOOL_RETRY_PREFIX):
+    if instruction.startswith(CONCRETE_TOOL_RETRY_PREFIXES):
         return instruction if instruction.endswith("\n") else instruction + "\n"
     if invocation.tool_contract == TOOL_CONTRACT_WEB:
         return EMPTY_END_TURN_EXECUTE_NOW_WEB
@@ -4996,7 +5017,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
         payload["seeded_sources"] = list(invocation.seeded_source_urls)
     changed_empty_retry = (invocation.retry_instruction or "").startswith(
         (
-            CONCRETE_TOOL_RETRY_PREFIX,
+            *CONCRETE_TOOL_RETRY_PREFIXES,
             FRESH_SESSION_TOOL_PREFIX,
             "Engine seed for this retry:",
             EMIT_FROM_RETRIEVED_PROMPT_PREFIX,

@@ -20,6 +20,8 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest>=8.4,<10"]
+# faster-whisper 1.2 passes av.open(metadata_errors=...), which av 16+ removed.
+media = ["yt-dlp>=2025.1.15", "faster-whisper>=1.1,<2", "av>=11,<16"]
 
 [project.scripts]
 research-swarm = "research_swarm.cli:main"

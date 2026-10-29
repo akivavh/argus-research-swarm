@@ -28,7 +28,7 @@ from .roster import (
     public_roster_members,
     validate_roster,
 )
-from .roster_delivery import derive_roster_delivery, roster_partial_notice
+from .roster_delivery import derive_roster_delivery, required_tool_notice, roster_partial_notice
 from .usage_ledger import UsageLedgerComputer, attach_list_summaries
 
 TERMINAL_STATES = frozenset(
@@ -4020,7 +4020,14 @@ class ResearchService:
             result_dict, sealed_roster=sealed_roster
         )
         result_dict["roster_delivery"] = roster_delivery
-        roster_notice = roster_partial_notice(roster_delivery)
+        roster_notice = "\n\n".join(
+            item
+            for item in (
+                roster_partial_notice(roster_delivery),
+                required_tool_notice(roster_delivery),
+            )
+            if item
+        )
         from .research_record import (
             RECORD_ARTIFACT_ID,
             RECORD_RELATIVE_PATH,
@@ -5128,6 +5135,9 @@ class ResearchService:
                 notice = roster_partial_notice(delivery)
                 if notice:
                     response["roster_partial_notice"] = notice
+                tool_notice = required_tool_notice(delivery)
+                if tool_notice:
+                    response["required_tool_notice"] = tool_notice
         if "provider_kind" not in response:
             self._apply_provider_context(response, self._configured_provider_context())
         if value.get("input_required") is not None:

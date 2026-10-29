@@ -49,6 +49,10 @@ def _branch_id_for(
 ) -> str:
     member_id = str(member.get("member_id") or "").strip()
     profile_id = str(member.get("profile_id") or "").strip()
+    # Proposal branches inherit the member's binding, and the sealed JSON sorts
+    # "branch:proposal:..." before "branch:roster:...". The member's own branch wins.
+    if member_id and isinstance(bindings.get(f"branch:roster:{member_id}"), Mapping):
+        return f"branch:roster:{member_id}"
     profile_match: str | None = None
     profile_ambiguous = False
     for branch_id, binding in bindings.items():
@@ -107,15 +111,43 @@ def derive_roster_delivery(
         if code:
             last_attempt_code[branch_id] = code
 
+    tools_called: dict[str, set[str]] = {}
+    for row in _rows(payload.get("attempts")):
+        names = {
+            str(item.get("tool_name") or item.get("tool") or "")
+            for item in _rows(row.get("tool_receipts"))
+        }
+        tools_called.setdefault(str(row.get("branch_id") or ""), set()).update(names)
+    telemetry = payload.get("telemetry") if isinstance(payload.get("telemetry"), Mapping) else {}
+    required_by_branch = telemetry.get("required_tools_by_branch")
+    if not isinstance(required_by_branch, Mapping):
+        required_by_branch = {}
+
     lost_members: list[dict[str, Any]] = []
+    required_tool_misses: list[dict[str, Any]] = []
     merged = 0
     for member in members:
         branch_id = _branch_id_for(member, bindings)
-        if branch_id in merged_ids:
-            merged += 1
-            continue
         role = str(member.get("member_id") or "").strip()
         focus = str(member.get("focus") or "").strip()
+        if branch_id in merged_ids:
+            merged += 1
+            # Issue #270: a merged lens that never called a required tool is
+            # delivered but not complete.
+            required = required_by_branch.get(branch_id) or []
+            called = tools_called.get(branch_id, set())
+            missing = [str(name) for name in required if str(name) not in called]
+            if missing:
+                required_tool_misses.append(
+                    {
+                        "branch_id": branch_id,
+                        "role": role or focus or str(member.get("profile_id") or "member"),
+                        "code": "REQUIRED_TOOL_NOT_USED",
+                        "missing_tools": missing,
+                        "attempts": int(attempts_by_branch.get(branch_id, 0)),
+                    }
+                )
+            continue
         code = (
             failed_code.get(branch_id)
             or last_attempt_code.get(branch_id)
@@ -135,7 +167,9 @@ def derive_roster_delivery(
         "schema_version": ROSTER_DELIVERY_SCHEMA,
         "declared": len(members),
         "merged": merged,
+        "complete": merged - len(required_tool_misses),
         "lost_members": lost_members,
+        "required_tool_misses": required_tool_misses,
     }
 
 
@@ -144,6 +178,28 @@ def roster_partial_notice(delivery: Mapping[str, Any] | None) -> str:
 
     if not isinstance(delivery, Mapping):
         return ""
+    return _lost_notice(delivery)
+
+
+def required_tool_notice(delivery: Mapping[str, Any] | None) -> str:
+    """Banner for merged lenses that never called a required tool (issue #270)."""
+
+    if not isinstance(delivery, Mapping):
+        return ""
+    misses = _rows(delivery.get("required_tool_misses"))
+    if not misses:
+        return ""
+    parts = [
+        f"{row.get('role') or row.get('branch_id')} ({', '.join(row.get('missing_tools') or [])})"
+        for row in misses
+    ]
+    return (
+        f"REQUIRED_TOOL_NOT_USED: {len(misses)} merged lenses never called a required tool: "
+        + ", ".join(parts)
+    )
+
+
+def _lost_notice(delivery: Mapping[str, Any]) -> str:
     lost = delivery.get("lost_members")
     if not isinstance(lost, list) or not lost:
         return ""
