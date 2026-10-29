@@ -47,19 +47,30 @@ def _vtt_url(tracks: Iterable[Mapping[str, Any]]) -> str | None:
     return None
 
 
+def _base_language(tag: str) -> str:
+    return tag.split("-", 1)[0].lower()
+
+
 def pick_subtitle(info: Mapping[str, Any]) -> tuple[str, str, str] | None:
     """(language, "manual" | "automatic", url) of the best single VTT track."""
 
-    original = str(info.get("language") or "")
+    original = _base_language(str(info.get("language") or ""))
     manual = info.get("subtitles") or {}
     automatic = info.get("automatic_captions") or {}
-    manual_order = sorted(manual, key=lambda lang: (not lang.startswith(original or "\0"), lang))
+    manual_order = sorted(manual, key=lambda lang: (_base_language(lang) != original, lang))
     for lang in manual_order:
         url = _vtt_url(manual[lang])
         if url:
             return lang, "manual", url
-    auto_order = [lang for lang in automatic if lang.endswith("-orig")]
-    auto_order += [lang for lang in automatic if original and lang == original]
+    # Issue #281: auto-dubbed videos carry one "-orig" speech track per audio
+    # dub (ar-orig first). Only the track in the video's own language counts;
+    # a lone "-orig" track is the undubbed original.
+    orig = [lang for lang in automatic if lang.endswith("-orig")]
+    matching = [lang for lang in orig if _base_language(lang[: -len("-orig")]) == original]
+    auto_order = matching if original else []
+    if not auto_order and len(orig) == 1:
+        auto_order = orig
+    auto_order += [lang for lang in automatic if original and lang == str(info.get("language"))]
     for lang in auto_order:
         url = _vtt_url(automatic[lang])
         if url:
@@ -178,32 +189,41 @@ class YouTubeHarvest:
             "description": info.get("description"),
         }
         try:
-            text, source = self._text(url, info)
+            text, source, track = self._text(url, info)
         except Exception as exc:
             row["error"] = str(exc)[:300]
-            text, source = "", None
+            text, source, track = "", None, None
         if text:
             path = self.transcripts / f"{video_id}.txt"
             path.write_text(text, encoding="utf-8")
-            row.update(transcript_source=source, transcript_file=str(path.relative_to(self.dir.parent)), chars=len(text))
+            row.update(
+                transcript_source=source,
+                transcript_track=track,
+                transcript_file=str(path.relative_to(self.dir.parent)),
+                chars=len(text),
+            )
         elif "error" not in row:
-            row["skipped"] = "no platform transcript" if self.transcriber is None else "no speech found"
+            row["skipped"] = (
+                "no platform transcript in the video's own language"
+                if self.transcriber is None
+                else "no speech found"
+            )
         with (self.dir / "videos.jsonl").open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(row, ensure_ascii=False) + "\n")
         self.done[video_id] = row
         time.sleep(self.pause_seconds)
         return row
 
-    def _text(self, url: str, info: Mapping[str, Any]) -> tuple[str, str | None]:
+    def _text(self, url: str, info: Mapping[str, Any]) -> tuple[str, str | None, str | None]:
         picked = pick_subtitle(info)
         if picked is not None:
-            _, kind, track_url = picked
-            return vtt_to_text(_get_text(track_url)), kind
+            track, kind, track_url = picked
+            return vtt_to_text(_get_text(track_url)), kind, track
         if self.transcriber is None:
-            return "", None
+            return "", None, None
         if (info.get("duration") or 0) > self.max_audio_seconds:
             raise RuntimeError(f"no subtitles and longer than {self.max_audio_seconds}s; skipped")
         with tempfile.TemporaryDirectory() as tmp:
             _ydl({"format": "bestaudio/best", "outtmpl": str(Path(tmp) / "%(id)s.%(ext)s")}).download([url])
             audio = next(Path(tmp).iterdir())
-            return str(self.transcriber(audio).get("text") or ""), "whisper"
+            return str(self.transcriber(audio).get("text") or ""), "whisper", None
