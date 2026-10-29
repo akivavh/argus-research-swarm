@@ -1,8 +1,9 @@
 """Host class of a retained source: x, web, or local.
 
 Derived from locators the run already stored. x.com, twitter.com, and t.co
-(including a resolved t.co final URL) are `x`. Owner-provided local files are
-`local`. Everything else with an HTTP(S) locator is `web`.
+(including a resolved t.co final URL) are `x`, and so are the X mirrors lenses
+read posts through, such as api.fxtwitter.com (#277). Owner-provided local
+files are `local`. Everything else with an HTTP(S) locator is `web`.
 
 Lineage and evidence quality are separate readings of the same graph.
 `discovery_origin` says which host class a claim came from; `verification_class`
@@ -20,7 +21,9 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 
-X_HOSTS = frozenset({"x.com", "twitter.com", "t.co"})
+X_HOSTS = frozenset(
+    {"x.com", "twitter.com", "t.co", "fxtwitter.com", "vxtwitter.com", "fixupx.com"}
+)
 ORIGIN_CLASSES = ("x", "web", "local")
 NATIVE_TOOL_CALL_ORDER = ("XSearch", "WebSearch", "WebFetch")
 DISCOVERY_KINDS = frozenset({"lead", "signal", "echo"})

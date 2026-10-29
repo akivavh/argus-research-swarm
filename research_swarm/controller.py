@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from collections import deque
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -148,10 +149,30 @@ EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION = (
 )
 
 
-def seeded_retry_instruction(queries: Sequence[str]) -> str:
+def seeded_retry_instruction(queries: Sequence[str], tool: str = "WebSearch") -> str:
     """In-session retry after a zero-tool plan. The profile does not supply the call."""
 
-    return concrete_tool_retry_instruction(queries)
+    return concrete_tool_retry_instruction(queries, tool)
+
+
+_X_OPERATOR = re.compile(r"\b(?:from|to|min_faves|min_retweets|min_replies|filter|lang|since|until):\S")
+_X_MISSION = re.compile(r"\bx\.com\b|\btwitter\b|\bX (?:discovery|search|posts?|first)\b", re.I)
+
+
+def retry_search_tool(
+    allowed: frozenset[str] | None, mission: str, queries: Sequence[str]
+) -> str:
+    """Search tool named by the empty-lens retry (issue #269).
+
+    XSearch when the member cannot call WebSearch, or when the mission or its
+    starter queries start from X; otherwise WebSearch, as before.
+    """
+
+    can = (lambda name: allowed is None or name in allowed)
+    x_first = bool(_X_MISSION.search(mission or "")) or any(_X_OPERATOR.search(q) for q in queries)
+    if can("XSearch") and (x_first or not can("WebSearch")):
+        return "XSearch"
+    return "WebSearch"
 
 
 def reassign_retry_instruction(sibling_branch_id: str, mission: str) -> str:
@@ -4664,11 +4685,20 @@ class ResearchController:
             for item in result.attempts
             if item.branch_id == branch.branch_id
         ]
+        queries = self._starter_queries(result, branch)
+        binding = result.roster_bindings.get(branch.branch_id) or {}
+        policy = result.request.get("tool_policy")
+        allowed = resolve_allowed_native_tools(
+            TOOL_CONTRACT_WEB,
+            policy if isinstance(policy, Mapping) else None,
+            member_id=str(binding["member_id"]) if binding.get("member_id") else None,
+        )
+        tool = retry_search_tool(allowed, self._member_mission(result, branch), queries)
         if len(opened) >= 2 and all(
             _receipt_tool_count(item.receipt) == 0 for item in opened
         ):
-            return fresh_session_tool_instruction(self._starter_queries(result, branch))
-        return seeded_retry_instruction(self._starter_queries(result, branch))
+            return fresh_session_tool_instruction(queries, tool)
+        return seeded_retry_instruction(queries, tool)
 
     def _new_attempt(
         self,
@@ -5041,6 +5071,10 @@ class ResearchController:
             result.profile_selections.append(selection_record)
         attempt.role = "professional"
         attempt.profile_ref = dict(profile_ref)
+        # Issue #270: roster delivery checks these against the calls each lens made.
+        required = sorted(str(name) for name in snapshot.get("required_tools") or ())
+        if required:
+            result.telemetry.setdefault("required_tools_by_branch", {})[branch.branch_id] = required
         self._emit(
             "profile_bound",
             {
@@ -6202,6 +6236,7 @@ class ResearchController:
                 "empty_retry_seed_urls",
                 "seeded_source_counts",
                 "lost_member_reassigned_to",
+                "required_tools_by_branch",
             )
             if isinstance(result.telemetry, Mapping) and key in result.telemetry
         }

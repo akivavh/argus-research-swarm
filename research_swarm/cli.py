@@ -250,6 +250,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("capabilities")
+    from .harvest_cli import add_harvest_parsers
+
+    add_harvest_parsers(sub)
     map_corpus = sub.add_parser(
         "map-corpus",
         help="structural unit graph of a directory (names and sizes, never bodies)",
@@ -1105,6 +1108,16 @@ def main(
             )
             print(json.dumps(report, indent=2, sort_keys=True), file=sys.stdout, flush=True)
             return int(report["exit_code"])
+        if args.command in {"harvest-x", "harvest-youtube"}:
+            from .harvest_cli import run_harvest
+
+            root = args.root.expanduser().resolve() if args.root is not None else default_archive_root()
+            try:
+                result = run_harvest(args, root)
+            except ValueError as exc:
+                raise ServiceError("INVALID_REQUEST", str(exc)) from exc
+            print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
+            return 0
         if args.command == "map-corpus":
             from .corpus_map import map_corpus
 

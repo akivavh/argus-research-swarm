@@ -103,7 +103,9 @@ Author a new preset from [`templates/team-preset.template.json`](templates/team-
 
 ## Empty-lens retries
 
-A lens that stops after one turn, returns a plan with no tool receipts, or uses tools and still returns no claims, no gaps, and no retrieved sources is not a finished title, whatever `stop_reason` says. A gap is the explicit nothing-to-report; the title is not. The controller retries that member up to a sealed cap of 5 attempts. The first attempt opens the session. The second attempt resumes the same session. After that cap, a team preset parks `PARTIAL_ROSTER`. A zero-tool plan resumes once, with a host WebSearch of the starter query that does not depend on the profile. If that resume is still empty, later attempts open a new session whose user message is only that WebSearch call. A preset that is still empty on the fifth attempt reassigns onto a sibling and parks `PARTIAL_ROSTER` if that attempt is also empty. An empty payload that did use tools, on a roster without a preset, still spends the fifth attempt as a reassignment onto a sibling: the new claims are credited to that sibling (`owner_branch_id`), and `roster_delivery` still counts the original member as merged when its branch status is MERGED. The run's usage ceiling is unchanged. The receipt still reports `initial_phase_empty_by_profile_id`.
+A lens that stops after one turn, returns a plan with no tool receipts, or uses tools and still returns no claims, no gaps, and no retrieved sources is not a finished title, whatever `stop_reason` says. A gap is the explicit nothing-to-report; the title is not. The controller retries that member up to a sealed cap of 5 attempts. The first attempt opens the session. The second attempt resumes the same session. After that cap, a team preset parks `PARTIAL_ROSTER`. A zero-tool plan resumes once, with a host search call of the first starter query that does not depend on the profile; the other starter queries follow as separate calls and the lens then continues its mission. The call is XSearch when the member cannot call WebSearch, or when its mission or starter queries start from X (`x.com`, `twitter`, `from:`, `min_faves:` and similar operators); otherwise WebSearch. If that resume is still empty, later attempts open a new session whose user message is only that call. A preset that is still empty on the fifth attempt reassigns onto a sibling and parks `PARTIAL_ROSTER` if that attempt is also empty. An empty payload that did use tools, on a roster without a preset, still spends the fifth attempt as a reassignment onto a sibling: the new claims are credited to that sibling (`owner_branch_id`), and `roster_delivery` still counts the original member as merged when its branch status is MERGED. The run's usage ceiling is unchanged. The receipt still reports `initial_phase_empty_by_profile_id`.
+
+A merged lens that never called one of its profile's `required_tools` is delivered but not complete: `roster_delivery.required_tool_misses` lists it with code `REQUIRED_TOOL_NOT_USED` and the missing tools, `roster_delivery.complete` excludes it, and `report.md`, the brief and `get_research` (`required_tool_notice`) name each lens and tool.
 
 ## Requirements
 
@@ -228,6 +230,21 @@ agreements and naming contradictions — instead of concatenating summaries.
 frozen topology.
 
 Other CLI verbs: `provide-input`, `resume`, `continue`, `cancel`, `read-artifact`.
+
+### Bulk harvest from X and YouTube
+
+`harvest-x` and `harvest-youtube` collect raw material at volume, outside the research loop. They need the media extra (`uv sync --extra media`: yt-dlp, and faster-whisper for the opt-in local transcription).
+
+```bash
+research-swarm harvest-x --query '"claude code" hooks' --since 2026-10-01 --until 2026-10-28 --max-searches 600
+research-swarm harvest-youtube --query "claude code hooks" --max-videos 20
+research-swarm harvest-youtube --url https://www.youtube.com/watch?v=VIDEO_ID
+```
+
+- **X:** Grok's X search returns at most 10 posts per call, so the range is cut into one-hour windows (`--window-hours`) and each window is paged with `max_id` until two searches in a row return nothing new. Six searches go in one Grok call. Every post ID is checked against `api.fxtwitter.com` and kept only if it exists and falls inside its window, so an invented ID never enters the corpus. `--max-searches` caps the Grok searches.
+- **Per post:** full text, links, quote, metrics; photos are read by Grok (verbatim text plus a short description, four per call) and the image file is deleted once read. X publishes no transcripts, so videos are not downloaded: `media.jsonl` records them as `skipped`. `--transcribe-videos` opts in to downloading and transcribing them locally with faster-whisper (`--whisper-model` picks the size); each file is deleted after transcription and clips without sound are recorded as `no_audio`. Links are followed: X links become posts, YouTube links get the platform transcript, other pages go through the host fetcher (private networks blocked) and are stored as text. `--posts-only` stops after the posts.
+- **YouTube:** only the transcript YouTube already publishes, one track per video (manual, then the original-language automatic track); nothing is downloaded. A video without one is recorded as `skipped`. `--whisper` opts in to transcribing its audio locally from a temporary file.
+- **Output:** `<root>/harvests/<id>/` holds `posts.jsonl`, `media.jsonl`, `links.jsonl`, `pages/`, `youtube/transcripts/` and `corpus.md`, the combined text for analysis. The default id is derived from the query and range, so repeating the same command resumes without repeating searches.
 
 ## Quickstart (MCP, 10 minutes)
 
