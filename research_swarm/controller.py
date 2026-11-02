@@ -216,8 +216,14 @@ _UNFINISHED_STOP_PREFIXES = (
     "continuing",
 )
 # Canary rs_01M12GCEZA0SZJD406Z4CY8RKC: Grok offloaded a 150-207 KB prompt
-# and the worker named that truncation as a gap. That is not a finished lot.
+# and requested its missing input. A truncated page/appendix is a source gap,
+# not evidence that the worker's own prompt or assigned lot is unfinished.
 _UNFINISHED_STOP_TOKENS = ("offload", "truncat", "before emitting")
+_UNREAD_INPUT_DESCRIPTIONS = (
+    "offloaded prompt",
+    "truncated prompt",
+    "truncated local snapshot",
+)
 
 
 def _dataclass_init_kwargs(cls: type, row: Mapping[str, Any]) -> dict[str, Any]:
@@ -251,7 +257,12 @@ def _stop_reason_is_unfinished(stop: str) -> bool:
     if normalized in {"in progress", "tooling"}:
         return True
     if any(token in normalized for token in _UNFINISHED_STOP_TOKENS):
-        return True
+        if "before emitting" in normalized:
+            return True
+        if normalized.startswith("need ") and any(
+            description in normalized for description in _UNREAD_INPUT_DESCRIPTIONS
+        ):
+            return True
     if normalized.endswith(" started"):
         return True
     return any(normalized.startswith(prefix) for prefix in _UNFINISHED_STOP_PREFIXES)
@@ -3314,13 +3325,14 @@ class ResearchController:
         reassigned_attempt = instruction.startswith("Reassigned mission:")
         if assigned_local_documents:
             message = (
-                "Lens had assigned local sources and returned no claim and no gap; "
-                "this is not a finished title."
+                "Lens had assigned local sources and returned an empty or unfinished result."
             )
         elif reassigned_attempt:
             message = (
                 "Reassigned empty-lens mission still returned no finished title."
             )
+        elif _receipt_tool_count(receipt):
+            message = "Lens executed tool calls but returned an empty or unfinished result."
         else:
             message = "Lens stopped without using tools; this is not a finished title."
         outcome_code = (
