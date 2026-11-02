@@ -1,0 +1,5 @@
+npm notice run npx
+npm notice run jscpd . --changed --fail-on-new-clones --baseline ${EVALUATION_ROOT}/jscpd-changed-baseline.json --reporters json --output ${EVALUATION_ROOT}/jscpd-changed --no-colors
+Baseline ${EVALUATION_ROOT}\jscpd-changed-baseline.json saved from HEAD 0fe0287: 2258 fingerprints
+JSON report saved to ${EVALUATION_ROOT}/jscpd-changed\jscpd-report.json
+time: 1.14s

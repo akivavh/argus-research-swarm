@@ -1,0 +1,12 @@
+[
+  "catalogs/agency-agents-candidates-v1/sources/upstream/academic/academic-anthropologist.md",
+  "catalogs/agency-agents-candidates-v1/bundles/agency-academic-anthropologist/references/upstream-agent.md",
+  "catalogs/agency-agents-candidates-v1/profiles/agency-academic-anthropologist/snapshot.json",
+  "catalogs/agency-agents-candidates-v1/profiles/agency-academic-anthropologist/transformation-manifest.v1.json",
+  "catalogs/agency-agents-candidates-v1/bundles/agency-academic-anthropologist/adaptation.diff",
+  "schemas/shared-research-contract.v1.2.0.schema.json",
+  "docs/operating-model.md",
+  "research_swarm/controller.py",
+  "tests/fixtures/issue126_archived_payload.json",
+  "assets/poster.png"
+]

@@ -1,0 +1,8 @@
+{
+  "include": [
+    "${SOURCE_ROOT}/research_swarm",
+    "${SOURCE_ROOT}/scripts",
+    "${SOURCE_ROOT}/tests"
+  ],
+  "typeCheckingMode": "standard"
+}

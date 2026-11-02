@@ -1,0 +1,45 @@
+{'python': '${SOURCE_ROOT}\\.venv\\Scripts\\python.exe', 'module': '${SOURCE_ROOT}\\research_swarm\\service.py'}
+============================= test session starts =============================
+platform win32 -- Python 3.14.7, pytest-9.1.1, pluggy-1.6.0 -- ${SOURCE_ROOT}\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+Using --randomly-seed=267
+rootdir: ${SOURCE_ROOT}
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.14.2, flakefinder-1.1.0, randomly-5.0.0, rerunfailures-16.7, timeout-2.4.0
+collecting ... collected 1394 items
+
+tests/test_guard_issue_create.py::test_labeled_bug_with_answers_is_allowed PASSED [  0%]
+tests/test_guard_issue_create.py::test_feature_body_on_bug_label_is_denied PASSED [  0%]
+tests/test_guard_issue_create.py::test_issue_new_alias_is_also_checked PASSED [  0%]
+tests/test_guard_issue_create.py::test_unfilled_bug_template_is_denied PASSED [  0%]
+tests/test_guard_issue_create.py::test_labeled_feature_with_answers_is_allowed PASSED [  0%]
+tests/test_guard_issue_create.py::test_mcp_issue_write_create_without_type_is_denied PASSED [  0%]
+tests/test_guard_issue_create.py::test_bare_create_like_issue_37_is_denied PASSED [  0%]
+
+[Middle of native output omitted; full original file is indexed, not published here.]
+
+2.97s call     tests/test_issue_189_mcp_layers.py::test_measure_script_prints_the_default_surface
+2.94s call     tests/test_issue_111_prior_record_projection.py::test_continue_receipt_records_prior_record_and_worker_is_told_to_cite_ids
+2.86s call     tests/test_issue_118_verified_reads.py::test_continue_receipt_and_ingest_carry_parent_seal
+2.70s call     tests/test_local_sources.py::test_real_undeclared_local_locator_still_fails_closed[\\\\server\\share\\audit.json]
+2.68s call     tests/test_issue_126_contract_miss_predicate.py::test_archived_payload_reexecutes_the_failure_cycle
+2.63s call     tests/test_research_record.py::test_continue_ingests_prior_research_record_into_the_next_run
+2.47s call     tests/test_issue_243_cancel_stops_workers.py::test_in_flight_cancel_seals_cancelled_attempt_and_usage
+2.45s call     tests/test_cli_mcp.py::test_input_is_consumed_once_and_changes_resumed_provider_invocation
+2.44s call     tests/test_continue_attempt_ids.py::test_catalog_source_parent_miss_after_retrieval_does_not_empty_the_seal
+2.31s call     tests/test_checkpoint_recovery.py::test_service_replays_journal_ahead_of_checkpoint_without_duplicate_event_or_call[PLANNED-attempt_planned]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_dynamic_runtime_store.py:1000: symlink creation is not available
+SKIPPED [1] tests\test_bounded_absence.py:159: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:111: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:65: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:96: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:38: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:77: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:130: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:198: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_local_sources.py:317: POSIX paths are case-sensitive
+SKIPPED [1] tests\test_specialist_profiles.py:669: symlink creation is not available
+SKIPPED [1] tests\test_specialist_profiles.py:540: symlink creation is not available
+================ 1382 passed, 12 skipped in 327.79s (0:05:27) =================

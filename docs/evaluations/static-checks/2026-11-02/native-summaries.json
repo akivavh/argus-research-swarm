@@ -1,0 +1,927 @@
+{
+  "scope": "selected native fields; complete source bytes remain inventory references, not published here",
+  "clones": {
+    "jscpd-full/jscpd-report.json": {
+      "source_sha256": "910c3afc6b92efb321e5ef619de31c3034b0c7f9ffd330d41ff7802e73c48e21",
+      "statistics": {
+        "detectionDate": "2026-11-02T20:04:05.262Z",
+        "formats": {
+          "bash": {
+            "clones": 11,
+            "duplicatedLines": 269,
+            "duplicatedTokens": 1661,
+            "lines": 569,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 47.27592267135325,
+            "percentageTokens": 45.73237885462555,
+            "sources": 23,
+            "tokens": 3632
+          },
+          "c": {
+            "clones": 1,
+            "duplicatedLines": 32,
+            "duplicatedTokens": 208,
+            "lines": 64,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 416
+          },
+          "cpp": {
+            "clones": 2,
+            "duplicatedLines": 223,
+            "duplicatedTokens": 1084,
+            "lines": 446,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 4,
+            "tokens": 2168
+          },
+          "csharp": {
+            "clones": 7,
+            "duplicatedLines": 515,
+            "duplicatedTokens": 3004,
+            "lines": 1030,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 14,
+            "tokens": 6008
+          },
+          "css": {
+            "clones": 8,
+            "duplicatedLines": 424,
+            "duplicatedTokens": 5017,
+            "lines": 820,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 51.707317073170735,
+            "percentageTokens": 51.70032976092334,
+            "sources": 12,
+            "tokens": 9704
+          },
+          "csv": {
+            "clones": 0,
+            "duplicatedLines": 0,
+            "duplicatedTokens": 0,
+            "lines": 8,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 0.0,
+            "percentageTokens": 0.0,
+            "sources": 2,
+            "tokens": 102
+          },
+          "diff": {
+            "clones": 689,
+            "duplicatedLines": 5478,
+            "duplicatedTokens": 51782,
+            "lines": 72926,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 7.511724213586375,
+            "percentageTokens": 6.224456432891941,
+            "sources": 259,
+            "tokens": 831912
+          },
+          "gdscript": {
+            "clones": 3,
+            "duplicatedLines": 225,
+            "duplicatedTokens": 1273,
+            "lines": 450,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 6,
+            "tokens": 2546
+          },
+          "glsl": {
+            "clones": 1,
+            "duplicatedLines": 65,
+            "duplicatedTokens": 675,
+            "lines": 130,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 1350
+          },
+          "hcl": {
+            "clones": 1,
+            "duplicatedLines": 55,
+            "duplicatedTokens": 203,
+            "lines": 110,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 406
+          },
+          "hlsl": {
+            "clones": 2,
+            "duplicatedLines": 68,
+            "duplicatedTokens": 477,
+            "lines": 136,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 4,
+            "tokens": 954
+          },
+          "http": {
+            "clones": 1,
+            "duplicatedLines": 10,
+            "duplicatedTokens": 60,
+            "lines": 20,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 120
+          },
+          "ini": {
+            "clones": 1,
+            "duplicatedLines": 16,
+            "duplicatedTokens": 86,
+            "lines": 32,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 172
+          },
+          "javascript": {
+            "clones": 10,
+            "duplicatedLines": 601,
+            "duplicatedTokens": 4273,
+            "lines": 1194,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.33500837520938,
+            "percentageTokens": 49.91822429906542,
+            "sources": 20,
+            "tokens": 8560
+          },
+          "json": {
+            "clones": 32,
+            "duplicatedLines": 1914,
+            "duplicatedTokens": 8655,
+            "lines": 10527,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 18.181818181818183,
+            "percentageTokens": 21.68303437218158,
+            "sources": 55,
+            "tokens": 39916
+          },
+          "kotlin": {
+            "clones": 1,
+            "duplicatedLines": 90,
+            "duplicatedTokens": 376,
+            "lines": 180,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 752
+          },
+          "lua": {
+            "clones": 3,
+            "duplicatedLines": 303,
+            "duplicatedTokens": 1837,
+            "lines": 606,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 6,
+            "tokens": 3674
+          },
+          "markdown": {
+            "clones": 1012,
+            "duplicatedLines": 88421,
+            "duplicatedTokens": 607196,
+            "lines": 148534,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 59.52913137732775,
+            "percentageTokens": 41.726235062088115,
+            "sources": 792,
+            "tokens": 1455190
+          },
+          "markup": {
+            "clones": 1,
+            "duplicatedLines": 34,
+            "duplicatedTokens": 210,
+            "lines": 96,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 35.41666666666667,
+            "percentageTokens": 27.27272727272727,
+            "sources": 8,
+            "tokens": 770
+          },
+          "php": {
+            "clones": 2,
+            "duplicatedLines": 265,
+            "duplicatedTokens": 2155,
+            "lines": 530,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 4,
+            "tokens": 4310
+          },
+          "python": {
+            "clones": 298,
+            "duplicatedLines": 6742,
+            "duplicatedTokens": 38866,
+            "lines": 123023,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 5.480276045942629,
+            "percentageTokens": 5.614916092644815,
+            "sources": 260,
+            "tokens": 692192
+          },
+          "ruby": {
+            "clones": 1,
+            "duplicatedLines": 28,
+            "duplicatedTokens": 125,
+            "lines": 56,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 250
+          },
+          "rust": {
+            "clones": 3,
+            "duplicatedLines": 65,
+            "duplicatedTokens": 607,
+            "lines": 130,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 6,
+            "tokens": 1214
+          },
+          "scss": {
+            "clones": 1,
+            "duplicatedLines": 23,
+            "duplicatedTokens": 164,
+            "lines": 46,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 328
+          },
+          "solidity": {
+            "clones": 1,
+            "duplicatedLines": 254,
+            "duplicatedTokens": 1455,
+            "lines": 508,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 2910
+          },
+          "sql": {
+            "clones": 12,
+            "duplicatedLines": 434,
+            "duplicatedTokens": 2482,
+            "lines": 806,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 53.84615384615385,
+            "percentageTokens": 55.15555555555556,
+            "sources": 22,
+            "tokens": 4500
+          },
+          "swift": {
+            "clones": 2,
+            "duplicatedLines": 181,
+            "duplicatedTokens": 902,
+            "lines": 362,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 4,
+            "tokens": 1804
+          },
+          "text": {
+            "clones": 105,
+            "duplicatedLines": 7251,
+            "duplicatedTokens": 73707,
+            "lines": 14557,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 49.81108744933709,
+            "percentageTokens": 49.71368446611764,
+            "sources": 218,
+            "tokens": 148263
+          },
+          "toml": {
+            "clones": 0,
+            "duplicatedLines": 0,
+            "duplicatedTokens": 0,
+            "lines": 153,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 0.0,
+            "percentageTokens": 0.0,
+            "sources": 2,
+            "tokens": 316
+          },
+          "tsx": {
+            "clones": 2,
+            "duplicatedLines": 138,
+            "duplicatedTokens": 828,
+            "lines": 276,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 4,
+            "tokens": 1656
+          },
+          "twig": {
+            "clones": 1,
+            "duplicatedLines": 31,
+            "duplicatedTokens": 203,
+            "lines": 62,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 406
+          },
+          "typescript": {
+            "clones": 17,
+            "duplicatedLines": 1072,
+            "duplicatedTokens": 7241,
+            "lines": 2144,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 34,
+            "tokens": 14482
+          },
+          "yaml": {
+            "clones": 39,
+            "duplicatedLines": 889,
+            "duplicatedTokens": 5583,
+            "lines": 3611,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 24.619219052893936,
+            "percentageTokens": 15.107972073388536,
+            "sources": 427,
+            "tokens": 36954
+          }
+        },
+        "total": {
+          "clones": 2270,
+          "duplicatedLines": 116116,
+          "duplicatedTokens": 822395,
+          "lines": 384142,
+          "newClones": 0,
+          "newDuplicatedLines": 0,
+          "percentage": 30.227363839413552,
+          "percentageTokens": 25.088798228886034,
+          "sources": 2206,
+          "tokens": 3277937
+        }
+      }
+    },
+    "jscpd-reference/jscpd-report.json": {
+      "source_sha256": "07db2cee40eece2d775c6e2b798d896549f089717b0872d33a2ed693cf42f66e",
+      "statistics": {
+        "detectionDate": "2026-11-02T20:04:10.876Z",
+        "formats": {
+          "bash": {
+            "clones": 11,
+            "duplicatedLines": 269,
+            "duplicatedTokens": 1661,
+            "lines": 569,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 47.27592267135325,
+            "percentageTokens": 45.73237885462555,
+            "sources": 23,
+            "tokens": 3632
+          },
+          "c": {
+            "clones": 1,
+            "duplicatedLines": 32,
+            "duplicatedTokens": 208,
+            "lines": 64,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 416
+          },
+          "cpp": {
+            "clones": 2,
+            "duplicatedLines": 223,
+            "duplicatedTokens": 1084,
+            "lines": 446,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 4,
+            "tokens": 2168
+          },
+          "csharp": {
+            "clones": 7,
+            "duplicatedLines": 515,
+            "duplicatedTokens": 3004,
+            "lines": 1030,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 14,
+            "tokens": 6008
+          },
+          "css": {
+            "clones": 8,
+            "duplicatedLines": 424,
+            "duplicatedTokens": 5017,
+            "lines": 820,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 51.707317073170735,
+            "percentageTokens": 51.70032976092334,
+            "sources": 12,
+            "tokens": 9704
+          },
+          "csv": {
+            "clones": 0,
+            "duplicatedLines": 0,
+            "duplicatedTokens": 0,
+            "lines": 8,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 0.0,
+            "percentageTokens": 0.0,
+            "sources": 2,
+            "tokens": 102
+          },
+          "diff": {
+            "clones": 689,
+            "duplicatedLines": 5478,
+            "duplicatedTokens": 51782,
+            "lines": 72926,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 7.511724213586375,
+            "percentageTokens": 6.224456432891941,
+            "sources": 259,
+            "tokens": 831912
+          },
+          "gdscript": {
+            "clones": 3,
+            "duplicatedLines": 225,
+            "duplicatedTokens": 1273,
+            "lines": 450,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 6,
+            "tokens": 2546
+          },
+          "glsl": {
+            "clones": 1,
+            "duplicatedLines": 65,
+            "duplicatedTokens": 675,
+            "lines": 130,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 1350
+          },
+          "hcl": {
+            "clones": 1,
+            "duplicatedLines": 55,
+            "duplicatedTokens": 203,
+            "lines": 110,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 406
+          },
+          "hlsl": {
+            "clones": 2,
+            "duplicatedLines": 68,
+            "duplicatedTokens": 477,
+            "lines": 136,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 4,
+            "tokens": 954
+          },
+          "http": {
+            "clones": 1,
+            "duplicatedLines": 10,
+            "duplicatedTokens": 60,
+            "lines": 20,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 120
+          },
+          "ini": {
+            "clones": 1,
+            "duplicatedLines": 16,
+            "duplicatedTokens": 86,
+            "lines": 32,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 172
+          },
+          "javascript": {
+            "clones": 10,
+            "duplicatedLines": 601,
+            "duplicatedTokens": 4273,
+            "lines": 1194,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.33500837520938,
+            "percentageTokens": 49.91822429906542,
+            "sources": 20,
+            "tokens": 8560
+          },
+          "json": {
+            "clones": 32,
+            "duplicatedLines": 1914,
+            "duplicatedTokens": 8655,
+            "lines": 10527,
+            "newClones": 1,
+            "newDuplicatedLines": 68,
+            "percentage": 18.181818181818183,
+            "percentageTokens": 21.68303437218158,
+            "sources": 55,
+            "tokens": 39916
+          },
+          "kotlin": {
+            "clones": 1,
+            "duplicatedLines": 90,
+            "duplicatedTokens": 376,
+            "lines": 180,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 752
+          },
+          "lua": {
+            "clones": 3,
+            "duplicatedLines": 303,
+            "duplicatedTokens": 1837,
+            "lines": 606,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 6,
+            "tokens": 3674
+          },
+          "markdown": {
+            "clones": 1025,
+            "duplicatedLines": 90504,
+            "duplicatedTokens": 622935,
+            "lines": 148534,
+            "newClones": 114,
+            "newDuplicatedLines": 9450,
+            "percentage": 60.931503898097404,
+            "percentageTokens": 42.807812038290535,
+            "sources": 792,
+            "tokens": 1455190
+          },
+          "markup": {
+            "clones": 1,
+            "duplicatedLines": 34,
+            "duplicatedTokens": 210,
+            "lines": 96,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 35.41666666666667,
+            "percentageTokens": 27.27272727272727,
+            "sources": 8,
+            "tokens": 770
+          },
+          "php": {
+            "clones": 2,
+            "duplicatedLines": 265,
+            "duplicatedTokens": 2155,
+            "lines": 530,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 4,
+            "tokens": 4310
+          },
+          "python": {
+            "clones": 298,
+            "duplicatedLines": 6742,
+            "duplicatedTokens": 38866,
+            "lines": 123023,
+            "newClones": 4,
+            "newDuplicatedLines": 41,
+            "percentage": 5.480276045942629,
+            "percentageTokens": 5.614916092644815,
+            "sources": 260,
+            "tokens": 692192
+          },
+          "ruby": {
+            "clones": 1,
+            "duplicatedLines": 28,
+            "duplicatedTokens": 125,
+            "lines": 56,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 250
+          },
+          "rust": {
+            "clones": 3,
+            "duplicatedLines": 65,
+            "duplicatedTokens": 607,
+            "lines": 130,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 6,
+            "tokens": 1214
+          },
+          "scss": {
+            "clones": 1,
+            "duplicatedLines": 23,
+            "duplicatedTokens": 164,
+            "lines": 46,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 328
+          },
+          "solidity": {
+            "clones": 1,
+            "duplicatedLines": 254,
+            "duplicatedTokens": 1455,
+            "lines": 508,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 2910
+          },
+          "sql": {
+            "clones": 12,
+            "duplicatedLines": 434,
+            "duplicatedTokens": 2482,
+            "lines": 806,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 53.84615384615385,
+            "percentageTokens": 55.15555555555556,
+            "sources": 22,
+            "tokens": 4500
+          },
+          "swift": {
+            "clones": 2,
+            "duplicatedLines": 181,
+            "duplicatedTokens": 902,
+            "lines": 362,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 4,
+            "tokens": 1804
+          },
+          "text": {
+            "clones": 105,
+            "duplicatedLines": 7251,
+            "duplicatedTokens": 73707,
+            "lines": 14557,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 49.81108744933709,
+            "percentageTokens": 49.71368446611764,
+            "sources": 218,
+            "tokens": 148263
+          },
+          "toml": {
+            "clones": 0,
+            "duplicatedLines": 0,
+            "duplicatedTokens": 0,
+            "lines": 153,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 0.0,
+            "percentageTokens": 0.0,
+            "sources": 2,
+            "tokens": 316
+          },
+          "tsx": {
+            "clones": 2,
+            "duplicatedLines": 138,
+            "duplicatedTokens": 828,
+            "lines": 276,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 4,
+            "tokens": 1656
+          },
+          "twig": {
+            "clones": 1,
+            "duplicatedLines": 31,
+            "duplicatedTokens": 203,
+            "lines": 62,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 2,
+            "tokens": 406
+          },
+          "typescript": {
+            "clones": 17,
+            "duplicatedLines": 1072,
+            "duplicatedTokens": 7241,
+            "lines": 2144,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 50.0,
+            "percentageTokens": 50.0,
+            "sources": 34,
+            "tokens": 14482
+          },
+          "yaml": {
+            "clones": 39,
+            "duplicatedLines": 889,
+            "duplicatedTokens": 5583,
+            "lines": 3611,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 24.619219052893936,
+            "percentageTokens": 15.107972073388536,
+            "sources": 427,
+            "tokens": 36954
+          }
+        },
+        "total": {
+          "clones": 2283,
+          "duplicatedLines": 118199,
+          "duplicatedTokens": 838134,
+          "lines": 384142,
+          "newClones": 119,
+          "newDuplicatedLines": 9559,
+          "percentage": 30.76961123751113,
+          "percentageTokens": 25.568947786366852,
+          "sources": 2206,
+          "tokens": 3277937
+        }
+      }
+    },
+    "jscpd-owned/jscpd-report.json": {
+      "source_sha256": "90f9fe7220e44361e496df0b87ac94cc006746d9b8f821538ceee801a246e7fa",
+      "statistics": {
+        "detectionDate": "2026-11-02T20:32:04.677Z",
+        "formats": {
+          "python": {
+            "clones": 275,
+            "duplicatedLines": 3801,
+            "duplicatedTokens": 19950,
+            "lines": 117141,
+            "newClones": 0,
+            "newDuplicatedLines": 0,
+            "percentage": 3.2448075396317257,
+            "percentageTokens": 3.048780487804878,
+            "sources": 214,
+            "tokens": 654360
+          }
+        },
+        "total": {
+          "clones": 275,
+          "duplicatedLines": 3801,
+          "duplicatedTokens": 19950,
+          "lines": 117141,
+          "newClones": 0,
+          "newDuplicatedLines": 0,
+          "percentage": 3.2448075396317257,
+          "percentageTokens": 3.048780487804878,
+          "sources": 214,
+          "tokens": 654360
+        }
+      }
+    },
+    "jscpd-owned-reference/jscpd-report.json": {
+      "source_sha256": "6f964f5f2a36133185fa68f7f5a97bdeaf13322ce690ad3e25ebe32f0d5fc499",
+      "statistics": {
+        "detectionDate": "2026-11-02T20:32:06.750Z",
+        "formats": {
+          "python": {
+            "clones": 275,
+            "duplicatedLines": 3801,
+            "duplicatedTokens": 19950,
+            "lines": 117141,
+            "newClones": 4,
+            "newDuplicatedLines": 41,
+            "percentage": 3.2448075396317257,
+            "percentageTokens": 3.048780487804878,
+            "sources": 214,
+            "tokens": 654360
+          }
+        },
+        "total": {
+          "clones": 275,
+          "duplicatedLines": 3801,
+          "duplicatedTokens": 19950,
+          "lines": 117141,
+          "newClones": 4,
+          "newDuplicatedLines": 41,
+          "percentage": 3.2448075396317257,
+          "percentageTokens": 3.048780487804878,
+          "sources": 214,
+          "tokens": 654360
+        }
+      }
+    }
+  },
+  "pytest": {
+    "pytest-randomized.xml": {
+      "source_sha256": "ee5a696475ec98fde31eb3a2aac8c924c8413baf77565d1390c8fc357663629a",
+      "testsuites": [
+        {
+          "tests": "1394",
+          "errors": "0",
+          "failures": "1",
+          "skipped": "12",
+          "time": "318.322"
+        }
+      ]
+    },
+    "pytest-randomized-stable.xml": {
+      "source_sha256": "c93be36c4e65f34ca52ab7efd4b782d2df53fe60678fe576f3734e3c00888b55",
+      "testsuites": [
+        {
+          "tests": "1394",
+          "errors": "0",
+          "failures": "0",
+          "skipped": "12",
+          "time": "327.716"
+        }
+      ]
+    }
+  }
+}

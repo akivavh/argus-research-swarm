@@ -1,0 +1,29 @@
+{
+  "version": "1.40.2",
+  "time": "1793650853832",
+  "generalDiagnostics": [
+    {
+      "file": "${EVALUATION_ROOT}\\type-trial\\after.py",
+      "severity": "error",
+      "message": "Type \"Literal['New fixture type debt']\" is not assignable to declared type \"int\"\n  \"Literal['New fixture type debt']\" is not assignable to \"int\"",
+      "range": {
+        "start": {
+          "line": 0,
+          "character": 17
+        },
+        "end": {
+          "line": 0,
+          "character": 40
+        }
+      },
+      "rule": "reportAssignmentType"
+    }
+  ],
+  "summary": {
+    "filesAnalyzed": 2,
+    "errorCount": 1,
+    "warningCount": 0,
+    "informationCount": 0,
+    "timeInSec": 0.205
+  }
+}

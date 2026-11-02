@@ -1,0 +1,16 @@
+============================= test session starts =============================
+platform win32 -- Python 3.14.7, pytest-9.1.1, pluggy-1.6.0 -- ${SOURCE_ROOT}\.venv\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: ${SOURCE_ROOT}
+configfile: pyproject.toml
+plugins: anyio-4.14.2
+collecting ... collected 1 item
+
+tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client PASSED [100%]
+
+- generated xml file: ${EVALUATION_ROOT}\pytest-isolated-native.xml -
+============================= slowest 5 durations =============================
+10.62s call     tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client
+0.01s setup    tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client
+0.00s teardown tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client
+============================= 1 passed in 11.72s ==============================
