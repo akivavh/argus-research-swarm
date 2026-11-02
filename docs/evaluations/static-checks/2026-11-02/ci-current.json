@@ -1,0 +1,42 @@
+[
+  {
+    "conclusion": "",
+    "createdAt": "2026-11-02T20:40:18Z",
+    "headSha": "5d6e8b593d6fa2801f7e6563256a9d56e098778e",
+    "status": "in_progress",
+    "url": "https://github.com/akivavh/argus-research-swarm/actions/runs/41521333576",
+    "workflowName": "CI"
+  },
+  {
+    "conclusion": "success",
+    "createdAt": "2026-11-02T19:53:28Z",
+    "headSha": "0fe028771ad83698fce3722eb71c245bf7928ad0",
+    "status": "completed",
+    "url": "https://github.com/akivavh/argus-research-swarm/actions/runs/41514112916",
+    "workflowName": "CI"
+  },
+  {
+    "conclusion": "success",
+    "createdAt": "2026-11-02T18:54:10Z",
+    "headSha": "eb375a357b344b4baf8fa3cd53a16c92d0febe71",
+    "status": "completed",
+    "url": "https://github.com/akivavh/argus-research-swarm/actions/runs/41504907675",
+    "workflowName": "CI"
+  },
+  {
+    "conclusion": "success",
+    "createdAt": "2026-11-02T18:30:33Z",
+    "headSha": "1c221e546caa43661b24241879051ff339955bcd",
+    "status": "completed",
+    "url": "https://github.com/akivavh/argus-research-swarm/actions/runs/41501236314",
+    "workflowName": "CI"
+  },
+  {
+    "conclusion": "success",
+    "createdAt": "2026-11-02T17:42:30Z",
+    "headSha": "539baf800a88594e5c628d24d93b82ed5ec9fd61",
+    "status": "completed",
+    "url": "https://github.com/akivavh/argus-research-swarm/actions/runs/41493691948",
+    "workflowName": "CI"
+  }
+]

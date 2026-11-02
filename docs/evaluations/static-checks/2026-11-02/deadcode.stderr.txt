@@ -1,0 +1,30 @@
+Traceback (most recent call last):
+  File "<frozen runpy>", line 203, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "${EVALUATION_ROOT}/tool-cache\archive-v0\veVBPVf2FrN4IMyY\Scripts\deadcode.exe\__main__.py", line 10, in <module>
+    sys.exit(print_main())
+             ~~~~~~~~~~^^
+  File "${EVALUATION_ROOT}/tool-cache\archive-v0\veVBPVf2FrN4IMyY\Lib\site-packages\deadcode\cli.py", line 41, in print_main
+    if result := main():
+                 ~~~~^^
+  File "${EVALUATION_ROOT}/tool-cache\archive-v0\veVBPVf2FrN4IMyY\Lib\site-packages\deadcode\cli.py", line 26, in main
+    unused_names = find_unused_names(filenames=filenames, args=args)
+  File "${EVALUATION_ROOT}/tool-cache\archive-v0\veVBPVf2FrN4IMyY\Lib\site-packages\deadcode\actions\find_unused_names.py", line 13, in find_unused_names
+    dead_code_visitor.visit_abstract_syntax_trees()
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "${EVALUATION_ROOT}/tool-cache\archive-v0\veVBPVf2FrN4IMyY\Lib\site-packages\deadcode\visitor\dead_code_visitor.py", line 106, in visit_abstract_syntax_trees
+    self.visit(node)
+    ~~~~~~~~~~^^^^^^
+  File "${EVALUATION_ROOT}/tool-cache\archive-v0\veVBPVf2FrN4IMyY\Lib\site-packages\deadcode\visitor\dead_code_visitor.py", line 503, in visit
+    self.visit(item)
+    ~~~~~~~~~~^^^^^^
+  File "${EVALUATION_ROOT}/tool-cache\archive-v0\veVBPVf2FrN4IMyY\Lib\site-packages\deadcode\visitor\dead_code_visitor.py", line 505, in visit
+    self.visit(value)
+    ~~~~~~~~~~^^^^^^^
+  File "${EVALUATION_ROOT}/tool-cache\archive-v0\veVBPVf2FrN4IMyY\Lib\site-packages\deadcode\visitor\dead_code_visitor.py", line 469, in visit
+    visitor(node)
+    ~~~~~~~^^^^^^
+  File "${EVALUATION_ROOT}/tool-cache\archive-v0\veVBPVf2FrN4IMyY\Lib\site-packages\deadcode\visitor\dead_code_visitor.py", line 309, in visit_BinOp
+    if isinstance(node.left, ast.Str) and isinstance(node.op, ast.Mod) and self._is_locals_call(node.right):
+                             ^^^^^^^
+AttributeError: module 'ast' has no attribute 'Str'

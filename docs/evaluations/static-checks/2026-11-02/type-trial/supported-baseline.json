@@ -1,0 +1,14 @@
+{
+  "files": {
+    "./before.py": [
+      {
+        "code": "reportAssignmentType",
+        "range": {
+          "startColumn": 22,
+          "endColumn": 50,
+          "lineCount": 1
+        }
+      }
+    ]
+  }
+}

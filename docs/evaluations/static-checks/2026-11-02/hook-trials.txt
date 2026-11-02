@@ -1,0 +1,6 @@
+normal=1
+no-verify=0
+path-override=0
+manager-skip=0
+commit-tree=0
+allow-no-config-present=1
