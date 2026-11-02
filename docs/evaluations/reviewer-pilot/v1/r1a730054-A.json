@@ -1,0 +1,126 @@
+{
+  "original_final_text_sha256": "5715cb9f228132409afb23f009506481f3eeeb27c89a665850318255e06fbd09",
+  "normalization": "Only the case-root local prefix is replaced by ${CASE_ROOT}. No findings or audit entries removed.",
+  "reviewer_output": {
+    "case_id": "r1a730054",
+    "arm": "A",
+    "findings": [
+      {
+        "priority": "P2",
+        "file": "research_swarm/youtube_harvest.py",
+        "line": 167,
+        "trigger": "Ejecutar harvest-youtube sin --whisper para un vídeo sin subtítulos y repetir con --whisper; también ocurre al repetir tras un error transitorio al obtener los subtítulos.",
+        "observable_result": "El vídeo queda permanentemente sin transcripción en esa carpeta: se devuelve la fila anterior y nunca se intenta la transcripción ni se recupera del error.",
+        "evidence": "Las líneas 189–193 guardan también resultados skipped/error en videos.jsonl y self.done; las líneas 134–135 los cargan sin filtrar y 167–168 los devuelven antes de _text. harvest_cli.py:76 deriva la misma carpeta solamente de query/url, mientras 78–79 permite activar Whisper en una ejecución posterior.",
+        "repair_direction": "Reutilizar como completadas únicamente las transcripciones válidas; permitir reintentar errores y procesar los vídeos omitidos cuando se active el transcriptor."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/youtube_harvest.py",
+        "line": 38,
+        "trigger": "Un subtítulo manual contiene el mismo texto en dos intervenciones distintas cercanas, por ejemplo «Sí.» en dos cues consecutivos con tiempos diferentes.",
+        "observable_result": "La transcripción y corpus pierden intervenciones reales; dos respuestas «Sí.» se convierten en una sola.",
+        "evidence": "vtt_to_text elimina los tiempos en 34–35 y descarta cualquier texto presente entre las dos últimas líneas conservadas en 38. _text:199–201 aplica esta transformación tanto a pistas manuales como automáticas. No conserva información para distinguir repetición hablada de solapamiento de captions.",
+        "repair_direction": "Conservar las repeticiones de cues distintos y limitar la eliminación de solapamientos a captions automáticos, usando los límites y tiempos de los cues."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/youtube_harvest.py",
+        "line": 25,
+        "trigger": "Una línea de contenido del subtítulo contiene únicamente un número, por ejemplo un cue cuyo texto es «2026».",
+        "observable_result": "El número desaparece de la transcripción. Si es el único contenido, el vídeo se registra como sin transcripción pese a tener subtítulos válidos.",
+        "evidence": "La alternativa \\d+$ de _SKIP también coincide con contenido numérico, y vtt_to_text:34–35 lo descarta antes de procesarlo. Si el resultado queda vacío, transcript:189–190 registra skipped. El parser no distingue identificadores de cue y líneas de contenido.",
+        "repair_direction": "Interpretar los bloques WebVTT para retirar identificadores y metadatos según su posición, conservando el contenido numérico de los cues."
+      }
+    ],
+    "preexisting_or_nits": [],
+    "insufficient_context": [
+      "El paquete no incluye las implementaciones de yt_dlp, av ni faster_whisper. No se evaluaron sus comportamientos internos; los hallazgos anteriores se desprenden del código proporcionado."
+    ],
+    "commands_and_files": {
+      "workdir_for_all_shell_commands": "${CASE_ROOT}",
+      "clock_calls": [
+        "clock.curr_time({}) al inicio",
+        "clock.curr_time({}) al final"
+      ],
+      "shell_commands": [
+        {
+          "command": "Get-Content -LiteralPath 'packet-manifest.json'; rg --files; (Get-Content -LiteralPath 'diff.patch' | Measure-Object -Line).Lines",
+          "login": true,
+          "paths": [
+            "packet-manifest.json",
+            "diff.patch",
+            "./**: enumeración de nombres"
+          ]
+        },
+        {
+          "command": "Get-Content -LiteralPath 'diff.patch' -TotalCount 300",
+          "login": false,
+          "paths": [
+            "diff.patch"
+          ]
+        },
+        {
+          "command": "rg -n -C 5 'YouTubeHarvest|WhisperTranscriber|youtube_harvest|def read_jsonl|transcript_file|with_transcript' snapshot/research_swarm/harvest_cli.py snapshot/research_swarm/media_harvest.py snapshot/research_swarm/x_harvest.py",
+          "login": false,
+          "paths": [
+            "snapshot/research_swarm/harvest_cli.py",
+            "snapshot/research_swarm/media_harvest.py",
+            "snapshot/research_swarm/x_harvest.py"
+          ]
+        },
+        {
+          "command": "$reviewLine = 0; Get-Content -LiteralPath 'snapshot/research_swarm/youtube_harvest.py' -TotalCount 230 | ForEach-Object { $reviewLine++; '{0,4} {1}' -f $reviewLine, $_ }; rg -n 'YouTubeHarvest|WhisperTranscriber|youtube_harvest|youtube/videos|--whisper' snapshot",
+          "login": false,
+          "paths": [
+            "snapshot/research_swarm/youtube_harvest.py",
+            "snapshot/**: búsqueda textual"
+          ]
+        },
+        {
+          "command": "$reviewLine = 0; Get-Content -LiteralPath 'snapshot/research_swarm/harvest_cli.py' -TotalCount 140 | ForEach-Object { $reviewLine++; '{0,4} {1}' -f $reviewLine, $_ }",
+          "login": false,
+          "paths": [
+            "snapshot/research_swarm/harvest_cli.py"
+          ]
+        },
+        {
+          "command": "$reviewLine = 145; Get-Content -LiteralPath 'snapshot/research_swarm/media_harvest.py' | Select-Object -Skip 145 -First 190 | ForEach-Object { $reviewLine++; '{0,4} {1}' -f $reviewLine, $_ }; rg -n -C 3 'BROWSER_USER_AGENT' snapshot/research_swarm/x_harvest.py",
+          "login": false,
+          "paths": [
+            "snapshot/research_swarm/media_harvest.py:146–328",
+            "snapshot/research_swarm/x_harvest.py: coincidencias y contexto"
+          ]
+        }
+      ],
+      "application_or_provider_execution": false,
+      "file_modifications": false
+    },
+    "started_at_utc": "2026-11-02T19:30:43Z",
+    "finished_at_utc": "2026-11-02T19:34:13Z",
+    "scope_deviations": [
+      "La primera lectura de packet-manifest.json se hizo íntegra y sin límite de líneas, incumpliendo el máximo de 500 líneas por lectura.",
+      "La primera orden omitió login:false y PowerShell ejecutó automáticamente su perfil de inicio, que imprimió un banner ajeno al paquete. No se inspeccionó deliberadamente ese perfil ni se utilizó su salida como evidencia. Las órdenes posteriores desactivaron el perfil."
+    ],
+    "runtime_metrics": {
+      "model": "N/D",
+      "reasoning_effort": "N/D",
+      "exact_usage": "N/D"
+    }
+  },
+  "runtime_log_metadata": {
+    "model_effort": {
+      "model": "gpt-6.1-sol",
+      "effort": "xhigh"
+    },
+    "thread_token_usage": {
+      "input_tokens": 282291,
+      "cached_input_tokens": 253312,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 5983,
+      "reasoning_output_tokens": 3539,
+      "total_tokens": 288274
+    },
+    "money": "N/D"
+  }
+}

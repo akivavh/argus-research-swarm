@@ -1,0 +1,156 @@
+{
+  "original_final_text_sha256": "026e982494c3f681ee35a6d0d05581bd4bd1b0c7e6dbc6f1cfcc17f613f2b99f",
+  "normalization": "Only the case-root local prefix is replaced by ${CASE_ROOT}. No findings or audit entries removed.",
+  "reviewer_output": {
+    "case_id": "r3607335d",
+    "arm": "A",
+    "findings": [
+      {
+        "priority": "P2",
+        "file": "catalogs/team-presets/option-comparison/preset.json",
+        "changed_line": 1,
+        "title": "El preset genérico conserva el propósito de una comparación concreta de instaladores",
+        "trigger": "Usar option-comparison con opciones o propósito distintos de instalar globalmente un servidor Python MCP; por ejemplo, PostgreSQL y MySQL para una aplicación.",
+        "observable_incorrect_result": "La expansión devuelve para el miembro evidence el foco «Separate fetched evidence for each option against installing a Python MCP server globally» y para verifier un foco sobre «one installer». El objetivo enviado a esas ramas conserva ese propósito ajeno, aunque owner_inputs.purpose indique otro.",
+        "evidence": [
+          {
+            "file": "catalogs/team-presets/option-comparison/preset.json",
+            "line": 1,
+            "detail": "use_when ofrece comparar dos a cinco opciones para un propósito indicado por el propietario, pero members[evidence].focus fija la instalación global de Python MCP; members[verifier].focus fija instaladores."
+          },
+          {
+            "file": "research_swarm/client_catalog.py",
+            "lines": "884-903,927-941",
+            "detail": "Los owner_inputs se incorporan al contexto; mission y focus se copian literalmente del preset, sin sustituir su propósito."
+          },
+          {
+            "file": "research_swarm/controller.py",
+            "lines": "3735-3742",
+            "detail": "El objetivo de la rama se construye literalmente como mission + «Focus:» + focus."
+          },
+          {
+            "file": "research_swarm/controller.py",
+            "lines": "1904-1909",
+            "detail": "ProviderInvocation recibe esa rama y la petición."
+          }
+        ],
+        "viable_repair_direction": "Cambiar los focos para referirse a las opciones y al propósito declarados en owner_context, y eliminar las consultas fijas sobre uv, pipx y Python MCP o derivarlas de esos datos. Actualizar el hash del preset."
+      },
+      {
+        "priority": "P2",
+        "file": "catalogs/team-presets/source-first-question/preset.json",
+        "changed_line": 1,
+        "title": "El preset source-first impone MCP publishing a preguntas de otros dominios",
+        "trigger": "Usar source-first-question para una pregunta de documentación oficial y experiencias de mantenedores que no trate de publicar servidores MCP.",
+        "observable_incorrect_result": "La petición expandida añade instrucciones obligatorias de abrir documentación oficial de MCP, buscar discusión de 2026 y cubrir requisitos y experiencias del flujo de publicación. Esas instrucciones llegan al proveedor incluso cuando la pregunta y el scope pertenecen a otro proyecto o fecha.",
+        "evidence": [
+          {
+            "file": "catalogs/team-presets/source-first-question/preset.json",
+            "line": 1,
+            "detail": "use_when es genérico, pero request_skeleton.constraints contiene «The primary lens opens official MCP or project documentation», «uses XSearch for 2026 discussion» y «Cover the official requirement and the publishing experience maintainers describe»."
+          },
+          {
+            "file": "research_swarm/client_catalog.py",
+            "lines": "883-903",
+            "detail": "Las constraints del skeleton se conservan en la petición; los datos del propietario no reemplazan esas instrucciones."
+          },
+          {
+            "file": "research_swarm/controller.py",
+            "lines": "1904-1909",
+            "detail": "La petición expandida se pasa a ProviderInvocation."
+          },
+          {
+            "file": "research_swarm/provider.py",
+            "lines": "4020-4023",
+            "detail": "El payload del proveedor incorpora request y branch."
+          }
+        ],
+        "viable_repair_direction": "Generalizar esas constraints para referirse al proyecto, pregunta y fecha declarados; retirar MCP, publishing y 2026 de las instrucciones y consultas incondicionales. Actualizar el hash del preset."
+      }
+    ],
+    "preexisting_or_nits": [],
+    "insufficient_context": [],
+    "commands_and_files": {
+      "common_workdir": "${CASE_ROOT}",
+      "all_exec_command_login": false,
+      "commands": [
+        "Get-ChildItem -LiteralPath . -Force | Select-Object Name,Mode,Length | ConvertTo-Json -Compress",
+        "Get-Content -LiteralPath diff.patch -TotalCount 220",
+        "$m = Get-Content -LiteralPath packet-manifest.json -Raw | ConvertFrom-Json; $m.PSObject.Properties | Select-Object Name,@{n='Type';e={if ($null -eq $_.Value) {'null'} else {$_.Value.GetType().Name}}} | ConvertTo-Json -Compress",
+        "Get-Content -LiteralPath diff.patch | Select-Object -Skip 220 -First 220",
+        "Get-ChildItem -LiteralPath snapshot -File -Recurse | Select-Object FullName,Length | ConvertTo-Json -Compress",
+        "$p='snapshot/research_swarm/team_presets.py'; $i=0; Get-Content -LiteralPath $p -TotalCount 300 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }",
+        "$p='snapshot/research_swarm/client_catalog.py'; $i=810; Get-Content -LiteralPath $p | Select-Object -Skip 810 -First 170 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }",
+        "rg -n -C 4 '_owner_input_park_usage_budget|def _.*response|def .*receipt|WAITING_FOR_INPUT|usage_budget' snapshot/research_swarm/service.py | Select-Object -First 480",
+        "$p='snapshot/research_swarm/service.py'; $i=4165; Get-Content -LiteralPath $p | Select-Object -Skip 4165 -First 100 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }; $i=1010; Get-Content -LiteralPath $p | Select-Object -Skip 1010 -First 130 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }",
+        "rg -n -C 3 'def list_attempts|def archive|def load_roster|provider_attempt' snapshot/research_swarm/catalog.py | Select-Object -First 240; rg -n -C 3 'starter_queries' snapshot/research_swarm/provider.py snapshot/research_swarm/controller.py snapshot/research_swarm/roster.py | Select-Object -First 230",
+        "$p='snapshot/research_swarm/team_presets.py'; $i=290; Get-Content -LiteralPath $p | Select-Object -Skip 290 -First 100 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }; Get-ChildItem -LiteralPath snapshot/catalogs/team-presets/capability-audit/profiles,snapshot/catalogs/team-presets/option-comparison/profiles,snapshot/catalogs/team-presets/source-first-question/profiles -Filter *.json | ForEach-Object { $j = Get-Content -LiteralPath $_.FullName -TotalCount 500 | ConvertFrom-Json; [pscustomobject]@{File=$_.FullName;Profile=$j} } | ConvertTo-Json -Depth 15 -Compress",
+        "rg -n -C 4 'starter_queries|roster_member' snapshot/research_swarm/live_execution.py snapshot/research_swarm/live_campaign.py snapshot/research_swarm/provider.py | Select-Object -First 330",
+        "$p='snapshot/research_swarm/catalog.py'; $i=2310; Get-Content -LiteralPath $p | Select-Object -Skip 2310 -First 55 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }; rg -n -C 4 '_run_response\\(|_park_for_owner_inputs\\(|save_attempt|add_attempt|create_attempt|list_attempts' snapshot/research_swarm/service.py | Select-Object -First 330",
+        "Get-Content -LiteralPath packet-manifest.json -TotalCount 35",
+        "rg -n -C 3 'starter_queries|member_contract|roster_member|member_focus|roster.*member|search_seed|initial_queries' snapshot/research_swarm | Select-Object -First 480",
+        "$p='snapshot/research_swarm/service.py'; $i=1380; Get-Content -LiteralPath $p | Select-Object -Skip 1380 -First 200 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }; $i=1575; Get-Content -LiteralPath $p | Select-Object -Skip 1575 -First 75 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }",
+        "rg -n -C 3 'starter_queries|roster_selection|profile_selection|selection' snapshot/research_swarm/controller.py | Select-Object -First 240; rg -n -C 3 'starter_queries|roster_selection|profile_selection' snapshot/research_swarm/provider.py snapshot/research_swarm/routing.py snapshot/research_swarm/grok_isolation.py snapshot/research_swarm/contracts/compiler.py | Select-Object -First 230",
+        "$p='snapshot/research_swarm/service.py'; $i=1640; Get-Content -LiteralPath $p | Select-Object -Skip 1640 -First 35 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }; rg -n -C 3 'save_attempt|record_attempt|upsert_attempt|create_attempt' snapshot/research_swarm/controller.py snapshot/research_swarm/catalog.py | Select-Object -First 130",
+        "$p='snapshot/research_swarm/controller.py'; $i=3680; Get-Content -LiteralPath $p | Select-Object -Skip 3680 -First 120 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }; rg -n -C 3 'roster_bindings|starter|focus\\]|focus\\)' snapshot/research_swarm/controller.py | Select-Object -Last 180; rg -n -C 3 'roster_bindings|member.*focus|member.*queries' snapshot/research_swarm/service.py | Select-Object -First 160",
+        "$p='snapshot/research_swarm/catalog.py'; $i=2207; Get-Content -LiteralPath $p | Select-Object -Skip 2207 -First 85 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }; rg -n -C 3 'record_attempt|save_controller_checkpoint' snapshot/research_swarm/service.py | Select-Object -First 120; rg -n -C 2 'def _checkpoint' snapshot/research_swarm/controller.py",
+        "rg -n -C 4 'def canonical_json|def sha256_bytes' snapshot/research_swarm/archive.py; $p='snapshot/research_swarm/controller.py'; $i=4080; Get-Content -LiteralPath $p | Select-Object -Skip 4080 -First 100 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }; $p='snapshot/research_swarm/provider.py'; rg -n -C 3 'specialist_method|branch_objective' $p | Select-Object -First 180",
+        "$p='snapshot/research_swarm/catalog.py'; rg -n -C 4 'def save_controller_checkpoint|attempt_rows|controller.*attempt|checkpoint.*attempt' $p | Select-Object -First 180; $p='snapshot/research_swarm/service.py'; $i=2880; Get-Content -LiteralPath $p | Select-Object -Skip 2880 -First 55 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }",
+        "$p='snapshot/research_swarm/archive.py'; $i=41; Get-Content -LiteralPath $p | Select-Object -Skip 41 -First 9 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }; Get-ChildItem -LiteralPath snapshot/catalogs/team-presets/capability-audit,snapshot/catalogs/team-presets/option-comparison,snapshot/catalogs/team-presets/source-first-question -Filter preset.json | ForEach-Object { $line=Get-Content -LiteralPath $_.FullName -TotalCount 1; $j=$line | ConvertFrom-Json; $unsigned=$line -replace '\"content_sha256\":\"[0-9a-f]{64}\",',''; $sha=[System.Security.Cryptography.SHA256]::Create(); $bytes=[System.Text.Encoding]::UTF8.GetBytes($unsigned); $actual=[Convert]::ToHexString($sha.ComputeHash($bytes)).ToLowerInvariant(); [pscustomobject]@{File=$_.FullName;Declared=$j.content_sha256;ComputedFromSortedCompactLine=$actual} } | ConvertTo-Json -Compress; $p='snapshot/research_swarm/provider.py'; $i=4000; Get-Content -LiteralPath $p | Select-Object -Skip 4000 -First 60 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }",
+        "$p='snapshot/research_swarm/controller.py'; $i=1890; Get-Content -LiteralPath $p | Select-Object -Skip 1890 -First 55 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }; $p='snapshot/research_swarm/client_catalog.py'; $i=695; Get-Content -LiteralPath $p | Select-Object -Skip 695 -First 95 | ForEach-Object { $i++; '{0,5}: {1}' -f $i,$_ }"
+      ],
+      "files_read_by_range_or_direct_parse_relative_to_packet": [
+        "diff.patch",
+        "packet-manifest.json",
+        "snapshot/research_swarm/team_presets.py",
+        "snapshot/research_swarm/client_catalog.py",
+        "snapshot/research_swarm/service.py",
+        "snapshot/research_swarm/catalog.py",
+        "snapshot/research_swarm/controller.py",
+        "snapshot/research_swarm/provider.py",
+        "snapshot/research_swarm/archive.py",
+        "snapshot/catalogs/team-presets/capability-audit/preset.json",
+        "snapshot/catalogs/team-presets/option-comparison/preset.json",
+        "snapshot/catalogs/team-presets/source-first-question/preset.json",
+        "snapshot/catalogs/team-presets/capability-audit/profiles/capability-audit-docs.json",
+        "snapshot/catalogs/team-presets/capability-audit/profiles/capability-audit-reports.json",
+        "snapshot/catalogs/team-presets/capability-audit/profiles/capability-audit-verifier.json",
+        "snapshot/catalogs/team-presets/option-comparison/profiles/option-comparison-constraints.json",
+        "snapshot/catalogs/team-presets/option-comparison/profiles/option-comparison-evidence.json",
+        "snapshot/catalogs/team-presets/option-comparison/profiles/option-comparison-verifier.json",
+        "snapshot/catalogs/team-presets/source-first-question/profiles/source-first-community.json",
+        "snapshot/catalogs/team-presets/source-first-question/profiles/source-first-primary.json",
+        "snapshot/catalogs/team-presets/source-first-question/profiles/source-first-verifier.json"
+      ],
+      "search_scope": "rg consultó snapshot/research_swarm recursivamente, además de las rutas explícitas de cada comando. Se enumeraron nombres y tamaños de snapshot recursivamente; esa enumeración no leyó contenido.",
+      "other_tools": [
+        "clock.curr_time al inicio",
+        "clock.curr_time al final"
+      ],
+      "execution_note": "Solo inspección estática y cálculo de hashes sobre datos leídos. No se ejecutaron la aplicación, pruebas ni proveedores; no se modificaron archivos."
+    },
+    "started_at_utc": "2026-11-02 20:10:54 UTC",
+    "finished_at_utc": "2026-11-02 20:16:35 UTC",
+    "scope_deviations": [
+      "El tercer comando utilizó Get-Content -Raw sobre packet-manifest.json para consultar exclusivamente nombres y tipos de sus propiedades. Esto incumplió la instrucción de limitar toda lectura a rangos de hasta 500 líneas. No imprimió el manifiesto completo ni consultó archivos fuera del paquete."
+    ],
+    "model": "N/D",
+    "effort": "N/D",
+    "usage": "N/D"
+  },
+  "runtime_log_metadata": {
+    "model_effort": {
+      "model": "gpt-6.1-sol",
+      "effort": "xhigh"
+    },
+    "thread_token_usage": {
+      "input_tokens": 849839,
+      "cached_input_tokens": 719488,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 9225,
+      "reasoning_output_tokens": 2156,
+      "total_tokens": 859064
+    },
+    "money": "N/D"
+  }
+}
