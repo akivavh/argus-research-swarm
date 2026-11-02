@@ -116,12 +116,6 @@ def test_cli_map_corpus_prints_json(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert SENTINEL not in json.dumps(payload)
 
 
-REAL_CORPUS = Path(
-    r"D:\TEMP\akiva\claude\C--Users-akiva-Documents-claude-decision-counterpart"
-    r"\cbfa66ee-f8be-4a54-a889-e878ba6bd2c8\scratchpad\corpus"
-)
-
-
 def _independent_corpus_totals(base: Path) -> tuple[int, int]:
     n_files = 0
     n_bytes = 0
@@ -132,16 +126,26 @@ def _independent_corpus_totals(base: Path) -> tuple[int, int]:
     return n_files, n_bytes
 
 
-@pytest.mark.skipif(not REAL_CORPUS.is_dir(), reason="corpus fixture not on this machine")
-def test_real_corpus_surfaces_over_ceiling_units_without_splitting_them() -> None:
-    # REAL_CORPUS is outside the repo and mutable. On 2026-09-03 the gate went
-    # red because 19 empty files vanished there (1375 vs a 1394 literal from
-    # 2026-08-28). Count files and bytes here; do not pin a snapshot of that tree.
-    mapped = map_corpus(REAL_CORPUS)
-    files, nbytes = _independent_corpus_totals(REAL_CORPUS)
+def test_real_corpus_surfaces_over_ceiling_units_without_splitting_them(
+    tmp_path: Path,
+) -> None:
+    # Own the corpus so a clean checkout exercises the default worker ceiling.
+    # Each session member fits alone; their causal unit must remain oversized.
+    ceiling = MAX_LOCAL_SOURCE_TOTAL_BYTES
+    session = "bb000000-0000-4000-8000-000000000002.md"
+    child = "bb000000__subagents__agent-x.md"
+    _write(tmp_path / "prs" / "_indice.json", ceiling + 1)
+    _write(tmp_path / "sessions" / session, ceiling - 1)
+    _write(tmp_path / "sessions" / child, 2)
+    _write(tmp_path / "notes" / "small.md", 64)
+    _write(tmp_path / "notes" / "empty.md", 0)
+
+    mapped = map_corpus(tmp_path)
+    files, nbytes = _independent_corpus_totals(tmp_path)
+    assert mapped["ceiling_bytes"] == ceiling
     assert mapped["files"] == files
     assert mapped["bytes"] == nbytes
-    assert mapped["over_ceiling"]
+    assert len(mapped["over_ceiling"]) == 2
     assert all(
         unit["weight_bytes"] > mapped["ceiling_bytes"] for unit in mapped["over_ceiling"]
     )
@@ -150,14 +154,19 @@ def test_real_corpus_surfaces_over_ceiling_units_without_splitting_them() -> Non
         for unit in mapped["over_ceiling"]
         for item in unit["files"]
     }
-    assert "prs/_indice.json" in over_paths or any(
-        path.endswith("_indice.json") for path in over_paths
-    )
+    assert over_paths == {"prs/_indice.json", f"sessions/{session}", f"sessions/{child}"}
     claude_sessions = [
         unit for unit in mapped["units"] if unit["kind"] == "claude_session"
     ]
-    assert claude_sessions
-    assert any(len(unit["files"]) > 1 for unit in claude_sessions)
+    assert len(claude_sessions) == 1
+    assert len(claude_sessions[0]["files"]) == 2
+    assert claude_sessions[0]["weight_bytes"] == ceiling + 1
+    assert claude_sessions[0]["excess_bytes"] == 1
+    assert claude_sessions[0]["fits_ceiling"] is False
+    proposed_ids = {
+        unit_id for lot in mapped["proposed_lots"] for unit_id in lot["unit_ids"]
+    }
+    assert proposed_ids == {"file:notes/small.md", "file:notes/empty.md"}
     for lot in mapped["proposed_lots"]:
         assert lot["weight_bytes"] <= mapped["ceiling_bytes"]
         assert lot["fits_ceiling"] is True

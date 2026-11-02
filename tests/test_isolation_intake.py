@@ -199,9 +199,10 @@ def _doctor_check(payload: dict[str, Any], name: str) -> dict[str, Any]:
 
 
 def _fake_grok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    grok = tmp_path / "bin" / "grok.exe"
+    grok = tmp_path / "bin" / ("grok.exe" if os.name == "nt" else "grok")
     grok.parent.mkdir()
     grok.write_bytes(b"fake-grok")
+    grok.chmod(0o755)
     monkeypatch.setenv("PATH", str(grok.parent))
 
 
@@ -234,10 +235,7 @@ def test_doctor_does_not_read_auth_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root, auth = _set_isolation_env(tmp_path, monkeypatch)
-    grok = tmp_path / "bin" / "grok.exe"
-    grok.parent.mkdir()
-    grok.write_bytes(b"fake-grok")
-    monkeypatch.setenv("PATH", str(grok.parent))
+    _fake_grok(tmp_path, monkeypatch)
     original = Path.read_bytes
 
     def guarded_read_bytes(self: Path) -> bytes:
