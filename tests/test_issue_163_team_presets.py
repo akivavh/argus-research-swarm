@@ -526,9 +526,9 @@ def test_completed_preset_run_writes_brief(tmp_path: Path) -> None:
     brief_path = archive / "final" / "brief.md"
     assert brief_path.is_file()
     text = brief_path.read_text(encoding="utf-8")
-    assert "contrato" in text.lower()
+    assert "contract" in text.lower()
     assert "12 EUR" in text
-    assert "comprobar antes de decidir" in text.lower()
+    assert "what to check before deciding" in text.lower()
 
 
 def test_mcp_lists_preset_tools() -> None:

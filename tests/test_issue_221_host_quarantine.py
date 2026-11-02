@@ -188,7 +188,7 @@ def test_unreadable_raw_source_is_quarantined_and_its_claim_is_not_adopted(
     assert evidence["claim-kept"]["disposition"] == "adopt"
 
     brief = (archive.path / "final" / "brief.md").read_text(encoding="utf-8")
-    heading = "### Cuarentena del host"
+    heading = "### Host quarantine"
     assert heading in brief
     quarantined_section = brief.split(heading, 1)[1].split("\n## ", 1)[0]
     assert _BLOCKED_CLAIM in quarantined_section

@@ -413,6 +413,20 @@ uv run pytest -q
 
 ## Troubleshooting
 
+Agents consuming Argus from another project must report failures or unexpected
+behavior, including anomalies in COMPLETED runs, as an issue in this repository
+using the [issue templates](.github/ISSUE_TEMPLATE/). Attach `final/issue-packet.md`
+when present. Do not edit Argus code, configuration or sealed run artifacts to
+work around the problem. You may correct your own client; describe those changes
+and any uncertainty about the cause. Publish only authorized, redacted details;
+report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+Preset output is a deterministic English evidence ledger and brief.
+`request.deliverable` states the research goal; it does not promise a report in
+the requested language or a custom comparison structure. COMPLETED describes
+runtime completion, so read the output limitations and evidence before deciding
+whether your goal was met. No extra translation or prose generation is implied.
+
 Before the first start, [docs/operating-model.md](docs/operating-model.md)
 answers what to choose and in what order. After a failed or blocked run, every
 error code the engine emits is documented with cause and fix in
