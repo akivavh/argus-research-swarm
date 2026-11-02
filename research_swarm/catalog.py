@@ -388,12 +388,31 @@ class Catalog:
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
         connection = self._connect()
+        operation = "BEGIN IMMEDIATE"
         try:
             connection.execute("BEGIN IMMEDIATE")
+            operation = "transaction statement (SQL call in traceback)"
             yield connection
+            operation = "COMMIT"
             connection.commit()
-        except BaseException:
-            connection.rollback()
+        except BaseException as exc:
+            if isinstance(exc, sqlite3.Error):
+                try:
+                    databases = ", ".join(
+                        f"{row[1]}={row[2]}"
+                        for row in connection.execute("PRAGMA database_list")
+                    )
+                except sqlite3.Error:
+                    databases = "unavailable"
+                exc.add_note(
+                    f"SQLite databases={databases}; operation={operation}; "
+                    f"sqlite_errorcode={getattr(exc, 'sqlite_errorcode', None)}; "
+                    f"sqlite_errorname={getattr(exc, 'sqlite_errorname', None)}"
+                )
+            try:
+                connection.rollback()
+            except sqlite3.Error as rollback_exc:
+                exc.add_note(f"SQLite rollback also failed: {rollback_exc}")
             raise
         finally:
             connection.close()

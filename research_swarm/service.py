@@ -3500,9 +3500,20 @@ class ResearchService:
                 state = "FAILED"
                 result_data.setdefault("warnings", []).append("controller returned a nonterminal state")
         except Exception as exc:
+            self._append_supervisor_log(run_id, exc)
             error_code = getattr(exc, "code", "SUPERVISOR_FAILED")
             if not isinstance(error_code, str) or error_code == "":
                 error_code = "SUPERVISOR_FAILED"
+            cause: BaseException | None = exc
+            seen: set[int] = set()
+            while cause is not None and id(cause) not in seen:
+                seen.add(id(cause))
+                if isinstance(cause, sqlite3.Error) and (
+                    (getattr(cause, "sqlite_errorcode", 0) or 0) & 0xFF
+                ) == sqlite3.SQLITE_READONLY:
+                    error_code = "SQLITE_WRITE_FAILED"
+                    break
+                cause = cause.__cause__ or cause.__context__
             error = {"code": error_code, "message": str(exc)}
             result_data = {
                 "run_id": run_id,
@@ -3544,7 +3555,10 @@ class ResearchService:
                 )
             else:
                 try:
-                    self._finalize(run_id, state, result_data, token)
+                    self._finalize(
+                        run_id, state, result_data, token,
+                        persist_checkpoint=True,
+                    )
                 except ArchiveError as exc:
                     if "already has different bytes" not in str(exc):
                         raise
@@ -3718,6 +3732,16 @@ class ResearchService:
             with path.open("a", encoding="utf-8") as handle:
                 handle.write(f"{stamp} {type(exc).__name__}: {exc}\n")
                 traceback.print_exception(type(exc), exc, exc.__traceback__, file=handle)
+                cause: BaseException | None = exc
+                seen: set[int] = set()
+                while cause is not None and id(cause) not in seen:
+                    seen.add(id(cause))
+                    if isinstance(cause, sqlite3.Error):
+                        handle.write(
+                            f"sqlite_errorcode={getattr(cause, 'sqlite_errorcode', None)}; "
+                            f"sqlite_errorname={getattr(cause, 'sqlite_errorname', None)}\n"
+                        )
+                    cause = cause.__cause__ or cause.__context__
         except OSError:
             return
 
@@ -3807,16 +3831,22 @@ class ResearchService:
                     "PROFILE_RUN_ID_MISMATCH",
                     "a specialist profile cannot be archived into another run",
                 )
-            heartbeat()
-            selected = self.catalog.archive_profile_selection(
-                run_id,
-                branch_id,
-                attempt_id,
-                snapshot,
-                selection_reason,
-                owner_id=self.owner_id,
-                client_id=self.client_id,
-            )
+            try:
+                heartbeat()
+                selected = self.catalog.archive_profile_selection(
+                    run_id,
+                    branch_id,
+                    attempt_id,
+                    snapshot,
+                    selection_reason,
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                )
+            except Exception as exc:
+                # The controller serializes profile-archive failures into its
+                # result, so retain their native traceback before that boundary.
+                self._append_supervisor_log(run_id, exc)
+                raise
             check_cancel()
             return selected
 
@@ -3922,6 +3952,8 @@ class ResearchService:
         state: str,
         result: Mapping[str, Any],
         fencing_token: Any,
+        *,
+        persist_checkpoint: bool = False,
     ) -> None:
         """Write terminal artifacts and seal before publishing terminal state."""
 
@@ -3942,6 +3974,12 @@ class ResearchService:
         )
         mode_resolution = _load_mode_resolution(archive)
         result_dict = dict(result)
+        if persist_checkpoint and not isinstance(result_dict.get("attempts"), list):
+            preserved = self.catalog.load_checkpoint(
+                run_id, owner_id=self.owner_id, client_id=self.client_id,
+            )
+            if isinstance(preserved, Mapping):
+                result_dict = {**preserved, **result_dict}
         from .proposition_identity import apply_proposition_identity
 
         apply_proposition_identity(result_dict)
@@ -4044,6 +4082,18 @@ class ResearchService:
                         )
                     warning += omission_blob
                     warnings.append(warning)
+        result_dict["state"] = state
+        result_dict["completed_at"] = result_dict.get("completed_at") or datetime.now(
+            timezone.utc
+        ).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        if persist_checkpoint:
+            # An actively supervised result has a persisted execution graph.
+            # Direct archive projections need not have that runtime history.
+            # Keep the current lease authoritative before writing final bytes.
+            self.catalog.save_controller_checkpoint(
+                run_id, result_dict, owner_id=self.owner_id,
+                fencing_token=fencing_token, client_id=self.client_id,
+            )
         failed_rows = _failed_branch_rows(result_dict)
         failure_notice = _failed_branch_notice(failed_rows)
         inaccessible_audit_sources = _inaccessible_audit_source_rows(result_dict)
