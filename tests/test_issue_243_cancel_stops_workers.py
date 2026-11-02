@@ -44,6 +44,13 @@ def _alive(pid: int) -> bool:
     remains. Exit code 259 is STILL_ACTIVE.
     """
 
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
     import ctypes
     from ctypes import wintypes
 
@@ -225,6 +232,7 @@ def test_cancel_watchdog_kills_only_that_pid_and_returns_flushed_usage(
             self.killed = True
 
     def popen(*_args: Any, **_kwargs: Any) -> FakeProcess:
+        assert _kwargs["creationflags"] == 0x200
         process = FakeProcess()
         created.append(process)
         return process
@@ -238,6 +246,8 @@ def test_cancel_watchdog_kills_only_that_pid_and_returns_flushed_usage(
 
     monkeypatch.setattr("research_swarm.provider.subprocess.Popen", popen)
     monkeypatch.setattr("research_swarm.provider.subprocess.run", fake_run)
+    # Exercise Windows process-group behavior even on a POSIX test host.
+    monkeypatch.setattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200, raising=False)
     monkeypatch.setattr("research_swarm.provider.os.name", "nt")
 
     def should_cancel() -> bool:
