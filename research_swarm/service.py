@@ -30,12 +30,19 @@ from .roster import (
 )
 from .roster_delivery import derive_roster_delivery, required_tool_notice, roster_partial_notice
 from .usage_ledger import UsageLedgerComputer, attach_list_summaries
+from .research_record import DETERMINISTIC_OUTPUT_CONTRACT
 
 TERMINAL_STATES = frozenset(
     {"COMPLETED", "BLOCKED", "FAILED", "CANCELLED", "STALE_EXTERNAL_ARCHIVE"}
 )
 _IN_FLIGHT_RECOVERY_STATES = frozenset({"RUNNING", "WAITING_FOR_INPUT", "PAUSED"})
 POLL_AFTER_MS = 2_000
+CONSUMER_REPORTING_NOTICE = (
+    "Report unexpected Argus behavior, even in COMPLETED runs, using "
+    "akivavh/argus-research-swarm issue templates; attach final/issue-packet.md when present. "
+    "Do not edit Argus code/configuration/run artifacts from a consuming project. "
+    "Publish only authorized, redacted details, noting client changes and uncertainty."
+)
 DEFAULT_ARTIFACT_CHUNK_BYTES = 256 * 1024
 MAX_ARTIFACT_CHUNK_BYTES = 1024 * 1024
 # A terminal controller result plus the canonical record is megabytes.
@@ -51,6 +58,19 @@ _CLIENT_ARTIFACTS = (
 
 def _utf8_json_bytes(value: Any) -> int:
     return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
+def _recorded_output_contract(record: Mapping[str, Any] | None) -> dict[str, Any]:
+    contract = record.get("output_contract") if isinstance(record, Mapping) else None
+    if isinstance(contract, Mapping):
+        return dict(contract)
+    return {
+        "kind": "not_recorded",
+        "language": None,
+        "custom_report_structure": None,
+        "deliverable_satisfaction": "not_assessed",
+        "limitation": "This run has no recorded output contract; current tool capabilities do not certify its language or format.",
+    }
 
 
 _COMPACT_RESULT_KEYS = (
@@ -819,7 +839,9 @@ def _failed_branch_notice(rows: list[Mapping[str, str]]) -> str:
     listed = ", ".join(f"`{code}`" for code in codes)
     return (
         f"{len(rows)} branch(es) failed ({listed}). "
-        "See `final/issue-packet.md` and `docs/TROUBLESHOOTING.md`."
+        "Report it in akivavh/argus-research-swarm using the issue templates and "
+        "attach `final/issue-packet.md` with authorized, redacted details. "
+        "See `docs/TROUBLESHOOTING.md`."
     )
 
 
@@ -867,6 +889,9 @@ def _build_issue_packet_markdown(
     codes = sorted({str(row["code"]) for row in rows})
     lines = [
         "# Issue packet",
+        "",
+        "Attach this packet to an issue in akivavh/argus-research-swarm using the "
+        "issue templates; publish only authorized, redacted details.",
         "",
         f"Run: `{run_id}`",
         "",
@@ -1189,7 +1214,9 @@ class ResearchService:
 
     def get_preset(self, preset_id: str, version: str | None = None) -> dict[str, Any]:
         try:
-            return self.client_catalog.get_preset(preset_id, version)
+            value = self.client_catalog.get_preset(preset_id, version)
+            value["output_contract"] = dict(DETERMINISTIC_OUTPUT_CONTRACT)
+            return value
         except ClientCatalogError as exc:
             raise ServiceError(exc.code, exc.message) from exc
 
@@ -1550,6 +1577,8 @@ class ResearchService:
         ]
         return {
             "runtime": "research-swarm",
+            "output_contract": dict(DETERMINISTIC_OUTPUT_CONTRACT),
+            "consumer_reporting_notice": CONSUMER_REPORTING_NOTICE,
             "version": __version__,
             "provider": "grok-cli",
             "provider_kind": provider_context["provider_kind"],
@@ -2001,7 +2030,8 @@ class ResearchService:
             raise self._translate(exc) from exc
 
     def _terminal_artifact_refs(self, run_id: str) -> dict[str, Any]:
-        listed = self.list_artifacts(run_id)
+        # get_research already loaded the verified record for its contract.
+        listed = self.list_artifacts(run_id, _with_output_contract=False)
         by_id = {
             str(item.get("artifact_id") or ""): item
             for item in listed.get("artifacts") or []
@@ -2036,6 +2066,7 @@ class ResearchService:
                 from .research_record import research_client_summary
 
                 response["research_summary"] = research_client_summary(parsed)
+                response["output_contract"] = _recorded_output_contract(parsed)
                 if include_record:
                     response["research_record"] = parsed
             response["artifacts"] = self._terminal_artifact_refs(run_id)
@@ -2497,7 +2528,7 @@ class ResearchService:
         merged.sort(key=_rank)
         return {"query": query, "matches": merged[:limit], "warnings": warnings}
 
-    def list_artifacts(self, run_id: str) -> dict[str, Any]:
+    def list_artifacts(self, run_id: str, *, _with_output_contract: bool = True) -> dict[str, Any]:
         catalog, _record, satellite = self._resolve_run(run_id)
         owner_id, client_id = self._catalog_scope(satellite)
         try:
@@ -2515,12 +2546,19 @@ class ResearchService:
             value["artifact_id"] = artifact_id
             value["uri"] = self._artifact_uri(run_id, artifact_id)
             rendered.append(value)
-        return {
+        parsed = None
+        if _with_output_contract and str(_plain(_record).get("state", "")).upper() in TERMINAL_STATES:
+            parsed, _seal = self._load_terminal_record(catalog, _record, run_id, satellite)
+        response = {
             "run_id": run_id,
             "artifacts": rendered,
+            "consumer_reporting_notice": CONSUMER_REPORTING_NOTICE,
             "archive_root": str(catalog.root),
             "satellite": satellite,
         }
+        if _with_output_contract:
+            response["output_contract"] = _recorded_output_contract(parsed)
+        return response
 
     def read_artifact(
         self,
@@ -4082,20 +4120,7 @@ class ResearchService:
             record.get("request") if isinstance(record.get("request"), Mapping) else {}
         )
         if state == "COMPLETED" and isinstance(request_block.get("preset"), Mapping):
-            language = "es"
-            preset_id = str(request_block["preset"].get("preset_id") or "")
-            preset_version = str(request_block["preset"].get("version") or "") or None
-            if preset_id:
-                try:
-                    language = str(
-                        self.client_catalog.get_preset(preset_id, preset_version)["preset"].get(
-                            "language"
-                        )
-                        or "es"
-                    )
-                except Exception:
-                    language = "es"
-            brief = render_brief(record, language=language)
+            brief = render_brief(record, language="en")
             self.catalog.add_artifact(
                 run_id,
                 "brief-md",
@@ -5096,6 +5121,8 @@ class ResearchService:
         state = str(value.get("state", "UNKNOWN")).upper()
         response: dict[str, Any] = {
             "run_id": run_id,
+            "consumer_reporting_notice": CONSUMER_REPORTING_NOTICE,
+            "output_contract": _recorded_output_contract(None),
             "uri": f"research://runs/{run_id}",
             "state": state,
             "cancel_requested": bool(value.get("cancel_requested")),

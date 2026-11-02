@@ -1840,7 +1840,9 @@ def test_finalize_surfaces_failed_branches_in_issue_packet_report_and_get_resear
 
     notice = (
         "2 branch(es) failed (`BLOCKED_PROVIDER_ISOLATION`). "
-        "See `final/issue-packet.md` and `docs/TROUBLESHOOTING.md`."
+        "Report it in akivavh/argus-research-swarm using the issue templates and "
+        "attach `final/issue-packet.md` with authorized, redacted details. "
+        "See `docs/TROUBLESHOOTING.md`."
     )
     response = service.get_research(run.run_id)
     assert response["state"] == "COMPLETED"

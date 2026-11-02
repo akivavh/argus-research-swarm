@@ -13,7 +13,8 @@ from typing import Any, Callable, Mapping, Sequence
 from . import __version__
 from .catalog import Catalog
 from .profiles import ProfileRegistry, ProfileRegistryError
-from .service import ResearchService, ServiceError, default_archive_root
+from .service import CONSUMER_REPORTING_NOTICE, ResearchService, ServiceError, default_archive_root
+from .research_record import DETERMINISTIC_OUTPUT_NOTICE
 from .verification import (
     VerificationMarkerError,
     verify_universal_interface_marker,
@@ -313,7 +314,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="missing required owner inputs become per-case constraints",
     )
-    start = sub.add_parser("start")
+    start = sub.add_parser("start", description=DETERMINISTIC_OUTPUT_NOTICE, epilog=CONSUMER_REPORTING_NOTICE)
     _add_request_arguments(start)
     start.add_argument("--idempotency-key", required=True)
     start.add_argument(
@@ -342,7 +343,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="missing required owner inputs become per-case constraints",
     )
 
-    get = sub.add_parser("get")
+    get = sub.add_parser("get", description=CONSUMER_REPORTING_NOTICE)
     get.add_argument("run_id")
 
     provide = sub.add_parser("provide-input")
@@ -389,7 +390,7 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--run-id")
     search.add_argument("--limit", type=int, default=20)
 
-    artifacts = sub.add_parser("artifacts")
+    artifacts = sub.add_parser("artifacts", description=CONSUMER_REPORTING_NOTICE)
     artifacts.add_argument("run_id")
 
     artifact = sub.add_parser("read-artifact")

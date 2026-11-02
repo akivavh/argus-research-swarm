@@ -71,6 +71,14 @@ test prerequisite.
 
 ## Report a bug or failed run
 
+Agents consuming Argus from outside this repository must report failures and
+unexpected behavior, even in COMPLETED runs, using the [issue templates](.github/ISSUE_TEMPLATE/)
+and `final/issue-packet.md` when present. Do not repair Argus code/configuration
+or alter sealed artifacts from the consuming project. You may fix your own client;
+state the changes and uncertainty in the report. Publication requires authorized,
+redacted details; security reports follow [SECURITY.md](SECURITY.md). Agents
+assigned to maintain Argus inside this repository continue its maintainer workflow.
+
 For a terminal run with failed branches, use the
 [failed-run template](.github/ISSUE_TEMPLATE/failed_run.md). Include its
 `run_id`, the codes from `failed_branches`, and attach

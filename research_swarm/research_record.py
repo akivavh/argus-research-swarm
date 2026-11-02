@@ -36,6 +36,21 @@ class ResearchRecordError(ValueError):
         super().__init__(f"{code}: {message}")
 
 
+DETERMINISTIC_OUTPUT_NOTICE = (
+    "Preset output is a deterministic English evidence ledger and brief. "
+    "Custom language and report structure requested through request.deliverable "
+    "are unsupported; COMPLETED does not certify deliverable satisfaction. "
+    "Read the evidence and limitations before deciding whether the research goal was met."
+)
+DETERMINISTIC_OUTPUT_CONTRACT = {
+    "kind": "deterministic_evidence_ledger",
+    "language": "en",
+    "custom_report_structure": False,
+    "deliverable_satisfaction": "not_assessed",
+    "limitation": DETERMINISTIC_OUTPUT_NOTICE,
+}
+
+
 def _source_time_provenance(
     sources: list[dict[str, Any]], *, host_recorded_at: str | None
 ) -> tuple[dict[str, Any], list[str]]:
@@ -136,6 +151,9 @@ def build_research_record(
         {"kind": "source_observation_time", "text": warning}
         for warning in time_warnings
     ]
+    request = result.get("request")
+    if isinstance(request, Mapping) and isinstance(request.get("preset"), Mapping):
+        limitations.append({"kind": "deliverable_contract", "text": DETERMINISTIC_OUTPUT_NOTICE})
     for claim in claims:
         gap = claim.get("exact_gap")
         if isinstance(gap, str) and gap.strip():
@@ -206,6 +224,7 @@ def build_research_record(
         "claims": claims,
         "sources": sources,
         "source_time_provenance": source_time_provenance,
+        "output_contract": dict(DETERMINISTIC_OUTPUT_CONTRACT),
         "evidence": evidence,
         "ledger_revisions": [
             deepcopy(dict(row))
@@ -628,6 +647,9 @@ def render_report(record: Mapping[str, Any]) -> str:
     report = _prepend_heading_notice(report, "# Research result", failure_notice)
     report = _prepend_heading_notice(report, "# Research result", roster_notice)
     report = _prepend_heading_notice(report, "# Research result", inaccessible_audit_notice)
+    for limitation in record.get("limitations") or []:
+        if isinstance(limitation, Mapping) and limitation.get("kind") == "deliverable_contract":
+            report = _prepend_heading_notice(report, "# Research result", str(limitation["text"]))
     time_notice = "\n\n".join(
         str(warning) for warning in record.get("warnings") or []
         if str(warning).startswith("SOURCE_OBSERVED_AT_FUTURE ")

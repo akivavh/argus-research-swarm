@@ -169,17 +169,19 @@ MUTATING = ToolAnnotations(
 )
 
 MCP_INSTRUCTIONS = (
-    "Argus (research-swarm) seals source-first research. "
-    "Default path: start_research(request, idempotency_key, preset=...). "
-    "A run may park at WAITING_FOR_INPUT; provide_research_input and resume_research continue it. "
-    "verify_run checks the seal. Roster authoring is behind --advanced. "
-    "Owner lines go in request.owner_context, tagged owner_stated, inferred_by_client, "
-    "or derived_from_session with source_ref. "
-    "A terminal get_research returns the brief URI; read_resource that URI."
+    "Argus (research-swarm). start_research(request, idempotency_key, preset=...). "
+    "WAITING_FOR_INPUT: provide_research_input/resume_research. "
+    "read_resource brief; verify_run checks seal. --advanced. "
+    "owner_context: owner_stated/inferred_by_client/derived_from_session(source_ref). "
+    "External agents: report anomalies, even COMPLETED, to akivavh/argus-research-swarm "
+    "templates + issue-packet.md; never edit Argus code/config/run artifacts. "
+    "Publish authorized, redacted details with client changes/uncertainty."
 )
 
 START_RESEARCH_DESCRIPTION = (
-    "Start a durable run with request, idempotency_key, and preset, template, or a roster. "
+    "Start with request, idempotency_key, and preset, template, or roster. "
+    "Presets emit deterministic English ledgers/briefs, not a custom request.deliverable "
+    "language or structure. COMPLETED does not certify deliverable satisfaction. "
     "Details: research://docs/operating-model.md."
 )
 
