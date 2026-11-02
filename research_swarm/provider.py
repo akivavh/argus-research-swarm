@@ -4932,8 +4932,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
     if execute_now is not None:
         return execute_now
     fresh = str(invocation.retry_instruction or "")
-    if invocation.incomplete_retry and fresh.startswith(FRESH_SESSION_TOOL_PREFIX):
-        return fresh if fresh.endswith("\n") else fresh + "\n"
+    fresh_session = invocation.incomplete_retry and fresh.startswith(FRESH_SESSION_TOOL_PREFIX)
     payload = {
         "request": _prompt_request(invocation.request, invocation.known_sources),
         "branch": _prompt_branch(invocation.branch),
@@ -4951,6 +4950,17 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             for binding in invocation.research_inputs
         ],
     }
+    if fresh_session and invocation.specialist_method is not None:
+        # The failed method remains bypassed (#184). A copied mission that
+        # explicitly declares PLAN ONLY must not restore that failed strategy;
+        # normal inherited missions and the client's focus stay whole.
+        mission = str(invocation.specialist_method.get("mission") or "")
+        objective = str(payload["branch"].get("objective") or "")
+        plan_only = mission.strip().casefold().startswith("plan only.")
+        if plan_only and objective.startswith(mission + " Focus: "):
+            payload["branch"]["objective"] = objective[len(mission + " Focus: "):]
+        elif plan_only and objective == mission:
+            payload["branch"]["objective"] = str(invocation.request.get("question") or "")
     _scope_lens_prompt_ledger(invocation, payload)
     if raw_local_paths:
         if subset_local and len(raw_local_paths) != len(local_source_ids):
@@ -4967,7 +4977,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
         payload["assigned_urls"] = list(invocation.assigned_urls)
     if invocation.failed_branches:
         payload["failed_lots"] = [deepcopy(dict(row)) for row in invocation.failed_branches]
-    if invocation.specialist_method is not None:
+    if invocation.specialist_method is not None and not fresh_session:
         # The provider sees only the stable, qualified method layer plus the
         # immutable profile hash.  Provenance, qualification metrics, persona,
         # and tool instructions stay outside the model prompt. WEB overlays the
