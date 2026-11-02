@@ -56,7 +56,8 @@ def test_bound_sources_fill_the_row_and_not_verified_skips_adopted() -> None:
     rows = [
         line
         for line in brief.splitlines()
-        if line.startswith("|") and not line.startswith("| Figura") and not line.startswith("|---")
+        if line.startswith("|")
+        and not line.startswith(("| Figura", "| Figure", "|---"))
     ]
     assert rows[0].startswith("| The official page requires a pin. |")
     assert "https://docs.example/pin" in rows[0]

@@ -989,10 +989,18 @@ the attempt, and each cut attempt keeps the usage flushed before the cut.
 `get` keeps showing `cancel_requested`. When the supervisor lease is missing
 or expired, the next `get` or `list` seals `CANCELLED` and does not start workers.
 
-Canonical product: `final/research-record.v1.json`. Also present:
-`final/claims.json`, `final/sources.json`, `final/gaps.json`,
-`final/run-receipt.v1.json`. `verify_run` checks the seal; it is not a
-substitute for reading claims and sources.
+Canonical product: `final/research-record.v1.json`. Read its `claims`, `sources`,
+and `gaps` arrays; these are not separate JSON files. Terminal finalization also
+writes `final/controller-result.v1.json`, `final/report.md`, and
+`final/run-receipt.v1.json`. A COMPLETED preset run adds `final/brief.md`.
+`final/shared-research-contract.v1.json` is present only when a contract was
+emitted; `final/issue-packet.md` is written when branches failed.
+
+A CANCELLED run's record keeps the accumulated claims, sources, evidence, gaps,
+and follow-ups, including work from members that finished before cancellation.
+It does not imply every member finished. Without an emitted contract, its
+`synthesis` is `null`; cancellation does not mean an empty ledger. `verify_run`
+checks the seal; it is not a substitute for reading claims and sources.
 
 ## What this page does not settle
 
