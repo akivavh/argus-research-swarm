@@ -1,0 +1,58 @@
+{
+  "scope": "Official registry metadata and installed native tool observations; external source URLs are orientation until retained through the swarm.",
+  "packages": [
+    {
+      "name": "cosmic-ray",
+      "version": "8.7.0",
+      "requires_python": ">=3.9",
+      "license": "MIT",
+      "metadata_url": "https://pypi.org/pypi/cosmic-ray/8.7.0/json",
+      "files": [
+        {
+          "filename": "cosmic_ray-8.7.0-py3-none-any.whl",
+          "upload_time": "2026-08-09T14:57:54.376400Z",
+          "sha256": "759510a02cf2b23ba15a00680ecc1fd6c74d3082622e5a7d2d514b5227267659"
+        },
+        {
+          "filename": "cosmic_ray-8.7.0.tar.gz",
+          "upload_time": "2026-08-09T14:57:55.744303Z",
+          "sha256": "f1e8cdbd9b8c9d9145bc2b37247081b423d1e079d929a3da30714b23d40b4a70"
+        }
+      ],
+      "license_reference": "https://github.com/sixty-north/cosmic-ray/blob/master/LICENCE.txt"
+    },
+    {
+      "name": "hypothesis",
+      "version": "6.170.14",
+      "requires_python": ">=3.11",
+      "license": "MPL-2.0",
+      "metadata_url": "https://pypi.org/pypi/hypothesis/6.170.14/json",
+      "files": [
+        {
+          "filename": "hypothesis-6.170.14.tar.gz",
+          "upload_time": "2026-10-30T06:51:55.943988Z",
+          "sha256": "8272913eb34c4399a88cf8a9ecdb351c9ef8f621c061f2ac323362d4a66b755d"
+        }
+      ]
+    }
+  ],
+  "alternatives": [
+    {
+      "name": "mutmut",
+      "official_documentation": "https://mutmut.readthedocs.io/en/latest/",
+      "constraint": "Current mutmut requires fork support; Windows requires WSL. No WSL installation was added for this bounded native Windows experiment.",
+      "version": "3.8.1",
+      "requires_python": ">=3.10",
+      "license": "BSD-3-Clause",
+      "latest_release_upload": "2026-10-28T07:54:39.055200Z",
+      "official_registry": "https://pypi.org/project/mutmut/"
+    }
+  ],
+  "native_tool_environment": {
+    "requirements": "mutator-requirements.txt",
+    "package_count": 28,
+    "cosmic-ray": "8.7.0",
+    "parso": "0.8.7",
+    "sqlalchemy": "2.1.6"
+  }
+}
