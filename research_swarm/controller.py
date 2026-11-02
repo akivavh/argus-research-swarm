@@ -2086,6 +2086,7 @@ class ResearchController:
             request=payload,
             known_sources=known_sources,
             known_claims=known_claims,
+            known_evidence=tuple(result.evidence),
             current_dispositions=current_dispositions,
             research_inputs=tuple(
                 binding.to_dict()
