@@ -2917,6 +2917,49 @@ class ResearchController:
     def _should_pause_partial_roster(result: ControllerResult) -> bool:
         return isinstance((result.request or {}).get("preset"), Mapping)
 
+    def _record_required_tool_outcome(
+        self, result: ControllerResult, branch: DynamicBranch, attempt: DynamicAttempt
+    ) -> None:
+        """Annotate tool misses inside the permitted retrieval-to-merge enrichment."""
+
+        if (
+            result.selection_mode != "CLIENT_SELECTED"
+            or result.route_mode != "PANEL"
+            or branch.status != "MERGED"
+        ):
+            return
+        binding = result.roster_bindings.get(branch.branch_id) or {}
+        if branch.branch_id != f"branch:roster:{binding.get('member_id')}":
+            return
+        from .roster_delivery import derive_roster_delivery
+
+        # Reuse delivery's member-wide rule without serializing the run's
+        # sources, claims or journal for each merge.
+        delivery = derive_roster_delivery({
+            "roster_members": [binding],
+            "roster_bindings": result.roster_bindings,
+            "branches": [{"branch_id": branch.branch_id, "status": branch.status}],
+            "attempts": [
+                {"branch_id": item.branch_id, "tool_receipts": list(item.tool_receipts)}
+                for item in result.attempts if item.branch_id == branch.branch_id
+            ],
+            "telemetry": {"required_tools_by_branch": result.telemetry.get("required_tools_by_branch", {})},
+        })
+        miss = next(iter(delivery.get("required_tool_misses") or []), None)
+        if miss is None:
+            return
+        notice = {
+            **deepcopy(dict(miss)), "attempt_id": attempt.attempt_id,
+            "scope": "all_attempts_for_member",
+        }
+        if (attempt.outcome or {}).get("required_tool_outcome") == notice:
+            return
+        # Merge status and existing codes remain intact; this is a degradation
+        # notice, not a failed attempt or another retry. Persist it before the
+        # catalog freezes the staged=False terminal outcome.
+        attempt.outcome = {**(attempt.outcome or {}), "required_tool_outcome": notice}
+        self._emit("required_tool_not_used", notice)
+
     def _block_empty_roster_delivery(self, result: ControllerResult) -> bool:
         """BLOCK when a client roster merged nobody.
 
@@ -4059,6 +4102,7 @@ class ResearchController:
                     "stop_reason": output["stop_reason"],
                     "branch_status": branch.status,
                 }
+                self._record_required_tool_outcome(result, branch, attempt)
                 result.staged_results.pop(attempt.attempt_id, None)
                 self._emit(
                     "branch_merged",
