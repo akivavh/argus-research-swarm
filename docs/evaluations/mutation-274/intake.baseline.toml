@@ -1,0 +1,11 @@
+[cosmic-ray]
+module-path = "research_swarm/intake.py"
+timeout = 30.0
+excluded-modules = []
+test-command = ".venv/Scripts/python.exe -B -X pycache_prefix=.pytest_tmp/issue-274/no-bytecode-cache -m pytest -q --tb=short tests/test_tool_policy_source_origin.py tests/test_issue_101_branch_budget.py tests/test_issue_120_budget_and_authorization.py tests/test_issue_121_124_docs.py tests/test_issue_230_continue_preset_path.py::test_every_unsupported_fields_error_lists_accepted_fields"
+
+[cosmic-ray.distributor]
+name = "local"
+
+[cosmic-ray.filters.line-filter.lines]
+"intake.py" = ["276-305", "308-321"]

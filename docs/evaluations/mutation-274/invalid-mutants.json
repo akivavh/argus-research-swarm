@@ -1,0 +1,138 @@
+{
+  "method": "Compile every selected native mutation from the frozen git blob. These invalid programs are reported separately from behavioral kills; native Cosmic Ray labels them KILLED while discarding the failing child stderr.",
+  "python": "3.14.7 (main, Aug  7 2026, 02:26:22) [MSC v.1944 64 bit (AMD64)]",
+  "revision": "c672f3039c14a65860e88d61c71f34e886a48b79",
+  "invalid_count": 10,
+  "mutants": [
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_Mul_Add:1",
+      "line": 160,
+      "native_test_outcome": "KILLED",
+      "native_stdout_empty": true,
+      "compiler_error": {
+        "type": "SyntaxError",
+        "message": "invalid syntax",
+        "line": 160,
+        "offset": 5,
+        "text": "+,"
+      }
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_Mul_Sub:1",
+      "line": 160,
+      "native_test_outcome": "KILLED",
+      "native_stdout_empty": true,
+      "compiler_error": {
+        "type": "SyntaxError",
+        "message": "invalid syntax",
+        "line": 160,
+        "offset": 5,
+        "text": "-,"
+      }
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_Mul_FloorDiv:1",
+      "line": 160,
+      "native_test_outcome": "KILLED",
+      "native_stdout_empty": true,
+      "compiler_error": {
+        "type": "SyntaxError",
+        "message": "invalid syntax",
+        "line": 160,
+        "offset": 5,
+        "text": "//,"
+      }
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_Mul_Mod:1",
+      "line": 160,
+      "native_test_outcome": "KILLED",
+      "native_stdout_empty": true,
+      "compiler_error": {
+        "type": "SyntaxError",
+        "message": "invalid syntax",
+        "line": 160,
+        "offset": 5,
+        "text": "%,"
+      }
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_Mul_Pow:1",
+      "line": 160,
+      "native_test_outcome": "KILLED",
+      "native_stdout_empty": true,
+      "compiler_error": {
+        "type": "SyntaxError",
+        "message": "invalid syntax",
+        "line": 160,
+        "offset": 7,
+        "text": "**,"
+      }
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_Mul_RShift:1",
+      "line": 160,
+      "native_test_outcome": "KILLED",
+      "native_stdout_empty": true,
+      "compiler_error": {
+        "type": "SyntaxError",
+        "message": "invalid syntax",
+        "line": 160,
+        "offset": 5,
+        "text": ">>,"
+      }
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_Mul_LShift:1",
+      "line": 160,
+      "native_test_outcome": "KILLED",
+      "native_stdout_empty": true,
+      "compiler_error": {
+        "type": "SyntaxError",
+        "message": "invalid syntax",
+        "line": 160,
+        "offset": 5,
+        "text": "<<,"
+      }
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_Mul_BitOr:1",
+      "line": 160,
+      "native_test_outcome": "KILLED",
+      "native_stdout_empty": true,
+      "compiler_error": {
+        "type": "SyntaxError",
+        "message": "invalid syntax",
+        "line": 160,
+        "offset": 5,
+        "text": "|,"
+      }
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_Mul_BitAnd:1",
+      "line": 160,
+      "native_test_outcome": "KILLED",
+      "native_stdout_empty": true,
+      "compiler_error": {
+        "type": "SyntaxError",
+        "message": "invalid syntax",
+        "line": 160,
+        "offset": 5,
+        "text": "&,"
+      }
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_Mul_BitXor:1",
+      "line": 160,
+      "native_test_outcome": "KILLED",
+      "native_stdout_empty": true,
+      "compiler_error": {
+        "type": "SyntaxError",
+        "message": "invalid syntax",
+        "line": 160,
+        "offset": 5,
+        "text": "^,"
+      }
+    }
+  ]
+}
