@@ -4837,6 +4837,69 @@ def _fit_incomplete_retry_prompt(
     return text
 
 
+def _scope_lens_prompt_ledger(
+    invocation: ProviderInvocation, payload: dict[str, Any]
+) -> None:
+    """Project the proposing/repairing lens plus explicitly referenced ancestry."""
+
+    branch = invocation.branch
+    proposal = bool(branch.get("proposed_by"))
+    repair = invocation.incomplete_retry and invocation.contract_retry_code == "SOURCE_PARENT_MISSING"
+    if not proposal and not repair:
+        return
+    branch_id = str(branch.get("branch_id") or "")
+    lens_id = str(branch.get("parent_branch_id") or branch_id) if proposal else branch_id
+    owners = {branch_id, lens_id}
+    before = _carried_counts(payload)
+    claims = payload["known_claims"]
+    claim_index = {row["claim_id"]: row for row in claims if row.get("claim_id")}
+    claim_ids = {
+        row["claim_id"] for row in claims
+        if row.get("claim_id") and row.get("owner_branch_id") in owners
+    }
+    if branch.get("root_claim_id"):
+        claim_ids.add(branch["root_claim_id"])
+    pending = list(claim_ids)
+    while pending:
+        claim = claim_index.get(pending.pop()) or {}
+        parent = claim.get("parent_claim_id")
+        if parent and parent not in claim_ids:
+            claim_ids.add(parent)
+            pending.append(parent)
+    claims = [row for row in claims if row.get("claim_id") in claim_ids]
+    sources = payload["known_sources"]
+    source_index = {row["source_id"]: row for row in sources if row.get("source_id")}
+    source_ids = {
+        row["source_id"] for row in sources
+        if row.get("source_id") and row.get("branch_id") in owners
+    }
+    source_ids.update(branch.get("source_ids") or ())
+    if branch.get("spawned_from_source_id"):
+        source_ids.add(branch["spawned_from_source_id"])
+    source_ids.update(row["source_id"] for row in claims if row.get("source_id"))
+    pending = list(source_ids)
+    while pending:
+        source = source_index.get(pending.pop()) or {}
+        for key in ("parent_source_id", "discovered_via", "version_of_source_id"):
+            parent = source.get(key)
+            if isinstance(parent, str) and parent and parent not in source_ids:
+                source_ids.add(parent)
+                pending.append(parent)
+    sources = [row for row in sources if row.get("source_id") in source_ids]
+    payload["known_sources"] = sources
+    payload["known_claims"] = claims
+    payload["current_dispositions"] = [
+        row for row in payload["current_dispositions"] if row.get("claim_id") in claim_ids
+    ]
+    payload["request"] = _prompt_request(invocation.request, sources)
+    payload["prompt_scope"] = {
+        "lens_branch_id": lens_id,
+        "reason": "branch_proposal" if proposal else "source_parent_repair",
+        "before_counts": before,
+        "after_counts": _carried_counts(payload),
+    }
+
+
 def _build_prompt(invocation: ProviderInvocation) -> str:
     local_documents = _validate_local_source_documents(
         invocation.local_source_documents
@@ -4888,6 +4951,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             for binding in invocation.research_inputs
         ],
     }
+    _scope_lens_prompt_ledger(invocation, payload)
     if raw_local_paths:
         if subset_local and len(raw_local_paths) != len(local_source_ids):
             from .local_sources import mask_declared_local_source_paths
@@ -5084,7 +5148,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
         invocation.retry_instruction or ""
     ).startswith(EMIT_FROM_RETRIEVED_PROMPT_PREFIX):
         return _fit_emit_from_retrieved_prompt(prefix_lines, payload, tail)
-    if invocation.incomplete_retry:
+    if invocation.incomplete_retry or invocation.branch.get("proposed_by"):
         return _fit_incomplete_retry_prompt(prefix_lines, payload, tail)
     return _render_worker_prompt(prefix_lines, payload, tail)
 
