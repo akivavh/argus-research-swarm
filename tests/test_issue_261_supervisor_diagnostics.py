@@ -184,3 +184,67 @@ def test_terminal_checkpoint_requires_current_fencing_token_before_seal(
     assert archive.sealed is False
     assert not (archive.path / "final/controller-result.v1.json").exists()
     assert service.catalog.get_run(run_id, "owner", "client").state == "RUNNING"
+
+
+def test_interrupted_publication_resumes_from_a_canonical_terminal_checkpoint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from research_swarm.controller import ControllerResult
+    from tests.test_client_selected_controller import _librarian_envelope
+    from tests.test_issue_121_publication import _inject_citation_mismatch
+
+    def retained_response(invocation):
+        member = invocation.branch["branch_id"].rsplit(":", 1)[-1]
+        return _librarian_envelope(
+            f"https://example.test/policy/{member}",
+            f"The {member} policy remains independently retained.",
+        )
+
+    provider = ScriptedProvider(retained_response, resolved_model="grok-4.6")
+    service = _service(tmp_path, provider)
+    run_id = _start_panel(service)
+    original_make = service._make_controller
+    original_add_artifact = service.catalog.add_artifact
+    affected_claims = []
+
+    def mismatched_controller(*args, **kwargs):
+        controller = original_make(*args, **kwargs)
+        execute = controller.execute
+
+        def mismatched_result(*args, **kwargs):
+            result = execute(*args, **kwargs)
+            affected_claims.append(_inject_citation_mismatch(result))
+            return result
+
+        controller.execute = mismatched_result
+        return controller
+
+    def interrupt_before_first_final(*args, **kwargs):
+        if args[1] == "controller-result-v1":
+            raise OSError("interrupted before the first final artifact")
+        return original_add_artifact(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_make_controller", mismatched_controller)
+    monkeypatch.setattr(service.catalog, "add_artifact", interrupt_before_first_final)
+    with pytest.raises(OSError, match="before the first final artifact"):
+        service.supervise(run_id)
+    invocations_before_resume = len(provider.invocations)
+    checkpoint = _checkpoint(service, run_id)
+    restored = ControllerResult.from_checkpoint(checkpoint)
+    assert restored.state == "COMPLETED", restored.error
+    assert len(affected_claims) == 1
+    assert not (service.catalog.archive(run_id).path / "final/controller-result.v1.json").exists()
+
+    monkeypatch.setattr(service, "_make_controller", original_make)
+    monkeypatch.setattr(service.catalog, "add_artifact", original_add_artifact)
+    service.supervise(run_id)
+    result = service.get_research(run_id, include_record=True)["result"]
+    assert result["state"] == "COMPLETED", result.get("error")
+    assert len(provider.invocations) == invocations_before_resume
+    assert affected_claims[0] in result["omitted_claims"]
+    assert len(result["omitted_packets"]) == 1
+    assert result["shared_research_contract"]
+    for key in ("claims", "sources", "evidence", "attempts", "completed_at"):
+        assert checkpoint[key] == result[key]
+    assert sum(warning.startswith("Frozen contract emitted as representable subset.") for warning in result["warnings"]) == 1
+    assert service.verify_run(run_id)["valid"] is True

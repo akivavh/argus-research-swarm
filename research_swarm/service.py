@@ -3999,6 +3999,20 @@ class ResearchService:
                 "code": str(getattr(exc, "code", "PROVIDER_ARCHIVE_INDEX_FAILED")),
                 "message": str(exc),
             }
+        terminal_checkpoint = None
+        if persist_checkpoint:
+            from .controller import ControllerResult
+
+            checkpoint_input = dict(result_dict)
+            if "request" not in checkpoint_input:
+                run_data = _plain(self._get(run_id))
+                checkpoint_input["request"] = run_data["request"]
+                checkpoint_input.setdefault("created_at", run_data["created_at"])
+            # Publication adds projections that from_checkpoint cannot restore.
+            # Keep the execution ledger canonical; recompute publication on resume.
+            terminal_checkpoint = ControllerResult.from_sealed_payload(
+                checkpoint_input
+            ).checkpoint()
         if state == "COMPLETED":
             from .controller import ControllerResult
             from .publication import publish_controller_result
@@ -4086,12 +4100,17 @@ class ResearchService:
         result_dict["completed_at"] = result_dict.get("completed_at") or datetime.now(
             timezone.utc
         ).isoformat(timespec="microseconds").replace("+00:00", "Z")
-        if persist_checkpoint:
+        if terminal_checkpoint is not None:
             # An actively supervised result has a persisted execution graph.
             # Direct archive projections need not have that runtime history.
             # Keep the current lease authoritative before writing final bytes.
+            terminal_checkpoint.update(
+                state=state,
+                completed_at=result_dict["completed_at"],
+                error=result_dict.get("error"),
+            )
             self.catalog.save_controller_checkpoint(
-                run_id, result_dict, owner_id=self.owner_id,
+                run_id, terminal_checkpoint, owner_id=self.owner_id,
                 fencing_token=fencing_token, client_id=self.client_id,
             )
         failed_rows = _failed_branch_rows(result_dict)
