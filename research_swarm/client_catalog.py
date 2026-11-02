@@ -900,6 +900,9 @@ class ClientCatalog:
             raise ClientCatalogError("INVALID_REQUEST", "preset expansion needs a question")
         if incoming.get("deliverable"):
             merged["deliverable"] = incoming["deliverable"]
+        # Preset defaults cannot authorize a larger ceiling than the caller's.
+        if incoming.get("usage_budget") is not None:
+            merged["usage_budget"] = incoming["usage_budget"]
         merged["constraints"] = constraints
         merged["owner_context"] = owner_context
         merged["mode"] = skeleton.get("mode") or "PANEL"
