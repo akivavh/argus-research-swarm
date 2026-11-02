@@ -1,0 +1,8 @@
+{
+  "python_characters": 107,
+  "PATH_characters": 3047,
+  "exported_environment_characters": 3051,
+  "inner_command_characters": 8734,
+  "outer_command_characters": 23990,
+  "exceeds_Win32_32767": false
+}

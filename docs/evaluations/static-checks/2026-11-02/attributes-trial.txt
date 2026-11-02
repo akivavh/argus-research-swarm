@@ -1,0 +1,14 @@
+catalogs/agency-agents-candidates-v1/sources/upstream/academic/academic-anthropologist.md: text: unset
+catalogs/agency-agents-candidates-v1/sources/upstream/academic/academic-anthropologist.md: linguist-vendored: true
+catalogs/agency-agents-candidates-v1/bundles/agency-academic-anthropologist/references/upstream-agent.md: text: unset
+catalogs/agency-agents-candidates-v1/bundles/agency-academic-anthropologist/references/upstream-agent.md: linguist-vendored: true
+catalogs/agency-agents-candidates-v1/profiles/agency-academic-anthropologist/snapshot.json: text: unset
+catalogs/agency-agents-candidates-v1/profiles/agency-academic-anthropologist/snapshot.json: linguist-generated: true
+catalogs/agency-agents-candidates-v1/profiles/agency-academic-anthropologist/transformation-manifest.v1.json: text: unset
+catalogs/agency-agents-candidates-v1/profiles/agency-academic-anthropologist/transformation-manifest.v1.json: linguist-generated: true
+catalogs/agency-agents-candidates-v1/bundles/agency-academic-anthropologist/adaptation.diff: text: unset
+catalogs/agency-agents-candidates-v1/bundles/agency-academic-anthropologist/adaptation.diff: linguist-generated: true
+schemas/shared-research-contract.v1.2.0.schema.json: text: unset
+docs/operating-model.md: linguist-documentation: true
+evaluation-only.txt: export-ignore: set
+revision.txt: export-subst: set

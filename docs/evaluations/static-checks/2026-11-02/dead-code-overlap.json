@@ -1,0 +1,462 @@
+[
+  {
+    "path": "research_swarm/campaign_policy.py",
+    "line": 22,
+    "name": "CAMPAIGN_CELL_WIDTH_REQUIRED"
+  },
+  {
+    "path": "research_swarm/catalog.py",
+    "line": 374,
+    "name": "row_factory"
+  },
+  {
+    "path": "research_swarm/catalog.py",
+    "line": 2135,
+    "name": "record_branch"
+  },
+  {
+    "path": "research_swarm/catalog.py",
+    "line": 2175,
+    "name": "update_branch"
+  },
+  {
+    "path": "research_swarm/catalog.py",
+    "line": 2208,
+    "name": "record_attempt"
+  },
+  {
+    "path": "research_swarm/catalog.py",
+    "line": 2259,
+    "name": "update_attempt"
+  },
+  {
+    "path": "research_swarm/catalog.py",
+    "line": 3140,
+    "name": "register_artifact"
+  },
+  {
+    "path": "research_swarm/catalog.py",
+    "line": 3351,
+    "name": "rebuild_artifact_index"
+  },
+  {
+    "path": "research_swarm/catalog.py",
+    "line": 3456,
+    "name": "pending_outbox"
+  },
+  {
+    "path": "research_swarm/catalog.py",
+    "line": 3470,
+    "name": "complete_outbox"
+  },
+  {
+    "path": "research_swarm/contracts/compiler.py",
+    "line": 1408,
+    "name": "_ledger_reason"
+  },
+  {
+    "path": "research_swarm/controller.py",
+    "line": 931,
+    "name": "worker_id"
+  },
+  {
+    "path": "research_swarm/eval_gate.py",
+    "line": 32,
+    "name": "empty_metrics"
+  },
+  {
+    "path": "research_swarm/host_fetch.py",
+    "line": 37,
+    "name": "redirect_request"
+  },
+  {
+    "path": "research_swarm/host_fetch.py",
+    "line": 473,
+    "name": "_unpaywall_pdf_url"
+  },
+  {
+    "path": "research_swarm/host_fetch.py",
+    "line": 968,
+    "name": "_lookup_unpaywall_pdf"
+  },
+  {
+    "path": "research_swarm/legacy_finance_catalog.py",
+    "line": 165,
+    "name": "_sha256_file"
+  },
+  {
+    "path": "research_swarm/legacy_finance_catalog.py",
+    "line": 465,
+    "name": "materialize_finance_library_panel15_catalog"
+  },
+  {
+    "path": "research_swarm/legacy_finance_catalog.py",
+    "line": 495,
+    "name": "import_finance_panel15_into_registry"
+  },
+  {
+    "path": "research_swarm/legacy_finance_catalog.py",
+    "line": 505,
+    "name": "resolve_panel15_roster"
+  },
+  {
+    "path": "research_swarm/live_campaign.py",
+    "line": 2709,
+    "name": "authorize_provider_invocation"
+  },
+  {
+    "path": "research_swarm/live_execution.py",
+    "line": 981,
+    "name": "_batch_branches"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 31,
+    "name": "client_session_id"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 37,
+    "name": "profile_version"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 52,
+    "name": "id"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 62,
+    "name": "participations"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 63,
+    "name": "claims_kept_by_synthesis"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 65,
+    "name": "last_used_at"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 70,
+    "name": "participations"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 71,
+    "name": "last_used_at"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 72,
+    "name": "sources_retrieved"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 73,
+    "name": "sources_inaccessible"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 74,
+    "name": "exclusive_sources"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 75,
+    "name": "claims_emitted"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 76,
+    "name": "claims_kept_by_synthesis"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 81,
+    "name": "by_topology"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 82,
+    "name": "by_lens_origin"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 88,
+    "name": "usage_ledger"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 93,
+    "name": "usage_ledger_summary"
+  },
+  {
+    "path": "research_swarm/mcp_server.py",
+    "line": 101,
+    "name": "member_usage"
+  },
+  {
+    "path": "research_swarm/models.py",
+    "line": 30,
+    "name": "BATCHES"
+  },
+  {
+    "path": "research_swarm/models.py",
+    "line": 48,
+    "name": "PRIMARY_DOC_ANALYSIS"
+  },
+  {
+    "path": "research_swarm/models.py",
+    "line": 50,
+    "name": "QUANTITATIVE_ANALYSIS"
+  },
+  {
+    "path": "research_swarm/models.py",
+    "line": 51,
+    "name": "DOMAIN_ADJUDICATION"
+  },
+  {
+    "path": "research_swarm/models.py",
+    "line": 52,
+    "name": "ADVERSARIAL_CHECK"
+  },
+  {
+    "path": "research_swarm/models.py",
+    "line": 829,
+    "name": "worker_id"
+  },
+  {
+    "path": "research_swarm/models.py",
+    "line": 880,
+    "name": "archive_uri"
+  },
+  {
+    "path": "research_swarm/multilingual_recall.py",
+    "line": 58,
+    "name": "yield_urls"
+  },
+  {
+    "path": "research_swarm/paper_search_mcp_server.py",
+    "line": 40,
+    "name": "FastMCP"
+  },
+  {
+    "path": "research_swarm/profiles.py",
+    "line": 115,
+    "name": "_method_content"
+  },
+  {
+    "path": "research_swarm/profiles.py",
+    "line": 124,
+    "name": "_identity_ref"
+  },
+  {
+    "path": "research_swarm/provider.py",
+    "line": 1747,
+    "name": "duration_ms"
+  },
+  {
+    "path": "research_swarm/provider.py",
+    "line": 1753,
+    "name": "provider_call_count"
+  },
+  {
+    "path": "research_swarm/provider.py",
+    "line": 1754,
+    "name": "watchdog_timeout_seconds"
+  },
+  {
+    "path": "research_swarm/research_record.py",
+    "line": 508,
+    "name": "load_canonical_record"
+  },
+  {
+    "path": "research_swarm/retention.py",
+    "line": 99,
+    "name": "handle_starttag"
+  },
+  {
+    "path": "research_swarm/retention.py",
+    "line": 105,
+    "name": "handle_endtag"
+  },
+  {
+    "path": "research_swarm/retention.py",
+    "line": 111,
+    "name": "handle_data"
+  },
+  {
+    "path": "research_swarm/retention.py",
+    "line": 135,
+    "name": "canonical_line_count"
+  },
+  {
+    "path": "research_swarm/retention.py",
+    "line": 148,
+    "name": "contract_ref"
+  },
+  {
+    "path": "research_swarm/roster.py",
+    "line": 21,
+    "name": "ROSTER_SCHEMA_VERSION"
+  },
+  {
+    "path": "research_swarm/roster_template.py",
+    "line": 538,
+    "name": "row_factory"
+  },
+  {
+    "path": "research_swarm/service.py",
+    "line": 5303,
+    "name": "_reserve"
+  },
+  {
+    "path": "research_swarm/service.py",
+    "line": 5314,
+    "name": "_reservation_result"
+  },
+  {
+    "path": "research_swarm/service.py",
+    "line": 5353,
+    "name": "_complete_reservation"
+  },
+  {
+    "path": "research_swarm/shared_research_contract.py",
+    "line": 265,
+    "name": "validate_pinned_schemas"
+  },
+  {
+    "path": "research_swarm/shared_research_contract.py",
+    "line": 1386,
+    "name": "materialize_invalid_case"
+  },
+  {
+    "path": "research_swarm/shared_research_contract.py",
+    "line": 1462,
+    "name": "assert_adapter_non_mutating"
+  },
+  {
+    "path": "research_swarm/shared_research_contract.py",
+    "line": 1478,
+    "name": "ensure_no_environment_secret_dependency"
+  },
+  {
+    "path": "research_swarm/source_origin.py",
+    "line": 34,
+    "name": "DECISIVE_DISPOSITIONS"
+  },
+  {
+    "path": "research_swarm/source_origin.py",
+    "line": 407,
+    "name": "claim_origin_sets"
+  },
+  {
+    "path": "research_swarm/usage_budget.py",
+    "line": 41,
+    "name": "USAGE_BUDGET_EXHAUSTED"
+  },
+  {
+    "path": "research_swarm/usage_budget.py",
+    "line": 42,
+    "name": "USAGE_UNOBSERVED"
+  },
+  {
+    "path": "research_swarm/usage_ledger.py",
+    "line": 453,
+    "name": "UsageLookup"
+  },
+  {
+    "path": "research_swarm/x_harvest.py",
+    "line": 382,
+    "name": "searches"
+  },
+  {
+    "path": "research_swarm/x_harvest.py",
+    "line": 383,
+    "name": "grok_calls"
+  },
+  {
+    "path": "research_swarm/x_harvest.py",
+    "line": 384,
+    "name": "rejected_not_found"
+  },
+  {
+    "path": "research_swarm/x_harvest.py",
+    "line": 385,
+    "name": "rejected_outside_window"
+  },
+  {
+    "path": "research_swarm/x_harvest.py",
+    "line": 386,
+    "name": "fetch_failed"
+  },
+  {
+    "path": "scripts/log_gate_ceded.py",
+    "line": 27,
+    "name": "DESTINO"
+  },
+  {
+    "path": "scripts/replay_sealed_run.py",
+    "line": 383,
+    "name": "mark_unfrozen_packets"
+  },
+  {
+    "path": "scripts/replay_sealed_run.py",
+    "line": 431,
+    "name": "_merge_omissions"
+  },
+  {
+    "path": "scripts/usage_table_from_sealed_runs.py",
+    "line": 237,
+    "name": "receipt_n"
+  },
+  {
+    "path": "scripts/validate_citation_literalness.py",
+    "line": 46,
+    "name": "VERDICT_NO_URL"
+  },
+  {
+    "path": "scripts/validate_citation_literalness.py",
+    "line": 49,
+    "name": "FAILING_VERDICTS"
+  },
+  {
+    "path": "tests/conftest.py",
+    "line": 41,
+    "name": "pytest_collection_modifyitems"
+  },
+  {
+    "path": "tests/environment.py",
+    "line": 13,
+    "name": "legacy_swarm_required"
+  },
+  {
+    "path": "tests/environment.py",
+    "line": 18,
+    "name": "grok_cli_required"
+  },
+  {
+    "path": "tests/environment.py",
+    "line": 24,
+    "name": "path_required"
+  },
+  {
+    "path": "tests/environment.py",
+    "line": 30,
+    "name": "require_legacy_swarm"
+  },
+  {
+    "path": "tests/test_client_selected_controller.py",
+    "line": 1097,
+    "name": "lead_quote"
+  },
+  {
+    "path": "tests/test_specialist_profiles.py",
+    "line": 40,
+    "name": "semantic_sha256"
+  }
+]

@@ -1,0 +1,74 @@
+[
+  {
+    "error": {
+      "code": "DEP002",
+      "message": "'pydantic-settings' defined as a dependency but not used in the codebase"
+    },
+    "module": "pydantic-settings",
+    "location": {
+      "file": "pyproject.toml",
+      "line": null,
+      "column": null
+    }
+  },
+  {
+    "error": {
+      "code": "DEP002",
+      "message": "'pytest' defined as a dependency but not used in the codebase"
+    },
+    "module": "pytest",
+    "location": {
+      "file": "pyproject.toml",
+      "line": null,
+      "column": null
+    }
+  },
+  {
+    "error": {
+      "code": "DEP003",
+      "message": "'schemas' imported but it is a transitive dependency"
+    },
+    "module": "schemas",
+    "location": {
+      "file": "research_swarm\\utility_harness.py",
+      "line": 21,
+      "column": 1
+    }
+  },
+  {
+    "error": {
+      "code": "DEP001",
+      "message": "'repo_root' imported but missing from the dependency definitions"
+    },
+    "module": "repo_root",
+    "location": {
+      "file": "scripts\\guard_issue_create.py",
+      "line": 28,
+      "column": 5
+    }
+  },
+  {
+    "error": {
+      "code": "DEP001",
+      "message": "'repo_root' imported but missing from the dependency definitions"
+    },
+    "module": "repo_root",
+    "location": {
+      "file": "scripts\\log_gate_ceded.py",
+      "line": 25,
+      "column": 5
+    }
+  },
+  {
+    "error": {
+      "code": "DEP001",
+      "message": "'repo_root' imported but missing from the dependency definitions"
+    },
+    "module": "repo_root",
+    "location": {
+      "file": "scripts\\verify_gate.py",
+      "line": 51,
+      "column": 5
+    }
+  }
+]

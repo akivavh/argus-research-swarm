@@ -1,0 +1,62 @@
+[
+  {
+    "path": "research_swarm/adversarial_verification.py",
+    "line": 56,
+    "AST_equal": true,
+    "formatter_exit": 0
+  },
+  {
+    "path": "research_swarm/agency_agents_catalog.py",
+    "line": 279,
+    "AST_equal": true,
+    "formatter_exit": 0
+  },
+  {
+    "path": "research_swarm/archive.py",
+    "line": 16,
+    "AST_equal": true,
+    "formatter_exit": 0
+  },
+  {
+    "path": "research_swarm/builtin_profiles.py",
+    "line": 143,
+    "AST_equal": true,
+    "formatter_exit": 0
+  },
+  {
+    "path": "research_swarm/campaign_policy.py",
+    "line": 104,
+    "AST_equal": true,
+    "formatter_exit": 0
+  },
+  {
+    "path": "research_swarm/capability_usage.py",
+    "line": 35,
+    "AST_equal": true,
+    "formatter_exit": 0
+  },
+  {
+    "path": "research_swarm/capacity_live.py",
+    "line": 113,
+    "AST_equal": true,
+    "formatter_exit": 0
+  },
+  {
+    "path": "research_swarm/catalog.py",
+    "line": 75,
+    "AST_equal": true,
+    "formatter_exit": 0
+  },
+  {
+    "path": "research_swarm/cli.py",
+    "line": 16,
+    "AST_equal": true,
+    "formatter_exit": 0
+  },
+  {
+    "path": "research_swarm/client_catalog.py",
+    "line": 72,
+    "AST_equal": true,
+    "formatter_exit": 0
+  }
+]

@@ -1,0 +1,23 @@
+Installed 8 packages in 247ms
+============================= test session starts =============================
+platform win32 -- Python 3.14.7, pytest-9.1.1, pluggy-1.6.0 -- ${EVALUATION_ROOT}/tool-cache\builds-v0\.tmpQg5f9a\Scripts\python.exe
+cachedir: .pytest_cache
+rootdir: ${SOURCE_ROOT}
+configfile: pyproject.toml
+plugins: flakefinder-1.1.0, timeout-2.4.0, anyio-4.14.2
+collecting ... collected 5 items
+
+tests/test_issue_101_branch_budget.py::test_intake_defaults_and_rejects_invalid_branch_budget[0] PASSED [ 20%]
+tests/test_issue_101_branch_budget.py::test_intake_defaults_and_rejects_invalid_branch_budget[1] PASSED [ 40%]
+tests/test_issue_101_branch_budget.py::test_intake_defaults_and_rejects_invalid_branch_budget[2] PASSED [ 60%]
+tests/test_issue_101_branch_budget.py::test_intake_defaults_and_rejects_invalid_branch_budget[3] PASSED [ 80%]
+tests/test_issue_101_branch_budget.py::test_intake_defaults_and_rejects_invalid_branch_budget[4] PASSED [100%]
+
+- generated xml file: ${EVALUATION_ROOT}\pytest-flakefinder.xml -
+============================= slowest 5 durations =============================
+0.01s setup    tests/test_issue_101_branch_budget.py::test_intake_defaults_and_rejects_invalid_branch_budget[0]
+0.00s setup    tests/test_issue_101_branch_budget.py::test_intake_defaults_and_rejects_invalid_branch_budget[1]
+0.00s setup    tests/test_issue_101_branch_budget.py::test_intake_defaults_and_rejects_invalid_branch_budget[2]
+0.00s setup    tests/test_issue_101_branch_budget.py::test_intake_defaults_and_rejects_invalid_branch_budget[3]
+0.00s setup    tests/test_issue_101_branch_budget.py::test_intake_defaults_and_rejects_invalid_branch_budget[4]
+============================== 5 passed in 3.96s ==============================

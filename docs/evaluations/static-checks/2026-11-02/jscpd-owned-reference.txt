@@ -1,0 +1,5 @@
+npm notice run npx
+npm notice run jscpd research_swarm scripts tests --format python --workers 1 --baseline-from-ref 084935b --fail-on-new-clones --reporters json --output ${EVALUATION_ROOT}/jscpd-owned-reference --no-colors
+JSON report saved to ${EVALUATION_ROOT}/jscpd-owned-reference\jscpd-report.json
+time: 3.89s
+ERROR: jscpd found 4 new clones not in the baseline (allowed: 0)

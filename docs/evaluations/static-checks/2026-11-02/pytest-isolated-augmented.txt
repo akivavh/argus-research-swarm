@@ -1,0 +1,74 @@
+============================= test session starts =============================
+platform win32 -- Python 3.14.7, pytest-9.1.1, pluggy-1.6.0 -- ${EVALUATION_ROOT}/tool-cache\builds-v0\.tmpA27tPr\Scripts\python.exe
+cachedir: .pytest_cache
+Using --randomly-seed=267
+rootdir: ${SOURCE_ROOT}
+configfile: pyproject.toml
+plugins: flakefinder-1.1.0, randomly-5.0.0, rerunfailures-16.7, timeout-2.4.0, anyio-4.14.2
+collecting ... collected 1 item
+
+tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client RERUN [100%]
+tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client FAILED [100%]
+
+================================== FAILURES ===================================
+_______ test_mcp_stdio_survives_disconnect_and_reconnects_cross_client ________
+  + Exception Group Traceback (most recent call last):
+  |   File "${SOURCE_ROOT}\tests\test_cli_mcp.py", line 2483, in test_mcp_stdio_survives_disconnect_and_reconnects_cross_client
+  |     run_id = asyncio.run(first_client())
+  |   File "${EVALUATION_ROOT}/python-runtime\cpython-3.14-windows-x86_64-none\Lib\asyncio\runners.py", line 205, in run
+  |     return runner.run(main)
+  |            ~~~~~~~~~~^^^^^^
+  |   File "${EVALUATION_ROOT}/python-runtime\cpython-3.14-windows-x86_64-none\Lib\asyncio\runners.py", line 128, in run
+  |     return self._loop.run_until_complete(task)
+  |            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^
+  |   File "${EVALUATION_ROOT}/python-runtime\cpython-3.14-windows-x86_64-none\Lib\asyncio\base_events.py", line 720, in run_until_complete
+  |     return future.result()
+  |            ~~~~~~~~~~~~~^^
+  |   File "${SOURCE_ROOT}\tests\test_cli_mcp.py", line 2329, in first_client
+  |     async with stdio_client(params, errlog=errors) as (read, write):
+  |                ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "${EVALUATION_ROOT}/python-runtime\cpython-3.14-windows-x86_64-none\Lib\contextlib.py", line 235, in __aexit__
+  |     await self.gen.athrow(value)
+  |   File "${SOURCE_ROOT}\.venv\Lib\site-packages\mcp\client\stdio.py", line 200, in stdio_client
+  |     async with anyio.create_task_group() as tg:
+  |                ~~~~~~~~~~~~~~~~~~~~~~~^^
+  |   File "${SOURCE_ROOT}\.venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 815, in __aexit__
+  |     raise BaseExceptionGroup(
+  |         "unhandled errors in a TaskGroup", self._exceptions
+  |     ) from None
+  | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)
+  | MCP server stderr:
+
+  | (empty)
+  +-+---------------- 1 ----------------
+    | Exception Group Traceback (most recent call last):
+    |   File "${SOURCE_ROOT}\.venv\Lib\site-packages\mcp\client\stdio.py", line 204, in stdio_client
+    |     yield read_stream, write_stream
+    |   File "${SOURCE_ROOT}\tests\test_cli_mcp.py", line 2330, in first_client
+    |     async with ClientSession(read, write) as session:
+    |                ~~~~~~~~~~~~~^^^^^^^^^^^^^
+    |   File "${SOURCE_ROOT}\.venv\Lib\site-packages\mcp\client\session.py", line 481, in __aexit__
+    |     result = await self._task_group.__aexit__(exc_type, exc_val, exc_tb)
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |   File "${SOURCE_ROOT}\.venv\Lib\site-packages\anyio\_backends\_asyncio.py", line 815, in __aexit__
+    |     raise BaseExceptionGroup(
+    |         "unhandled errors in a TaskGroup", self._exceptions
+    |     ) from None
+    | ExceptionGroup: unhandled errors in a TaskGroup (1 sub-exception)
+    +-+---------------- 1 ----------------
+      | Traceback (most recent call last):
+      |   File "${SOURCE_ROOT}\tests\test_cli_mcp.py", line 2372, in first_client
+      |     assert started.is_error is False
+      | AssertionError: assert True is False
+      |  +  where True = CallToolResult(meta=None, content=[TextContent(type='text', text='Error executing tool start_research: SUPERVISOR_LAUNCH_FAILED: [WinError 206] The filename or extension is too long', annotations=None, meta=None)], structured_content=None, is_error=True, result_type='complete').is_error
+      +------------------------------------
+- generated xml file: ${EVALUATION_ROOT}\pytest-isolated-augmented.xml -
+============================= slowest 5 durations =============================
+5.84s call     tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client
+4.51s call     tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client
+0.01s setup    tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client
+0.00s setup    tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client
+0.00s teardown tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client
+=========================== short test summary info ===========================
+FAILED tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client - AssertionError("assert True is False\n +  where True = CallToolResult(meta=None, content=[TextContent(type='text', text='Error executing tool start_research: SUPERVISOR_LAUNCH_FAILED: [WinError 206] The filename or extension is too long', annotations=None, meta=None)], structured_content=None, is_error=True, result_type='complete').is_error") [single exception in ExceptionGroup]
+========================= 1 failed, 1 rerun in 11.46s =========================

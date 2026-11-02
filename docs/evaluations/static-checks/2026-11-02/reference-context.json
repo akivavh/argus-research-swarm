@@ -1,0 +1,24 @@
+{
+  "measured_reference": "0fe028771ad83698fce3722eb71c245bf7928ad0",
+  "measured_owned_python_files": 218,
+  "later_main_reference": "5d6e8b593d6fa2801f7e6563256a9d56e098778e",
+  "later_owned_python_files": 226,
+  "changed_python_paths": [
+    "research_swarm/catalog.py",
+    "research_swarm/controller.py",
+    "research_swarm/provider.py",
+    "research_swarm/service.py",
+    "tests/test_continue_attempt_ids.py",
+    "tests/test_issue_261_supervisor_diagnostics.py",
+    "tests/test_issue_266_branch_prompt_budget.py",
+    "tests/test_issue_266_controller_evidence.py",
+    "tests/test_issue_266_prompt_evidence_closure.py",
+    "tests/test_issue_269_fresh_session_mission.py",
+    "tests/test_issue_269_retry_focus.py",
+    "tests/test_issue_270_required_tool_ledger.py",
+    "tests/test_issue_284_finished_truncation.py"
+  ],
+  "changed_modules": 4,
+  "changed_tests": 9,
+  "scope": "post-evaluation source-change inventory, not a new static scan or an enforcement baseline"
+}

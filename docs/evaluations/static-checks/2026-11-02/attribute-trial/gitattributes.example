@@ -1,0 +1,10 @@
+catalogs/** -text
+schemas/** -text
+catalogs/**/sources/upstream/** linguist-vendored=true
+catalogs/**/bundles/**/references/upstream-agent.md linguist-vendored=true
+catalogs/**/profiles/**/snapshot.json linguist-generated=true
+catalogs/**/profiles/**/transformation-manifest.v1.json linguist-generated=true
+catalogs/**/bundles/**/adaptation.diff linguist-generated=true
+docs/** linguist-documentation=true
+evaluation-only.txt export-ignore
+revision.txt export-subst
