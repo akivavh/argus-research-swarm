@@ -3190,7 +3190,13 @@ class ResearchController:
 
     def _member_mission(self, result: ControllerResult, branch: DynamicBranch) -> str:
         binding = result.roster_bindings.get(branch.branch_id) or {}
-        text = str(binding.get("mission") or binding.get("focus") or branch.objective or "")
+        mission = str(binding.get("mission") or "").strip()
+        focus = str(binding.get("focus") or "").strip()
+        text = (
+            f"{mission} Focus: {focus}"
+            if mission and focus
+            else mission or focus or str(branch.objective or "")
+        )
         return " ".join(text.split())
 
     def _repeat_plan_needs_sibling(
