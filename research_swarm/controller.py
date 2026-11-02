@@ -216,8 +216,14 @@ _UNFINISHED_STOP_PREFIXES = (
     "continuing",
 )
 # Canary rs_01M12GCEZA0SZJD406Z4CY8RKC: Grok offloaded a 150-207 KB prompt
-# and the worker named that truncation as a gap. That is not a finished lot.
+# and requested its missing input. A truncated page/appendix is a source gap,
+# not evidence that the worker's own prompt or assigned lot is unfinished.
 _UNFINISHED_STOP_TOKENS = ("offload", "truncat", "before emitting")
+_UNREAD_INPUT_DESCRIPTIONS = (
+    "offloaded prompt",
+    "truncated prompt",
+    "truncated local snapshot",
+)
 
 
 def _dataclass_init_kwargs(cls: type, row: Mapping[str, Any]) -> dict[str, Any]:
@@ -251,7 +257,12 @@ def _stop_reason_is_unfinished(stop: str) -> bool:
     if normalized in {"in progress", "tooling"}:
         return True
     if any(token in normalized for token in _UNFINISHED_STOP_TOKENS):
-        return True
+        if "before emitting" in normalized:
+            return True
+        if normalized.startswith("need ") and any(
+            description in normalized for description in _UNREAD_INPUT_DESCRIPTIONS
+        ):
+            return True
     if normalized.endswith(" started"):
         return True
     return any(normalized.startswith(prefix) for prefix in _UNFINISHED_STOP_PREFIXES)
@@ -2075,6 +2086,7 @@ class ResearchController:
             request=payload,
             known_sources=known_sources,
             known_claims=known_claims,
+            known_evidence=tuple(result.evidence),
             current_dispositions=current_dispositions,
             research_inputs=tuple(
                 binding.to_dict()
@@ -2906,6 +2918,49 @@ class ResearchController:
     def _should_pause_partial_roster(result: ControllerResult) -> bool:
         return isinstance((result.request or {}).get("preset"), Mapping)
 
+    def _record_required_tool_outcome(
+        self, result: ControllerResult, branch: DynamicBranch, attempt: DynamicAttempt
+    ) -> None:
+        """Annotate tool misses inside the permitted retrieval-to-merge enrichment."""
+
+        if (
+            result.selection_mode != "CLIENT_SELECTED"
+            or result.route_mode != "PANEL"
+            or branch.status != "MERGED"
+        ):
+            return
+        binding = result.roster_bindings.get(branch.branch_id) or {}
+        if branch.branch_id != f"branch:roster:{binding.get('member_id')}":
+            return
+        from .roster_delivery import derive_roster_delivery
+
+        # Reuse delivery's member-wide rule without serializing the run's
+        # sources, claims or journal for each merge.
+        delivery = derive_roster_delivery({
+            "roster_members": [binding],
+            "roster_bindings": result.roster_bindings,
+            "branches": [{"branch_id": branch.branch_id, "status": branch.status}],
+            "attempts": [
+                {"branch_id": item.branch_id, "tool_receipts": list(item.tool_receipts)}
+                for item in result.attempts if item.branch_id == branch.branch_id
+            ],
+            "telemetry": {"required_tools_by_branch": result.telemetry.get("required_tools_by_branch", {})},
+        })
+        miss = next(iter(delivery.get("required_tool_misses") or []), None)
+        if miss is None:
+            return
+        notice = {
+            **deepcopy(dict(miss)), "attempt_id": attempt.attempt_id,
+            "scope": "all_attempts_for_member",
+        }
+        if (attempt.outcome or {}).get("required_tool_outcome") == notice:
+            return
+        # Merge status and existing codes remain intact; this is a degradation
+        # notice, not a failed attempt or another retry. Persist it before the
+        # catalog freezes the staged=False terminal outcome.
+        attempt.outcome = {**(attempt.outcome or {}), "required_tool_outcome": notice}
+        self._emit("required_tool_not_used", notice)
+
     def _block_empty_roster_delivery(self, result: ControllerResult) -> bool:
         """BLOCK when a client roster merged nobody.
 
@@ -3136,7 +3191,13 @@ class ResearchController:
 
     def _member_mission(self, result: ControllerResult, branch: DynamicBranch) -> str:
         binding = result.roster_bindings.get(branch.branch_id) or {}
-        text = str(binding.get("mission") or binding.get("focus") or branch.objective or "")
+        mission = str(binding.get("mission") or "").strip()
+        focus = str(binding.get("focus") or "").strip()
+        text = (
+            f"{mission} Focus: {focus}"
+            if mission and focus
+            else mission or focus or str(branch.objective or "")
+        )
         return " ".join(text.split())
 
     def _repeat_plan_needs_sibling(
@@ -3314,13 +3375,14 @@ class ResearchController:
         reassigned_attempt = instruction.startswith("Reassigned mission:")
         if assigned_local_documents:
             message = (
-                "Lens had assigned local sources and returned no claim and no gap; "
-                "this is not a finished title."
+                "Lens had assigned local sources and returned an empty or unfinished result."
             )
         elif reassigned_attempt:
             message = (
                 "Reassigned empty-lens mission still returned no finished title."
             )
+        elif _receipt_tool_count(receipt):
+            message = "Lens executed tool calls but returned an empty or unfinished result."
         else:
             message = "Lens stopped without using tools; this is not a finished title."
         outcome_code = (
@@ -4047,6 +4109,7 @@ class ResearchController:
                     "stop_reason": output["stop_reason"],
                     "branch_status": branch.status,
                 }
+                self._record_required_tool_outcome(result, branch, attempt)
                 result.staged_results.pop(attempt.attempt_id, None)
                 self._emit(
                     "branch_merged",

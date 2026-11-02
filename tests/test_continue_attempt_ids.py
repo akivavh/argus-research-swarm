@@ -507,6 +507,7 @@ def test_supervisor_death_after_workers_seals_staged_outputs(
         roster=roster,
     )
     original = service.catalog.save_controller_checkpoint
+    injected = False
 
     def die_after_staged(
         run_id: str,
@@ -514,11 +515,13 @@ def test_supervisor_death_after_workers_seals_staged_outputs(
         *args: Any,
         **kwargs: Any,
     ) -> Any:
+        nonlocal injected
         saved = original(run_id, checkpoint, *args, **kwargs)
         attempts = checkpoint.get("attempts") or []
-        if checkpoint.get("staged_results") and any(
+        if not injected and checkpoint.get("staged_results") and any(
             item.get("status") == "COMPLETED" for item in attempts
         ):
+            injected = True
             raise RuntimeError("injected supervisor death after workers")
         return saved
 
@@ -531,6 +534,15 @@ def test_supervisor_death_after_workers_seals_staged_outputs(
     result = terminal["result"]
     assert result["error"]["code"] == "SUPERVISOR_FAILED"
     assert result.get("staged_results") or result.get("attempt_outputs")
+    checkpoint = service.catalog.load_checkpoint(started["run_id"], "owner", "client")
+    assert checkpoint["state"] == "FAILED"
+    assert checkpoint["completed_at"] == result["completed_at"]
+    assert checkpoint["completed_at"]
+    log = (service.catalog.archive(started["run_id"]).path / "runtime/supervisor.log").read_text(encoding="utf-8")
+    assert "Traceback (most recent call last)" in log
+    assert "die_after_staged" in log
+    assert "injected supervisor death after workers" in log
+    assert service.verify_run(started["run_id"])["valid"] is True
 
 
 def test_catalog_source_parent_miss_after_retrieval_does_not_empty_the_seal(

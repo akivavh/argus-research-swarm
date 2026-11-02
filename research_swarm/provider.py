@@ -1622,6 +1622,9 @@ class ProviderInvocation:
     # short execute-now resume prompt. Other empty-lens resumes keep the
     # strategy prompt on the same session (issue #211).
     empty_end_turn_resume: bool = False
+    # Canonical claims do not carry source_id; evidence retains that binding
+    # after source deduplication across lenses. Host-side prompt projection uses it.
+    known_evidence: tuple[Mapping[str, Any], ...] = ()
 
     def __post_init__(self) -> None:
         try:
@@ -4784,15 +4787,68 @@ def _fit_incomplete_retry_prompt(
     prefix_lines: Sequence[str],
     payload: dict[str, Any],
     tail: str = "",
+    *,
+    invocation: ProviderInvocation | None = None,
 ) -> str:
     """Trim peer ledger sections until a retry prompt fits the provider budget.
 
     The trim is recorded on ``payload['prompt_trim']``. Sections that are the
-    lens's own task (request, branch, method, seeded URLs) stay whole.
+    lens's own task (request, branch, method, seeded URLs) stay whole. Scoped
+    branch/repair ledgers retain root ancestry and support for every kept claim.
     """
 
     def render(body: Mapping[str, Any]) -> str:
         return _render_worker_prompt(prefix_lines, body, tail)
+
+    # Scope is already closed over canonical evidence and has already passed
+    # local-path redaction. Restore dependencies from this safe snapshot only.
+    ledger = dict(payload) if invocation is not None and payload.get("prompt_scope") else None
+
+    def shrink() -> bool:
+        if ledger is None or invocation is None:
+            target = _largest_carried_section(payload, _prompt_section_bytes(render(payload)))
+            if target is None:
+                return False
+            _shrink_carried_section(payload, target)
+            return True
+
+        # A source needed by a retained claim is not removable in isolation.
+        # Compare coherent reductions, rather than repeatedly removing that
+        # source and putting it back without making progress.
+        best: dict[str, Any] | None = None
+        current_bytes = len(render(payload).encode("utf-8"))
+        best_bytes = current_bytes
+        for name in _CARRIED_RETRY_SECTIONS:
+            if not payload.get(name):
+                continue
+            for empty in (False, True):
+                candidate = dict(payload)
+                _shrink_carried_section(candidate, name)
+                if empty:
+                    candidate[name] = []
+                branch = payload["branch"]
+                claim_ids = {row["claim_id"] for row in candidate["known_claims"]}
+                if branch.get("root_claim_id"):
+                    claim_ids.add(branch["root_claim_id"])
+                source_ids = {row["source_id"] for row in candidate["known_sources"]}
+                source_ids.update(branch.get("source_ids") or ())
+                if branch.get("spawned_from_source_id"):
+                    source_ids.add(branch["spawned_from_source_id"])
+                _close_prompt_ledger(
+                    candidate, ledger, invocation.known_evidence, claim_ids, source_ids
+                )
+                size = len(render(candidate).encode("utf-8"))
+                if size < best_bytes:
+                    best, best_bytes = candidate, size
+                # Prefer a partial slice when it makes progress. Dropping the
+                # optional section is a fallback for cyclic/ancestral context.
+                if size < current_bytes:
+                    break
+        if best is None:
+            return False
+        payload.clear()
+        payload.update(best)
+        return True
 
     before_counts = _carried_counts(payload)
     baseline = render(payload)
@@ -4806,10 +4862,8 @@ def _fit_incomplete_retry_prompt(
             <= MAX_WORKER_PROMPT_BYTES
         ):
             break
-        target = _largest_carried_section(payload, _prompt_section_bytes(current))
-        if target is None:
+        if not shrink():
             break
-        _shrink_carried_section(payload, target)
     after_bytes = _prompt_section_bytes(render(payload))
     record = _prompt_trim_record(payload, before_counts, before_bytes, after_bytes)
     if record["sections"]:
@@ -4819,14 +4873,10 @@ def _fit_incomplete_retry_prompt(
         if len(text.encode("utf-8")) <= MAX_WORKER_PROMPT_BYTES:
             return text
         payload.pop("prompt_trim", None)
-        target = _largest_carried_section(
-            payload, _prompt_section_bytes(render(payload))
-        )
-        if target is None:
+        if not shrink():
             if record["sections"]:
                 payload["prompt_trim"] = record
             return render(payload)
-        _shrink_carried_section(payload, target)
         after_bytes = _prompt_section_bytes(render(payload))
         record = _prompt_trim_record(
             payload, before_counts, before_bytes, after_bytes
@@ -4835,6 +4885,86 @@ def _fit_incomplete_retry_prompt(
             payload["prompt_trim"] = record
         text = render(payload)
     return text
+
+
+def _close_prompt_ledger(
+    payload: dict[str, Any],
+    ledger: Mapping[str, Any],
+    evidence: Sequence[Mapping[str, Any]],
+    claim_ids: set[str],
+    source_ids: set[str],
+) -> None:
+    """Keep selected claims, their canonical support, and complete ancestry."""
+    claims = ledger["known_claims"]
+    claim_index = {row["claim_id"]: row for row in claims if row.get("claim_id")}
+    pending = list(claim_ids)
+    while pending:
+        claim = claim_index.get(pending.pop()) or {}
+        parent = claim.get("parent_claim_id")
+        if parent and parent not in claim_ids:
+            claim_ids.add(parent)
+            pending.append(parent)
+    claims = [row for row in claims if row.get("claim_id") in claim_ids]
+    sources = ledger["known_sources"]
+    source_index = {row["source_id"]: row for row in sources if row.get("source_id")}
+    source_ids.update(
+        row["source_id"] for row in evidence
+        if row.get("claim_id") in claim_ids and row.get("source_id")
+    )
+    # Retain compatibility with unmerged worker-shaped claims too.
+    source_ids.update(row["source_id"] for row in claims if row.get("source_id"))
+    pending = list(source_ids)
+    while pending:
+        source = source_index.get(pending.pop()) or {}
+        for key in ("parent_source_id", "discovered_via", "version_of_source_id"):
+            parent = source.get(key)
+            if isinstance(parent, str) and parent and parent not in source_ids:
+                source_ids.add(parent)
+                pending.append(parent)
+    sources = [row for row in sources if row.get("source_id") in source_ids]
+    payload["known_sources"] = sources
+    payload["known_claims"] = claims
+    payload["current_dispositions"] = [
+        row for row in payload["current_dispositions"] if row.get("claim_id") in claim_ids
+    ]
+
+
+def _scope_lens_prompt_ledger(
+    invocation: ProviderInvocation, payload: dict[str, Any]
+) -> None:
+    """Project the proposing/repairing lens plus explicitly referenced ancestry."""
+
+    branch = invocation.branch
+    proposal = bool(branch.get("proposed_by"))
+    repair = invocation.incomplete_retry and invocation.contract_retry_code == "SOURCE_PARENT_MISSING"
+    if not proposal and not repair:
+        return
+    branch_id = str(branch.get("branch_id") or "")
+    lens_id = str(branch.get("parent_branch_id") or branch_id) if proposal else branch_id
+    owners = {branch_id, lens_id}
+    before = _carried_counts(payload)
+    claim_ids = {
+        row["claim_id"] for row in payload["known_claims"]
+        if row.get("claim_id") and row.get("owner_branch_id") in owners
+    }
+    if branch.get("root_claim_id"):
+        claim_ids.add(branch["root_claim_id"])
+    source_ids = {
+        row["source_id"] for row in payload["known_sources"]
+        if row.get("source_id") and row.get("branch_id") in owners
+    }
+    source_ids.update(branch.get("source_ids") or ())
+    if branch.get("spawned_from_source_id"):
+        source_ids.add(branch["spawned_from_source_id"])
+    _close_prompt_ledger(payload, payload, invocation.known_evidence, claim_ids, source_ids)
+    sources = payload["known_sources"]
+    payload["request"] = _prompt_request(invocation.request, sources)
+    payload["prompt_scope"] = {
+        "lens_branch_id": lens_id,
+        "reason": "branch_proposal" if proposal else "source_parent_repair",
+        "before_counts": before,
+        "after_counts": _carried_counts(payload),
+    }
 
 
 def _build_prompt(invocation: ProviderInvocation) -> str:
@@ -4869,8 +4999,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
     if execute_now is not None:
         return execute_now
     fresh = str(invocation.retry_instruction or "")
-    if invocation.incomplete_retry and fresh.startswith(FRESH_SESSION_TOOL_PREFIX):
-        return fresh if fresh.endswith("\n") else fresh + "\n"
+    fresh_session = invocation.incomplete_retry and fresh.startswith(FRESH_SESSION_TOOL_PREFIX)
     payload = {
         "request": _prompt_request(invocation.request, invocation.known_sources),
         "branch": _prompt_branch(invocation.branch),
@@ -4888,6 +5017,18 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             for binding in invocation.research_inputs
         ],
     }
+    if fresh_session and invocation.specialist_method is not None:
+        # The failed method remains bypassed (#184). A copied mission that
+        # explicitly declares PLAN ONLY must not restore that failed strategy;
+        # normal inherited missions and the client's focus stay whole.
+        mission = str(invocation.specialist_method.get("mission") or "")
+        objective = str(payload["branch"].get("objective") or "")
+        plan_only = mission.strip().casefold().startswith("plan only.")
+        if plan_only and objective.startswith(mission + " Focus: "):
+            payload["branch"]["objective"] = objective[len(mission + " Focus: "):]
+        elif plan_only and objective == mission:
+            payload["branch"]["objective"] = str(invocation.request.get("question") or "")
+    _scope_lens_prompt_ledger(invocation, payload)
     if raw_local_paths:
         if subset_local and len(raw_local_paths) != len(local_source_ids):
             from .local_sources import mask_declared_local_source_paths
@@ -4903,7 +5044,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
         payload["assigned_urls"] = list(invocation.assigned_urls)
     if invocation.failed_branches:
         payload["failed_lots"] = [deepcopy(dict(row)) for row in invocation.failed_branches]
-    if invocation.specialist_method is not None:
+    if invocation.specialist_method is not None and not fresh_session:
         # The provider sees only the stable, qualified method layer plus the
         # immutable profile hash.  Provenance, qualification metrics, persona,
         # and tool instructions stay outside the model prompt. WEB overlays the
@@ -5084,8 +5225,8 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
         invocation.retry_instruction or ""
     ).startswith(EMIT_FROM_RETRIEVED_PROMPT_PREFIX):
         return _fit_emit_from_retrieved_prompt(prefix_lines, payload, tail)
-    if invocation.incomplete_retry:
-        return _fit_incomplete_retry_prompt(prefix_lines, payload, tail)
+    if invocation.incomplete_retry or invocation.branch.get("proposed_by"):
+        return _fit_incomplete_retry_prompt(prefix_lines, payload, tail, invocation=invocation)
     return _render_worker_prompt(prefix_lines, payload, tail)
 
 
