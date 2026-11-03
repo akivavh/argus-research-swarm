@@ -56,7 +56,7 @@ def test_list_profiles_has_no_states_parameter(tmp_path: Path) -> None:
 
 
 def test_mcp_list_profiles_schema_has_no_states() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     schema = {tool.name: tool for tool in tools}["list_profiles"].input_schema
     properties = schema.get("properties") or {}

@@ -37,6 +37,29 @@ class CompilationError(ValueError):
         super().__init__(f"{code}: {message}")
 
 
+def _adversarial_limitation_notes(result: ControllerResult) -> list[str]:
+    from ..adversarial_verification import survival_block, verdict_notes
+
+    block = getattr(result, "verification", None)
+    if not isinstance(block, Mapping) or block.get("mode") != "adversarial":
+        return []
+    verdicts = block.get("verdicts") or []
+    if not isinstance(verdicts, list) or not verdicts:
+        return []
+    survival = block.get("survival")
+    if not isinstance(survival, Mapping):
+        survival = survival_block(
+            verdicts, retained=int(block.get("sample", {}).get("universe_size") or 0)
+        )
+    confirmed = survival.get("confirmed")
+    retained = survival.get("retained")
+    notes = []
+    if isinstance(confirmed, int) and isinstance(retained, int):
+        notes.append(f"Adversarial survival: {confirmed}/{retained}.")
+    notes.extend(verdict_notes(verdicts))
+    return notes
+
+
 def _attempt_budget(used: int, authorized: int | None) -> dict[str, Any]:
     return {
         "unit": "provider_attempts",
@@ -1112,25 +1135,29 @@ def compile_shared_contract(
         }
         for claim in result.claims
     ]
-    contract_sources = [
-        {
-            "source_id": source["source_id"],
-            "parent_source_id": _contract_parent_source_id(
-                source, source_ids, result.source_aliases
-            ),
-            "kind": source["kind"],
-            "url": source["url"],
-            "locator": None,
-            "access_state": source["access_state"],
-            "artifact_ref": deepcopy(source["artifact_ref"]),
-            "publisher": source["publisher"],
-            "authority": source["authority"],
-            "scope": source["scope"],
-            "observed_at": source["observed_at"],
-            "exact_gap": source["exact_gap"],
-        }
-        for source in result.sources
-    ]
+    from ..host_quarantine import contract_source_projection
+
+    contract_sources = []
+    for source in result.sources:
+        projected = contract_source_projection(source)
+        contract_sources.append(
+            {
+                "source_id": source["source_id"],
+                "parent_source_id": _contract_parent_source_id(
+                    source, source_ids, result.source_aliases
+                ),
+                "kind": projected["kind"],
+                "url": source["url"],
+                "locator": None,
+                "access_state": projected["access_state"],
+                "artifact_ref": deepcopy(source["artifact_ref"]),
+                "publisher": source["publisher"],
+                "authority": source["authority"],
+                "scope": source["scope"],
+                "observed_at": source["observed_at"],
+                "exact_gap": projected["exact_gap"],
+            }
+        )
     contract_evidence = []
     for evidence in result.evidence:
         packet = {
@@ -1347,6 +1374,7 @@ def compile_shared_contract(
                     else []
                 ),
                 *class_notes,
+                *(_adversarial_limitation_notes(result)),
                 *(result.warnings or []),
             ],
             "open_followup_ids": open_followups,

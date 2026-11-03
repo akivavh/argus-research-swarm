@@ -1,0 +1,3424 @@
+[
+  {
+    "importer": "research_swarm.__main__",
+    "imported": "research_swarm.cli",
+    "details": [
+      {
+        "importer": "research_swarm.__main__",
+        "imported": "research_swarm.cli",
+        "line_number": 5,
+        "line_contents": "from research_swarm.cli import main",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.adversarial_verification",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.adversarial_verification",
+        "imported": "research_swarm.models",
+        "line_number": 13,
+        "line_contents": "from .models import IntakeError, unsupported_fields_message",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.adversarial_verification",
+    "imported": "research_swarm.proposition_identity",
+    "details": [
+      {
+        "importer": "research_swarm.adversarial_verification",
+        "imported": "research_swarm.proposition_identity",
+        "line_number": 14,
+        "line_contents": "from .proposition_identity import proposition_id_for_key, proposition_key",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.adversarial_verification",
+    "imported": "research_swarm.source_origin",
+    "details": [
+      {
+        "importer": "research_swarm.adversarial_verification",
+        "imported": "research_swarm.source_origin",
+        "line_number": 15,
+        "line_contents": "from .source_origin import VERIFICATION_CLASSES, claim_verification_class",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.agency_agents_catalog",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.agency_agents_catalog",
+        "imported": "research_swarm.archive",
+        "line_number": 19,
+        "line_contents": "from .archive import canonical_json, sha256_bytes",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.agency_agents_catalog",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.agency_agents_catalog",
+        "imported": "research_swarm.models",
+        "line_number": 20,
+        "line_contents": "from .models import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.agency_agents_catalog",
+    "imported": "research_swarm.profiles",
+    "details": [
+      {
+        "importer": "research_swarm.agency_agents_catalog",
+        "imported": "research_swarm.profiles",
+        "line_number": 25,
+        "line_contents": "from .profiles import inspect_candidate_bundle",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.archive",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.archive",
+        "imported": "research_swarm.models",
+        "line_number": 16,
+        "line_contents": "from .models import ArchiveError, ArchiveSealedError, ResearchRequest, VerificationResult",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.builtin_profiles",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.builtin_profiles",
+        "imported": "research_swarm.models",
+        "line_number": 11,
+        "line_contents": "from .models import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.campaign_policy",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.campaign_policy",
+        "imported": "research_swarm.archive",
+        "line_number": 11,
+        "line_contents": "from .archive import canonical_json, sha256_bytes",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.campaign_policy",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.campaign_policy",
+        "imported": "research_swarm.models",
+        "line_number": 12,
+        "line_contents": "from .models import CatalogError, IntakeError, unsupported_fields_message",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.capability_usage",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.capability_usage",
+        "imported": "research_swarm.archive",
+        "line_number": 15,
+        "line_contents": "from .archive import RunArchive",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.capability_usage",
+    "imported": "research_swarm.roster_delivery",
+    "details": [
+      {
+        "importer": "research_swarm.capability_usage",
+        "imported": "research_swarm.roster_delivery",
+        "line_number": 382,
+        "line_contents": "from .roster_delivery import derive_roster_delivery",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.capability_usage",
+    "imported": "research_swarm.source_origin",
+    "details": [
+      {
+        "importer": "research_swarm.capability_usage",
+        "imported": "research_swarm.source_origin",
+        "line_number": 16,
+        "line_contents": "from .source_origin import ORIGIN_CLASSES, NATIVE_TOOL_CALL_ORDER, tool_call_counts",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.capability_usage",
+    "imported": "research_swarm.tool_policy",
+    "details": [
+      {
+        "importer": "research_swarm.capability_usage",
+        "imported": "research_swarm.tool_policy",
+        "line_number": 17,
+        "line_contents": "from .tool_policy import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.capacity_live",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.capacity_live",
+        "imported": "research_swarm.archive",
+        "line_number": 24,
+        "line_contents": "from .archive import atomic_write, canonical_json, sha256_bytes",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.capacity_live",
+    "imported": "research_swarm.catalog",
+    "details": [
+      {
+        "importer": "research_swarm.capacity_live",
+        "imported": "research_swarm.catalog",
+        "line_number": 25,
+        "line_contents": "from .catalog import default_archive_root, validate_capacity_benchmark_pack",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.capacity_live",
+    "imported": "research_swarm.intake",
+    "details": [
+      {
+        "importer": "research_swarm.capacity_live",
+        "imported": "research_swarm.intake",
+        "line_number": 26,
+        "line_contents": "from .intake import validate_research_request",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.capacity_live",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.capacity_live",
+        "imported": "research_swarm.models",
+        "line_number": 27,
+        "line_contents": "from .models import EvidenceBranch, validate_evidence_branch",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.capacity_live",
+    "imported": "research_swarm.provider",
+    "details": [
+      {
+        "importer": "research_swarm.capacity_live",
+        "imported": "research_swarm.provider",
+        "line_number": 28,
+        "line_contents": "from .provider import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.catalog",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.catalog",
+        "imported": "research_swarm.archive",
+        "line_number": 24,
+        "line_contents": "from .archive import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.catalog",
+    "imported": "research_swarm.campaign_policy",
+    "details": [
+      {
+        "importer": "research_swarm.catalog",
+        "imported": "research_swarm.campaign_policy",
+        "line_number": 614,
+        "line_contents": "from .campaign_policy import CAMPAIGN_WALL_EXCEEDED, CampaignReservationError",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.catalog",
+        "imported": "research_swarm.campaign_policy",
+        "line_number": 694,
+        "line_contents": "from .campaign_policy import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.catalog",
+        "imported": "research_swarm.campaign_policy",
+        "line_number": 929,
+        "line_contents": "from .campaign_policy import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.catalog",
+    "imported": "research_swarm.engine_identity",
+    "details": [
+      {
+        "importer": "research_swarm.catalog",
+        "imported": "research_swarm.engine_identity",
+        "line_number": 32,
+        "line_contents": "from .engine_identity import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.catalog",
+    "imported": "research_swarm.intake",
+    "details": [
+      {
+        "importer": "research_swarm.catalog",
+        "imported": "research_swarm.intake",
+        "line_number": 38,
+        "line_contents": "from .intake import validate_research_request",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.catalog",
+    "imported": "research_swarm.local_sources",
+    "details": [
+      {
+        "importer": "research_swarm.catalog",
+        "imported": "research_swarm.local_sources",
+        "line_number": 39,
+        "line_contents": "from .local_sources import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.catalog",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.catalog",
+        "imported": "research_swarm.models",
+        "line_number": 44,
+        "line_contents": "from .models import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm",
+        "line_number": 13,
+        "line_contents": "from . import __version__",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.capability_usage",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.capability_usage",
+        "line_number": 884,
+        "line_contents": "from .capability_usage import CapabilityAuditError, audit_capability_usage",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.capacity_live",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.capacity_live",
+        "line_number": 1049,
+        "line_contents": "from .capacity_live import create_capacity_runner  # type: ignore[import-not-found]",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.catalog",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.catalog",
+        "line_number": 14,
+        "line_contents": "from .catalog import Catalog",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.context_budget",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.context_budget",
+        "line_number": 147,
+        "line_contents": "from .context_budget import WARN_THRESHOLD_ENV, parse_warn_threshold",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.corpus_map",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.corpus_map",
+        "line_number": 1123,
+        "line_contents": "from .corpus_map import map_corpus",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.grok_isolation",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.grok_isolation",
+        "line_number": 1212,
+        "line_contents": "from .grok_isolation import diagnose_operator_isolation",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.harvest_cli",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.harvest_cli",
+        "line_number": 254,
+        "line_contents": "from .harvest_cli import add_harvest_parsers",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.harvest_cli",
+        "line_number": 1113,
+        "line_contents": "from .harvest_cli import run_harvest",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.intake",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.intake",
+        "line_number": 1129,
+        "line_contents": "from .intake import validate_research_request",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.live_campaign",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.live_campaign",
+        "line_number": 768,
+        "line_contents": "from .live_campaign import LiveCampaignError, LiveCampaignStore",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.live_execution",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.live_execution",
+        "line_number": 738,
+        "line_contents": "from .live_execution import create_live_preflight_checker  # type: ignore[import-not-found]",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.live_execution",
+        "line_number": 751,
+        "line_contents": "from .live_execution import create_live_stage_executor  # type: ignore[import-not-found]",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.mcp_server",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.mcp_server",
+        "line_number": 1072,
+        "line_contents": "from .mcp_server import create_server",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.models",
+        "line_number": 148,
+        "line_contents": "from .models import IntakeError",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.profiles",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.profiles",
+        "line_number": 15,
+        "line_contents": "from .profiles import ProfileRegistry, ProfileRegistryError",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.research_record",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.research_record",
+        "line_number": 17,
+        "line_contents": "from .research_record import DETERMINISTIC_OUTPUT_NOTICE",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.self_loop",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.self_loop",
+        "line_number": 1079,
+        "line_contents": "from .self_loop import LoopError, run_loop",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.service",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.service",
+        "line_number": 16,
+        "line_contents": "from .service import CONSUMER_REPORTING_NOTICE, ResearchService, ServiceError, default_archive_root",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.source_origin",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.source_origin",
+        "line_number": 835,
+        "line_contents": "from .source_origin import web_url_discovery_metrics",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.source_origin",
+        "line_number": 858,
+        "line_contents": "from .source_origin import paired_url_exclusivity",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.team_presets",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.team_presets",
+        "line_number": 951,
+        "line_contents": "from .team_presets import TeamPresetError, parse_owner_input_flags",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.team_presets",
+        "line_number": 1144,
+        "line_contents": "from .team_presets import TeamPresetError, parse_owner_input_flags",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.usage_budget",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.usage_budget",
+        "line_number": 1130,
+        "line_contents": "from .usage_budget import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.cli",
+    "imported": "research_swarm.verification",
+    "details": [
+      {
+        "importer": "research_swarm.cli",
+        "imported": "research_swarm.verification",
+        "line_number": 18,
+        "line_contents": "from .verification import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.client_catalog",
+    "imported": "research_swarm.agency_agents_catalog",
+    "details": [
+      {
+        "importer": "research_swarm.client_catalog",
+        "imported": "research_swarm.agency_agents_catalog",
+        "line_number": 21,
+        "line_contents": "from .agency_agents_catalog import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.client_catalog",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.client_catalog",
+        "imported": "research_swarm.archive",
+        "line_number": 20,
+        "line_contents": "from .archive import canonical_json, sha256_bytes",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.client_catalog",
+    "imported": "research_swarm.legacy_finance_catalog",
+    "details": [
+      {
+        "importer": "research_swarm.client_catalog",
+        "imported": "research_swarm.legacy_finance_catalog",
+        "line_number": 25,
+        "line_contents": "from .legacy_finance_catalog import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.client_catalog",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.client_catalog",
+        "imported": "research_swarm.models",
+        "line_number": 35,
+        "line_contents": "from .models import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.client_catalog",
+    "imported": "research_swarm.profiles",
+    "details": [
+      {
+        "importer": "research_swarm.client_catalog",
+        "imported": "research_swarm.profiles",
+        "line_number": 42,
+        "line_contents": "from .profiles import ProfileRegistry, ProfileRegistryError",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.client_catalog",
+    "imported": "research_swarm.roster",
+    "details": [
+      {
+        "importer": "research_swarm.client_catalog",
+        "imported": "research_swarm.roster",
+        "line_number": 43,
+        "line_contents": "from .roster import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.client_catalog",
+    "imported": "research_swarm.team_presets",
+    "details": [
+      {
+        "importer": "research_swarm.client_catalog",
+        "imported": "research_swarm.team_presets",
+        "line_number": 49,
+        "line_contents": "from .team_presets import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.context_budget",
+    "imported": "research_swarm.local_sources",
+    "details": [
+      {
+        "importer": "research_swarm.context_budget",
+        "imported": "research_swarm.local_sources",
+        "line_number": 20,
+        "line_contents": "from .local_sources import GROK_46_INPUT_BUDGET_TOKENS, LOCAL_SOURCE_BUNDLE_PATH",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.context_budget",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.context_budget",
+        "imported": "research_swarm.models",
+        "line_number": 21,
+        "line_contents": "from .models import IntakeError, unsupported_fields_message",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.contracts",
+    "imported": "research_swarm.contracts.policy",
+    "details": [
+      {
+        "importer": "research_swarm.contracts",
+        "imported": "research_swarm.contracts.policy",
+        "line_number": 3,
+        "line_contents": "from .policy import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.contracts",
+    "imported": "research_swarm.contracts.shared_v1",
+    "details": [
+      {
+        "importer": "research_swarm.contracts",
+        "imported": "research_swarm.contracts.shared_v1",
+        "line_number": 19,
+        "line_contents": "from .shared_v1 import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.contracts.compiler",
+    "imported": "research_swarm.adversarial_verification",
+    "details": [
+      {
+        "importer": "research_swarm.contracts.compiler",
+        "imported": "research_swarm.adversarial_verification",
+        "line_number": 38,
+        "line_contents": "from ..adversarial_verification import survival_block, verdict_notes",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.contracts.compiler",
+    "imported": "research_swarm.contracts.eligibility",
+    "details": [
+      {
+        "importer": "research_swarm.contracts.compiler",
+        "imported": "research_swarm.contracts.eligibility",
+        "line_number": 477,
+        "line_contents": "from .eligibility import rewrite_ledger_dependencies",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.contracts.compiler",
+    "imported": "research_swarm.contracts.shared_v1",
+    "details": [
+      {
+        "importer": "research_swarm.contracts.compiler",
+        "imported": "research_swarm.contracts.shared_v1",
+        "line_number": 24,
+        "line_contents": "from .shared_v1 import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.contracts.compiler",
+    "imported": "research_swarm.controller",
+    "details": [
+      {
+        "importer": "research_swarm.contracts.compiler",
+        "imported": "research_swarm.controller",
+        "line_number": 16,
+        "line_contents": "from ..controller import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.contracts.compiler",
+    "imported": "research_swarm.host_quarantine",
+    "details": [
+      {
+        "importer": "research_swarm.contracts.compiler",
+        "imported": "research_swarm.host_quarantine",
+        "line_number": 1125,
+        "line_contents": "from ..host_quarantine import contract_source_projection",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.contracts.compiler",
+    "imported": "research_swarm.prefixed_ids",
+    "details": [
+      {
+        "importer": "research_swarm.contracts.compiler",
+        "imported": "research_swarm.prefixed_ids",
+        "line_number": 22,
+        "line_contents": "from ..prefixed_ids import safe_id",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.contracts.compiler",
+    "imported": "research_swarm.source_origin",
+    "details": [
+      {
+        "importer": "research_swarm.contracts.compiler",
+        "imported": "research_swarm.source_origin",
+        "line_number": 23,
+        "line_contents": "from ..source_origin import annotate_source_origins",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.contracts.eligibility",
+    "imported": "research_swarm.contracts.shared_v1",
+    "details": [
+      {
+        "importer": "research_swarm.contracts.eligibility",
+        "imported": "research_swarm.contracts.shared_v1",
+        "line_number": 15,
+        "line_contents": "from .shared_v1 import ledger_event_hash",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.contracts.eligibility",
+    "imported": "research_swarm.prefixed_ids",
+    "details": [
+      {
+        "importer": "research_swarm.contracts.eligibility",
+        "imported": "research_swarm.prefixed_ids",
+        "line_number": 14,
+        "line_contents": "from ..prefixed_ids import safe_id",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.contracts.shared_v1",
+    "imported": "research_swarm.shared_research_contract",
+    "details": [
+      {
+        "importer": "research_swarm.contracts.shared_v1",
+        "imported": "research_swarm.shared_research_contract",
+        "line_number": 10,
+        "line_contents": "from .. import shared_research_contract as _frozen",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.adversarial_verification",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.adversarial_verification",
+        "line_number": 37,
+        "line_contents": "from .adversarial_verification import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.archive",
+        "line_number": 26,
+        "line_contents": "from .archive import semantic_event_id",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.contracts.eligibility",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.contracts.eligibility",
+        "line_number": 672,
+        "line_contents": "from .contracts.eligibility import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.contracts.eligibility",
+        "line_number": 5774,
+        "line_contents": "from .contracts.eligibility import apply_packet_eligibility",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.contracts.policy",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.contracts.policy",
+        "line_number": 27,
+        "line_contents": "from .contracts.policy import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.contracts.shared_v1",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.contracts.shared_v1",
+        "line_number": 50,
+        "line_contents": "from .contracts.shared_v1 import ledger_event_hash",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.eval_gate",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.eval_gate",
+        "line_number": 6755,
+        "line_contents": "from .eval_gate import metrics_from_parts",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.intake",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.intake",
+        "line_number": 49,
+        "line_contents": "from .intake import effective_branch_budget",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.lots",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.lots",
+        "line_number": 51,
+        "line_contents": "from .lots import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.models",
+        "line_number": 99,
+        "line_contents": "from .models import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.prefixed_ids",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.prefixed_ids",
+        "line_number": 58,
+        "line_contents": "from .prefixed_ids import safe_id as _safe_id",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.proposition_identity",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.proposition_identity",
+        "line_number": 59,
+        "line_contents": "from .proposition_identity import apply_proposition_identity",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.proposition_identity",
+        "line_number": 6756,
+        "line_contents": "from .proposition_identity import summarize_propositions",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.provider",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.provider",
+        "line_number": 60,
+        "line_contents": "from .provider import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.retention",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.retention",
+        "line_number": 98,
+        "line_contents": "from .retention import RetainedArtifact, RetentionError, RetentionStore",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.roster",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.roster",
+        "line_number": 117,
+        "line_contents": "from .roster import validate_roster",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.roster_delivery",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.roster_delivery",
+        "line_number": 2919,
+        "line_contents": "from .roster_delivery import derive_roster_delivery",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.routing",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.routing",
+        "line_number": 118,
+        "line_contents": "from .routing import choose_route",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.source_origin",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.source_origin",
+        "line_number": 77,
+        "line_contents": "from .source_origin import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.source_origin",
+        "line_number": 6757,
+        "line_contents": "from .source_origin import web_url_discovery_metrics",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.controller",
+    "imported": "research_swarm.tool_policy",
+    "details": [
+      {
+        "importer": "research_swarm.controller",
+        "imported": "research_swarm.tool_policy",
+        "line_number": 90,
+        "line_contents": "from .tool_policy import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.corpus_map",
+    "imported": "research_swarm.local_sources",
+    "details": [
+      {
+        "importer": "research_swarm.corpus_map",
+        "imported": "research_swarm.local_sources",
+        "line_number": 15,
+        "line_contents": "from .local_sources import MAX_LOCAL_SOURCE_TOTAL_BYTES",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.engine_identity",
+    "imported": "research_swarm",
+    "details": [
+      {
+        "importer": "research_swarm.engine_identity",
+        "imported": "research_swarm",
+        "line_number": 19,
+        "line_contents": "from . import __version__",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.engine_identity",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.engine_identity",
+        "imported": "research_swarm.archive",
+        "line_number": 20,
+        "line_contents": "from .archive import RunArchive",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.engine_identity",
+    "imported": "research_swarm.verification",
+    "details": [
+      {
+        "importer": "research_swarm.engine_identity",
+        "imported": "research_swarm.verification",
+        "line_number": 21,
+        "line_contents": "from .verification import runtime_fingerprint",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.eval_gate",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.eval_gate",
+        "imported": "research_swarm.archive",
+        "line_number": 459,
+        "line_contents": "from research_swarm.archive import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.eval_gate",
+    "imported": "research_swarm.contracts.eligibility",
+    "details": [
+      {
+        "importer": "research_swarm.eval_gate",
+        "imported": "research_swarm.contracts.eligibility",
+        "line_number": 201,
+        "line_contents": "from research_swarm.contracts.eligibility import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.eval_gate",
+    "imported": "research_swarm.proposition_identity",
+    "details": [
+      {
+        "importer": "research_swarm.eval_gate",
+        "imported": "research_swarm.proposition_identity",
+        "line_number": 306,
+        "line_contents": "from research_swarm.proposition_identity import summarize_propositions",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.harvest_cli",
+    "imported": "research_swarm.media_harvest",
+    "details": [
+      {
+        "importer": "research_swarm.harvest_cli",
+        "imported": "research_swarm.media_harvest",
+        "line_number": 70,
+        "line_contents": "from .media_harvest import GrokImageReader, MediaHarvest, export_corpus",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.harvest_cli",
+    "imported": "research_swarm.x_harvest",
+    "details": [
+      {
+        "importer": "research_swarm.harvest_cli",
+        "imported": "research_swarm.x_harvest",
+        "line_number": 85,
+        "line_contents": "from .x_harvest import GrokXSearch, XHarvest, XHarvestRequest, harvest_grok_context",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.harvest_cli",
+    "imported": "research_swarm.youtube_harvest",
+    "details": [
+      {
+        "importer": "research_swarm.harvest_cli",
+        "imported": "research_swarm.youtube_harvest",
+        "line_number": 71,
+        "line_contents": "from .youtube_harvest import WhisperTranscriber, YouTubeHarvest",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.host_fetch",
+    "imported": "research_swarm.provider",
+    "details": [
+      {
+        "importer": "research_swarm.host_fetch",
+        "imported": "research_swarm.provider",
+        "line_number": 23,
+        "line_contents": "from .provider import ArtifactFetchError, ProviderArtifact",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.host_quarantine",
+    "imported": "research_swarm.contracts.eligibility",
+    "details": [
+      {
+        "importer": "research_swarm.host_quarantine",
+        "imported": "research_swarm.contracts.eligibility",
+        "line_number": 161,
+        "line_contents": "from .contracts.eligibility import rewrite_ledger_dependencies",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.intake",
+    "imported": "research_swarm.adversarial_verification",
+    "details": [
+      {
+        "importer": "research_swarm.intake",
+        "imported": "research_swarm.adversarial_verification",
+        "line_number": 503,
+        "line_contents": "from .adversarial_verification import normalize_verification",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.intake",
+    "imported": "research_swarm.campaign_policy",
+    "details": [
+      {
+        "importer": "research_swarm.intake",
+        "imported": "research_swarm.campaign_policy",
+        "line_number": 34,
+        "line_contents": "from .campaign_policy import normalize_campaign",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.intake",
+    "imported": "research_swarm.context_budget",
+    "details": [
+      {
+        "importer": "research_swarm.intake",
+        "imported": "research_swarm.context_budget",
+        "line_number": 35,
+        "line_contents": "from .context_budget import normalize_context_budget",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.intake",
+    "imported": "research_swarm.contracts.policy",
+    "details": [
+      {
+        "importer": "research_swarm.intake",
+        "imported": "research_swarm.contracts.policy",
+        "line_number": 17,
+        "line_contents": "from .contracts.policy import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.intake",
+    "imported": "research_swarm.grok_isolation",
+    "details": [
+      {
+        "importer": "research_swarm.intake",
+        "imported": "research_swarm.grok_isolation",
+        "line_number": 251,
+        "line_contents": "from .grok_isolation import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.intake",
+    "imported": "research_swarm.local_sources",
+    "details": [
+      {
+        "importer": "research_swarm.intake",
+        "imported": "research_swarm.local_sources",
+        "line_number": 23,
+        "line_contents": "from .local_sources import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.intake",
+    "imported": "research_swarm.lots",
+    "details": [
+      {
+        "importer": "research_swarm.intake",
+        "imported": "research_swarm.lots",
+        "line_number": 489,
+        "line_contents": "from .lots import normalize_lots",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.intake",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.intake",
+        "imported": "research_swarm.models",
+        "line_number": 27,
+        "line_contents": "from .models import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.intake",
+    "imported": "research_swarm.tool_policy",
+    "details": [
+      {
+        "importer": "research_swarm.intake",
+        "imported": "research_swarm.tool_policy",
+        "line_number": 43,
+        "line_contents": "from .tool_policy import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.intake",
+    "imported": "research_swarm.usage_budget",
+    "details": [
+      {
+        "importer": "research_swarm.intake",
+        "imported": "research_swarm.usage_budget",
+        "line_number": 36,
+        "line_contents": "from .usage_budget import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.legacy_finance_catalog",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.legacy_finance_catalog",
+        "imported": "research_swarm.archive",
+        "line_number": 17,
+        "line_contents": "from .archive import canonical_json, sha256_bytes",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.legacy_finance_catalog",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.legacy_finance_catalog",
+        "imported": "research_swarm.models",
+        "line_number": 18,
+        "line_contents": "from .models import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.legacy_finance_catalog",
+    "imported": "research_swarm.roster",
+    "details": [
+      {
+        "importer": "research_swarm.legacy_finance_catalog",
+        "imported": "research_swarm.roster",
+        "line_number": 22,
+        "line_contents": "from .roster import build_roster, infer_roster_topology, seal_roster_member",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_campaign",
+    "imported": "research_swarm",
+    "details": [
+      {
+        "importer": "research_swarm.live_campaign",
+        "imported": "research_swarm",
+        "line_number": 29,
+        "line_contents": "from . import __version__",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_campaign",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.live_campaign",
+        "imported": "research_swarm.archive",
+        "line_number": 30,
+        "line_contents": "from .archive import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_campaign",
+    "imported": "research_swarm.catalog",
+    "details": [
+      {
+        "importer": "research_swarm.live_campaign",
+        "imported": "research_swarm.catalog",
+        "line_number": 38,
+        "line_contents": "from .catalog import validate_capacity_benchmark_pack",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_campaign",
+    "imported": "research_swarm.intake",
+    "details": [
+      {
+        "importer": "research_swarm.live_campaign",
+        "imported": "research_swarm.intake",
+        "line_number": 39,
+        "line_contents": "from .intake import validate_research_request",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.live_campaign",
+        "imported": "research_swarm.intake",
+        "line_number": 589,
+        "line_contents": "from .intake import validate_research_request",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_campaign",
+    "imported": "research_swarm.provider",
+    "details": [
+      {
+        "importer": "research_swarm.live_campaign",
+        "imported": "research_swarm.provider",
+        "line_number": 2010,
+        "line_contents": "from .provider import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.live_campaign",
+        "imported": "research_swarm.provider",
+        "line_number": 2411,
+        "line_contents": "from .provider import WEB_TOOL_ACCOUNTING_ORDER",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_campaign",
+    "imported": "research_swarm.usage_budget",
+    "details": [
+      {
+        "importer": "research_swarm.live_campaign",
+        "imported": "research_swarm.usage_budget",
+        "line_number": 590,
+        "line_contents": "from .usage_budget import estimate_usage, refuse_cells_exceeding_remaining_tokens",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_campaign",
+    "imported": "research_swarm.verification",
+    "details": [
+      {
+        "importer": "research_swarm.live_campaign",
+        "imported": "research_swarm.verification",
+        "line_number": 40,
+        "line_contents": "from .verification import RuntimeFingerprint, runtime_fingerprint",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_execution",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.archive",
+        "line_number": 29,
+        "line_contents": "from .archive import RunArchive, atomic_write, canonical_json, sha256_bytes",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_execution",
+    "imported": "research_swarm.capacity_live",
+    "details": [
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.capacity_live",
+        "line_number": 1651,
+        "line_contents": "from .capacity_live import create_capacity_runner",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_execution",
+    "imported": "research_swarm.catalog",
+    "details": [
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.catalog",
+        "line_number": 30,
+        "line_contents": "from .catalog import Catalog",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_execution",
+    "imported": "research_swarm.client_catalog",
+    "details": [
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.client_catalog",
+        "line_number": 661,
+        "line_contents": "from .client_catalog import ClientCatalogError",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_execution",
+    "imported": "research_swarm.grok_isolation",
+    "details": [
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.grok_isolation",
+        "line_number": 1631,
+        "line_contents": "from .grok_isolation import prepare_isolated_grok",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.grok_isolation",
+        "line_number": 1747,
+        "line_contents": "from .grok_isolation import prepare_isolated_grok",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_execution",
+    "imported": "research_swarm.host_fetch",
+    "details": [
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.host_fetch",
+        "line_number": 31,
+        "line_contents": "from .host_fetch import HostSourceFetcher",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_execution",
+    "imported": "research_swarm.live_campaign",
+    "details": [
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.live_campaign",
+        "line_number": 32,
+        "line_contents": "from .live_campaign import LiveStageContext",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_execution",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.models",
+        "line_number": 40,
+        "line_contents": "from .models import is_batch_mode",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.models",
+        "line_number": 557,
+        "line_contents": "from .models import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_execution",
+    "imported": "research_swarm.provider",
+    "details": [
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.provider",
+        "line_number": 33,
+        "line_contents": "from .provider import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_execution",
+    "imported": "research_swarm.roster",
+    "details": [
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.roster",
+        "line_number": 607,
+        "line_contents": "from .roster import build_roster",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.roster",
+        "line_number": 649,
+        "line_contents": "from .roster import validate_roster",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.live_execution",
+    "imported": "research_swarm.service",
+    "details": [
+      {
+        "importer": "research_swarm.live_execution",
+        "imported": "research_swarm.service",
+        "line_number": 41,
+        "line_contents": "from .service import ResearchService",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.local_sources",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.local_sources",
+        "imported": "research_swarm.archive",
+        "line_number": 19,
+        "line_contents": "from .archive import RunArchive, canonical_json, sha256_bytes",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.local_sources",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.local_sources",
+        "imported": "research_swarm.models",
+        "line_number": 20,
+        "line_contents": "from .models import IntakeError",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.local_sources",
+    "imported": "research_swarm.retention",
+    "details": [
+      {
+        "importer": "research_swarm.local_sources",
+        "imported": "research_swarm.retention",
+        "line_number": 226,
+        "line_contents": "from .retention import RetentionError, canonicalise",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.lots",
+    "imported": "research_swarm.intake",
+    "details": [
+      {
+        "importer": "research_swarm.lots",
+        "imported": "research_swarm.intake",
+        "line_number": 107,
+        "line_contents": "from .intake import _seed_urls",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.lots",
+    "imported": "research_swarm.local_sources",
+    "details": [
+      {
+        "importer": "research_swarm.lots",
+        "imported": "research_swarm.local_sources",
+        "line_number": 14,
+        "line_contents": "from .local_sources import declared_local_source_paths",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.lots",
+        "imported": "research_swarm.local_sources",
+        "line_number": 193,
+        "line_contents": "from . import local_sources as local_source_module",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.lots",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.lots",
+        "imported": "research_swarm.models",
+        "line_number": 15,
+        "line_contents": "from .models import IntakeError, ResearchMode, is_batch_mode, unsupported_fields_message",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.mcp_server",
+    "imported": "research_swarm",
+    "details": [
+      {
+        "importer": "research_swarm.mcp_server",
+        "imported": "research_swarm",
+        "line_number": 20,
+        "line_contents": "from . import __version__",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.mcp_server",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.mcp_server",
+        "imported": "research_swarm.models",
+        "line_number": 21,
+        "line_contents": "from .models import Capability",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.mcp_server",
+    "imported": "research_swarm.service",
+    "details": [
+      {
+        "importer": "research_swarm.mcp_server",
+        "imported": "research_swarm.service",
+        "line_number": 22,
+        "line_contents": "from .service import ResearchService",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.media_harvest",
+    "imported": "research_swarm.grok_isolation",
+    "details": [
+      {
+        "importer": "research_swarm.media_harvest",
+        "imported": "research_swarm.grok_isolation",
+        "line_number": 25,
+        "line_contents": "from .grok_isolation import GrokIsolationContext",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.media_harvest",
+    "imported": "research_swarm.host_fetch",
+    "details": [
+      {
+        "importer": "research_swarm.media_harvest",
+        "imported": "research_swarm.host_fetch",
+        "line_number": 116,
+        "line_contents": "from .host_fetch import HostSourceFetcher",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.media_harvest",
+    "imported": "research_swarm.provider",
+    "details": [
+      {
+        "importer": "research_swarm.media_harvest",
+        "imported": "research_swarm.provider",
+        "line_number": 117,
+        "line_contents": "from .provider import ProviderArtifact",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.media_harvest",
+    "imported": "research_swarm.retention",
+    "details": [
+      {
+        "importer": "research_swarm.media_harvest",
+        "imported": "research_swarm.retention",
+        "line_number": 118,
+        "line_contents": "from .retention import canonicalise",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.media_harvest",
+    "imported": "research_swarm.x_harvest",
+    "details": [
+      {
+        "importer": "research_swarm.media_harvest",
+        "imported": "research_swarm.x_harvest",
+        "line_number": 26,
+        "line_contents": "from .x_harvest import BROWSER_USER_AGENT, _json_object, fetch_fx_post, read_jsonl, run_grok",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.media_harvest",
+    "imported": "research_swarm.youtube_harvest",
+    "details": [
+      {
+        "importer": "research_swarm.media_harvest",
+        "imported": "research_swarm.youtube_harvest",
+        "line_number": 27,
+        "line_contents": "from .youtube_harvest import NoAudioError, YouTubeHarvest",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.models",
+    "imported": "research_swarm.intake",
+    "details": [
+      {
+        "importer": "research_swarm.models",
+        "imported": "research_swarm.intake",
+        "line_number": 661,
+        "line_contents": "from .intake import validate_research_request",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.multilingual_recall",
+    "imported": "research_swarm.contracts.policy",
+    "details": [
+      {
+        "importer": "research_swarm.multilingual_recall",
+        "imported": "research_swarm.contracts.policy",
+        "line_number": 11,
+        "line_contents": "from .contracts.policy import PolicyViolation, canonical_url",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.offline_judges",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.offline_judges",
+        "imported": "research_swarm.archive",
+        "line_number": 33,
+        "line_contents": "from .archive import canonical_json, sha256_bytes, utc_now",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.profiles",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.profiles",
+        "imported": "research_swarm.archive",
+        "line_number": 25,
+        "line_contents": "from .archive import RunArchive, _ExclusiveFileLock, atomic_write, canonical_json, sha256_bytes",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.profiles",
+    "imported": "research_swarm.catalog",
+    "details": [
+      {
+        "importer": "research_swarm.profiles",
+        "imported": "research_swarm.catalog",
+        "line_number": 1032,
+        "line_contents": "from .catalog import Catalog",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.profiles",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.profiles",
+        "imported": "research_swarm.models",
+        "line_number": 26,
+        "line_contents": "from .models import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.proposition_identity",
+    "imported": "research_swarm.prefixed_ids",
+    "details": [
+      {
+        "importer": "research_swarm.proposition_identity",
+        "imported": "research_swarm.prefixed_ids",
+        "line_number": 21,
+        "line_contents": "from .prefixed_ids import safe_id",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.provider",
+    "imported": "research_swarm.capability_usage",
+    "details": [
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.capability_usage",
+        "line_number": 6691,
+        "line_contents": "from .capability_usage import _http_urls",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.provider",
+    "imported": "research_swarm.contracts.policy",
+    "details": [
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.contracts.policy",
+        "line_number": 34,
+        "line_contents": "from .contracts.policy import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.provider",
+    "imported": "research_swarm.grok_isolation",
+    "details": [
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.grok_isolation",
+        "line_number": 40,
+        "line_contents": "from .grok_isolation import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.provider",
+    "imported": "research_swarm.host_fetch",
+    "details": [
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.host_fetch",
+        "line_number": 3254,
+        "line_contents": "from .host_fetch import _looks_like_paper_url",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.host_fetch",
+        "line_number": 7161,
+        "line_contents": "from .host_fetch import _looks_like_paper_url, _seed_oa_url",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.provider",
+    "imported": "research_swarm.live_campaign",
+    "details": [
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.live_campaign",
+        "line_number": 2220,
+        "line_contents": "from .live_campaign import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.provider",
+    "imported": "research_swarm.local_sources",
+    "details": [
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.local_sources",
+        "line_number": 47,
+        "line_contents": "from .local_sources import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.local_sources",
+        "line_number": 4893,
+        "line_contents": "from .local_sources import mask_declared_local_source_paths",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.provider",
+    "imported": "research_swarm.lots",
+    "details": [
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.lots",
+        "line_number": 4956,
+        "line_contents": "from .lots import BATCHES_SYNTHESIS_BRANCH_ID",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.lots",
+        "line_number": 4998,
+        "line_contents": "from .lots import PARTITION_SHAPE_OVERLAY_LINES",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.provider",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.models",
+        "line_number": 55,
+        "line_contents": "from .models import validate_research_input_binding",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.provider",
+    "imported": "research_swarm.multilingual_recall",
+    "details": [
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.multilingual_recall",
+        "line_number": 5004,
+        "line_contents": "from .multilingual_recall import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.provider",
+    "imported": "research_swarm.prefixed_ids",
+    "details": [
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.prefixed_ids",
+        "line_number": 53,
+        "line_contents": "from .prefixed_ids import strip_repeated_prefix",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.provider",
+    "imported": "research_swarm.tool_policy",
+    "details": [
+      {
+        "importer": "research_swarm.provider",
+        "imported": "research_swarm.tool_policy",
+        "line_number": 54,
+        "line_contents": "from .tool_policy import require_native_tool_policy",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.publication",
+    "imported": "research_swarm.contracts.compiler",
+    "details": [
+      {
+        "importer": "research_swarm.publication",
+        "imported": "research_swarm.contracts.compiler",
+        "line_number": 10,
+        "line_contents": "from .contracts.compiler import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.publication",
+    "imported": "research_swarm.controller",
+    "details": [
+      {
+        "importer": "research_swarm.publication",
+        "imported": "research_swarm.controller",
+        "line_number": 14,
+        "line_contents": "from .controller import ControllerResult",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.publication",
+    "imported": "research_swarm.engine_identity",
+    "details": [
+      {
+        "importer": "research_swarm.publication",
+        "imported": "research_swarm.engine_identity",
+        "line_number": 15,
+        "line_contents": "from .engine_identity import capture_engine_identity, receipt_engine",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.research_record",
+    "imported": "research_swarm.proposition_identity",
+    "details": [
+      {
+        "importer": "research_swarm.research_record",
+        "imported": "research_swarm.proposition_identity",
+        "line_number": 207,
+        "line_contents": "from .proposition_identity import apply_proposition_identity, propositions_block",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.research_record",
+    "imported": "research_swarm.service",
+    "details": [
+      {
+        "importer": "research_swarm.research_record",
+        "imported": "research_swarm.service",
+        "line_number": 583,
+        "line_contents": "from .service import ResearchService, _ledger_sources_section",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.research_record",
+    "imported": "research_swarm.source_origin",
+    "details": [
+      {
+        "importer": "research_swarm.research_record",
+        "imported": "research_swarm.source_origin",
+        "line_number": 144,
+        "line_contents": "from .source_origin import annotate_source_origins",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.retention",
+    "imported": "research_swarm.contracts.policy",
+    "details": [
+      {
+        "importer": "research_swarm.retention",
+        "imported": "research_swarm.contracts.policy",
+        "line_number": 23,
+        "line_contents": "from .contracts.policy import citation_is_exact",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.retention",
+    "imported": "research_swarm.provider",
+    "details": [
+      {
+        "importer": "research_swarm.retention",
+        "imported": "research_swarm.provider",
+        "line_number": 24,
+        "line_contents": "from .provider import ProviderArtifact",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.roster",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.roster",
+        "imported": "research_swarm.models",
+        "line_number": 17,
+        "line_contents": "from .models import HISTORICAL_QUALIFICATION_STATES, RouteValidationError, is_batch_mode",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.roster_delivery",
+    "imported": "research_swarm.roster",
+    "details": [
+      {
+        "importer": "research_swarm.roster_delivery",
+        "imported": "research_swarm.roster",
+        "line_number": 27,
+        "line_contents": "from .roster import public_roster_members",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.roster_template",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.roster_template",
+        "imported": "research_swarm.archive",
+        "line_number": 22,
+        "line_contents": "from .archive import RunArchive, canonical_json, sha256_bytes",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.roster_template",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.roster_template",
+        "imported": "research_swarm.models",
+        "line_number": 23,
+        "line_contents": "from .models import Capability, specialist_profile_content_sha256",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.routing",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.routing",
+        "imported": "research_swarm.models",
+        "line_number": 7,
+        "line_contents": "from .models import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.self_loop",
+    "imported": "research_swarm.catalog",
+    "details": [
+      {
+        "importer": "research_swarm.self_loop",
+        "imported": "research_swarm.catalog",
+        "line_number": 688,
+        "line_contents": "from .catalog import default_archive_root",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.self_loop",
+    "imported": "research_swarm.eval_gate",
+    "details": [
+      {
+        "importer": "research_swarm.self_loop",
+        "imported": "research_swarm.eval_gate",
+        "line_number": 861,
+        "line_contents": "from .eval_gate import expensive_gate_for_verdict",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.self_loop",
+    "imported": "research_swarm.self_loop",
+    "details": [
+      {
+        "importer": "research_swarm.self_loop",
+        "imported": "research_swarm.self_loop",
+        "line_number": 339,
+        "line_contents": "import research_swarm.self_loop as loaded",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm",
+        "line_number": 21,
+        "line_contents": "from . import __version__",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.adversarial_verification",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.adversarial_verification",
+        "line_number": 296,
+        "line_contents": "from .adversarial_verification import effective_verification",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.archive",
+        "line_number": 1278,
+        "line_contents": "from .archive import RunArchive",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.archive",
+        "line_number": 1437,
+        "line_contents": "from .archive import utc_now",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.archive",
+        "line_number": 1535,
+        "line_contents": "from .archive import canonical_json",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.archive",
+        "line_number": 1980,
+        "line_contents": "from .archive import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.archive",
+        "line_number": 2016,
+        "line_contents": "from .archive import read_path_against_recorded_seal",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.archive",
+        "line_number": 2385,
+        "line_contents": "from .archive import anchored_seal_inventory",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.archive",
+        "line_number": 2408,
+        "line_contents": "from .archive import read_inventoried_bytes, sha256_bytes",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.archive",
+        "line_number": 3015,
+        "line_contents": "from .archive import ArchiveError",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.archive",
+        "line_number": 4529,
+        "line_contents": "from .archive import _host_quarantine_entry",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.archive",
+        "line_number": 5007,
+        "line_contents": "from .archive import read_path_against_recorded_seal",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.campaign_policy",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.campaign_policy",
+        "line_number": 1808,
+        "line_contents": "from .campaign_policy import CampaignReservationError",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.campaign_policy",
+        "line_number": 3893,
+        "line_contents": "from .campaign_policy import CampaignReservationError",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.capability_usage",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.capability_usage",
+        "line_number": 4265,
+        "line_contents": "from .capability_usage import derive_capability_usage",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.catalog",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.catalog",
+        "line_number": 1054,
+        "line_contents": "from .catalog import Catalog",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.catalog",
+        "line_number": 1968,
+        "line_contents": "from .catalog import Catalog",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.catalog",
+        "line_number": 2017,
+        "line_contents": "from .catalog import Catalog",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.catalog",
+        "line_number": 2386,
+        "line_contents": "from .catalog import Catalog",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.catalog",
+        "line_number": 2409,
+        "line_contents": "from .catalog import _storage_name",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.catalog",
+        "line_number": 4944,
+        "line_contents": "from .catalog import Catalog",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.catalog",
+        "line_number": 4971,
+        "line_contents": "from .catalog import RunNotFoundError",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.catalog",
+        "line_number": 5008,
+        "line_contents": "from .catalog import Catalog",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.client_catalog",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.client_catalog",
+        "line_number": 22,
+        "line_contents": "from .client_catalog import ROSTER_REQUIRED_GUIDANCE, ClientCatalog, ClientCatalogError",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.context_budget",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.context_budget",
+        "line_number": 4266,
+        "line_contents": "from .context_budget import derive_context_budget",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.context_budget",
+        "line_number": 5213,
+        "line_contents": "from .context_budget import intake_context_budget",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.contracts",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.contracts",
+        "line_number": 178,
+        "line_contents": "from .contracts import validate_request_mapping",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.contracts.policy",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.contracts.policy",
+        "line_number": 23,
+        "line_contents": "from .contracts.policy import OWNER_CONTEXT_PROVENANCE",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.controller",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.controller",
+        "line_number": 3743,
+        "line_contents": "from .controller import ResearchController",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.controller",
+        "line_number": 3965,
+        "line_contents": "from .controller import ControllerResult",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.engine_identity",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.engine_identity",
+        "line_number": 2959,
+        "line_contents": "from .engine_identity import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.engine_identity",
+        "line_number": 3028,
+        "line_contents": "from .engine_identity import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.engine_identity",
+        "line_number": 3103,
+        "line_contents": "from .engine_identity import load_engine_identity, load_engine_identity_mismatch",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.engine_identity",
+        "line_number": 3934,
+        "line_contents": "from .engine_identity import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.host_fetch",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.host_fetch",
+        "line_number": 3744,
+        "line_contents": "from .host_fetch import HostSourceFetcher",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.host_quarantine",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.host_quarantine",
+        "line_number": 3948,
+        "line_contents": "from .host_quarantine import apply_host_quarantine",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.host_quarantine",
+        "line_number": 4201,
+        "line_contents": "from .host_quarantine import receipt_rows",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.host_quarantine",
+        "line_number": 4530,
+        "line_contents": "from .host_quarantine import apply_host_quarantine",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.intake",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.intake",
+        "line_number": 314,
+        "line_contents": "from .intake import effective_branch_budget",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.intake",
+        "line_number": 5204,
+        "line_contents": "from .intake import retrieval_intake_notice",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.local_sources",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.local_sources",
+        "line_number": 1670,
+        "line_contents": "from .local_sources import MAX_LOCAL_SOURCE_TOTAL_BYTES, freeze_local_sources",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.local_sources",
+        "line_number": 3338,
+        "line_contents": "from .local_sources import load_local_source_bundle",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.lots",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.lots",
+        "line_number": 1671,
+        "line_contents": "from .lots import assign_lots_to_members, reject_lots_over_budget",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.models",
+        "line_number": 174,
+        "line_contents": "from .models import ResearchRequest",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.models",
+        "line_number": 1438,
+        "line_contents": "from .models import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.models",
+        "line_number": 1672,
+        "line_contents": "from .models import is_batch_mode",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.models",
+        "line_number": 1725,
+        "line_contents": "from .models import is_batch_mode",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.models",
+        "line_number": 1969,
+        "line_contents": "from .models import CatalogError",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.models",
+        "line_number": 3534,
+        "line_contents": "from .models import ArchiveError",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.models",
+        "line_number": 4471,
+        "line_contents": "from .models import IdempotencyConflict",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.models",
+        "line_number": 5009,
+        "line_contents": "from .models import CatalogError",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.profiles",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.profiles",
+        "line_number": 3880,
+        "line_contents": "from .profiles import ProfileRegistry",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.proposition_identity",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.proposition_identity",
+        "line_number": 286,
+        "line_contents": "from .proposition_identity import propositions_block",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.proposition_identity",
+        "line_number": 3945,
+        "line_contents": "from .proposition_identity import apply_proposition_identity",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.provider",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.provider",
+        "line_number": 350,
+        "line_contents": "from .provider import invocation_usage_from_envelopes",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.provider",
+        "line_number": 528,
+        "line_contents": "from .provider import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.provider",
+        "line_number": 3395,
+        "line_contents": "from .provider import CANCEL_POLL_INTERVAL_SECONDS",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.provider",
+        "line_number": 3745,
+        "line_contents": "from .provider import GrokCLIProvider",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.provider",
+        "line_number": 3848,
+        "line_contents": "from .provider import ScriptedProvider",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.provider",
+        "line_number": 4719,
+        "line_contents": "from .provider import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.publication",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.publication",
+        "line_number": 3966,
+        "line_contents": "from .publication import publish_controller_result",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.research_record",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.research_record",
+        "line_number": 33,
+        "line_contents": "from .research_record import DETERMINISTIC_OUTPUT_CONTRACT",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.research_record",
+        "line_number": 477,
+        "line_contents": "from .research_record import projection_token_count",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.research_record",
+        "line_number": 1970,
+        "line_contents": "from .research_record import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.research_record",
+        "line_number": 2018,
+        "line_contents": "from .research_record import RECORD_RELATIVE_PATH",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.research_record",
+        "line_number": 2066,
+        "line_contents": "from .research_record import research_client_summary",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.research_record",
+        "line_number": 2292,
+        "line_contents": "from .research_record import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.research_record",
+        "line_number": 3341,
+        "line_contents": "from .research_record import load_prior_research_record",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.research_record",
+        "line_number": 4069,
+        "line_contents": "from .research_record import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.research_record",
+        "line_number": 5010,
+        "line_contents": "from .research_record import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.retention",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.retention",
+        "line_number": 3746,
+        "line_contents": "from .retention import RetentionStore",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.roster",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.roster",
+        "line_number": 24,
+        "line_contents": "from .roster import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.roster",
+        "line_number": 1350,
+        "line_contents": "from .roster import build_roster, seal_roster_member",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.roster_delivery",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.roster_delivery",
+        "line_number": 31,
+        "line_contents": "from .roster_delivery import derive_roster_delivery, required_tool_notice, roster_partial_notice",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.roster_template",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.roster_template",
+        "line_number": 1258,
+        "line_contents": "from .roster_template import TemplateError, list_templates",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.roster_template",
+        "line_number": 1266,
+        "line_contents": "from .roster_template import TemplateError, read_template",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.roster_template",
+        "line_number": 1279,
+        "line_contents": "from .roster_template import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.roster_template",
+        "line_number": 1351,
+        "line_contents": "from .roster_template import TemplateError, plan_template_start, read_template",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.source_origin",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.source_origin",
+        "line_number": 4194,
+        "line_contents": "from .source_origin import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.tool_policy",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.tool_policy",
+        "line_number": 1877,
+        "line_contents": "from .tool_policy import unknown_tool_policy_members",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.tool_policy",
+        "line_number": 4202,
+        "line_contents": "from .tool_policy import receipt_tool_policy",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.usage_budget",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.usage_budget",
+        "line_number": 1750,
+        "line_contents": "from .usage_budget import (",
+        "is_lazy": false
+      },
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.usage_budget",
+        "line_number": 2214,
+        "line_contents": "from .usage_budget import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.usage_ledger",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.usage_ledger",
+        "line_number": 32,
+        "line_contents": "from .usage_ledger import UsageLedgerComputer, attach_list_summaries",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.service",
+    "imported": "research_swarm.verification",
+    "details": [
+      {
+        "importer": "research_swarm.service",
+        "imported": "research_swarm.verification",
+        "line_number": 1566,
+        "line_contents": "from .verification import verify_universal_interface_marker",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.team_presets",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.team_presets",
+        "imported": "research_swarm.archive",
+        "line_number": 14,
+        "line_contents": "from .archive import canonical_json, sha256_bytes",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.tool_policy",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.tool_policy",
+        "imported": "research_swarm.models",
+        "line_number": 17,
+        "line_contents": "from .models import IntakeError, unsupported_fields_message",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.tool_policy",
+    "imported": "research_swarm.provider",
+    "details": [
+      {
+        "importer": "research_swarm.tool_policy",
+        "imported": "research_swarm.provider",
+        "line_number": 273,
+        "line_contents": "from .provider import ProviderError",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.usage_budget",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.usage_budget",
+        "imported": "research_swarm.archive",
+        "line_number": 363,
+        "line_contents": "from .archive import ArchiveError, read_path_against_recorded_seal",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.usage_budget",
+    "imported": "research_swarm.campaign_policy",
+    "details": [
+      {
+        "importer": "research_swarm.usage_budget",
+        "imported": "research_swarm.campaign_policy",
+        "line_number": 440,
+        "line_contents": "from .campaign_policy import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.usage_budget",
+    "imported": "research_swarm.catalog",
+    "details": [
+      {
+        "importer": "research_swarm.usage_budget",
+        "imported": "research_swarm.catalog",
+        "line_number": 364,
+        "line_contents": "from .catalog import Catalog",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.usage_budget",
+    "imported": "research_swarm.models",
+    "details": [
+      {
+        "importer": "research_swarm.usage_budget",
+        "imported": "research_swarm.models",
+        "line_number": 13,
+        "line_contents": "from .models import IntakeError, unsupported_fields_message",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.usage_ledger",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.usage_ledger",
+        "imported": "research_swarm.archive",
+        "line_number": 15,
+        "line_contents": "from .archive import atomic_write, canonical_json",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.usage_ledger",
+    "imported": "research_swarm.roster",
+    "details": [
+      {
+        "importer": "research_swarm.usage_ledger",
+        "imported": "research_swarm.roster",
+        "line_number": 16,
+        "line_contents": "from .roster import canonical_topology_name",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.utility_harness",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.utility_harness",
+        "imported": "research_swarm.archive",
+        "line_number": 23,
+        "line_contents": "from .archive import RunArchive, canonical_json, sha256_bytes",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.utility_harness",
+    "imported": "research_swarm.intake",
+    "details": [
+      {
+        "importer": "research_swarm.utility_harness",
+        "imported": "research_swarm.intake",
+        "line_number": 24,
+        "line_contents": "from .intake import validate_research_request",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.utility_harness",
+    "imported": "research_swarm.utility_evaluation",
+    "details": [
+      {
+        "importer": "research_swarm.utility_harness",
+        "imported": "research_swarm.utility_evaluation",
+        "line_number": 25,
+        "line_contents": "from .utility_evaluation import evaluate_adaptive_utility",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.verification",
+    "imported": "research_swarm.archive",
+    "details": [
+      {
+        "importer": "research_swarm.verification",
+        "imported": "research_swarm.archive",
+        "line_number": 23,
+        "line_contents": "from .archive import atomic_write, canonical_json, sha256_bytes, utc_now",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.x_harvest",
+    "imported": "research_swarm.grok_isolation",
+    "details": [
+      {
+        "importer": "research_swarm.x_harvest",
+        "imported": "research_swarm.grok_isolation",
+        "line_number": 34,
+        "line_contents": "from .grok_isolation import (",
+        "is_lazy": false
+      }
+    ]
+  },
+  {
+    "importer": "research_swarm.youtube_harvest",
+    "imported": "research_swarm.x_harvest",
+    "details": [
+      {
+        "importer": "research_swarm.youtube_harvest",
+        "imported": "research_swarm.x_harvest",
+        "line_number": 22,
+        "line_contents": "from .x_harvest import BROWSER_USER_AGENT, read_jsonl",
+        "is_lazy": false
+      }
+    ]
+  }
+]

@@ -1,0 +1,500 @@
+{
+  "schema": "argus-reviewer-pilot-cases.v2",
+  "reference_cut": "3e6fca49d8678040f809763ade5181e41f4ee713",
+  "pool_closed_type_bug": 78,
+  "selection": "ClosedAt descending, identifiable causal introduction and later fix, validated offline discriminating oracle; exclude bootstrap/requirement drift/duplicate introducing change/weak lineage. Six cases frozen before any reviewer.",
+  "publication": "Oracle scripts preserve the preflight code with CRLF-to-LF normalization in Git. Each case separately records original preflight and published Git-blob hashes/byte lengths. Native observation source prefixes are normalized to ${EVALUATOR_ROOT}; private session paths and unrelated environment fields are omitted. No oracle or fix information was supplied to reviewers.",
+  "manifest_hash_method": "SHA256 of json.dumps(manifest,sort_keys=True,separators=(comma,colon)).encode(), not pretty-printed file bytes.",
+  "preflight_summary": {
+    "cases": 6,
+    "native_intro_fix_executions": 12,
+    "all_intro_primary_controls_fail_as_expected": true,
+    "all_fix_primary_controls_pass": true,
+    "all_countercontrols_pass": true,
+    "new_provider_calls": 0
+  },
+  "cases": [
+    {
+      "case_id": "r1a730054",
+      "issue": 281,
+      "intro": "1bdcfc3e1102fba7cca0ebd6017f6c38dd85fa90",
+      "parent": "084935be81a8325fc9be5cfb9e9dd3236b5670de",
+      "fix": "b3b21369f3d1ee5eb8417fc873fcb21f016d69ee",
+      "changed_paths": [
+        "research_swarm/youtube_harvest.py"
+      ],
+      "packet_diff_sha256": "1f9dc43774ad7d0ab698801a605ef0315dbefe83918cd6ea515b19a21270e49d",
+      "packet_context_file_count": 128,
+      "packet_manifest_canonical_sha256": "bdb06d7c9acaa24dfc436fcf5cab49cd86eacc5ff93d1986c4e51fa5fba8924c",
+      "oracle_file": "oracles/r1a730054.py.txt",
+      "primary_observations": {
+        "intro": {
+          "source": "${EVALUATOR_ROOT}\\private\\r1a730054\\intro\\research_swarm\\youtube_harvest.py",
+          "condition": "Several orig tracks; dict starts with a dub; original language has regional tag",
+          "expected": [
+            "es-orig",
+            "en-orig",
+            "pt-BR-orig"
+          ],
+          "observed": [
+            "ar-orig",
+            "ar-orig",
+            "ar-orig"
+          ],
+          "primary_matches_expected": false,
+          "countercontrols": {
+            "manual_matching_track": true,
+            "single_matching_auto_track": true
+          },
+          "countercontrols_pass": true
+        },
+        "fix": {
+          "source": "${EVALUATOR_ROOT}\\private\\r1a730054\\fix\\research_swarm\\youtube_harvest.py",
+          "condition": "Several orig tracks; dict starts with a dub; original language has regional tag",
+          "expected": [
+            "es-orig",
+            "en-orig",
+            "pt-BR-orig"
+          ],
+          "observed": [
+            "es-orig",
+            "en-orig",
+            "pt-BR-orig"
+          ],
+          "primary_matches_expected": true,
+          "countercontrols": {
+            "manual_matching_track": true,
+            "single_matching_auto_track": true
+          },
+          "countercontrols_pass": true
+        }
+      },
+      "native_executions": {
+        "intro": {
+          "pinned_commit": "1bdcfc3e1102fba7cca0ebd6017f6c38dd85fa90",
+          "exit_code": 0,
+          "elapsed_seconds": 0.313,
+          "executed_product_source_sha256": "fdfbf3d62a1ab7c0cab89940ad9c2f6df7dc0061464b5e90fa2eba8dc2f389e1",
+          "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
+        },
+        "fix": {
+          "pinned_commit": "b3b21369f3d1ee5eb8417fc873fcb21f016d69ee",
+          "exit_code": 0,
+          "elapsed_seconds": 0.297,
+          "executed_product_source_sha256": "63b2eb7857c72b73063c9a4b168b48970de0fe2b7de40abbd11c57345597d03d",
+          "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
+        }
+      },
+      "original_oracle_sha256": "9865a44824f9ecb7bebe7af0f7e822c65b41e519341ba6f6a86b41ebf87c2fe3",
+      "original_oracle_bytes": 1530,
+      "published_oracle_sha256": "2615ca83674474ed18b622946d666c5fd8361f9365858c3d95cc5d063fb7d34f",
+      "published_oracle_bytes": 1511,
+      "oracle_publication_transform": "CRLF to LF through Git text normalization; no other byte changes"
+    },
+    {
+      "case_id": "r3607335d",
+      "issue": 247,
+      "intro": "d185136626497d5bea8bc35a9b771926a8dddb00",
+      "parent": "eed72de98ac3b1c30a8b64260aab0b4172e9e59c",
+      "fix": "4751eb15b7e56b1b4be311cec3f70b7035aa48f7",
+      "changed_paths": [
+        "catalogs/team-presets/source-first-question/preset.json",
+        "catalogs/team-presets/capability-audit/preset.json",
+        "catalogs/team-presets/option-comparison/preset.json",
+        "research_swarm/client_catalog.py",
+        "research_swarm/team_presets.py",
+        "research_swarm/service.py"
+      ],
+      "packet_diff_sha256": "ab74561fad87711f98c38d9ff2a03d77e0a7ef01ef29b2e4c35b133517d78fc1",
+      "packet_context_file_count": 117,
+      "packet_manifest_canonical_sha256": "626e3defe2f933d54a3aaff7b875e6a7cb61cc98f632d0f4e1583b3de174aa41",
+      "oracle_file": "oracles/r3607335d.py.txt",
+      "primary_observations": {
+        "intro": {
+          "source": "${EVALUATOR_ROOT}\\private\\r3607335d\\intro\\research_swarm\\client_catalog.py",
+          "condition": "Expand all three general presets with an unrelated ranked card-game question",
+          "observed": {
+            "source-first-question": {
+              "off_topic_markers": [
+                "MCP registry",
+                "PyPI",
+                "modelcontextprotocol",
+                "publishing flow",
+                "registry docs",
+                "server.json"
+              ],
+              "query_count": 23,
+              "question_present": true
+            },
+            "capability-audit": {
+              "off_topic_markers": [
+                "Grok Build",
+                "Grok CLI",
+                "grok mcp"
+              ],
+              "query_count": 23,
+              "question_present": true
+            },
+            "option-comparison": {
+              "off_topic_markers": [
+                "PyPI",
+                "Python MCP",
+                "pipx",
+                "uv tool"
+              ],
+              "query_count": 23,
+              "question_present": true
+            }
+          },
+          "primary_matches_expected": false,
+          "countercontrols": {
+            "specialized_preset_keeps_an_explicit_seed": true,
+            "specialized_preset_snapshot_not_mutated": true
+          },
+          "countercontrols_pass": true
+        },
+        "fix": {
+          "source": "${EVALUATOR_ROOT}\\private\\r3607335d\\fix\\research_swarm\\client_catalog.py",
+          "condition": "Expand all three general presets with an unrelated ranked card-game question",
+          "observed": {
+            "source-first-question": {
+              "off_topic_markers": [],
+              "query_count": 20,
+              "question_present": true
+            },
+            "capability-audit": {
+              "off_topic_markers": [],
+              "query_count": 21,
+              "question_present": true
+            },
+            "option-comparison": {
+              "off_topic_markers": [],
+              "query_count": 21,
+              "question_present": true
+            }
+          },
+          "primary_matches_expected": true,
+          "countercontrols": {
+            "specialized_preset_keeps_an_explicit_seed": true,
+            "specialized_preset_snapshot_not_mutated": true
+          },
+          "countercontrols_pass": true
+        }
+      },
+      "native_executions": {
+        "intro": {
+          "pinned_commit": "d185136626497d5bea8bc35a9b771926a8dddb00",
+          "exit_code": 0,
+          "elapsed_seconds": 3.204,
+          "executed_product_source_sha256": "0fd261fc75bc84d4c427e384ce0432c6120c7f35835e5a1516617ed2846b733a",
+          "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
+        },
+        "fix": {
+          "pinned_commit": "4751eb15b7e56b1b4be311cec3f70b7035aa48f7",
+          "exit_code": 0,
+          "elapsed_seconds": 3.047,
+          "executed_product_source_sha256": "08e5d2da2cf91630b8c80ae00a05c77fca89330c48e24b31fd6128fb134fe99c",
+          "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
+        }
+      },
+      "original_oracle_sha256": "30340f525ae87b96759e33fa4f7474b8c51e32f4ada392b8c371230b663805be",
+      "original_oracle_bytes": 2509,
+      "published_oracle_sha256": "5b8c4a343c8a0e3e6d34b8b48e8ba9f6d58f140c087647c524a8c6ef9979e054",
+      "published_oracle_bytes": 2487,
+      "oracle_publication_transform": "CRLF to LF through Git text normalization; no other byte changes"
+    },
+    {
+      "case_id": "r2569a0de",
+      "issue": 233,
+      "intro": "4700844fa461e8db265a875dc03584c66fcefe20",
+      "parent": "4d2cb907c5b1c7f926d0ee0a79825a333f8d5189",
+      "fix": "041ff3cc7efb59d4579c2ce57df89b77c531bbc3",
+      "changed_paths": [
+        "research_swarm/grok_isolation.py",
+        "research_swarm/intake.py"
+      ],
+      "packet_diff_sha256": "2816f1c605312d8497c81645bcb83de2926a07cab79138559610e6914c3f451d",
+      "packet_context_file_count": 117,
+      "packet_manifest_canonical_sha256": "aab971bf2c29222ae9d38c241b821ed3ae0101883aab1f7ba3e1ad1f5f36a4fd",
+      "oracle_file": "oracles/r2569a0de.py.txt",
+      "primary_observations": {
+        "intro": {
+          "source": "${EVALUATOR_ROOT}\\private\\r2569a0de\\intro\\research_swarm\\grok_isolation.py",
+          "condition": "Same interpreter and data root; module checkout identity differs; no legacy sealed home exists",
+          "observed_root_a": "default-e3ec0daf144430c6",
+          "observed_root_b": "default-e3ec0daf144430c6",
+          "primary_matches_expected": false,
+          "fixture_adapter": "Only module.__file__ varies to model the checkout for the historical no-repo_root-keyword API",
+          "countercontrols": {
+            "same_checkout_same_interpreter_stable": true,
+            "different_interpreter_distinct": true,
+            "same_data_parent": true
+          },
+          "countercontrols_pass": true
+        },
+        "fix": {
+          "source": "${EVALUATOR_ROOT}\\private\\r2569a0de\\fix\\research_swarm\\grok_isolation.py",
+          "condition": "Same interpreter and data root; module checkout identity differs; no legacy sealed home exists",
+          "observed_root_a": "default-0030f09a4dbf19a1",
+          "observed_root_b": "default-e88a0b9837a38bb9",
+          "primary_matches_expected": true,
+          "fixture_adapter": "Only module.__file__ varies to model the checkout for the historical no-repo_root-keyword API",
+          "countercontrols": {
+            "same_checkout_same_interpreter_stable": true,
+            "different_interpreter_distinct": true,
+            "same_data_parent": true
+          },
+          "countercontrols_pass": true
+        }
+      },
+      "native_executions": {
+        "intro": {
+          "pinned_commit": "4700844fa461e8db265a875dc03584c66fcefe20",
+          "exit_code": 0,
+          "elapsed_seconds": 0.203,
+          "executed_product_source_sha256": "e659b327e060a193eec64a4e086fb9750645a72de2d843113e3aced7a74fde14",
+          "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
+        },
+        "fix": {
+          "pinned_commit": "041ff3cc7efb59d4579c2ce57df89b77c531bbc3",
+          "exit_code": 0,
+          "elapsed_seconds": 0.328,
+          "executed_product_source_sha256": "281cba5e3da6486659cc7ae6524cdc254ee3870a2d9b4f166aa61d42ab075599",
+          "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
+        }
+      },
+      "original_oracle_sha256": "aa646cea137e52d5d6bdbdd77106acb28fe7fbe29ece177f3cf2f85c7c163bb5",
+      "original_oracle_bytes": 1486,
+      "published_oracle_sha256": "7d7002baea62f40dafc621fc757c033555ef1a32dd903023e6af1cb8be45cc7c",
+      "published_oracle_bytes": 1466,
+      "oracle_publication_transform": "CRLF to LF through Git text normalization; no other byte changes"
+    },
+    {
+      "case_id": "r0523e183",
+      "issue": 227,
+      "intro": "d24734134bc229d5818cb4646eb0fda43e29b539",
+      "parent": "6396d565926b1ac2fc3f370e80ecafc1f2fee172",
+      "fix": "1af1529d6b2982387b1a37bbb6595e666d1cf9e4",
+      "changed_paths": [
+        "research_swarm/service.py",
+        "research_swarm/engine_identity.py"
+      ],
+      "packet_diff_sha256": "5af92d8a78f7abf5628f72b4148bf33363aec625e24f712dc985b461faa5ca79",
+      "packet_context_file_count": 65,
+      "packet_manifest_canonical_sha256": "fee478e835d19c5d212f9c5753b5d26b1ea5b319446a97b2b9a0d246b3c0f214",
+      "oracle_file": "oracles/r0523e183.py.txt",
+      "primary_observations": {
+        "intro": {
+          "source": "${EVALUATOR_ROOT}\\private\\r0523e183\\intro\\research_swarm\\service.py",
+          "condition": "A RUNNING orphan is recovered under a different sealed engine identity; launcher runs the historical supervisor inline and captures its background refusal",
+          "expected_state": "BLOCKED",
+          "observed_catalog_state": "RUNNING",
+          "observed_response_state": "RUNNING",
+          "observed_error": "ENGINE_IDENTITY_MISMATCH",
+          "captured_background_errors": [
+            "ENGINE_IDENTITY_MISMATCH"
+          ],
+          "primary_matches_expected": false,
+          "countercontrols": {
+            "matching_engine_not_blocked": true,
+            "matching_orphan_requests_recovery": true,
+            "no_provider_constructed": true
+          },
+          "countercontrols_pass": true,
+          "actual_provider_constructions": 0
+        },
+        "fix": {
+          "source": "${EVALUATOR_ROOT}\\private\\r0523e183\\fix\\research_swarm\\service.py",
+          "condition": "A RUNNING orphan is recovered under a different sealed engine identity; launcher runs the historical supervisor inline and captures its background refusal",
+          "expected_state": "BLOCKED",
+          "observed_catalog_state": "BLOCKED",
+          "observed_response_state": "BLOCKED",
+          "observed_error": "ENGINE_IDENTITY_MISMATCH",
+          "captured_background_errors": [],
+          "primary_matches_expected": true,
+          "countercontrols": {
+            "matching_engine_not_blocked": true,
+            "matching_orphan_requests_recovery": true,
+            "no_provider_constructed": true
+          },
+          "countercontrols_pass": true,
+          "actual_provider_constructions": 0
+        }
+      },
+      "native_executions": {
+        "intro": {
+          "pinned_commit": "d24734134bc229d5818cb4646eb0fda43e29b539",
+          "exit_code": 0,
+          "elapsed_seconds": 3.672,
+          "executed_product_source_sha256": "2e24ac8ae703b39b19328d7d460a66baa6ff0861bbfb7b4836fc64b19c6c5d2b",
+          "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
+        },
+        "fix": {
+          "pinned_commit": "1af1529d6b2982387b1a37bbb6595e666d1cf9e4",
+          "exit_code": 0,
+          "elapsed_seconds": 4.312,
+          "executed_product_source_sha256": "1566d7ee05a268f5043e007cd0bc6649cb4b567d209a1f44b7472fb2f20947be",
+          "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
+        }
+      },
+      "original_oracle_sha256": "5793cb7455528685390af348a3dd02489b4dd958ea3ab01fb347a04573d3ee96",
+      "original_oracle_bytes": 3294,
+      "published_oracle_sha256": "cd7a83b34bde0cead2b90db1325f4a5b3aafbd1a33b63044c79d16d879007284",
+      "published_oracle_bytes": 3246,
+      "oracle_publication_transform": "CRLF to LF through Git text normalization; no other byte changes"
+    },
+    {
+      "case_id": "r430132c8",
+      "issue": 224,
+      "intro": "7cb06d59ce016ecc8679b29b76ea183f6d854b0d",
+      "parent": "d1d33e0939b6e77fc4ea9ed6ec636ca48de77dd6",
+      "fix": "cdc84ae73800a9b1238eb8a78926aa35b889d1eb",
+      "changed_paths": [
+        "research_swarm/usage_budget.py",
+        "research_swarm/service.py",
+        "research_swarm/intake.py",
+        "research_swarm/cli.py",
+        "research_swarm/models.py"
+      ],
+      "packet_diff_sha256": "4443fd97d4eb1fa3e2f44a71cda66243c3071b0ac5bcbb0d36f810c6dfd3588b",
+      "packet_context_file_count": 85,
+      "packet_manifest_canonical_sha256": "9884d1bcaa2d318f85eba57567fc32ab8eca15c350f491c3002af64bb8713c76",
+      "oracle_file": "oracles/r430132c8.py.txt",
+      "primary_observations": {
+        "intro": {
+          "source": "${EVALUATOR_ROOT}\\private\\r430132c8\\intro\\research_swarm\\service.py",
+          "condition": "Parent explicit 18M; child omits budget; original per-run ceiling should carry in full",
+          "expected_ceiling": 18000000,
+          "observed_child_budget": {
+            "acknowledge_over_estimate": false,
+            "ceiling_source": "default",
+            "max_total_tokens": 50000000
+          },
+          "primary_matches_expected": false,
+          "override_budget": {
+            "acknowledge_over_estimate": false,
+            "ceiling_source": "explicit",
+            "max_total_tokens": 9000000
+          },
+          "countercontrols": {
+            "explicit_child_override_honored": true,
+            "parent_ceiling_unchanged": true,
+            "no_provider_constructed": true
+          },
+          "countercontrols_pass": true,
+          "fixture_launch_requests": 3,
+          "actual_provider_constructions": 0
+        },
+        "fix": {
+          "source": "${EVALUATOR_ROOT}\\private\\r430132c8\\fix\\research_swarm\\service.py",
+          "condition": "Parent explicit 18M; child omits budget; original per-run ceiling should carry in full",
+          "expected_ceiling": 18000000,
+          "observed_child_budget": {
+            "acknowledge_over_estimate": false,
+            "ceiling_source": "explicit",
+            "max_total_tokens": 18000000
+          },
+          "primary_matches_expected": true,
+          "override_budget": {
+            "acknowledge_over_estimate": false,
+            "ceiling_source": "explicit",
+            "max_total_tokens": 9000000
+          },
+          "countercontrols": {
+            "explicit_child_override_honored": true,
+            "parent_ceiling_unchanged": true,
+            "no_provider_constructed": true
+          },
+          "countercontrols_pass": true,
+          "fixture_launch_requests": 3,
+          "actual_provider_constructions": 0
+        }
+      },
+      "native_executions": {
+        "intro": {
+          "pinned_commit": "7cb06d59ce016ecc8679b29b76ea183f6d854b0d",
+          "exit_code": 0,
+          "elapsed_seconds": 3.89,
+          "executed_product_source_sha256": "24fb0a38d4e599f0fa9d1312aa3868f90bbb0a9fa8b0ab39d46b04b5b0150271",
+          "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
+        },
+        "fix": {
+          "pinned_commit": "cdc84ae73800a9b1238eb8a78926aa35b889d1eb",
+          "exit_code": 0,
+          "elapsed_seconds": 4.454,
+          "executed_product_source_sha256": "d8b33444e4327bd9ba11e319b641db619396c690d55d7586f96067bd2efdb268",
+          "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
+        }
+      },
+      "original_oracle_sha256": "6040929c298cf8f1a6b93a9cebf4e83165a6865b7cf713c4f2cc858c5879177a",
+      "original_oracle_bytes": 2320,
+      "published_oracle_sha256": "18838afc49594bfeb6373927dd1123dfce7b08ed7b306bbd2a988501b39763c1",
+      "published_oracle_bytes": 2296,
+      "oracle_publication_transform": "CRLF to LF through Git text normalization; no other byte changes"
+    },
+    {
+      "case_id": "r0dc254f4",
+      "issue": 216,
+      "intro": "08036be439566189453dbdb97a758fd58ef8de5c",
+      "parent": "88281b98fdb1822866d5ec613fa752f152ce5ba2",
+      "fix": "02b6274dd365f56ae554853257c5e44c77763e65",
+      "changed_paths": [
+        "research_swarm/research_record.py",
+        "research_swarm/service.py"
+      ],
+      "packet_diff_sha256": "af13a86e2da481b119a4cff69269985945f892838b90f3fb286f49a47c7c9c81",
+      "packet_context_file_count": 100,
+      "packet_manifest_canonical_sha256": "c9c4d2436df56a5b7c11cf7036787e145fd8c090680ba7ff084ad2a8d05c4f79",
+      "oracle_file": "oracles/r0dc254f4.py.txt",
+      "primary_observations": {
+        "intro": {
+          "source": "${EVALUATOR_ROOT}\\private\\r0dc254f4\\intro\\research_swarm\\research_record.py",
+          "condition": "Canonical evidence links carry source/date; claim rows have no redundant source_id",
+          "expected_bound_rows": 2,
+          "observed_bound_rows": 0,
+          "primary_matches_expected": false,
+          "adopted_appears_not_verified": false,
+          "countercontrols": {
+            "missing_support_not_invented": true,
+            "claim_text_preserved": true
+          },
+          "countercontrols_pass": true
+        },
+        "fix": {
+          "source": "${EVALUATOR_ROOT}\\private\\r0dc254f4\\fix\\research_swarm\\research_record.py",
+          "condition": "Canonical evidence links carry source/date; claim rows have no redundant source_id",
+          "expected_bound_rows": 2,
+          "observed_bound_rows": 2,
+          "primary_matches_expected": true,
+          "adopted_appears_not_verified": false,
+          "countercontrols": {
+            "missing_support_not_invented": true,
+            "claim_text_preserved": true
+          },
+          "countercontrols_pass": true
+        }
+      },
+      "native_executions": {
+        "intro": {
+          "pinned_commit": "08036be439566189453dbdb97a758fd58ef8de5c",
+          "exit_code": 0,
+          "elapsed_seconds": 0.297,
+          "executed_product_source_sha256": "d82521c37945c183859fcc53ac15e141fb090e07fb8dd6517bf2e17e11f8b7a3",
+          "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
+        },
+        "fix": {
+          "pinned_commit": "02b6274dd365f56ae554853257c5e44c77763e65",
+          "exit_code": 0,
+          "elapsed_seconds": 0.515,
+          "executed_product_source_sha256": "77af511938b6f4be2308e3e02492b8786841f1a130dd11ac78addc4d5dea7525",
+          "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
+        }
+      },
+      "original_oracle_sha256": "ceca7be72c1b7d80e87de79809a24d0534fff03804a3d118d45690635dec8d14",
+      "original_oracle_bytes": 1761,
+      "published_oracle_sha256": "9bd55f8f5365eb42c8efeb2b694cf210e8fe168a3adec922e7d0b3061eadb7bc",
+      "published_oracle_bytes": 1748,
+      "oracle_publication_transform": "CRLF to LF through Git text normalization; no other byte changes"
+    }
+  ]
+}

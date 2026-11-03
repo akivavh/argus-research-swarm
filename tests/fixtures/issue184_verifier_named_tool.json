@@ -1,0 +1,16 @@
+{
+  "run_id": "rs_01M3Y6277H27S6MDKJAFJQFXQ5",
+  "attempt_slug": "attempt-46ea49fcc1d978058d3eb056",
+  "attempt_id": "attempt:branch:roster:verifier:1",
+  "provider": "grok-cli",
+  "tool_contract": "WEB",
+  "num_turns": 1,
+  "tool_names": ["WebFetch"],
+  "tool_receipts": [],
+  "cli_stop_reasons": ["end_turn"],
+  "termination_reason": "completed",
+  "stop_reason": "searching official pages, shops, independent tests, and user reports",
+  "claims": [],
+  "sources": [],
+  "gaps": []
+}

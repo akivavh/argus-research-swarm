@@ -1,0 +1,46 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.akivavh/argus-research-swarm",
+  "title": "Argus Research Swarm",
+  "description": "A durable, source-first adaptive research runtime for MCP clients and the command line.",
+  "repository": {
+    "url": "https://github.com/akivavh/argus-research-swarm",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "research-swarm",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp",
+          "description": "Start the stdio MCP server."
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "RESEARCH_SWARM_GROK_ISOLATION_ROOT",
+          "description": "Optional override. When unset, the engine uses a per-interpreter directory under the Argus data root. It is not the interactive Grok config.",
+          "isRequired": false,
+          "format": "string",
+          "isSecret": false
+        },
+        {
+          "name": "RESEARCH_SWARM_GROK_AUTH_PATH",
+          "description": "Optional override. When unset, the engine uses ~/.grok/auth.json. Authentication bytes are never read or copied.",
+          "isRequired": false,
+          "format": "filepath",
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}

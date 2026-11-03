@@ -19,7 +19,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8.4,<10"]
+test = [
+    "hypothesis>=6.170.14,<7",
+    "pytest>=8.4,<10",
+]
+# faster-whisper 1.2 passes av.open(metadata_errors=...), which av 16+ removed.
+media = ["yt-dlp>=2025.1.15", "faster-whisper>=1.1,<2", "av>=11,<16"]
 
 [project.scripts]
 research-swarm = "research_swarm.cli:main"
@@ -29,9 +34,8 @@ research-swarm-paper-search-mcp = "research_swarm.paper_search_mcp_server:main"
 packages = ["research_swarm"]
 
 [tool.hatch.build.targets.wheel.force-include]
-"scripts/__init__.py" = "scripts/__init__.py"
-"scripts/shared_research_contract.py" = "scripts/shared_research_contract.py"
 "schemas" = "schemas"
+"catalogs/team-presets" = "catalogs/team-presets"
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -51,8 +55,9 @@ include = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
-# The editable install appends the checkout to the end of sys.path, behind a
-# site-packages `scripts` package that force-include ships with only two of its
-# files. Prepending the rootdir makes `scripts.<helper>` resolve to the checkout
-# under bare `pytest` as well as `python -m pytest`. Refs #139.
+# The editable install appends the checkout to the end of sys.path. A
+# site-packages `scripts` package left by an older wheel still shadows
+# unpackaged checkout helpers. Prepending the rootdir makes `scripts.<helper>`
+# resolve to the checkout. The frozen contract is imported from
+# `research_swarm`, not from that package. Refs #139, #168.
 pythonpath = ["."]

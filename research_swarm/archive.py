@@ -164,6 +164,23 @@ class _ExclusiveFileLock:
             self.fd = None
 
 
+def _is_host_quarantined_raw(relative: str) -> bool:
+    """Retained raw bytes, not canonical text or terminal receipts."""
+
+    return relative.startswith("sources/raw/")
+
+
+def _host_quarantine_entry(relative: str, exc: OSError) -> dict[str, Any]:
+    errno = exc.errno
+    strerror = exc.strerror or "Invalid argument"
+    return {
+        "path": relative,
+        "access_state": "quarantined_by_host",
+        "errno": errno,
+        "reason": f"OSError({errno}): {strerror}",
+    }
+
+
 class RunArchive:
     """Filesystem representation of one durable research run."""
 
@@ -457,8 +474,21 @@ class RunArchive:
                 errors.append(f"event {line_number} malformed: {exc}")
         return tuple(errors)
 
+    def host_blocked_raw_sources(self) -> list[dict[str, Any]]:
+        """Raw sources whose bytes the host refuses to read. Not hashed."""
+
+        _files, blocked = self._inventory_and_exclusions()
+        return blocked
+
     def _inventory(self) -> list[dict[str, Any]]:
+        files, _blocked = self._inventory_and_exclusions()
+        return files
+
+    def _inventory_and_exclusions(
+        self,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         output: list[dict[str, Any]] = []
+        excluded: list[dict[str, Any]] = []
         for directory, names, filenames in os.walk(self.path, topdown=True, followlinks=False):
             directory_path = Path(directory)
             for name in list(names):
@@ -478,10 +508,17 @@ class RunArchive:
                 if not path.is_file():
                     raise ArchiveError(f"archive contains a non-regular file: {path}")
                 relative = path.relative_to(self.path).as_posix()
-                content = path.read_bytes()
+                try:
+                    content = path.read_bytes()
+                except OSError as exc:
+                    if _is_host_quarantined_raw(relative):
+                        excluded.append(_host_quarantine_entry(relative, exc))
+                        continue
+                    raise
                 output.append({"path": relative, "size": len(content), "sha256": sha256_bytes(content)})
         output.sort(key=lambda entry: entry["path"])
-        return output
+        excluded.sort(key=lambda entry: entry["path"])
+        return output, excluded
 
     @staticmethod
     def _is_link_or_reparse(path: Path) -> bool:
@@ -498,7 +535,7 @@ class RunArchive:
         if chain_errors:
             raise ArchiveError("event journal cannot be sealed: " + "; ".join(chain_errors))
         with _ExclusiveFileLock(self._lock_path):
-            files = self._inventory()
+            files, excluded = self._inventory_and_exclusions()
             body = {
                 "schema_version": "seal-manifest.v1",
                 "run_id": self.run_id,
@@ -506,6 +543,8 @@ class RunArchive:
                 "canonicalization": CANONICALIZATION,
                 "files": files,
             }
+            if excluded:
+                body["excluded"] = excluded
             seal = dict(body)
             seal["seal_sha256"] = sha256_bytes(canonical_json(body))
             atomic_write(self.seal_path, canonical_json(seal) + b"\n")
@@ -524,9 +563,16 @@ class RunArchive:
                 errors.append("seal manifest hash mismatch")
             expected = {entry["path"]: entry for entry in seal["files"]}
             actual = {entry["path"]: entry for entry in self._inventory()}
+            excluded_paths = {
+                str(entry["path"])
+                for entry in seal.get("excluded") or []
+                if isinstance(entry, dict)
+                and entry.get("access_state") == "quarantined_by_host"
+                and isinstance(entry.get("path"), str)
+            }
             for missing in sorted(set(expected) - set(actual)):
                 errors.append(f"sealed file missing: {missing}")
-            for extra in sorted(set(actual) - set(expected)):
+            for extra in sorted(set(actual) - set(expected) - excluded_paths):
                 errors.append(f"unsealed file present: {extra}")
             for relative in sorted(set(expected).intersection(actual)):
                 if expected[relative]["sha256"] != actual[relative]["sha256"]:

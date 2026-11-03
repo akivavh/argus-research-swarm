@@ -1,0 +1,24 @@
+{
+  "selected_mutants_per_run": 169,
+  "excluded_outside_scope_per_run": 592,
+  "all_generated_spec_and_outcome_pairs_identical": true,
+  "pending": 0,
+  "unchanged_source_hashes": true,
+  "native_counts": {
+    "killed": 68,
+    "survived": 101
+  },
+  "adjudicated_counts": {
+    "behavioral_kills": 58,
+    "survived": 101,
+    "compiler_invalid": 10,
+    "timed_out": 0,
+    "infrastructure_error": 0
+  },
+  "time_seconds": {
+    "A": 878.8834023000001,
+    "B": 875.9541974
+  },
+  "total_seconds": 1754.8619707,
+  "limitation": "Two unchanged executions of this bounded selection, not proof of absence of flakiness in the full suite."
+}

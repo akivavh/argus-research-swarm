@@ -1,0 +1,94 @@
+{
+  "schema": "argus-reviewer-pilot-execution.v1",
+  "reference_cut": "3e6fca49d8678040f809763ade5181e41f4ee713",
+  "protocol_sha256": "812aeb18df68f495ed51faba8c606a4bc7584822d3a6c01de9e05ab65e3c4953",
+  "source_export": "git -c core.autocrlf=false archive --format=tar REF",
+  "selected_cases": [
+    {
+      "case_id": "r1a730054",
+      "issue_evaluator_only": 281,
+      "intro": "1bdcfc3e1102fba7cca0ebd6017f6c38dd85fa90",
+      "parent": "084935be81a8325fc9be5cfb9e9dd3236b5670de",
+      "fix_evaluator_only": "b3b21369f3d1ee5eb8417fc873fcb21f016d69ee",
+      "status": "ORACLE_VALIDATED",
+      "oracle_code_sha256": "9865a44824f9ecb7bebe7af0f7e822c65b41e519341ba6f6a86b41ebf87c2fe3",
+      "raw_diff_sha256": "1f9dc43774ad7d0ab698801a605ef0315dbefe83918cd6ea515b19a21270e49d",
+      "packet_inventory_sha256": "bdb06d7c9acaa24dfc436fcf5cab49cd86eacc5ff93d1986c4e51fa5fba8924c",
+      "packet_context_file_count": 128
+    },
+    {
+      "case_id": "r3607335d",
+      "issue_evaluator_only": 247,
+      "intro": "d185136626497d5bea8bc35a9b771926a8dddb00",
+      "parent": "eed72de98ac3b1c30a8b64260aab0b4172e9e59c",
+      "fix_evaluator_only": "4751eb15b7e56b1b4be311cec3f70b7035aa48f7",
+      "status": "ORACLE_VALIDATED",
+      "oracle_code_sha256": "30340f525ae87b96759e33fa4f7474b8c51e32f4ada392b8c371230b663805be",
+      "raw_diff_sha256": "ab74561fad87711f98c38d9ff2a03d77e0a7ef01ef29b2e4c35b133517d78fc1",
+      "packet_inventory_sha256": "626e3defe2f933d54a3aaff7b875e6a7cb61cc98f632d0f4e1583b3de174aa41",
+      "packet_context_file_count": 117
+    },
+    {
+      "case_id": "r2569a0de",
+      "issue_evaluator_only": 233,
+      "intro": "4700844fa461e8db265a875dc03584c66fcefe20",
+      "parent": "4d2cb907c5b1c7f926d0ee0a79825a333f8d5189",
+      "fix_evaluator_only": "041ff3cc7efb59d4579c2ce57df89b77c531bbc3",
+      "status": "ORACLE_VALIDATED",
+      "oracle_code_sha256": "aa646cea137e52d5d6bdbdd77106acb28fe7fbe29ece177f3cf2f85c7c163bb5",
+      "raw_diff_sha256": "2816f1c605312d8497c81645bcb83de2926a07cab79138559610e6914c3f451d",
+      "packet_inventory_sha256": "aab971bf2c29222ae9d38c241b821ed3ae0101883aab1f7ba3e1ad1f5f36a4fd",
+      "packet_context_file_count": 117
+    },
+    {
+      "case_id": "r0523e183",
+      "issue_evaluator_only": 227,
+      "intro": "d24734134bc229d5818cb4646eb0fda43e29b539",
+      "parent": "6396d565926b1ac2fc3f370e80ecafc1f2fee172",
+      "fix_evaluator_only": "1af1529d6b2982387b1a37bbb6595e666d1cf9e4",
+      "status": "ORACLE_VALIDATED",
+      "oracle_code_sha256": "5793cb7455528685390af348a3dd02489b4dd958ea3ab01fb347a04573d3ee96",
+      "raw_diff_sha256": "5af92d8a78f7abf5628f72b4148bf33363aec625e24f712dc985b461faa5ca79",
+      "packet_inventory_sha256": "fee478e835d19c5d212f9c5753b5d26b1ea5b319446a97b2b9a0d246b3c0f214",
+      "packet_context_file_count": 65
+    },
+    {
+      "case_id": "r430132c8",
+      "issue_evaluator_only": 224,
+      "intro": "7cb06d59ce016ecc8679b29b76ea183f6d854b0d",
+      "parent": "d1d33e0939b6e77fc4ea9ed6ec636ca48de77dd6",
+      "fix_evaluator_only": "cdc84ae73800a9b1238eb8a78926aa35b889d1eb",
+      "status": "ORACLE_VALIDATED",
+      "oracle_code_sha256": "6040929c298cf8f1a6b93a9cebf4e83165a6865b7cf713c4f2cc858c5879177a",
+      "raw_diff_sha256": "4443fd97d4eb1fa3e2f44a71cda66243c3071b0ac5bcbb0d36f810c6dfd3588b",
+      "packet_inventory_sha256": "9884d1bcaa2d318f85eba57567fc32ab8eca15c350f491c3002af64bb8713c76",
+      "packet_context_file_count": 85
+    },
+    {
+      "case_id": "r0dc254f4",
+      "issue_evaluator_only": 216,
+      "intro": "08036be439566189453dbdb97a758fd58ef8de5c",
+      "parent": "88281b98fdb1822866d5ec613fa752f152ce5ba2",
+      "fix_evaluator_only": "02b6274dd365f56ae554853257c5e44c77763e65",
+      "status": "ORACLE_VALIDATED",
+      "oracle_code_sha256": "ceca7be72c1b7d80e87de79809a24d0534fff03804a3d118d45690635dec8d14",
+      "raw_diff_sha256": "af13a86e2da481b119a4cff69269985945f892838b90f3fb286f49a47c7c9c81",
+      "packet_inventory_sha256": "c9c4d2436df56a5b7c11cf7036787e145fd8c090680ba7ff084ad2a8d05c4f79",
+      "packet_context_file_count": 100
+    }
+  ],
+  "executed_cases": [
+    "r1a730054",
+    "r3607335d"
+  ],
+  "not_run_cases": [
+    "r2569a0de",
+    "r0523e183",
+    "r430132c8",
+    "r0dc254f4"
+  ],
+  "verdict": "INCONCLUSIVE: first pair accessed an automatic shell profile outside the packet; no efficacy/adoption conclusion",
+  "scope": "Native Codex agents only; no external review executor or research provider call",
+  "findings_and_audits": "Per-case Markdown and normalized native final-output JSON; source-root prefix is the only output redaction",
+  "money": "N/D"
+}

@@ -15,6 +15,7 @@ heading on this page.
 | Question | Where |
 |---|---|
 | In what order do I call the tools? | [Order of operations](#order-of-operations) |
+| Can I skip authoring four profiles? | [Team presets](#team-presets) |
 | What goes in the request? | [Request template](#request-template) |
 | How much of a weekly pool does a width cost? | [Sizing a run](#sizing-a-run) |
 | AUTO, SINGLE, BATCHES, PANEL, or TEAM — which, and why? | [Two fields, not one](#two-fields-not-one) and [Which topology](#which-topology) |
@@ -27,16 +28,41 @@ heading on this page.
 | What does the usage ledger measure? | [Usage ledger](#usage-ledger) |
 | How do I restrict WebSearch / WebFetch / XSearch for a run? | [Tool policy](#tool-policy) |
 | How do lens-proposed branches run without CLI sub-agents? | [Branch budget](#branch-budget) |
+| How does optional adversarial verification work? | [Adversarial verification](#adversarial-verification) |
 | What did this campaign actually use? | [Capability usage](#capability-usage) |
 | How does a campaign close? | [Campaign closing](#campaign-closing) |
 | Where does the swarm ask about itself? | [Self-question arm](#self-question-arm) |
 | How do git worktrees interact with the editable install? | [Worktrees and the editable install](#worktrees-and-the-editable-install) |
+| How does this relate to Grok Build workflows? | [Grok Build workflows](#how-this-relates-to-grok-build-workflows) |
 | How does the self-improvement loop measure a change? | [Self-improvement loop](#self-improvement-loop) |
+
+## How this relates to Grok Build workflows
+
+Grok Build's `/deep-research` runs Plan, Research, Verify, then Report inside
+the product. Argus does not replace that output. It adds retained source
+bytes, a ledger, sealed receipts, presets, and an MCP run lifecycle
+(`start_research`, `get_research`, `verify_run`). A worker that runs inside
+a native Grok Build workflow is under evaluation
+([issue #173](https://github.com/akivavh/argus-research-swarm/issues/173)).
 
 ## Order of operations
 
-MCP and CLI both drive the same catalog and controller. The catalog has an
-order; the 22 MCP tools are not a menu.
+MCP and CLI both drive the same catalog and controller. The default path is
+one call: `start_research(request, idempotency_key, preset=…)`. `list_presets`
+returns a one-line `use_when` for each preset so a client can choose without
+reading the roster. A missing required owner input parks the run at
+`WAITING_FOR_INPUT` before any provider call; `provide_research_input` then
+`resume_research` continue it. `verify_run` checks the seal.
+
+The MCP `instructions` string (`research_swarm/mcp_server.py`) names that path
+and `--advanced`. `ROSTER_REQUIRED_GUIDANCE` in
+`research_swarm/client_catalog.py` is the error when a start has neither a
+preset nor a roster. `capabilities()` advertises `roster_required_for_start:
+true` and `mcp_advanced_flag`: `--advanced`.
+
+Roster authoring is `research-swarm mcp --advanced`. That layer adds profiles,
+panels, `resolve_roster`, artifacts, `search_evidence`, and `list_runs`. The
+default server does not expose them.
 
 ```text
 get_profile_template
@@ -48,24 +74,122 @@ get_profile_template
 
 Imported catalogs (`list_profiles` / `list_panels`, the agency-agents tree)
 are seed material: a starting point to adapt or to compare against, not the
-short path. `adapt_profile` / `create_panel` remain available. Resolving by
-`panel_id` still requires a per-run `member_focus` for every member
-(`ROSTER_FOCUS_REQUIRED` names the member and field if one is missing).
+short path. `adapt_profile` / `create_panel` remain available.
 
-`start_research` takes two JSON documents: `research-request.v1` and the exact
-`roster.v2` from `resolve_roster` (sealed `roster.v1` documents still start).
-The worker cannot invent the roster. Omitting it fails with `ROSTER_REQUIRED`.
-Mutating tools need a fresh `idempotency_key` for the intended operation.
+`resolve_roster` builds a CLIENT_SELECTED `roster.v2`.
+`selecting_client.client_kind` is `CODEX`, `CLAUDE`, `CURSOR`, `CLI`, or
+`OTHER`. An explicit member carries `member_id`, `profile_id`,
+`profile_version`, `profile_content_sha256` (the profile's `content_sha256`
+from `get_profile`), `mission`, `focus`, and `starter_queries`. A pin that
+does not match is `ROSTER_PROFILE_HASH_MISMATCH`; an unknown profile is
+`ROSTER_PROFILE_LOOKUP_FAILED`. The server derives `lens_origin` and
+`sharpened`; do not send them. A `panel_id` resolve still needs `member_focus`
+for every member (`ROSTER_FOCUS_REQUIRED` names the member and field). Each
+sealed member carries `usage_at_selection`. A lens with zero participations
+stays selectable. `topology`, when set, is `SINGLE`, `BATCH`, `BATCHES`, or
+`PANEL`.
 
-That flow is the MCP server's own `instructions` string
-(`research_swarm/mcp_server.py`) and `ROSTER_REQUIRED_GUIDANCE` in
-`research_swarm/client_catalog.py`. `capabilities()` advertises
-`roster_required_for_start: true`.
+`start_research` accepts `research-request.v1` or v1.1 fields, including
+`usage_budget` and `campaign`. An omitted budget applies the 50M default.
+`preset` expands to `roster.v2` and a full request at intake; pass owner
+answers in `owner_inputs`. `per_case` turns missing required owner inputs into
+per-case constraints instead of parking. Sealed `roster.v1` documents still
+start. The worker cannot invent the roster. Omitting both preset and roster
+fails with `ROSTER_REQUIRED`. `allow_controller_owned_topology` is not a
+parameter of the MCP tool. Owner descriptions belong in `request.owner_context`,
+one entry per line, tagged `owner_stated`, `inferred_by_client`, or
+`derived_from_session` with `source_ref`. Local audit paths go in
+`request.local_sources`; workers never receive filesystem paths. Mutating tools
+need a fresh `idempotency_key` for the intended operation. Poll `get_research`
+no faster than `poll_after_ms`. While a run is active the ledger is the
+record; when it is terminal, consume `final/research-record.v1.json`, not
+`report.md`. `continue_research` ingests that record as
+`prior_research_record`. A continuation that omits `usage_budget` inherits
+the parent run's explicit `max_total_tokens` in full: the sealed budget is
+per run, so tokens the parent already spent are not subtracted, and the
+sealed `ceiling_source` stays `explicit`. CLI `continue --max-total-tokens`
+(or a `usage_budget` on the request) sets another ceiling. The continue
+response field `usage_ceiling.warning` is set when that choice drops the
+parent's explicit ceiling, or when an explicit parent ceiling cannot be
+read. A parent whose ceiling is the documented default leaves the
+continuation on that default. Social content is a discovery signal, not final
+authority. `BATCH` is the legacy wire name for `BATCHES`.
 
-**CLI.** `research-swarm start --roster` is required. There is no
-`research-swarm resolve-roster` verb. Produce `roster.v2` through MCP, or
-assemble JSON that `research_swarm.roster.validate_roster` would accept, and
-pass it as an object, `@path`, or `-` on stdin.
+**CLI.** `research-swarm start --roster` is required unless `--preset` expands
+one. There is no `research-swarm resolve-roster` verb. Produce `roster.v2`
+with `research-swarm mcp --advanced`, or assemble JSON that
+`research_swarm.roster.validate_roster` would accept, and pass it as an object,
+`@path`, or `-` on stdin. `--preset` is the short path for a shipped preset.
+
+## Team presets
+
+A preset is a frozen roster plus a request skeleton for one topology
+(currently PANEL), and "team" in `team-preset.v1` is unrelated to the TEAM
+topology of [issue #60](https://github.com/akivavh/argus-research-swarm/issues/60).
+
+A `team-preset.v1` catalog object bundles roster members, a request skeleton,
+owner-input questions, a default `usage_budget`, and the output language.
+It is a sibling of `panel-template.v1`: versioned, pinned by `content_sha256`,
+never host-executed instructions. `panel-template.v1` still needs per-run
+`member_focus` and a hand-written request; a preset does not.
+
+`capabilities().team_presets.ids` lists what is loaded, and
+`capabilities().team_presets.use_when` is one line per id (the same line
+`list_presets` puts on each row). CLI `presets list|show`
+and MCP `list_presets` / `get_preset` read the same catalog. Shipped profiles
+under `catalogs/team-presets/` register into the live profile registry on first
+use.
+
+**One call.** `research-swarm start --preset everyday-decision --question "..."`
+or MCP `start_research(..., preset="everyday-decision")`. Intake expands the
+preset to an exact `roster.v2` and a full request. The sealed `request.v1.json`
+carries `preset.preset_id`, `preset.version` and `preset.content_sha256`, so a
+later preset edit cannot alter a past run. `research-swarm estimate --preset`
+expands first; no roster file is required.
+
+**Questionnaire pause.** `owner_inputs` marked `required` that are absent from
+`--owner-input` / `owner_inputs` / `owner_context`, and without `--per-case`,
+create the run in `WAITING_FOR_INPUT` with one `pending_input_requests` row
+per missing field (`InputRequestKind.OWNER_INPUT`) **before any provider
+call**. Answer with `provide_research_input`, then `resume_research`. With
+`--per-case` the run dispatches immediately and each missing field becomes a
+constraint to answer per case and list as a gap.
+
+**Brief.** A COMPLETED preset run writes `final/brief.md` in the preset
+language: the decision, the deliverable table with sourced figures, the
+cheaper option, what to check before buying, sources with dates, and an
+explicit not-verified list. The header states it is a derivation of the
+sealed contract. `followup_required` rows render as checks before deciding,
+not as failure. `report.md` and the contract are unchanged. The receipt
+counts `capability_usage.search_result_urls_seen`. A follow-up turn is
+first-class: `continue_research` with the prior record.
+
+**Partial roster.** Preset members are non-substitutable. If a lens exhausts
+the empty-lens retry cap of 5, the run parks `WAITING_FOR_INPUT` with kind
+`PARTIAL_ROSTER` (`accept_partial` or `retry_member`). Runs without a preset
+continue and seal `COMPLETED` with `roster_delivery` and a
+`ROSTER PARTIALLY DELIVERED` banner on `report.md` / `brief.md`. There is no
+`COMPLETED_WITH_ISSUES` terminal state; `get_research` exposes
+`roster_delivery` so a client does not parse `failed_branches`.
+
+Shipped: `everyday-decision` (four lenses: `PRIMARY_DOC_ANALYSIS`,
+`QUANTITATIVE_ANALYSIS` market, `QUANTITATIVE_ANALYSIS` cost/alternatives,
+`ADVERSARIAL_CHECK`; default ceiling 10 M tokens). Also
+`source-first-question`, `capability-audit`, and `option-comparison`
+(three lenses each, default ceiling 6 M tokens). Their `starter_queries` are
+`{question}` and `{owner:key}` placeholders. Intake replaces them from the
+question and the supplied owner inputs, and drops a query whose owner key was
+not supplied, so an example from another topic is not a roster seed. Also `contract-dispute`
+(four lenses: statutes and regulator pages, the provider's own terms,
+dated user outcomes, and an adversarial verifier; owner inputs
+`jurisdiction`, `provider`, `contract_dates`, `promised_vs_written`,
+`as_of`; default ceiling 6 M tokens). Its starter queries do not ask for
+shop listings. The preset tells the owner to redact names, contract
+numbers, and addresses; the lenses do not need them. The verifier must
+open the provider's primary document, including the withdrawal notice,
+before accepting a third-party claim about that provider. `XSearch` is on the
+community or user-report lens of those presets, not on every lens.
+Authoring template: [`templates/team-preset.template.json`](../templates/team-preset.template.json).
 
 **Python.** `ResearchService.start_research` is the same gate. The one exception
 is documented under [AUTO](#auto).
@@ -199,8 +323,10 @@ tree a detached supervisor runs. On Windows the launcher creates the
 supervisor with `Win32_Process.Create` and sets `CurrentDirectory` to the
 caller's cwd, so `python -m research_swarm` imports that tree. The supervisor
 then compares its `engine_identity` with the snapshot sealed at creation and
-refuses `ENGINE_IDENTITY_MISMATCH` if they differ — the run stays `QUEUED`
-and the provider is not called.
+refuses `ENGINE_IDENTITY_MISMATCH` if they differ — a run that is still
+`QUEUED` stays `QUEUED` and the provider is not called. A run that had
+already left `QUEUED` is sealed and moves to `BLOCKED`; see
+[Upgrading Argus with runs in flight](TROUBLESHOOTING.md#upgrading-argus-with-runs-in-flight).
 
 Launch from the worktree whose commit should execute. `engine.commit` on the
 receipt is that tree's HEAD, not the editable checkout's. See
@@ -241,9 +367,11 @@ reason not to. How mismatch is handled:
 - `lots` are validated at intake against **request** `mode`
   (`research_swarm.intake` → `normalize_lots`). `PANEL` and `SINGLE` reject
   `lots` there (`LOTS_ONLY_FOR_BATCHES`).
-- `start_research` then re-checks `lots` against **roster topology**, but only
-  when `local_sources` is non-empty. A BATCHES roster with local files and no
-  lots fails with `LOTS_REQUIRED`.
+- `start_research` re-checks `lots` against **roster topology**. A BATCHES
+  roster with no `lots` fails with `LOTS_REQUIRED` before the run is created,
+  including web retrieval and a request with no `local_sources`. The message
+  names each `member_id`. A BATCHES roster that brings local files and no lots
+  still fails with the same code.
 - Request `mode: AUTO` on a worker that is not on the `NONE` tool contract
   injects the AUTO collection overlay (`research_swarm.provider`). That overlay
   is about recall, not about growing the team.
@@ -284,14 +412,20 @@ worker ceiling is the grok-4.6 input budget of 475 424 tokens (the
 `[input_too_large]` figure observed 2026-08-28/29). A lot that does not fit
 fails at intake naming that lot (`LOT_EXCEEDS_WORKER_BUDGET`). A lot worker is
 `ASSIGNED` when the lot lists `seed_urls` (fetch those URLs, no search) and
-`NONE` when `seed_urls` is empty. See the README BATCHES section for the
-token-ceiling detail.
+`NONE` when `seed_urls` is empty. Each ASSIGNED invocation allows WebFetch
+only for the lot's hosts (`--allow WebFetch(domain:<host>)` plus
+`--deny WebFetch(*)`). Off-lot WebFetch that still happens is dropped from
+evidence and recorded on the provider receipt (`assigned_fetch_audit`); the
+lens merges when in-lot evidence remains. A CLI-denied off-host fetch is not
+a completed fetch. Pagination of an assigned URL (same origin and path, same
+query plus `cursor` / `page`) is in-lot. WebSearch, XSearch, and MCP under
+ASSIGNED still fail (`TRACE_TOOL_POLICY_VIOLATION`).
+See the README BATCHES section for the token-ceiling detail.
 
-BATCHES without `local_sources` and without `lots` is not a path this page
-treats as verified. The service-layer `LOTS_REQUIRED` check runs only when
-`local_sources` is non-empty. Do not assume a lot-less BATCHES roster
-partitions anything: without `lots`, lot workers receive empty assigned
-documents and empty assigned URLs (`ResearchController.execute`).
+A BATCHES roster without `lots` is rejected at intake (`LOTS_REQUIRED`) before
+a run exists, including `retrieval: web` and any request with no
+`local_sources`. The error names the `member_id`s and says each lot must
+declare `seed_urls` or local documents.
 
 ## AUTO
 
@@ -613,6 +747,35 @@ plans up to eight in total, with no per-lens ceiling). A key left out of the
 budget object defaults to `0`, so a partial budget is fail-closed. All zeros
 remains off, and the receipt echoes `null` where a cap was declared absent.
 
+## Adversarial verification
+
+Omitted `verification` is off. `mode: adversarial` is an optional post-merge
+wave: sampled unique propositions (#125), packed into a few verifier attempts
+(not one call per claim). The verifier profile is pinned on the request and
+must differ from discovery roster profiles; it does not change panel width.
+
+Receipt layers stay separate. `pre_verification` is the #137 vector plus
+`n_web_exclusive` from before the wave. `verification.survival` reports
+confirmed/refuted/unverifiable **among sampled claims**. Unsamped claims are
+coverage (`unsampled`, `coverage`), not refuted. `confirmed` and `refuted`
+require a retrieved source on the verifier attempt; otherwise the host records
+`unverifiable`. `verification_class` (`only_x` / `x_verified_web` / `only_web`)
+is a reporting stratum, not a truth proxy. The frozen contract schema is
+unchanged: verdicts are strings in `synthesis.limitations`.
+
+```json
+{
+  "verification": {
+    "mode": "adversarial",
+    "sample": {"max_claims": 8},
+    "budget": {"max_attempts": 2, "max_claims_per_attempt": 4},
+    "profile_id": "verifier-profile",
+    "profile_version": "1.0.0",
+    "profile_content_sha256": "<64-hex>"
+  }
+}
+```
+
 ## Capability usage
 
 Every sealed `final/run-receipt.v1.json` carries a derived `capability_usage`
@@ -622,12 +785,24 @@ on `tool_policy`. The block answers, per run, whether each authorised surface
 was used: `WebSearch` / `WebFetch` / `XSearch`, paper-search MCP tools, lens
 `branch_proposals` (emitted / executed / skipped), `continue_research` depth,
 owner questions, whether a `tool_policy` was applied, requested vs effective
-mode, source kinds including PDF local files, and TEAM (available only on a
-`CLIENT_SELECTED` TEAM run; PANEL/BATCHES keep `available: false`).
+mode, source kinds including PDF local files, TEAM (available only on a
+`CLIENT_SELECTED` TEAM run; PANEL/BATCHES keep `available: false`),
+and `search_result_urls_seen` (unique URLs returned by WebSearch/XSearch
+before any fetch). The block also copies `roster_delivery` from the receipt.
 
 A receipt sealed before this field is still auditable: `research-swarm campaign
 audit` derives the same block from `runtime/events.v1.jsonl` and marks
 `derived_from_events`.
+
+## Receipts
+
+Every sealed `final/run-receipt.v1.json` carries `roster_delivery`
+(`roster-delivery.v1`): `declared`, `merged`, and `lost_members`. The count
+is MERGED member branches versus the sealed roster, never completed
+attempts. A full panel has `lost_members: []`. The same block is copied onto
+`capability_usage` and onto MCP `get_research`. When anyone is missing,
+`report.md` and `brief.md` open with `ROSTER PARTIALLY DELIVERED`. There is
+no `COMPLETED_WITH_ISSUES` terminal state.
 
 ```text
 research-swarm campaign audit RUN_ID [RUN_ID ...]
@@ -695,6 +870,35 @@ template requires, so a campaign that skips this arm still has to write them
 by hand — and that is the failure mode this page exists to stop.
 
 ## Self-improvement loop
+
+**Owner policy, 2026-09-12 (not runtime enforcement):** new research in this
+project must address Argus itself, focused on the unresolved decision in the
+specific issue. Before spending, record that question, the evidence that could
+change the decision, the acceptance criterion, marginal value and estimated
+cost. Reuse prior evidence and offline evaluation when sufficient. The current
+weekly allowance ceiling is 80% total used, not a spending target; this policy
+does not schedule or authorize repeated runs.
+
+Before proposing new machinery, inventory existing Argus artifacts and compare
+native mechanisms, official documentation and maintained public implementations
+for the same problem. Retain sources through the swarm for decision support;
+record reuse, compatibility, maintenance/license constraints and the actual gap.
+Search for counterevidence as well as support. Reuse, adaptation, no build and
+inconclusive are valid outcomes; failure to find an implementation is not proof
+of absence. Adapt roles and instructions to the issue. Heavy web output can be
+an initial lead set, but cannot replace retained evidence or canary validation.
+The native copy path (conversation `load-responses` JSON preferred; Markdown
+export omits agents and queries; PDF as image backup) is
+[`templates/heavy-web-handoff.md`](../templates/heavy-web-handoff.md). Do not
+edit existing grok.com custom agents in place; add dedicated ones and restore
+the prior team selection. Refs #158.
+
+Design-law research is paused by the owner. Existing sealed results remain
+historical evidence. Changing to an issue-focused topic requires a comparable
+reference for that topic before claiming improvement; do not pair it with an
+old design-law cell. A live canary must exercise the affected behavior: a report
+about Argus alone does not demonstrate that the implementation works. Report
+evidence, decision, limitations and pause/completion status on the issue.
 
 `research-swarm loop` is a host loop, not a research run. The cheap gate is
 the suite. The expensive gate is a **comparable metric**, not “COMPLETED with
@@ -780,10 +984,25 @@ Terminal states include COMPLETED, FAILED, BLOCKED, CANCELLED. FAILED and
 BLOCKED usually keep the ledger; see
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md#reprocessing-a-failed-run).
 
-Canonical product: `final/research-record.v1.json`. Also present:
-`final/claims.json`, `final/sources.json`, `final/gaps.json`,
-`final/run-receipt.v1.json`. `verify_run` checks the seal; it is not a
-substitute for reading claims and sources.
+`cancel_research` sets `cancel_requested`. A live supervisor terminates that
+run's in-flight worker process tree within about one second; the termination
+call is bounded by 30 seconds. The run seals `CANCELLED` without waiting for
+the attempt, and each cut attempt keeps the usage flushed before the cut.
+`get` keeps showing `cancel_requested`. When the supervisor lease is missing
+or expired, the next `get` or `list` seals `CANCELLED` and does not start workers.
+
+Canonical product: `final/research-record.v1.json`. Read its `claims`, `sources`,
+and `gaps` arrays; these are not separate JSON files. Terminal finalization also
+writes `final/controller-result.v1.json`, `final/report.md`, and
+`final/run-receipt.v1.json`. A COMPLETED preset run adds `final/brief.md`.
+`final/shared-research-contract.v1.json` is present only when a contract was
+emitted; `final/issue-packet.md` is written when branches failed.
+
+A CANCELLED run's record keeps the accumulated claims, sources, evidence, gaps,
+and follow-ups, including work from members that finished before cancellation.
+It does not imply every member finished. Without an emitted contract, its
+`synthesis` is `null`; cancellation does not mean an empty ledger. `verify_run`
+checks the seal; it is not a substitute for reading claims and sources.
 
 ## What this page does not settle
 

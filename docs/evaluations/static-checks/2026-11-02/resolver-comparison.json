@@ -1,0 +1,585 @@
+{
+  "7d": [
+    {
+      "name": "anyio",
+      "without_cutoff": [
+        "4.16.0"
+      ],
+      "with_cutoff": [
+        "4.15.1"
+      ]
+    },
+    {
+      "name": "authlib",
+      "without_cutoff": [
+        "1.9.2"
+      ],
+      "with_cutoff": [
+        "1.9.1"
+      ]
+    },
+    {
+      "name": "cachetools",
+      "without_cutoff": [
+        "7.2.8"
+      ],
+      "with_cutoff": [
+        "7.2.5"
+      ]
+    },
+    {
+      "name": "ctranslate2",
+      "without_cutoff": [
+        "4.8.5"
+      ],
+      "with_cutoff": [
+        "4.8.4"
+      ]
+    },
+    {
+      "name": "cyclopts",
+      "without_cutoff": [
+        "5.3.3"
+      ],
+      "with_cutoff": [
+        "5.3.0"
+      ]
+    },
+    {
+      "name": "dnspython",
+      "without_cutoff": [
+        "2.9.1"
+      ],
+      "with_cutoff": [
+        "2.9.0"
+      ]
+    },
+    {
+      "name": "filelock",
+      "without_cutoff": [
+        "4.2.7"
+      ],
+      "with_cutoff": [
+        "4.2.4"
+      ]
+    },
+    {
+      "name": "hf-xet",
+      "without_cutoff": [
+        "1.8.0"
+      ],
+      "with_cutoff": [
+        "1.7.0"
+      ]
+    },
+    {
+      "name": "huggingface-hub",
+      "without_cutoff": [
+        "2.4.0"
+      ],
+      "with_cutoff": [
+        "2.3.0"
+      ]
+    },
+    {
+      "name": "onnxruntime",
+      "without_cutoff": [
+        "1.31.1"
+      ],
+      "with_cutoff": [
+        "1.31.0"
+      ]
+    },
+    {
+      "name": "opentelemetry-api",
+      "without_cutoff": [
+        "1.45.2"
+      ],
+      "with_cutoff": [
+        "1.45.1"
+      ]
+    },
+    {
+      "name": "platformdirs",
+      "without_cutoff": [
+        "4.14.3"
+      ],
+      "with_cutoff": [
+        "4.13.5"
+      ]
+    },
+    {
+      "name": "pydantic",
+      "without_cutoff": [
+        "2.14.2"
+      ],
+      "with_cutoff": [
+        "2.14.1"
+      ]
+    },
+    {
+      "name": "pydantic-core",
+      "without_cutoff": [
+        "2.50.2"
+      ],
+      "with_cutoff": [
+        "2.50.1"
+      ]
+    },
+    {
+      "name": "pydantic-settings",
+      "without_cutoff": [
+        "2.16.2"
+      ],
+      "with_cutoff": [
+        "2.16.1"
+      ]
+    },
+    {
+      "name": "pypdf",
+      "without_cutoff": [
+        "6.21.4"
+      ],
+      "with_cutoff": [
+        "6.21.2"
+      ]
+    },
+    {
+      "name": "pytest",
+      "without_cutoff": [
+        "9.2.0"
+      ],
+      "with_cutoff": [
+        "9.1.1"
+      ]
+    },
+    {
+      "name": "python-multipart",
+      "without_cutoff": [
+        "0.0.33"
+      ],
+      "with_cutoff": [
+        "0.0.32"
+      ]
+    },
+    {
+      "name": "websockets",
+      "without_cutoff": [
+        "17.4"
+      ],
+      "with_cutoff": [
+        "17.3"
+      ]
+    },
+    {
+      "name": "yt-dlp",
+      "without_cutoff": [
+        "2026.10.26"
+      ],
+      "with_cutoff": [
+        "2026.10.21"
+      ]
+    }
+  ],
+  "30d": [
+    {
+      "name": "anyio",
+      "without_cutoff": [
+        "4.16.0"
+      ],
+      "with_cutoff": [
+        "4.15.1"
+      ]
+    },
+    {
+      "name": "authlib",
+      "without_cutoff": [
+        "1.9.2"
+      ],
+      "with_cutoff": [
+        "1.8.0"
+      ]
+    },
+    {
+      "name": "beartype",
+      "without_cutoff": [
+        "0.23.1"
+      ],
+      "with_cutoff": [
+        "0.22.9"
+      ]
+    },
+    {
+      "name": "cachetools",
+      "without_cutoff": [
+        "7.2.8"
+      ],
+      "with_cutoff": [
+        "7.2.0"
+      ]
+    },
+    {
+      "name": "caio",
+      "without_cutoff": [
+        "0.12.10"
+      ],
+      "with_cutoff": [
+        "0.12.9"
+      ]
+    },
+    {
+      "name": "certifi",
+      "without_cutoff": [
+        "2026.10.23"
+      ],
+      "with_cutoff": [
+        "2026.7.22"
+      ]
+    },
+    {
+      "name": "ctranslate2",
+      "without_cutoff": [
+        "4.8.5"
+      ],
+      "with_cutoff": [
+        "4.8.2"
+      ]
+    },
+    {
+      "name": "cyclopts",
+      "without_cutoff": [
+        "5.3.3"
+      ],
+      "with_cutoff": [
+        "5.1.1"
+      ]
+    },
+    {
+      "name": "dnspython",
+      "without_cutoff": [
+        "2.9.1"
+      ],
+      "with_cutoff": [
+        "2.8.0"
+      ]
+    },
+    {
+      "name": "fastmcp",
+      "without_cutoff": [
+        "4.1.1"
+      ],
+      "with_cutoff": [
+        "4.0.10"
+      ]
+    },
+    {
+      "name": "fastmcp-slim",
+      "without_cutoff": [
+        "4.1.1"
+      ],
+      "with_cutoff": [
+        "4.0.10"
+      ]
+    },
+    {
+      "name": "filelock",
+      "without_cutoff": [
+        "4.2.7"
+      ],
+      "with_cutoff": [
+        "4.0.9"
+      ]
+    },
+    {
+      "name": "griffelib",
+      "without_cutoff": [
+        "2.4.1"
+      ],
+      "with_cutoff": [
+        "2.3.0"
+      ]
+    },
+    {
+      "name": "hf-xet",
+      "without_cutoff": [
+        "1.8.0"
+      ],
+      "with_cutoff": [
+        "1.6.0"
+      ]
+    },
+    {
+      "name": "httpcore2",
+      "without_cutoff": [
+        "2.16.0"
+      ],
+      "with_cutoff": [
+        "2.13.1"
+      ]
+    },
+    {
+      "name": "httpx2",
+      "without_cutoff": [
+        "2.16.0"
+      ],
+      "with_cutoff": [
+        "2.13.1"
+      ]
+    },
+    {
+      "name": "huggingface-hub",
+      "without_cutoff": [
+        "2.4.0"
+      ],
+      "with_cutoff": [
+        "1.33.0"
+      ]
+    },
+    {
+      "name": "importlib-metadata",
+      "without_cutoff": [
+        "10.1.0"
+      ],
+      "with_cutoff": [
+        "9.0.1"
+      ]
+    },
+    {
+      "name": "iniconfig",
+      "without_cutoff": [
+        "2.3.1"
+      ],
+      "with_cutoff": [
+        "2.3.0"
+      ]
+    },
+    {
+      "name": "joserfc",
+      "without_cutoff": [
+        "1.7.7"
+      ],
+      "with_cutoff": [
+        "1.7.5"
+      ]
+    },
+    {
+      "name": "more-itertools",
+      "without_cutoff": [
+        "11.2.1"
+      ],
+      "with_cutoff": [
+        "11.1.0"
+      ]
+    },
+    {
+      "name": "numpy",
+      "without_cutoff": [
+        "2.4.6",
+        "2.5.4"
+      ],
+      "with_cutoff": [
+        "2.4.6",
+        "2.5.3"
+      ]
+    },
+    {
+      "name": "onnxruntime",
+      "without_cutoff": [
+        "1.31.1"
+      ],
+      "with_cutoff": [
+        "1.30.0"
+      ]
+    },
+    {
+      "name": "opentelemetry-api",
+      "without_cutoff": [
+        "1.45.2"
+      ],
+      "with_cutoff": [
+        "1.45.0"
+      ]
+    },
+    {
+      "name": "platformdirs",
+      "without_cutoff": [
+        "4.14.3"
+      ],
+      "with_cutoff": [
+        "4.12.2"
+      ]
+    },
+    {
+      "name": "pluggy",
+      "without_cutoff": [
+        "1.7.0"
+      ],
+      "with_cutoff": [
+        "1.6.0"
+      ]
+    },
+    {
+      "name": "pycparser",
+      "without_cutoff": [
+        "3.12"
+      ],
+      "with_cutoff": [
+        "3.0"
+      ]
+    },
+    {
+      "name": "pydantic",
+      "without_cutoff": [
+        "2.14.2"
+      ],
+      "with_cutoff": [
+        "2.13.5"
+      ]
+    },
+    {
+      "name": "pydantic-core",
+      "without_cutoff": [
+        "2.50.2"
+      ],
+      "with_cutoff": [
+        "2.46.5"
+      ]
+    },
+    {
+      "name": "pydantic-settings",
+      "without_cutoff": [
+        "2.16.2"
+      ],
+      "with_cutoff": [
+        "2.15.0"
+      ]
+    },
+    {
+      "name": "pypdf",
+      "without_cutoff": [
+        "6.21.4"
+      ],
+      "with_cutoff": [
+        "6.19.0"
+      ]
+    },
+    {
+      "name": "pytest",
+      "without_cutoff": [
+        "9.2.0"
+      ],
+      "with_cutoff": [
+        "9.1.1"
+      ]
+    },
+    {
+      "name": "python-multipart",
+      "without_cutoff": [
+        "0.0.33"
+      ],
+      "with_cutoff": [
+        "0.0.32"
+      ]
+    },
+    {
+      "name": "rpds-py",
+      "without_cutoff": [
+        "2026.9.1"
+      ],
+      "with_cutoff": [
+        "2026.6.3"
+      ]
+    },
+    {
+      "name": "soupsieve",
+      "without_cutoff": [
+        "2.10",
+        "3.0.4"
+      ],
+      "with_cutoff": [
+        "2.10"
+      ]
+    },
+    {
+      "name": "sse-starlette",
+      "without_cutoff": [
+        "3.6.0"
+      ],
+      "with_cutoff": [
+        "3.5.0"
+      ]
+    },
+    {
+      "name": "starlette",
+      "without_cutoff": [
+        "1.10.0"
+      ],
+      "with_cutoff": [
+        "1.7.0"
+      ]
+    },
+    {
+      "name": "tokenizers",
+      "without_cutoff": [
+        "0.23.3"
+      ],
+      "with_cutoff": [
+        "0.23.2"
+      ]
+    },
+    {
+      "name": "truststore",
+      "without_cutoff": [
+        "0.10.5"
+      ],
+      "with_cutoff": [
+        "0.10.4"
+      ]
+    },
+    {
+      "name": "typer",
+      "without_cutoff": [
+        "0.27.3"
+      ],
+      "with_cutoff": [
+        "0.27.2"
+      ]
+    },
+    {
+      "name": "uncalled-for",
+      "without_cutoff": [
+        "0.4.1"
+      ],
+      "with_cutoff": [
+        "0.4.0"
+      ]
+    },
+    {
+      "name": "websockets",
+      "without_cutoff": [
+        "17.4"
+      ],
+      "with_cutoff": [
+        "17.1"
+      ]
+    },
+    {
+      "name": "yt-dlp",
+      "without_cutoff": [
+        "2026.10.26"
+      ],
+      "with_cutoff": [
+        "2026.8.19"
+      ]
+    },
+    {
+      "name": "zipp",
+      "without_cutoff": [
+        "4.1.2"
+      ],
+      "with_cutoff": [
+        "4.1.0"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "sessionUpdate": "tool_call_update",
+  "toolCallId": "call-afe4af34-12f4-49f5-a685-aca62c6b51a2-27",
+  "kind": "fetch",
+  "title": "Fetch: https://shipping.amazon.com/features/dangerous-goods",
+  "locations": [],
+  "rawInput": {
+    "variant": "WebFetch",
+    "url": "https://shipping.amazon.com/features/dangerous-goods"
+  },
+  "_meta": {
+    "x.ai/tool": {
+      "version": 1,
+      "name": "web_fetch",
+      "kind": "web_fetch",
+      "namespace": "grok_build",
+      "label": "Web Fetch",
+      "read_only": true
+    }
+  }
+}

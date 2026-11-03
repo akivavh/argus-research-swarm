@@ -28,6 +28,8 @@ Runs: `rs_01M1PK5914F6X9A8RPPP24R5CP`, `rs_01M1PK59Y9QQ12Y0S6N2ZBPK4Y`, `rs_01M1
 
 `start` / `create` prints `context_budget.share_of_budget` (estimator `canonical_bytes/3` of that projection). Optional request field `context_budget.warn_threshold` (0–1, default 0.25) is sealed on the request; start and the receipt both read that stored value. The CLI env `RESEARCH_SWARM_CONTEXT_BUDGET_WARN_THRESHOLD` is only a default when constructing a request from flags. At or above the sealed threshold it warns and suggests splitting the material by lens (`focus`) or trimming it. It does not refuse. The 25 % warning is the brake, not the goal: stay below it by attaching only the own, central files; do not fill the share with public material.
 
+Prior web research (Heavy or similar) is untrusted operator text, not a sealed record. Put already-located public URLs in `seed_urls` and the selected export in `local_sources`; start a new run. Prefer the conversation `load-responses` JSON (agents + queries); grok.com Markdown omits those. Keep a PDF only as backup. Do not paste a UI source counter or the raw search-hit list. Recipe: [`templates/heavy-web-handoff.md`](heavy-web-handoff.md). Do not `continue_research` from a chat. Refs #158.
+
 ## 3. Search shape
 
 Choose from measured data, not from a default:

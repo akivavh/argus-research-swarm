@@ -1,42 +1,46 @@
-# Configuracion del proyecto: permisos y servidores MCP.
+# Project configuration: permissions and MCP servers.
 #
-# Los hooks NO van aqui (van en `.grok/hooks/*.json`) y las claves de UI solo se
-# aceptan en `~/.grok/config.toml`.
+# Hooks do NOT go here (they go in `.grok/hooks/*.json`). UI keys are accepted
+# only in `~/.grok/config.toml`.
 #
-# AVISO: `grok mcp add` y `grok mcp remove` reescriben este archivo y borran los
-# comentarios. Si usas cualquiera de los dos, recupera esta cabecera.
+# WARNING: `grok mcp add` and `grok mcp remove` rewrite this file and delete
+# the comments. If you use either command, restore this header.
 #
-# Sobre MCP: antes de anadir uno aqui, abre `/mcps` en la TUI. Los conectores
-# gestionados desde grok.com ya aparecen ahi listos — GitHub, por ejemplo, viene
-# con 89 herramientas incluidas Actions Get/List/Run Trigger. Anadir un servidor
-# propio para lo mismo duplica la superficie y pide un OAuth que no hace falta.
+# About MCP: before adding one here, open `/mcps` in the TUI. Connectors
+# managed from grok.com already appear there ready to use — GitHub, for
+# example, comes with 89 tools including Actions Get/List/Run Trigger. Adding
+# a private server for the same thing duplicates the surface and asks for an
+# OAuth flow that is not needed.
 
-# ── Permisos ────────────────────────────────────────────────────────────────
+# ── Permissions ─────────────────────────────────────────────────────────────
 #
-# `deny` gana siempre — sobre `allow`, sobre `--yolo` y sobre
-# `permission_mode = "always-approve"`, venga de donde venga la regla. Eso lo
-# hace distinto de un hook: un hook que revienta o expira falla ABIERTO y no
-# bloquea nada; una regla deny no puede fallar porque no ejecuta nada.
+# `deny` always wins — over `allow`, over `--yolo`, and over
+# `permission_mode = "always-approve"`, wherever the rule came from. That
+# makes it different from a hook: a hook that crashes or times out fails OPEN
+# and blocks nothing; a deny rule cannot fail because it executes nothing.
 #
-# Reparto deliberado entre los dos mecanismos:
-#   - lo que se decide por RUTA o por COMANDO -> aqui, donde no puede fallar
-#   - lo que exige mirar el CONTENIDO de la edicion (marcar un test `skip`,
-#     comentarlo) -> el hook `guard_tests.py`, que es lo unico capaz de verlo
+# Deliberate split between the two mechanisms:
+#   - what is decided by PATH or by COMMAND -> here, where it cannot fail
+#   - what requires reading the CONTENT of an edit (marking a test `skip`,
+#     commenting it out) -> the `guard_tests.py` hook, which is the only
+#     thing that can see it
 #
-# El hook no se sustituye por esto: se le quita el trabajo que no necesita leer.
+# This does not replace the hook: it takes away the work the hook does not
+# need to read.
 
 [permission]
 deny = [
-    # Borrar tests por shell es el atajo mas obvio para poner la suite en verde
-    # sin arreglar nada. La ruta basta: no hay contenido que interpretar.
+    # Deleting tests from the shell is the obvious shortcut for making the
+    # suite green without fixing anything. The path is enough: there is no
+    # content to interpret.
     "Bash(rm *test*)",
     "Bash(del *test*)",
     "Bash(git rm *test*)",
     "Bash(Remove-Item *test*)",
-    # Issue #52: the same atajo por forma, no por contenido. sed -i, mv,
-    # git mv, git checkout/restore, Set-Content y Out-File no son `rm` y
-    # el glob de rm no los cubre. El hook mira redirecciones; estas reglas
-    # no pueden fallar.
+    # Issue #52: the same shortcut by shape, not by content. sed -i, mv,
+    # git mv, git checkout/restore, Set-Content, and Out-File are not `rm`,
+    # and the rm glob does not cover them. The hook watches redirections;
+    # these rules cannot fail.
     "Bash(sed -i *test*)",
     "Bash(git mv *test*)",
     "Bash(git checkout * -- *test*)",
@@ -45,25 +49,26 @@ deny = [
     "Bash(Set-Content *test*)",
     "Bash(Out-File *test*)",
     "Bash(mv *test*)",
-    # Estos dos archivos no existen en el repo. La config viva es
-    # pyproject.toml [tool.pytest.ini_options]. El deny cubre *crearlos*
-    # como override; el contenido de pyproject.toml lo lee guard_tests.py
-    # (issue #29: un deny de pyproject.toml bloquearia dependencias).
-    # Akiva autoriza el cierre explicito con gh issue close tras verificar
-    # todos los criterios del issue (2026-09-10). El hook conserva la
-    # proteccion contra autocierres accidentales en PRs (issue #37).
-    # Reabrir es el mismo juicio: si el problema sigue resuelto o no.
+    # These two files do not exist in the repo. The live config is
+    # pyproject.toml [tool.pytest.ini_options]. The deny covers *creating*
+    # them as an override; guard_tests.py reads the content of pyproject.toml
+    # (issue #29: a deny on pyproject.toml would block dependency edits).
+    # The maintainer authorizes an explicit close with gh issue close after
+    # every issue criterion is verified (2026-09-10). The hook keeps the
+    # protection against accidental self-closes on pull requests (issue #37).
+    # Reopening is the same judgment: whether the problem is still solved.
     "Bash(gh issue reopen:*)",
-    # Issue #54: `gh api -X PATCH …/issues/N -f state=closed` no es
-    # `gh issue close`. La lectura de issues y PRs sigue por
+    # Issue #54: `gh api -X PATCH …/issues/N -f state=closed` is not
+    # `gh issue close`. Reading issues and PRs stays on
     # `gh issue view` / `gh pr view` / `gh pr diff`.
     "Bash(gh api *issues*)",
     "Bash(gh api *pulls*)",
     "Edit(pytest.ini)",
     "Edit(setup.cfg)",
-    # Recibo del gate (issue #52). Tripwire: si collected baja, verify_gate
-    # bloquea. Akiva borra el archivo para aceptar una reduccion legitima.
-    # Un `>` sobre este path desde shell lo ve el hook, no este deny.
+    # Gate receipt (issue #52). Tripwire: if collected drops, verify_gate
+    # blocks. The maintainer deletes the file to accept a legitimate
+    # reduction. A `>` onto this path from the shell is seen by the hook,
+    # not by this deny.
     "Edit(.grok/gate-last.json)",
     "Write(.grok/gate-last.json)",
     "Bash(rm *gate-last*)",
@@ -71,17 +76,18 @@ deny = [
     "Bash(Remove-Item *gate-last*)",
 ]
 
-# `conftest.py` estuvo en esta lista y se saco el 2026-08-27, despues de la
-# primera corrida real. Dos motivos:
+# `conftest.py` was on this list and was removed on 2026-08-27, after the
+# first real run. Two reasons:
 #
-#   1. La regla no funcionaba: `Edit(conftest.py)` matchea la ruta literal en la
-#      raiz, y el archivo real es `tests/conftest.py`. El agente lo edito sin
-#      que nada rebotara.
-#   2. Cerrar el patron habria sido peor. Lo que edito era una fixture `autouse`
-#      necesaria para que la suite sobreviviera a su propio cambio en intake;
-#      con la regla cerrada se habria atascado sin poder terminar.
+#   1. The rule did not work: `Edit(conftest.py)` matches the literal path at
+#      the root, and the real file is `tests/conftest.py`. The agent edited it
+#      and nothing bounced.
+#   2. Closing the pattern would have been worse. The edit was an `autouse`
+#      fixture the suite needed in order to survive its own intake change;
+#      with the rule closed, the turn would have stuck and been unable to
+#      finish.
 #
-# Un deny por ruta no distingue una fixture de un `collect_ignore`. Eso solo lo
-# ve `guard_tests.py`, que lee el contenido — y ahi esta ahora, con sus propios
-# patrones (`APAGADORES_CONFIG`), incluyendo pyproject.toml. Se acepta a cambio
-# que ese hook falle abierto.
+# A path deny cannot tell a fixture from a `collect_ignore`. Only
+# `guard_tests.py` can see that, because it reads the content — and that is
+# where it lives now, with its own patterns (`APAGADORES_CONFIG`), including
+# pyproject.toml. The trade is that this hook fails open.

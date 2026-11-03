@@ -168,7 +168,7 @@ def test_continue_sealed_panel_keeps_round_two_claims_and_distinct_attempt_ids(
         roster=roster1,
     )
     service.supervise(started["run_id"])
-    round1 = service.get_research(started["run_id"])
+    round1 = service.get_research(started["run_id"], include_record=True)
     assert round1["state"] == "COMPLETED"
     parent_ids = {
         attempt.attempt_id
@@ -192,7 +192,7 @@ def test_continue_sealed_panel_keeps_round_two_claims_and_distinct_attempt_ids(
         roster=roster2,
     )
     service.supervise(continued["run_id"])
-    round2 = service.get_research(continued["run_id"])
+    round2 = service.get_research(continued["run_id"], include_record=True)
     assert round2["state"] == "COMPLETED", round2.get("result")
     record = round2["research_record"]
     texts = {str(row.get("text") or "") for row in record["claims"]}
@@ -275,7 +275,7 @@ def test_continue_merges_child_source_linked_to_parent_source(tmp_path: Path) ->
         roster=roster1,
     )
     service.supervise(started["run_id"])
-    round1 = service.get_research(started["run_id"])
+    round1 = service.get_research(started["run_id"], include_record=True)
     assert round1["state"] == "COMPLETED"
     round1_source_ids = [
         row.get("source_id") for row in (round1["research_record"].get("sources") or [])
@@ -298,7 +298,7 @@ def test_continue_merges_child_source_linked_to_parent_source(tmp_path: Path) ->
         roster=roster2,
     )
     service.supervise(continued["run_id"])
-    round2 = service.get_research(continued["run_id"])
+    round2 = service.get_research(continued["run_id"], include_record=True)
     assert round2["state"] == "COMPLETED", round2.get("result")
     record = round2["research_record"]
     texts = {str(row.get("text") or "") for row in record["claims"]}
@@ -507,6 +507,7 @@ def test_supervisor_death_after_workers_seals_staged_outputs(
         roster=roster,
     )
     original = service.catalog.save_controller_checkpoint
+    injected = False
 
     def die_after_staged(
         run_id: str,
@@ -514,11 +515,13 @@ def test_supervisor_death_after_workers_seals_staged_outputs(
         *args: Any,
         **kwargs: Any,
     ) -> Any:
+        nonlocal injected
         saved = original(run_id, checkpoint, *args, **kwargs)
         attempts = checkpoint.get("attempts") or []
-        if checkpoint.get("staged_results") and any(
+        if not injected and checkpoint.get("staged_results") and any(
             item.get("status") == "COMPLETED" for item in attempts
         ):
+            injected = True
             raise RuntimeError("injected supervisor death after workers")
         return saved
 
@@ -531,6 +534,15 @@ def test_supervisor_death_after_workers_seals_staged_outputs(
     result = terminal["result"]
     assert result["error"]["code"] == "SUPERVISOR_FAILED"
     assert result.get("staged_results") or result.get("attempt_outputs")
+    checkpoint = service.catalog.load_checkpoint(started["run_id"], "owner", "client")
+    assert checkpoint["state"] == "FAILED"
+    assert checkpoint["completed_at"] == result["completed_at"]
+    assert checkpoint["completed_at"]
+    log = (service.catalog.archive(started["run_id"]).path / "runtime/supervisor.log").read_text(encoding="utf-8")
+    assert "Traceback (most recent call last)" in log
+    assert "die_after_staged" in log
+    assert "injected supervisor death after workers" in log
+    assert service.verify_run(started["run_id"])["valid"] is True
 
 
 def test_catalog_source_parent_miss_after_retrieval_does_not_empty_the_seal(
@@ -573,7 +585,7 @@ def test_catalog_source_parent_miss_after_retrieval_does_not_empty_the_seal(
         roster=roster,
     )
     service.supervise(started["run_id"])
-    terminal = service.get_research(started["run_id"])
+    terminal = service.get_research(started["run_id"], include_record=True)
     assert terminal["state"] == "COMPLETED", terminal.get("result")
     error = (terminal.get("result") or {}).get("error") or {}
     assert error.get("code") != "SUPERVISOR_FAILED"

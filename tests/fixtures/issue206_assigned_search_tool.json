@@ -1,0 +1,249 @@
+{
+  "source_run": "rs_01M3YVSK71H2PP3V2KKNB2ZSCN",
+  "source_attempt": "attempt-b9b9cf4d0ed8ba3767d39ad2",
+  "source_note": "One web_fetch call and the search_tool calls from the sealed trace. String fields longer than 240 characters are prefixes only.",
+  "web_fetch_call_id": "call-017c8668-fbd8-4747-88ed-f60f3614d4f3-0",
+  "search_tool_call_id": "call-60c9e47a-8e7c-4b2f-ac53-c0d622465e22-1",
+  "documents": [
+    {
+      "id": "call-017c8668-fbd8-4747-88ed-f60f3614d4f3-0",
+      "name": "web_fetch",
+      "arguments": "{\"url\":\"https://registry.modelcontextprotocol.io/v0/servers?search=research\"}"
+    },
+    {
+      "type": "tool_result",
+      "tool_call_id": "call-017c8668-fbd8-4747-88ed-f60f3614d4f3-0",
+      "content": "{\"servers\":[{\"server\":{\"$schema\":\"https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json\",\"name\":\"ai.avasis/quant-research\",\"description\":\"Crypto backtest statistics: the server owns the trial count, so it cannot be un"
+    },
+    {
+      "id": "call-60c9e47a-8e7c-4b2f-ac53-c0d622465e22-1",
+      "name": "search_tool",
+      "arguments": "{\"query\":\"read file list directory\",\"limit\":10}"
+    },
+    {
+      "type": "tool_result",
+      "tool_call_id": "call-60c9e47a-8e7c-4b2f-ac53-c0d622465e22-1",
+      "content": "{\n  \"results\": [\n    {\n      \"server\": \"paper-search-mcp\",\n      \"tools\": [\n        {\n          \"tool_name\": \"paper-search-mcp__download_biorxiv\",\n          \"description\": \"Download PDF of a bioRxiv paper.\\n\\nArgs:\\n    paper_id: bioRxiv DO"
+    },
+    {
+      "ts": "2026-10-02T17:50:42.555Z",
+      "type": "tool_completed",
+      "tool_name": "web_fetch",
+      "duration_ms": 5238,
+      "outcome": "success",
+      "tool_call_id": "call-017c8668-fbd8-4747-88ed-f60f3614d4f3-0"
+    },
+    {
+      "ts": "2026-10-02T17:50:45.541Z",
+      "type": "tool_started",
+      "tool_name": "search_tool"
+    },
+    {
+      "ts": "2026-10-02T17:50:45.541Z",
+      "type": "permission_requested",
+      "tool_name": "search_tool"
+    },
+    {
+      "ts": "2026-10-02T17:50:45.541Z",
+      "type": "permission_resolved",
+      "tool_name": "search_tool",
+      "decision": "allow",
+      "wait_ms": 0
+    },
+    {
+      "ts": "2026-10-02T17:50:45.550Z",
+      "type": "tool_completed",
+      "tool_name": "search_tool",
+      "duration_ms": 7,
+      "outcome": "success",
+      "tool_call_id": "call-60c9e47a-8e7c-4b2f-ac53-c0d622465e22-1"
+    },
+    {
+      "name": "search_tool",
+      "description": "Find MCP tools by keyword and get their input schemas.\n\nIf the result status is \"partial\", some servers are still connecting.",
+      "parameters": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "description": "Keywords to match against tool names, server names, and descriptions. Include the server name and the action, for example \"linear create issue\".",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum number of results. The default is 5.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255,
+            "default": 5
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call-017c8668-fbd8-4747-88ed-f60f3614d4f3-0",
+      "title": "web_fetch",
+      "rawInput": {
+        "url": "https://registry.modelcontextprotocol.io/v0/servers?search=research"
+      },
+      "_meta": {
+        "x.ai/tool": {
+          "version": 1,
+          "name": "web_fetch",
+          "kind": "web_fetch",
+          "namespace": "grok_build",
+          "label": "Web Fetch",
+          "read_only": true
+        }
+      }
+    },
+    {
+      "toolCallId": "call-017c8668-fbd8-4747-88ed-f60f3614d4f3-0",
+      "title": "web_fetch",
+      "kind": "Other",
+      "status": "Pending"
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-017c8668-fbd8-4747-88ed-f60f3614d4f3-0",
+      "kind": "fetch",
+      "title": "Fetch: https://registry.modelcontextprotocol.io/v0/servers?search=research",
+      "locations": [],
+      "rawInput": {
+        "variant": "WebFetch",
+        "url": "https://registry.modelcontextprotocol.io/v0/servers?search=research"
+      },
+      "_meta": {
+        "x.ai/tool": {
+          "version": 1,
+          "name": "web_fetch",
+          "kind": "web_fetch",
+          "namespace": "grok_build",
+          "label": "Web Fetch",
+          "read_only": true
+        }
+      }
+    },
+    {
+      "toolCallId": "call-017c8668-fbd8-4747-88ed-f60f3614d4f3-0",
+      "status": null
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-017c8668-fbd8-4747-88ed-f60f3614d4f3-0",
+      "status": "completed",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "{\"servers\":[{\"server\":{\"$schema\":\"https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json\",\"name\":\"ai.avasis/quant-research\",\"description\":\"Crypto backtest statistics: the server owns the trial count, so it cannot be un"
+          }
+        }
+      ],
+      "rawOutput": {
+        "type": "WebFetch",
+        "Content": {
+          "url": "https://registry.modelcontextprotocol.io/v0/servers?search=research",
+          "content": "{\"servers\":[{\"server\":{\"$schema\":\"https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json\",\"name\":\"ai.avasis/quant-research\",\"description\":\"Crypto backtest statistics: the server owns the trial count, so it cannot be un",
+          "content_type": "application/json",
+          "status_code": 200,
+          "bytes": 37939
+        }
+      }
+    },
+    {
+      "toolCallId": "call-017c8668-fbd8-4747-88ed-f60f3614d4f3-0",
+      "status": "Completed"
+    },
+    {
+      "sessionUpdate": "tool_call",
+      "toolCallId": "call-60c9e47a-8e7c-4b2f-ac53-c0d622465e22-1",
+      "title": "search_tool",
+      "rawInput": {
+        "query": "read file list directory",
+        "limit": 10
+      },
+      "_meta": {
+        "x.ai/tool": {
+          "version": 1,
+          "name": "search_tool",
+          "kind": "search_tool",
+          "namespace": "grok_build",
+          "label": "Search Tools",
+          "read_only": false
+        }
+      }
+    },
+    {
+      "version": 1,
+      "name": "search_tool",
+      "kind": "search_tool",
+      "namespace": "grok_build",
+      "label": "Search Tools",
+      "read_only": false
+    },
+    {
+      "toolCallId": "call-60c9e47a-8e7c-4b2f-ac53-c0d622465e22-1",
+      "title": "search_tool",
+      "kind": "Other",
+      "status": "Pending"
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-60c9e47a-8e7c-4b2f-ac53-c0d622465e22-1",
+      "kind": "other",
+      "title": "Search tools: \"read file list directory\"",
+      "locations": [],
+      "rawInput": {
+        "variant": "SearchTool",
+        "query": "read file list directory",
+        "limit": 10
+      },
+      "_meta": {
+        "x.ai/tool": {
+          "version": 1,
+          "name": "search_tool",
+          "kind": "search_tool",
+          "namespace": "grok_build",
+          "label": "Search Tools",
+          "read_only": false
+        }
+      }
+    },
+    {
+      "toolCallId": "call-60c9e47a-8e7c-4b2f-ac53-c0d622465e22-1",
+      "status": null
+    },
+    {
+      "sessionUpdate": "tool_call_update",
+      "toolCallId": "call-60c9e47a-8e7c-4b2f-ac53-c0d622465e22-1",
+      "status": "completed",
+      "content": [
+        {
+          "type": "content",
+          "content": {
+            "type": "text",
+            "text": "{\n  \"results\": [\n    {\n      \"server\": \"paper-search-mcp\",\n      \"tools\": [\n        {\n          \"tool_name\": \"paper-search-mcp__download_biorxiv\",\n          \"description\": \"Download PDF of a bioRxiv paper.\\n\\nArgs:\\n    paper_id: bioRxiv DO"
+          }
+        }
+      ],
+      "rawOutput": {
+        "type": "SearchTool",
+        "result_count": 10,
+        "content": "{\n  \"results\": [\n    {\n      \"server\": \"paper-search-mcp\",\n      \"tools\": [\n        {\n          \"tool_name\": \"paper-search-mcp__download_biorxiv\",\n          \"description\": \"Download PDF of a bioRxiv paper.\\n\\nArgs:\\n    paper_id: bioRxiv DO"
+      }
+    },
+    {
+      "toolCallId": "call-60c9e47a-8e7c-4b2f-ac53-c0d622465e22-1",
+      "status": "Completed"
+    }
+  ]
+}

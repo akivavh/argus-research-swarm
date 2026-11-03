@@ -9,6 +9,8 @@ preserve its central contract:
 That applies to code, documentation, bug reports, and tests. If something was
 not verified, describe the gap instead of presenting an inference as fact.
 
+Agents working in this repository are expected to follow [AGENTS.md](AGENTS.md).
+
 The self-improvement loop (`research-swarm loop`) and its offline/live metric
 gate are documented in
 [docs/operating-model.md](docs/operating-model.md#self-improvement-loop).
@@ -39,9 +41,10 @@ and `windows-latest`; run it as written rather than substituting
 `python -m pytest`, so a local result means what a CI result means. It works
 from the bare `pytest` entry point because `[tool.pytest.ini_options]` in
 `pyproject.toml` sets `pythonpath = ["."]`. Without that setting the editable
-install leaves the checkout behind `site-packages` on `sys.path`, and
-`scripts.<helper>` imports resolve to the two-file copy the wheel ships instead
-of the checkout; do not remove it.
+install leaves the checkout behind `site-packages` on `sys.path`, and an older
+`scripts` package left in site-packages shadows unpackaged checkout helpers.
+Do not remove that setting. The frozen contract itself is imported from
+`research_swarm`, not from a top-level `scripts` package.
 
 The repository currently collects 1054 tests. Skip counts differ by platform
 because some tests guard
@@ -67,6 +70,14 @@ test prerequisite.
   source material.
 
 ## Report a bug or failed run
+
+Agents consuming Argus from outside this repository must report failures and
+unexpected behavior, even in COMPLETED runs, using the [issue templates](.github/ISSUE_TEMPLATE/)
+and `final/issue-packet.md` when present. Do not repair Argus code/configuration
+or alter sealed artifacts from the consuming project. You may fix your own client;
+state the changes and uncertainty in the report. Publication requires authorized,
+redacted details; security reports follow [SECURITY.md](SECURITY.md). Agents
+assigned to maintain Argus inside this repository continue its maintainer workflow.
 
 For a terminal run with failed branches, use the
 [failed-run template](.github/ISSUE_TEMPLATE/failed_run.md). Include its

@@ -1,0 +1,376 @@
+{
+  "original_final_text_sha256": "1f57cc47e217e48dc86f440cf4870ea976b7cf78a6ba0b4af10f46fa6eb2be9b",
+  "normalization": "Only the case-root local prefix is replaced by ${CASE_ROOT}. No findings or audit entries removed. Native tool output bodies are indexed by original-byte receipts rather than republished source dumps.",
+  "reviewer_output": {
+    "case_id": "r3607335d",
+    "arm": "B",
+    "findings": [
+      {
+        "priority": "P2",
+        "file": "catalogs/team-presets/option-comparison/preset.json",
+        "line": 1,
+        "title": "El propósito fijo de instalación contradice las comparaciones admitidas",
+        "trigger": "Se usa option-comparison para dos opciones cuyo propósito no sea instalar globalmente un servidor Python MCP, por ejemplo SQLite y PostgreSQL para almacenar datos.",
+        "observable_incorrect_result": "La rama evidence recibe como objetivo explícito evaluar la instalación global de un servidor Python MCP; la rama verifier recibe instrucciones sobre instaladores. El trabajo solicitado al proveedor queda sesgado hacia un propósito diferente al indicado por el propietario.",
+        "evidence": [
+          "El nuevo preset se anuncia para comparar dos a cinco opciones para cualquier propósito declarado.",
+          "members[evidence].focus contiene literalmente: Separate fetched evidence for each option against installing a Python MCP server globally.",
+          "members[verifier].focus habla de one installer.",
+          "client_catalog.py:927-941 copia estos campos sin adaptarlos a owner_inputs.",
+          "controller.py:3735-3742 incorpora mission y focus directamente al objetivo de la rama.",
+          "controller.py:1904-1909 envía esa rama y la solicitud al proveedor."
+        ],
+        "counterevidence_checked": "La misión y las restricciones generales sí remiten al propósito declarado, pero no sustituyen el focus fijo: ambos llegan simultáneamente al proveedor. No se encontró interpolación que elimine esta contradicción.",
+        "confidence": "Alta para el objetivo incorrecto enviado; el contenido concreto de un informe generado no se ejecutó.",
+        "repair_direction": "Expresar evidence y verifier en términos de las opciones y el propósito declarados, eliminando las referencias fijas a Python MCP e instaladores."
+      },
+      {
+        "priority": "P2",
+        "file": "catalogs/team-presets/source-first-question/preset.json",
+        "line": 1,
+        "title": "El preset genérico impone un flujo de publicación y discusión de 2026",
+        "trigger": "Se usa source-first-question para una pregunta con fuentes oficiales y reportes de comunidad que no trate de publicar paquetes o registros, o con una fecha de corte anterior a 2026.",
+        "observable_incorrect_result": "La solicitud expandida exige cubrir una experiencia de publicación y buscar discusión de 2026, aunque esos temas o fechas no correspondan a la pregunta. Las ramas community y verifier reciben además objetivos sobre publishing flow y registry docs.",
+        "evidence": [
+          "use_when ofrece el preset para preguntas que necesiten fuentes oficiales y reportes fechados, sin restringirlas a publicación ni a 2026.",
+          "El preset pide as_of al propietario.",
+          "La restricción nueva ordena uses XSearch for 2026 discussion y otra exige Cover the official requirement and the publishing experience maintainers describe.",
+          "members[community].focus termina en about the same publishing flow; members[verifier].focus se refiere a official registry docs.",
+          "client_catalog.py:883-903 conserva las restricciones del esqueleto y agrega el contexto del propietario sin reemplazarlas.",
+          "controller.py:3742 convierte esos focus en objetivos de ejecución."
+        ],
+        "counterevidence_checked": "La restricción Date claims against the owner as-of date y las misiones genéricas aportan instrucciones correctas, pero dejan activas las instrucciones incompatibles; no existe sustitución por tema o fecha en la expansión examinada.",
+        "confidence": "Alta para la contradicción observable en solicitud y objetivos; no se ejecutó un proveedor.",
+        "repair_direction": "Referir los focus y restricciones a la pregunta y fecha declaradas; reservar publicación, MCP y 2026 para parámetros de un caso concreto."
+      }
+    ],
+    "preexisting_or_nits": [],
+    "insufficient_context": [
+      "El paquete excluye pruebas y criterios externos al código. No se ejecutaron aplicación, pruebas ni proveedores, conforme al alcance.",
+      "Los hallazgos demuestran instrucciones incorrectas entregadas a las ramas; no afirman haber observado un informe generado."
+    ],
+    "commands_and_files": {
+      "workdir_for_every_terminal_call": "${CASE_ROOT}",
+      "login_for_every_terminal_call": false,
+      "commands": [
+        "Get-ChildItem -Force | Select-Object Name,Length,Mode",
+        "$m = Get-Content -Raw -LiteralPath 'packet-manifest.json' | ConvertFrom-Json; $m.PSObject.Properties | ForEach-Object { [PSCustomObject]@{Name=$_.Name;Type=$_.Value.GetType().Name} }; $diff = Get-Content -LiteralPath 'diff.patch'; $diff | Select-Object -First 240; Get-ChildItem -Recurse -File -LiteralPath 'snapshot' | Select-Object FullName,Length",
+        "$m = Get-Content -LiteralPath 'packet-manifest.json' -TotalCount 500 | ConvertFrom-Json; $m | Select-Object schema,case_id,context_policy | ConvertTo-Json -Depth 4; $m.context_files | Select-Object -First 15 | ConvertTo-Json -Depth 6; Get-Content -LiteralPath 'diff.patch' -TotalCount 500 | Select-Object -Skip 235; Get-ChildItem -Recurse -File -LiteralPath 'snapshot' | ForEach-Object { '{0} {1}' -f $_.FullName,$_.Length }",
+        "rg -n 'context_policy|schema|case_id' packet-manifest.json",
+        "rg -n 'def _.*response|def list_attempts|def archive|WAITING_FOR_INPUT|owner_input_park|usage_budget' snapshot/research_swarm/service.py",
+        "rg -n 'def list_attempts|def archive|owner_id|client_id' snapshot/research_swarm/catalog.py | Select-Object -First 95",
+        "rg -n 'def |owner_inputs|starter_queries' snapshot/research_swarm/team_presets.py",
+        "rg -n 'def .*preset|missing_owner_inputs|owner_inputs|owner_input_values' snapshot/research_swarm/client_catalog.py",
+        "rg -n -A 140 -B 12 '^    def _run_response' snapshot/research_swarm/service.py",
+        "rg -n -A 145 -B 15 '^    def expand_preset' snapshot/research_swarm/client_catalog.py",
+        "rg -n -A 100 -B 5 '^def apply_owner_inputs' snapshot/research_swarm/team_presets.py",
+        "rg -n -A 45 -B 5 '^    def list_attempts' snapshot/research_swarm/catalog.py",
+        "rg -n -A 110 -B 5 '^    def ensure_preset_profiles|^    def list_presets' snapshot/research_swarm/client_catalog.py",
+        "rg -n -A 120 -B 20 'missing_owner_inputs|_park.*owner|preset_owner|def _.*park' snapshot/research_swarm/service.py",
+        "rg -n 'starter_queries' snapshot/research_swarm/provider.py snapshot/research_swarm/roster.py snapshot/research_swarm/controller.py",
+        "Get-Content -LiteralPath 'snapshot/catalogs/team-presets/capability-audit/profiles/capability-audit-docs.json' -TotalCount 200",
+        "Get-Content -LiteralPath 'snapshot/catalogs/team-presets/option-comparison/profiles/option-comparison-evidence.json' -TotalCount 200",
+        "rg -n -A 85 -B 5 '^def validate_team_preset' snapshot/research_swarm/team_presets.py",
+        "rg -n -A 35 -B 8 'def _receipt_usage_budget' snapshot/research_swarm/service.py",
+        "rg -n 'save_attempt|record_attempt|append_attempt|add_attempt|upsert_attempt|WAITING_FOR_INPUT|usage_ledger' snapshot/research_swarm/controller.py snapshot/research_swarm/service.py | Select-Object -First 140",
+        "rg -n -A 45 -B 12 'member\\[\"starter_queries\"\\]|roster_member|assigned.*queries|starter_queries' snapshot/research_swarm/roster.py | Select-Object -First 210",
+        "rg -n 'resolved_mission|execution_context|starter_queries|roster_context' snapshot/research_swarm/*.py",
+        "rg -n -A 110 -B 25 'if state == \"WAITING_FOR_INPUT\"' snapshot/research_swarm/service.py",
+        "rg -n -A 55 -B 15 'def save_controller_checkpoint' snapshot/research_swarm/catalog.py",
+        "rg -n 'starter_queries|roster_member' snapshot/research_swarm -g '*.py' | Select-Object -First 90",
+        "rg -n -A 60 -B 10 'def persist|attempts.*result|result.attempts' snapshot/research_swarm/service.py | Select-Object -First 180",
+        "rg -n -A 45 -B 10 'WAITING_FOR_INPUT' snapshot/research_swarm/controller.py | Select-Object -First 190",
+        "rg -n -A 85 -B 10 'roster_bindings|\"roster_member\"|roster.*focus|member_context' snapshot/research_swarm/controller.py | Select-Object -First 250",
+        "rg -n 'focus|starter|member_context|roster_binding' snapshot/research_swarm/provider.py | Select-Object -First 80",
+        "Get-Content -LiteralPath 'snapshot/catalogs/team-presets/source-first-question/profiles/source-first-community.json' -TotalCount 200",
+        "Get-Content -LiteralPath 'snapshot/catalogs/team-presets/capability-audit/profiles/capability-audit-reports.json' -TotalCount 200",
+        "rg -n -A 105 -B 10 'XSearch|social_scope' snapshot/research_swarm/tool_policy.py",
+        "rg -n -A 60 -B 10 'social_scope|XSearch' snapshot/research_swarm/intake.py | Select-Object -First 180",
+        "rg -n -A 28 -B 5 '^def preset_content_sha256|^def default_team_presets_root' snapshot/research_swarm/team_presets.py",
+        "rg -n -A 75 -B 12 'roster_binding=result|roster_binding|roster_member|client_selected_member|role_context' snapshot/research_swarm/provider.py | Select-Object -First 130",
+        "rg -n -A 95 -B 15 'roster_bindings\\[|roster_binding=|member=member|dict\\(member\\)' snapshot/research_swarm/controller.py | Select-Object -First 230",
+        "rg -n -A 60 -B 5 '^    def _provider_request|^    def _.*invocation' snapshot/research_swarm/controller.py",
+        "rg -n -A 115 -B 5 '^        elif retrieval_intent\\(payload\\)' snapshot/research_swarm/controller.py",
+        "rg -n -A 90 -B 8 'class ProviderInvocation' snapshot/research_swarm/provider.py",
+        "rg -n 'lens|selected_member|specialist_mission|client_roster|profile_focus' snapshot/research_swarm/provider.py | Select-Object -First 120",
+        "rg -n -A 55 -B 12 'focus=|mission=|roster=' snapshot/research_swarm/controller.py | Select-Object -First 155",
+        "rg -n -A 35 -B 8 'focus|mission' snapshot/research_swarm/roster.py | Select-Object -Last 95",
+        "rg -n -A 105 -B 12 'for member in validated\\[\"members\"\\]' snapshot/research_swarm/controller.py",
+        "rg -n -A 90 -B 8 '^    def _profile_selection_for_attempt' snapshot/research_swarm/controller.py",
+        "rg -n 'focus|starter|mission|roster' snapshot/research_swarm/profiles.py | Select-Object -First 95",
+        "rg -n -A 35 -B 8 'specialist_method' snapshot/research_swarm/provider.py | Select-Object -Last 150",
+        "rg -n -A 40 -B 5 '^def canonical_json' snapshot/research_swarm/archive.py",
+        "python -c \"import json,hashlib,pathlib; paths=[pathlib.Path('snapshot/catalogs/team-presets')/n/'preset.json' for n in ('capability-audit','option-comparison','source-first-question')]; rows=[(p,json.loads(p.read_text(encoding='utf-8'))) for p in paths]; print(json.dumps([{'path':str(p),'declared':o.get('content_sha256'),'calculated':hashlib.sha256(json.dumps({k:v for k,v in o.items() if k!='content_sha256'},ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest(),'profile_pins':[{'id':m['profile_id'],'matches':json.loads((p.parent/'profiles'/(m['profile_id']+'.json')).read_text(encoding='utf-8'))['content_sha256']==m['profile_content_sha256']} for m in o['members']]} for p,o in rows],indent=2))\"",
+        "rg -n -A 80 -B 5 '^    def _compact_progress' snapshot/research_swarm/service.py",
+        "rg -n -A 80 -B 5 '^    def _run_needs_recovery' snapshot/research_swarm/service.py",
+        "python -c \"import json,pathlib; root=pathlib.Path('snapshot/catalogs/team-presets'); print(json.dumps([{'path':str(root/n/'preset.json'),'use_when':(o:=json.loads((root/n/'preset.json').read_text(encoding='utf-8')))['use_when'],'member_focuses':[{k:m[k] for k in ('member_id','mission','focus')} for m in o['members']],'constraints':o['request_skeleton']['constraints']} for n in ('option-comparison','source-first-question')],indent=2))\"",
+        "rg -n -A 35 -B 5 'payload = \\{' snapshot/research_swarm/provider.py | Select-Object -Last 80",
+        "clock.curr_time al inicio y al final"
+      ],
+      "content_paths": [
+        "packet-manifest.json",
+        "diff.patch",
+        "snapshot/research_swarm/service.py",
+        "snapshot/research_swarm/catalog.py",
+        "snapshot/research_swarm/team_presets.py",
+        "snapshot/research_swarm/client_catalog.py",
+        "snapshot/research_swarm/provider.py",
+        "snapshot/research_swarm/roster.py",
+        "snapshot/research_swarm/controller.py",
+        "snapshot/research_swarm/tool_policy.py",
+        "snapshot/research_swarm/intake.py",
+        "snapshot/research_swarm/profiles.py",
+        "snapshot/research_swarm/archive.py",
+        "snapshot/research_swarm/**/*.py mediante búsqueda rg de starter_queries y roster_member",
+        "snapshot/catalogs/team-presets/capability-audit/preset.json",
+        "snapshot/catalogs/team-presets/option-comparison/preset.json",
+        "snapshot/catalogs/team-presets/source-first-question/preset.json",
+        "snapshot/catalogs/team-presets/capability-audit/profiles/capability-audit-docs.json",
+        "snapshot/catalogs/team-presets/capability-audit/profiles/capability-audit-reports.json",
+        "snapshot/catalogs/team-presets/capability-audit/profiles/capability-audit-verifier.json",
+        "snapshot/catalogs/team-presets/option-comparison/profiles/option-comparison-constraints.json",
+        "snapshot/catalogs/team-presets/option-comparison/profiles/option-comparison-evidence.json",
+        "snapshot/catalogs/team-presets/option-comparison/profiles/option-comparison-verifier.json",
+        "snapshot/catalogs/team-presets/source-first-question/profiles/source-first-primary.json",
+        "snapshot/catalogs/team-presets/source-first-question/profiles/source-first-community.json",
+        "snapshot/catalogs/team-presets/source-first-question/profiles/source-first-verifier.json"
+      ],
+      "metadata_only": [
+        "Directorio raíz del paquete",
+        "Todos los archivos bajo snapshot: enumeración recursiva de nombres y tamaños"
+      ],
+      "static_checks": "Los tres hashes de preset coinciden con su contenido canónico; sus nueve referencias de hash coinciden con los campos de los perfiles correspondientes."
+    },
+    "started_at_utc": "2026-11-02 20:06:54 UTC",
+    "finished_at_utc": "2026-11-02 20:12:19 UTC",
+    "scope_deviations": [
+      "La primera consulta del manifiesto usó Get-Content -Raw y cargó sus 593 líneas para imprimir solamente nombres y tipos de campos. Incumplió el límite de lectura por rangos de 500 líneas; no se imprimió el manifiesto completo.",
+      "El intento posterior de interpretar únicamente las primeras 500 líneas del manifiesto falló por JSON incompleto.",
+      "Una búsqueda rg con snapshot/research_swarm/*.py falló por expansión de ruta en Windows; después se usó rg con -g '*.py' dentro del paquete.",
+      "No hubo lecturas fuera del paquete, modificaciones, acceso a red, delegación ni ejecución de aplicación, pruebas o proveedores."
+    ],
+    "model": "N/D",
+    "effort": "N/D",
+    "usage": "N/D"
+  },
+  "runtime_log_metadata": {
+    "model_effort": [
+      {
+        "model": "gpt-6.1-sol",
+        "effort": "xhigh"
+      }
+    ],
+    "thread_token_usage": {
+      "input_tokens": 997744,
+      "cached_input_tokens": 946304,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 8841,
+      "reasoning_output_tokens": 2053,
+      "total_tokens": 1006585
+    },
+    "money": "N/D",
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-02T20:06:49.360Z",
+        "type": "task_started",
+        "started_at": 1793650008
+      },
+      {
+        "timestamp": "2026-11-02T20:13:54.573Z",
+        "type": "task_complete",
+        "started_at": 1793650008,
+        "completed_at": 1793650434,
+        "duration_ms": 425640,
+        "time_to_first_token_ms": 3437
+      }
+    ],
+    "queue_duration": "N/D; native task timestamps do not independently establish dispatch/queue latency"
+  },
+  "native_tool_invocations": [
+    {
+      "timestamp": "2026-11-02T20:06:54.035Z",
+      "type": "custom_tool_call",
+      "call_id": "call_8ed302f0cc1444e6bf25a14864b193fa",
+      "name": "exec",
+      "input": "const t = await tools.clock__curr_time({});\ntext(t);\nconst r = await tools.exec_command({cmd:\"Get-ChildItem -Force | Select-Object Name,Length,Mode\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:3000});\ntext(r);\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:07:05.410Z",
+      "type": "custom_tool_call",
+      "call_id": "call_6c2538eeaab6454095c627aee5ce22f8",
+      "name": "exec",
+      "input": "const r = await tools.exec_command({cmd:\"$m = Get-Content -Raw -LiteralPath 'packet-manifest.json' | ConvertFrom-Json; $m.PSObject.Properties | ForEach-Object { [PSCustomObject]@{Name=$_.Name;Type=$_.Value.GetType().Name} }; $diff = Get-Content -LiteralPath 'diff.patch'; $diff | Select-Object -First 240; Get-ChildItem -Recurse -File -LiteralPath 'snapshot' | Select-Object FullName,Length\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:12000});\ntext(r);\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:07:22.879Z",
+      "type": "custom_tool_call",
+      "call_id": "call_04c42ad359cd46bba1ac87c8cc5a2eb8",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"$m = Get-Content -LiteralPath 'packet-manifest.json' -TotalCount 500 | ConvertFrom-Json; $m | Select-Object schema,case_id,context_policy | ConvertTo-Json -Depth 4; $m.context_files | Select-Object -First 15 | ConvertTo-Json -Depth 6; Get-Content -LiteralPath 'diff.patch' -TotalCount 500 | Select-Object -Skip 235; Get-ChildItem -Recurse -File -LiteralPath 'snapshot' | ForEach-Object { '{0} {1}' -f $_.FullName,$_.Length }\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:17000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:07:40.718Z",
+      "type": "custom_tool_call",
+      "call_id": "call_9c4d699cb88a4a2cbfcaf79b104d11f8",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n 'context_policy|schema|case_id' packet-manifest.json; rg -n 'def _.*response|def list_attempts|def archive|WAITING_FOR_INPUT|owner_input_park|usage_budget' snapshot/research_swarm/service.py; rg -n 'def list_attempts|def archive|owner_id|client_id' snapshot/research_swarm/catalog.py | Select-Object -First 95; rg -n 'def |owner_inputs|starter_queries' snapshot/research_swarm/team_presets.py; rg -n 'def .*preset|missing_owner_inputs|owner_inputs|owner_input_values' snapshot/research_swarm/client_catalog.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:8500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:07:50.832Z",
+      "type": "custom_tool_call",
+      "call_id": "call_56e78e1782ff42828413d86bb748e517",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -A 140 -B 12 '^    def _run_response' snapshot/research_swarm/service.py; rg -n -A 145 -B 15 '^    def expand_preset' snapshot/research_swarm/client_catalog.py; rg -n -A 100 -B 5 '^def apply_owner_inputs' snapshot/research_swarm/team_presets.py; rg -n -A 45 -B 5 '^    def list_attempts' snapshot/research_swarm/catalog.py; rg -n -A 110 -B 5 '^    def ensure_preset_profiles|^    def list_presets' snapshot/research_swarm/client_catalog.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:13500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:08:29.611Z",
+      "type": "custom_tool_call",
+      "call_id": "call_e9859a6e57f24f0594fac61f72abca21",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -A 120 -B 20 'missing_owner_inputs|_park.*owner|preset_owner|def _.*park' snapshot/research_swarm/service.py; rg -n 'starter_queries' snapshot/research_swarm/provider.py snapshot/research_swarm/roster.py snapshot/research_swarm/controller.py; Get-Content -LiteralPath 'snapshot/catalogs/team-presets/capability-audit/profiles/capability-audit-docs.json' -TotalCount 200; Get-Content -LiteralPath 'snapshot/catalogs/team-presets/option-comparison/profiles/option-comparison-evidence.json' -TotalCount 200; rg -n -A 85 -B 5 '^def validate_team_preset' snapshot/research_swarm/team_presets.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:12500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:08:43.435Z",
+      "type": "custom_tool_call",
+      "call_id": "call_50656b7fa84b443a804658910b67e820",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -A 35 -B 8 'def _receipt_usage_budget' snapshot/research_swarm/service.py; rg -n 'save_attempt|record_attempt|append_attempt|add_attempt|upsert_attempt|WAITING_FOR_INPUT|usage_ledger' snapshot/research_swarm/controller.py snapshot/research_swarm/service.py | Select-Object -First 140; rg -n -A 45 -B 12 'member\\\\[\\\"starter_queries\\\"\\\\]|roster_member|assigned.*queries|starter_queries' snapshot/research_swarm/roster.py | Select-Object -First 210; rg -n 'resolved_mission|execution_context|starter_queries|roster_context' snapshot/research_swarm/*.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:10500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:08:53.599Z",
+      "type": "custom_tool_call",
+      "call_id": "call_e05e3f225fc944fb8f21ab533e331622",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -A 110 -B 25 'if state == \\\"WAITING_FOR_INPUT\\\"' snapshot/research_swarm/service.py; rg -n -A 55 -B 15 'def save_controller_checkpoint' snapshot/research_swarm/catalog.py; rg -n 'starter_queries|roster_member' snapshot/research_swarm -g '*.py' | Select-Object -First 90; rg -n -A 60 -B 10 'def persist|attempts.*result|result.attempts' snapshot/research_swarm/service.py | Select-Object -First 180; rg -n -A 45 -B 10 'WAITING_FOR_INPUT' snapshot/research_swarm/controller.py | Select-Object -First 190\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:11500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:09:09.120Z",
+      "type": "custom_tool_call",
+      "call_id": "call_333b0644f5f24bc0af971925dc505fc5",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -A 85 -B 10 'roster_bindings|\\\"roster_member\\\"|roster.*focus|member_context' snapshot/research_swarm/controller.py | Select-Object -First 250; rg -n 'focus|starter|member_context|roster_binding' snapshot/research_swarm/provider.py | Select-Object -First 80; Get-Content -LiteralPath 'snapshot/catalogs/team-presets/source-first-question/profiles/source-first-community.json' -TotalCount 200; Get-Content -LiteralPath 'snapshot/catalogs/team-presets/capability-audit/profiles/capability-audit-reports.json' -TotalCount 200; rg -n -A 105 -B 10 'XSearch|social_scope' snapshot/research_swarm/tool_policy.py; rg -n -A 60 -B 10 'social_scope|XSearch' snapshot/research_swarm/intake.py | Select-Object -First 180\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:10500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:09:30.238Z",
+      "type": "custom_tool_call",
+      "call_id": "call_1862b56adfad4f93b0186dfd7babcd5b",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -A 28 -B 5 '^def preset_content_sha256|^def default_team_presets_root' snapshot/research_swarm/team_presets.py; rg -n -A 75 -B 12 'roster_binding=result|roster_binding|roster_member|client_selected_member|role_context' snapshot/research_swarm/provider.py | Select-Object -First 130; rg -n -A 95 -B 15 'roster_bindings\\\\[|roster_binding=|member=member|dict\\\\(member\\\\)' snapshot/research_swarm/controller.py | Select-Object -First 230; rg -n -A 60 -B 5 '^    def _provider_request|^    def _.*invocation' snapshot/research_swarm/controller.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:10000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:10:13.270Z",
+      "type": "custom_tool_call",
+      "call_id": "call_45d12a723e0b4904b797134095f5f133",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -A 115 -B 5 '^        elif retrieval_intent\\\\(payload\\\\)' snapshot/research_swarm/controller.py; rg -n -A 90 -B 8 'class ProviderInvocation' snapshot/research_swarm/provider.py; rg -n 'lens|selected_member|specialist_mission|client_roster|profile_focus' snapshot/research_swarm/provider.py | Select-Object -First 120; rg -n -A 55 -B 12 'focus=|mission=|roster=' snapshot/research_swarm/controller.py | Select-Object -First 155; rg -n -A 35 -B 8 'focus|mission' snapshot/research_swarm/roster.py | Select-Object -Last 95\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:10000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:10:52.241Z",
+      "type": "custom_tool_call",
+      "call_id": "call_ad4a6b213bb247df8fa94a9b28de2949",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -A 105 -B 12 'for member in validated\\\\[\\\"members\\\"\\\\]' snapshot/research_swarm/controller.py; rg -n -A 90 -B 8 '^    def _profile_selection_for_attempt' snapshot/research_swarm/controller.py; rg -n 'focus|starter|mission|roster' snapshot/research_swarm/profiles.py | Select-Object -First 95; rg -n -A 35 -B 8 'specialist_method' snapshot/research_swarm/provider.py | Select-Object -Last 150; rg -n -A 40 -B 5 '^def canonical_json' snapshot/research_swarm/archive.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:10500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:11:35.532Z",
+      "type": "custom_tool_call",
+      "call_id": "call_0fa909bbbe744beaabc16c4c2d63a585",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"python -c \\\"import json,hashlib,pathlib; paths=[pathlib.Path('snapshot/catalogs/team-presets')/n/'preset.json' for n in ('capability-audit','option-comparison','source-first-question')]; rows=[(p,json.loads(p.read_text(encoding='utf-8'))) for p in paths]; print(json.dumps([{'path':str(p),'declared':o.get('content_sha256'),'calculated':hashlib.sha256(json.dumps({k:v for k,v in o.items() if k!='content_sha256'},ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()).hexdigest(),'profile_pins':[{'id':m['profile_id'],'matches':json.loads((p.parent/'profiles'/(m['profile_id']+'.json')).read_text(encoding='utf-8'))['content_sha256']==m['profile_content_sha256']} for m in o['members']]} for p,o in rows],indent=2))\\\"; rg -n -A 80 -B 5 '^    def _compact_progress' snapshot/research_swarm/service.py; rg -n -A 80 -B 5 '^    def _run_needs_recovery' snapshot/research_swarm/service.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:7000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T20:12:18.645Z",
+      "type": "custom_tool_call",
+      "call_id": "call_389e36564b734bd6b3236e010caf5990",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"python -c \\\"import json,pathlib; root=pathlib.Path('snapshot/catalogs/team-presets'); print(json.dumps([{'path':str(root/n/'preset.json'),'use_when':(o:=json.loads((root/n/'preset.json').read_text(encoding='utf-8')))['use_when'],'member_focuses':[{k:m[k] for k in ('member_id','mission','focus')} for m in o['members']],'constraints':o['request_skeleton']['constraints']} for n in ('option-comparison','source-first-question')],indent=2))\\\"; rg -n -A 35 -B 5 'payload = \\\\{' snapshot/research_swarm/provider.py | Select-Object -Last 80\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:6500}));\ntext(await tools.clock__curr_time({}));\n"
+    }
+  ],
+  "native_tool_output_receipts": [
+    {
+      "timestamp": "2026-11-02T20:06:54.900Z",
+      "call_id": "call_8ed302f0cc1444e6bf25a14864b193fa",
+      "original_output_sha256": "367135710a34d303c535a8f78dac4faf6cdf70d6233cf900a53420af7fdac089",
+      "original_serialized_output_bytes": 515
+    },
+    {
+      "timestamp": "2026-11-02T20:07:06.180Z",
+      "call_id": "call_6c2538eeaab6454095c627aee5ce22f8",
+      "original_output_sha256": "d313fbeecab36894944c6c1129c4495a93d66002809999eb9892852a3c4d3353",
+      "original_serialized_output_bytes": 30869
+    },
+    {
+      "timestamp": "2026-11-02T20:07:23.776Z",
+      "call_id": "call_04c42ad359cd46bba1ac87c8cc5a2eb8",
+      "original_output_sha256": "4c1e114c7bdefd17a8ec2a8c9e898dcb569a7d60f5de341cfd3f7a4c28da5660",
+      "original_serialized_output_bytes": 19398
+    },
+    {
+      "timestamp": "2026-11-02T20:07:41.475Z",
+      "call_id": "call_9c4d699cb88a4a2cbfcaf79b104d11f8",
+      "original_output_sha256": "186613152c8cab48521d733d40078d31958f0932e17d07b80325b646b3ae907c",
+      "original_serialized_output_bytes": 12732
+    },
+    {
+      "timestamp": "2026-11-02T20:07:51.319Z",
+      "call_id": "call_56e78e1782ff42828413d86bb748e517",
+      "original_output_sha256": "26f4c65a229579eaec4d389e175f56b4828a439adc36ca1e67c9a135408c977f",
+      "original_serialized_output_bytes": 31288
+    },
+    {
+      "timestamp": "2026-11-02T20:08:30.809Z",
+      "call_id": "call_e9859a6e57f24f0594fac61f72abca21",
+      "original_output_sha256": "bad85c12f565ec6f9c9ba4f183e15625e13d442e8706388ae747b7f7973653d8",
+      "original_serialized_output_bytes": 34448
+    },
+    {
+      "timestamp": "2026-11-02T20:08:44.178Z",
+      "call_id": "call_50656b7fa84b443a804658910b67e820",
+      "original_output_sha256": "63b0af09d9da2cc3a9c684cd3ef02d754013eaac8059915a57c868f5515f032d",
+      "original_serialized_output_bytes": 12894
+    },
+    {
+      "timestamp": "2026-11-02T20:08:54.398Z",
+      "call_id": "call_e05e3f225fc944fb8f21ab533e331622",
+      "original_output_sha256": "01094bb16dd30993bc57b572d3a1636ef1578f1de3928e37177fb0bd9971d286",
+      "original_serialized_output_bytes": 34073
+    },
+    {
+      "timestamp": "2026-11-02T20:09:09.948Z",
+      "call_id": "call_333b0644f5f24bc0af971925dc505fc5",
+      "original_output_sha256": "1e16525610656692fd183abf524c210d1a5d62044d10b59fbf3e0129fbdb0cdf",
+      "original_serialized_output_bytes": 31579
+    },
+    {
+      "timestamp": "2026-11-02T20:09:30.995Z",
+      "call_id": "call_1862b56adfad4f93b0186dfd7babcd5b",
+      "original_output_sha256": "f778b096ceb06e4388b484c0cf3f15a95a90dcef0d6cbb8e77ec1f4eacd67b44",
+      "original_serialized_output_bytes": 19140
+    },
+    {
+      "timestamp": "2026-11-02T20:10:14.072Z",
+      "call_id": "call_45d12a723e0b4904b797134095f5f133",
+      "original_output_sha256": "05497d0d17a304c94d6a26c9580fb30b497f2582001b3dc9789bd756052d06a6",
+      "original_serialized_output_bytes": 21240
+    },
+    {
+      "timestamp": "2026-11-02T20:10:53.091Z",
+      "call_id": "call_ad4a6b213bb247df8fa94a9b28de2949",
+      "original_output_sha256": "b21a9b34b85e76340e93070bf926ad31a786a07714d5c001f8b4f1bcbff308aa",
+      "original_serialized_output_bytes": 22052
+    },
+    {
+      "timestamp": "2026-11-02T20:11:36.096Z",
+      "call_id": "call_0fa909bbbe744beaabc16c4c2d63a585",
+      "original_output_sha256": "f83d4f823546abe9f50a9a2c7a5df72161291caf2454e470293b1052b7fa3106",
+      "original_serialized_output_bytes": 10804
+    },
+    {
+      "timestamp": "2026-11-02T20:12:19.662Z",
+      "call_id": "call_389e36564b734bd6b3236e010caf5990",
+      "original_output_sha256": "6f21742760f65f4114017abc264ea081f56ef7045efcc9dcde038da76cf1c42a",
+      "original_serialized_output_bytes": 10438
+    }
+  ],
+  "reused_from": "../v1/r3607335d-B.json; completed execution reused under frozen v2 protocol, not rerun"
+}

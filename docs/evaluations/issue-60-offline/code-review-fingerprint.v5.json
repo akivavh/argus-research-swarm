@@ -1,0 +1,110 @@
+{
+  "schema_version": "issue-60-code-review-fingerprint.v5",
+  "main_base": "3dd2a897d4414aa1772880549b914365bc6627ed",
+  "repair_commit": "99f7aea14a29ca7071f9028395bf2a334d652e06",
+  "algorithm": "SHA256 of sorted compact JSON files list; physical working-file bytes",
+  "fingerprint_sha256": "e39b115d3b1b72ec2b2593c222c576f0292fe077b7c0eed04aaf988e21565979",
+  "files": [
+    {
+      "path": "docs/operating-model.md",
+      "working_tree_sha256": "4a7963ec57e4c070ecfc96912dc49952a3e452cff7909b924d9ed3afac887d56"
+    },
+    {
+      "path": "research_swarm/capability_usage.py",
+      "working_tree_sha256": "69cf86d933a66d4611fa06f6b73ba1c62477fc27c50a3cb189adfe5e0effce35"
+    },
+    {
+      "path": "research_swarm/capacity_live.py",
+      "working_tree_sha256": "a884c538531c542f87ebe9f546158fa711e0abd342d400cc0e9cf73f9de15ad6"
+    },
+    {
+      "path": "research_swarm/cli.py",
+      "working_tree_sha256": "25a48b113a24f53b39d3f3aaed6dc7f9082b5e091a94f02c91d8936a6d437f2b"
+    },
+    {
+      "path": "research_swarm/contracts/compiler.py",
+      "working_tree_sha256": "98944734a190b4e89982a4e00b49310fb0202cf1e3e722eb4921c7c6b9f80528"
+    },
+    {
+      "path": "research_swarm/contracts/policy.py",
+      "working_tree_sha256": "5b566f37d3133741967c592579e37704c9c8523911d51d235dbbad3f205c37c6"
+    },
+    {
+      "path": "research_swarm/contracts/shared_v1.py",
+      "working_tree_sha256": "dd70223d888617210c53abb14afb9105c19131f9916e475d7eced26654a5de6e"
+    },
+    {
+      "path": "research_swarm/controller.py",
+      "working_tree_sha256": "20b038576bb0b1af0c86a805d08565cc3b9daceee64d18144bb5566b675c4f6e"
+    },
+    {
+      "path": "research_swarm/grok_isolation.py",
+      "working_tree_sha256": "4fe93e2a821f33d2faf7cdf2e2a1b505c88c13caccbb3c81d493828820d5db72"
+    },
+    {
+      "path": "research_swarm/intake.py",
+      "working_tree_sha256": "acf909a007640db02fc422e41299558466fe78d6b9c5341e0fc6a32586c62780"
+    },
+    {
+      "path": "research_swarm/mcp_server.py",
+      "working_tree_sha256": "a5f142dfdaf51f90f0205cfa7d923e2efaae4b2e7085263d80ce5e531aa2747c"
+    },
+    {
+      "path": "research_swarm/models.py",
+      "working_tree_sha256": "83660c86f6d01898f6d3d08165ff3dbe1b2d247b34c79f7799fab301ec831768"
+    },
+    {
+      "path": "research_swarm/provider.py",
+      "working_tree_sha256": "ba610364c6b680677b89a984ac3f08ed6460aa554c802d4f5c5a15d95407bbbc"
+    },
+    {
+      "path": "research_swarm/roster.py",
+      "working_tree_sha256": "acfa701b97f3edd625b21fdeaea6e10cb65ac63680341e01a27e407f08f428c6"
+    },
+    {
+      "path": "research_swarm/service.py",
+      "working_tree_sha256": "eef2a9b46e5a8c53a8a57066411960d94f607ca58a9109495fdd9268082f5edc"
+    },
+    {
+      "path": "research_swarm/shared_research_contract.py",
+      "working_tree_sha256": "27b8ab5d8329c13680409e4d47ba60af6c849a944b8d5e0bddd251eb642afe9a"
+    },
+    {
+      "path": "research_swarm/team_board_mcp_server.py",
+      "working_tree_sha256": "b15cf5db7ff93694899414afcdc4d02c77c4cf4f504f5c8a5d39174e211dd2d7"
+    },
+    {
+      "path": "schemas/shared-research-contract.v1.3.0.schema.json",
+      "working_tree_sha256": "274b1b311ac48ad942aeda59580496089d315daf2862980932af7a8ee474803b"
+    },
+    {
+      "path": "tests/test_controller_owned_topology_optin.py",
+      "working_tree_sha256": "ed51a2bfd6d67e9a808025cbd98b1521543de8559cea614f4c0182fa447a1306"
+    },
+    {
+      "path": "tests/test_grok_isolation.py",
+      "working_tree_sha256": "caf0f9d5630631484bf4b22ac20a971f0b1b0ceb4cf2e51c14683c26154bbd4a"
+    },
+    {
+      "path": "tests/test_issue_60_contract_publication.py",
+      "working_tree_sha256": "260af25640a4cc925c9ded62a91b72a2dcad6379d7699b71dcc2f4b841730591"
+    },
+    {
+      "path": "tests/test_issue_60_team_topology.py",
+      "working_tree_sha256": "7232d87f2c3357613b6530c5a80d210eb6271c3d0a458869eaf74c0a83ae1298"
+    },
+    {
+      "path": "tests/test_issue_60_trace_authorization.py",
+      "working_tree_sha256": "05030c50161f5667341a19612d4d1e7d58d8cd7882ccb257d81c05e45b087872"
+    },
+    {
+      "path": "tests/test_roster_contract.py",
+      "working_tree_sha256": "eb37e312cd4e529bef0ef3fa08134380a928a890f00303ab6cc168d1b608c82b"
+    },
+    {
+      "path": "tests/test_team_board_mcp_server.py",
+      "working_tree_sha256": "161b2659e8e4a1a22badc6277b5d215ffe1f9e34d1abc715642521e8caed15d2"
+    }
+  ],
+  "previous_fingerprint_sha256": "a163959de79d9a199e1c3c3b5d5c2d7ab06d8458aab9a757ebfcfdf91b4f2823"
+}

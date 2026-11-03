@@ -179,3 +179,114 @@ the two corrections and the 1,128-test gate. Its 18 focused checks passed with
 [review-cut.v2.json](review-cut.v2.json) retains that reviewed manifest exactly.
 This permits a local repair commit and integration check; it does not establish
 the live coordination experiment or publish the mode.
+
+## Integration with current main
+
+The reviewed repair was committed locally as
+`99f7aea14a29ca7071f9028395bf2a334d652e06` (`Refs #60`). Main at
+`3dd2a897d4414aa1772880549b914365bc6627ed` was then merged without an automatic
+commit. All six conflicted files were inspected and resolved individually.
+Main's contract-module migration is preserved: the implementation and 1.3
+registrations now live in `research_swarm/shared_research_contract.py`, while
+the checkout `scripts` module stays the existing alias. The existing wheel
+schema-directory inclusion packages 1.3 without duplicating the implementation.
+
+Integration exposed one test import of a private helper through the old alias;
+the same assertion now uses the canonical validator. It also exposed board
+member environment metadata reaching PANEL/BATCHES. Two behavioral negatives
+reproduced that leak, and the existing host-resolved topology now limits the
+member variable to TEAM. The positive TEAM control remains valid. AUTO plus an
+explicit CLIENT_SELECTED TEAM roster keeps the host's opt-in and the original
+AUTO request, including its mode-resolution receipt; no API was widened.
+
+The comparable collection inventory retains all 1,470 main cases and adds 59,
+with none missing. Existing assertion expressions in the three modified main
+test files are retained. Main's governance, lockfile and historical schemas are
+unchanged relative to that main revision. A focused integration group passes
+136/136. That integration cut's wheel contains the canonical module and 1.3 schema; an isolated
+import from its unpacked layout resolves and validates that schema while keeping
+the 1.2 default. That package check establishes the unchanged schema-inclusion
+mechanism; the later trace-authorization source changes are bound separately below.
+
+The [integrated gate](integration-gate-receipt.json) is green: 1,529 collected,
+`passed=true` at `2026-11-03T05:33:52.754165Z`, exit zero and empty output.
+The 24 files in [the integration fingerprint](code-review-fingerprint.v3.json)
+remain unchanged through the gate.
+[Integration observations](integration-main-3dd2a897.json) retain the details.
+The merge remains uncommitted for review; the pull request remains a draft.
+No live provider, new pilot, publication or issue closure follows from this check.
+
+## Trace authorization review
+
+The integrated TEAM classifier accepted the same board event under PANEL and
+BATCHES and silently returned an empty research receipt. This was reproduced
+through `GrokCLIProvider.invoke`, using injected runners and a native trace,
+before correction. The trace helpers now default to no board permission.
+Invocation grants come from both the host's resolved TEAM topology and its
+sealed isolation allowlist, independently of request or trace content. AUTO
+still works when an explicit TEAM roster supplies that resolved topology.
+
+Recovery does not invent a current invocation for `reconcile(session_id,
+trace_dir)`. For the older binding format, exact board permissions must appear
+in the retained host command, whose bytes match `receipt.command_sha256`.
+The receipt must also bind the trace, physical attempt, session and native
+preflight. The archive indexer's existing identity/null-grant validator is
+reused without constructing a service. No new binding schema or signature
+format was introduced.
+
+Historical native isolation v1 captures retain configuration and inspection
+hashes and an inventory count, rather than the server names or TOML. Compatibility is
+therefore limited to that producer's two-server TEAM configuration: native
+preparation has only the paper-search configuration or paper-search plus
+team-board, and its PASS validator rejects unexpected or missing servers.
+Recovery requires the internally sealed native v1 PASS capture of that set,
+the exact command grants, and all receipt/identity checks together. A count by
+itself proves neither server identity nor board use. Trust comes from the host
+validator's contract bound to the exact grant; the server is not reconstructed
+from a number. Other schema versions and contradictory capture combinations
+reject explicitly; no board-read count is inferred.
+
+The native capture must also retain a valid configuration SHA-256 inside its
+internally sealed body. Missing or malformed configuration hashes reject even
+when a synthetic fixture recomputes the other internal seals consistently.
+The historical TOML is not reconstructed: trust remains in the native host
+validator's attestation, bound to the exact grant and attempt records.
+
+The same provider rejects PANEL/BATCHES even with a TEAM isolation context,
+and TEAM with a non-TEAM context. Changed or missing command, binding,
+authorization, receipt, session and hashes also reject. Only `post_coverage`
+and `read_board` remain eligible; extra actions and foreign servers reject.
+The first authorization correction produced seven failing assertions and five
+passing controls. Its 1,545-test green gate and code fingerprint are retained
+as an intermediate cut, before the additional binding requirements.
+
+The trace group passed 38 checks before the final configuration-hash controls;
+those controls first produced two behavioral failures, then four focused checks
+passed after the minimal correction. The 205 provider, tool-policy,
+isolation, topology and publication compatibility checks also pass. A selected
+historical TEAM attempt was read from an exact nine-file copy with an absent
+executable and forbidden runners: 30 research receipts were recovered, no CLI
+call occurred, and input hashes remained unchanged. These are retained trace
+receipts, not new research or evidence of board reads. The normalized
+[historical read-back](trace-auth-historical-positive.json) contains only
+hashes and counters. Existing terminal get/read/verify paths remain independent
+of operational reconciliation and the installed binary.
+
+The local import of the archive indexer's static validator is intentional and
+does not instantiate a service. A cold standalone process first imported only
+the provider (the service module was still unloaded), then recovered the same
+historical attempt with the binary and runners unavailable; no import cycle or
+live CLI call occurred.
+
+The [collection comparison](trace-auth-final-inventory.json) retains every
+main case and both previous cuts. The final source files are frozen in
+[the trace authorization fingerprint](code-review-fingerprint.v6.json).
+The [final gate](trace-auth-final-gate-receipt.json) is green: 1,569 collected,
+`passed=true` at `2026-11-03T06:42:51.603859Z`, exit zero and empty output.
+All 25 frozen code-file hashes match before and after this gate. Its collection
+includes the complete 40-case trace group; no main or previous-cut cases are
+missing. The [normalized review record](trace-authorization-review.json)
+separates the failed observations, intermediate cuts, final checks and limits.
+The pending merge and draft PR still require independent review before
+publication; no effectiveness or spend-admission criterion follows from this
+offline repair.

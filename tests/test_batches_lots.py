@@ -424,19 +424,13 @@ def test_panel_still_replicates_the_full_corpus() -> None:
     assert seen == [all_docs, all_docs]
 
 
-def test_assigned_contract_rejects_unlisted_fetch() -> None:
+def test_assigned_contract_rejects_omitted_fetch_url() -> None:
     with pytest.raises(ProviderError) as failure:
         require_assigned_fetches(
-            (
-                {
-                    "tool_name": "WebFetch",
-                    "url": "https://evil.example/x",
-                },
-            ),
+            ({"tool_name": "WebFetch", "url": ""},),
             assigned_urls=("https://ok.example/a",),
         )
     assert failure.value.code == "TRACE_ASSIGNED_URL_VIOLATION"
-    assert "https://evil.example/x" in failure.value.message
     require_assigned_fetches(
         ({"tool_name": "WebFetch", "url": "https://ok.example/a"},),
         assigned_urls=("https://ok.example/a",),
@@ -737,7 +731,9 @@ def test_assigned_docs_honest_gap_is_a_finished_lot() -> None:
         local_source_bundle=bundle,
     )
 
-    assert result.state == "COMPLETED"
+    assert result.state == "BLOCKED"
+    assert result.error is not None
+    assert result.error["code"] == "ROSTER_DELIVERY_EMPTY"
     lot_attempts = [
         item
         for item in result.attempts

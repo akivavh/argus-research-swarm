@@ -1,8 +1,8 @@
 """Sealed per-run usage budget: defaults, estimate, and width rules.
 
 research-request.v1 remains accepted input. Intake seals research-request.v1.1
-because usage_budget is always materialized. The shared-research-contract
-stays v1.2.0.
+because usage_budget is always materialized, or v1.2 when a team preset identity
+is present. The shared-research-contract stays v1.2.0.
 """
 
 from __future__ import annotations
@@ -10,12 +10,15 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .models import IntakeError
+from .models import IntakeError, unsupported_fields_message
 
 
 REQUEST_SCHEMA_V1 = "research-request.v1"
 REQUEST_SCHEMA_V1_1 = "research-request.v1.1"
-ACCEPTED_REQUEST_SCHEMAS = frozenset({REQUEST_SCHEMA_V1, REQUEST_SCHEMA_V1_1})
+REQUEST_SCHEMA_V1_2 = "research-request.v1.2"
+ACCEPTED_REQUEST_SCHEMAS = frozenset(
+    {REQUEST_SCHEMA_V1, REQUEST_SCHEMA_V1_1, REQUEST_SCHEMA_V1_2}
+)
 
 DEFAULT_USAGE_CEILING_TOKENS = 50_000_000
 EXPLICIT_128_MIN_TOKENS = 200_000_000
@@ -76,9 +79,7 @@ def normalize_usage_budget(value: Any) -> dict[str, Any]:
     allowed = {"max_total_tokens", "acknowledge_over_estimate", "ceiling_source"}
     unknown = set(value) - allowed
     if unknown:
-        raise IntakeError(
-            f"usage_budget contains unsupported fields: {sorted(unknown)}"
-        )
+        raise IntakeError(unsupported_fields_message("usage_budget", unknown, allowed))
     if "max_total_tokens" not in value:
         raise IntakeError(
             "usage_budget.max_total_tokens is required when usage_budget is present; "
@@ -104,6 +105,94 @@ def normalize_usage_budget(value: Any) -> dict[str, Any]:
         "max_total_tokens": raw,
         "acknowledge_over_estimate": ack,
         "ceiling_source": sealed_source,
+    }
+
+
+def _explicit_parent_ceiling(parent_request: Mapping[str, Any] | None) -> int | None:
+    if not isinstance(parent_request, Mapping):
+        return None
+    budget = parent_request.get("usage_budget")
+    if not isinstance(budget, Mapping):
+        return None
+    if budget.get("ceiling_source") != "explicit":
+        return None
+    raw = budget.get("max_total_tokens")
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        return None
+    return raw
+
+
+def inherit_parent_explicit_ceiling(
+    request: Mapping[str, Any],
+    parent_request: Mapping[str, Any] | None,
+) -> tuple[dict[str, Any], bool]:
+    """Copy the parent's full explicit ceiling when the caller omitted one.
+
+    The sealed budget is per run, so the continuation receives the parent's
+    ``max_total_tokens`` and does not subtract tokens the parent already spent.
+    ``acknowledge_over_estimate`` is not copied. A ``usage_budget`` already
+    present on ``request`` is the caller's ceiling and is left unchanged.
+    The sealed ``ceiling_source`` stays ``explicit`` (the schema enum has no
+    separate inherited value).
+    """
+
+    updated = dict(request)
+    if isinstance(updated.get("usage_budget"), Mapping):
+        return updated, False
+    parent_max = _explicit_parent_ceiling(parent_request)
+    if parent_max is None:
+        return updated, False
+    updated["usage_budget"] = {"max_total_tokens": parent_max}
+    return updated, True
+
+
+def continuation_ceiling_notice(
+    *,
+    sealed_budget: Mapping[str, Any],
+    parent_request: Mapping[str, Any] | None,
+    inherited: bool,
+) -> dict[str, Any]:
+    """Describe whether the continuation carried the parent's explicit ceiling."""
+
+    parent_budget: Mapping[str, Any] = {}
+    if isinstance(parent_request, Mapping):
+        raw_parent = parent_request.get("usage_budget")
+        if isinstance(raw_parent, Mapping):
+            parent_budget = raw_parent
+    parent_source = parent_budget.get("ceiling_source")
+    parent_max = parent_budget.get("max_total_tokens")
+    readable = _explicit_parent_ceiling(parent_request) is not None
+    child_max = sealed_budget.get("max_total_tokens")
+    child_source = sealed_budget.get("ceiling_source")
+    if inherited:
+        applied = "inherited"
+    elif child_source == "default":
+        applied = "default"
+    else:
+        applied = "explicit"
+    warning = None
+    if parent_source == "explicit" and not readable:
+        warning = (
+            "the parent run's explicit usage ceiling could not be read; "
+            f"this continuation uses {child_max} tokens (ceiling_source={child_source})"
+        )
+    elif readable and not inherited and child_max != parent_max:
+        warning = (
+            f"the parent run's explicit usage ceiling of {parent_max} tokens "
+            "was not carried over; "
+            f"this continuation uses {child_max} tokens (ceiling_source={child_source})"
+        )
+    return {
+        "applied": applied,
+        "max_total_tokens": child_max,
+        "ceiling_source": child_source,
+        "parent_ceiling_source": parent_source if isinstance(parent_source, str) else None,
+        "parent_max_total_tokens": (
+            parent_max
+            if isinstance(parent_max, int) and not isinstance(parent_max, bool)
+            else None
+        ),
+        "warning": warning,
     }
 
 

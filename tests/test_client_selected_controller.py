@@ -138,6 +138,19 @@ def _hollow_envelope(stop_reason: str = "in_progress") -> dict[str, Any]:
     return {"output": output(stop_reason=stop_reason)}
 
 
+def _hollow_end_turn_envelope(stop_reason: str = "tooling") -> dict[str, Any]:
+    """INITIAL_PHASE_EMPTY that the live Grok CLI records as a finished end_turn."""
+
+    return {
+        "output": output(
+            stop_reason=stop_reason,
+            summary="I'll fetch the contested pages next.",
+        ),
+        "num_turns": 1,
+        "cli_stop_reasons": ["end_turn"],
+    }
+
+
 def _execute_three_member_panel(
     tmp_path: Path,
     *,
@@ -201,6 +214,7 @@ def _execute_two_member_panel(
     suffix: str,
     script: dict[str, list[Any]],
     run_id: str | None = None,
+    preset: bool = False,
 ) -> tuple[Any, ScriptedProvider]:
     librarian = candidate_profile(
         profile_id=f"fixture-librarian-{suffix}",
@@ -224,6 +238,13 @@ def _execute_two_member_panel(
         ),
     )
     provider = ScriptedProvider(_script_by_branch(script))
+    panel_request = request(mode="AUTO")
+    if preset:
+        panel_request["preset"] = {
+            "preset_id": "everyday-decision",
+            "version": "1.0.3",
+            "content_sha256": "a" * 64,
+        }
     result = ResearchController(
         provider,
         RetentionStore(tmp_path),
@@ -236,7 +257,7 @@ def _execute_two_member_panel(
         ),
         capacity_profile={"status": "CALIBRATED", "chosen_max_concurrency": 1},
     ).execute(
-        request(mode="AUTO"),
+        panel_request,
         run_id or f"run-client-selected-{suffix}",
         roster=roster,
     )
@@ -253,6 +274,7 @@ def _execute_two_member_panel_catalog(
         None,
     ]
     | None = None,
+    preset: bool = False,
 ) -> tuple[Any, ScriptedProvider, Catalog, str]:
     librarian = candidate_profile(
         profile_id=f"fixture-librarian-{suffix}",
@@ -278,6 +300,12 @@ def _execute_two_member_panel_catalog(
     catalog = Catalog(tmp_path / "catalog")
     retention = RetentionStore(tmp_path / "retention")
     panel_request = request(mode="AUTO")
+    if preset:
+        panel_request["preset"] = {
+            "preset_id": "everyday-decision",
+            "version": "1.0.3",
+            "content_sha256": "a" * 64,
+        }
     run = catalog.start_run(panel_request, "owner", "client", suffix)
 
     def profile_selection_sink(
@@ -753,6 +781,14 @@ def test_client_selected_panel_preserves_siblings_when_one_source_parent_is_miss
     assert librarian_invocations[0].incomplete_retry is False
     assert librarian_invocations[1].incomplete_retry is True
     assert librarian_invocations[1].contract_retry_code == "SOURCE_PARENT_MISSING"
+    assert librarian_invocations[1].resume is False
+    assert librarian_invocations[1].session_id != librarian_invocations[0].session_id
+    red_invocations = [
+        invocation
+        for invocation in provider.invocations
+        if invocation.branch["branch_id"] == "branch:roster:red-team"
+    ]
+    assert red_invocations[0].session_id != librarian_invocations[0].session_id
 
 
 def test_client_selected_missing_parent_retry_then_valid_merges(tmp_path: Path) -> None:
@@ -1757,7 +1793,9 @@ def test_client_selected_single_member_finishes_with_notes() -> None:
         ),
     ).execute(request(mode="AUTO"), "run-client-selected-single-notes", roster=roster)
 
-    assert result.state == "COMPLETED"
+    assert result.state == "BLOCKED"
+    assert result.error is not None
+    assert result.error["code"] == "ROSTER_DELIVERY_EMPTY"
     assert result.pending_input_requests == []
     assert all(branch.status != "WAITING_FOR_INPUT" for branch in result.branches)
     assert any("did not wait for owner input" in warning for warning in result.warnings)
@@ -2186,6 +2224,9 @@ def test_client_selected_initial_phase_empty_is_failed_not_stopped(
             "branch:roster:red-team": [
                 _hollow_envelope(hollow_stop),
                 _hollow_envelope(hollow_stop),
+                _hollow_envelope(hollow_stop),
+                _hollow_envelope(hollow_stop),
+                _hollow_envelope(hollow_stop),
             ],
         },
     )
@@ -2204,9 +2245,17 @@ def test_client_selected_initial_phase_empty_is_failed_not_stopped(
     assert librarian_branch.status == "MERGED"
     assert hollow_branch.status == "BLOCKED"
     hollow_attempts = _red_team_attempts(result)
-    assert len(hollow_attempts) == 2
+    assert len(hollow_attempts) == 5
     assert all(attempt.status == "FAILED" for attempt in hollow_attempts)
-    assert hollow_attempts[1].retry_of_attempt_id == hollow_attempts[0].attempt_id
+    assert [(attempt.outcome or {}).get("code") for attempt in hollow_attempts] == [
+        "INITIAL_PHASE_EMPTY"
+    ] * 5
+    for earlier, later in zip(hollow_attempts, hollow_attempts[1:]):
+        assert later.retry_of_attempt_id == earlier.attempt_id
+    assert hollow_attempts[1].session_id == hollow_attempts[0].session_id
+    assert all(
+        item.session_id != hollow_attempts[0].session_id for item in hollow_attempts[2:]
+    )
     librarian_attempt = next(
         attempt
         for attempt in result.attempts
@@ -2220,9 +2269,21 @@ def test_client_selected_initial_phase_empty_is_failed_not_stopped(
         "CLIENT_SELECTED member(s) failed" in warning for warning in result.warnings
     )
     red_invocations = _red_team_invocations(provider)
-    assert len(red_invocations) == 2
+    assert len(red_invocations) == 5
     assert red_invocations[0].incomplete_retry is False
+    assert red_invocations[0].resume is False
     assert red_invocations[1].incomplete_retry is True
+    assert red_invocations[1].resume is True
+    assert red_invocations[1].session_id == red_invocations[0].session_id
+    assert str(red_invocations[1].retry_instruction or "").startswith(
+        "Your first action is a WebSearch tool call"
+    )
+    for later in red_invocations[2:]:
+        assert later.incomplete_retry is True
+        assert later.resume is False
+        assert later.session_id != red_invocations[0].session_id
+        assert str(later.retry_instruction or "").startswith("Open a new session.")
+    assert "lost_member_reassigned_to" not in result.telemetry
 
 
 def test_client_selected_incomplete_retry_then_tools_merges(
@@ -2269,6 +2330,173 @@ def test_client_selected_incomplete_retry_then_tools_merges(
     assert "## Sources from the ledger" in report
     assert librarian_url in report
     assert retry_url in report
+
+
+def test_client_selected_empty_end_turn_retries_same_native_session(
+    tmp_path: Path,
+) -> None:
+    librarian_url = "https://example.com/end-turn-lib-policy"
+    retry_url = "https://example.com/end-turn-red-policy"
+    quote = "The official policy names the current pipeline architecture."
+    result, provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="empty-end-turn-resume",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(librarian_url, quote, source_id="lib-lead")
+            ],
+            "branch:roster:red-team": [
+                _hollow_end_turn_envelope(),
+                _librarian_envelope(
+                    retry_url,
+                    quote,
+                    source_id="fetched",
+                    claim_id="retry-policy",
+                ),
+            ],
+        },
+    )
+
+    red_branch = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:red-team"
+    )
+    assert red_branch.status == "MERGED"
+    assert not any(
+        row.get("code") == "INITIAL_PHASE_EMPTY" for row in result.failed_branches
+    )
+    red_attempts = _red_team_attempts(result)
+    assert [attempt.status for attempt in red_attempts] == ["FAILED", "COMPLETED"]
+    assert red_attempts[0].attempt_id != red_attempts[1].attempt_id
+    assert red_attempts[1].retry_of_attempt_id == red_attempts[0].attempt_id
+    assert red_attempts[1].session_id == red_attempts[0].session_id
+    assert red_attempts[0].receipt is not None
+    assert red_attempts[0].receipt["attempt_id"] == red_attempts[0].attempt_id
+    assert list(red_attempts[0].receipt.get("cli_stop_reasons") or []) == ["end_turn"]
+    assert (red_attempts[0].receipt.get("tool_names") or []) == []
+    red_invocations = _red_team_invocations(provider)
+    assert len(red_invocations) == 2
+    assert red_invocations[0].resume is False
+    assert red_invocations[1].resume is True
+    assert red_invocations[1].session_id == red_invocations[0].session_id
+    assert red_invocations[1].incomplete_retry is True
+    assert red_invocations[1].contract_retry_code == "INITIAL_PHASE_EMPTY"
+    assert red_invocations[1].tool_contract == red_invocations[0].tool_contract
+    assert red_invocations[1].allowed_native_tools == red_invocations[0].allowed_native_tools
+    librarian_session = next(
+        invocation.session_id
+        for invocation in provider.invocations
+        if invocation.branch["branch_id"] == "branch:roster:librarian"
+    )
+    assert librarian_session != red_invocations[0].session_id
+    counted = result.telemetry.get("budget_counted_attempt_ids") or []
+    assert red_attempts[0].attempt_id in counted
+    assert red_attempts[1].attempt_id in counted
+
+
+def test_client_selected_empty_end_turn_twice_stays_blocked(tmp_path: Path) -> None:
+    result, provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="empty-end-turn-blocked",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(
+                    "https://example.com/end-turn-block-lib",
+                    "The official policy names the current pipeline architecture.",
+                )
+            ],
+            "branch:roster:red-team": [
+                _hollow_end_turn_envelope("placeholder"),
+                _hollow_end_turn_envelope("tooling"),
+                _hollow_end_turn_envelope("in_progress"),
+                _hollow_end_turn_envelope("in_progress"),
+                _hollow_end_turn_envelope("in_progress"),
+            ],
+        },
+    )
+
+    red_branch = next(
+        branch
+        for branch in result.branches
+        if branch.branch_id == "branch:roster:red-team"
+    )
+    assert red_branch.status == "BLOCKED"
+    assert any(
+        row.get("code") == "INITIAL_PHASE_EMPTY" for row in result.failed_branches
+    )
+    red_attempts = _red_team_attempts(result)
+    assert len(red_attempts) == 5
+    assert all(attempt.status == "FAILED" for attempt in red_attempts)
+    assert [(attempt.outcome or {}).get("code") for attempt in red_attempts] == [
+        "INITIAL_PHASE_EMPTY"
+    ] * 5
+    assert red_attempts[1].session_id == red_attempts[0].session_id
+    assert red_attempts[2].session_id != red_attempts[0].session_id
+    assert red_attempts[0].attempt_id != red_attempts[1].attempt_id
+    red_invocations = _red_team_invocations(provider)
+    assert len(red_invocations) == 5
+    assert red_invocations[1].resume is True
+    assert red_invocations[1].session_id == red_invocations[0].session_id
+    assert all(item.resume is False for item in red_invocations[2:])
+    assert all(
+        item.session_id != red_invocations[0].session_id for item in red_invocations[2:]
+    )
+    assert str(red_invocations[1].retry_instruction or "").startswith(
+        "Your first action is a WebSearch tool call"
+    )
+    assert str(red_invocations[2].retry_instruction or "").startswith(
+        "Open a new session."
+    )
+    assert "lost_member_reassigned_to" not in result.telemetry
+    first_receipt_ids = [
+        row["attempt_id"]
+        for row in result.provider_receipts
+        if row.get("attempt_id") == red_attempts[0].attempt_id
+    ]
+    assert first_receipt_ids == [red_attempts[0].attempt_id]
+
+
+def test_client_selected_hollow_without_end_turn_resumes_through_the_cap(
+    tmp_path: Path,
+) -> None:
+    result, provider = _execute_two_member_panel(
+        tmp_path,
+        suffix="hollow-no-cli-stop",
+        script={
+            "branch:roster:librarian": [
+                _librarian_envelope(
+                    "https://example.com/hollow-fresh-lib",
+                    "The official policy names the current pipeline architecture.",
+                )
+            ],
+            "branch:roster:red-team": [
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+            ],
+        },
+    )
+
+    red_invocations = _red_team_invocations(provider)
+    assert len(red_invocations) == 5
+    assert red_invocations[1].resume is True
+    assert red_invocations[1].session_id == red_invocations[0].session_id
+    assert all(item.resume is False for item in red_invocations[2:])
+    assert all(
+        item.session_id != red_invocations[0].session_id for item in red_invocations[2:]
+    )
+    assert all(item.incomplete_retry is True for item in red_invocations[1:])
+    assert str(red_invocations[1].retry_instruction or "").startswith(
+        "Your first action is a WebSearch tool call"
+    )
+    assert str(red_invocations[2].retry_instruction or "").startswith(
+        "Open a new session."
+    )
+    assert "lost_member_reassigned_to" not in result.telemetry
+    assert result.state == "COMPLETED"
 
 
 def _merge_journal_signature(result: Any) -> list[tuple[str, str | None, str | None]]:
@@ -2421,6 +2649,9 @@ def test_run_receipt_counts_initial_phase_empty_by_profile_id(
             "branch:roster:red-team": [
                 _hollow_envelope("in_progress"),
                 _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
+                _hollow_envelope("in_progress"),
             ],
         },
     )
@@ -2461,7 +2692,7 @@ def test_run_receipt_counts_initial_phase_empty_by_profile_id(
     blocked_red = _profile_id(blocked, "branch:roster:red-team")
     blocked_lib = _profile_id(blocked, "branch:roster:librarian")
     blocked_counts = blocked_receipt["initial_phase_empty_by_profile_id"]
-    assert blocked_counts == {blocked_red: 2}
+    assert blocked_counts == {blocked_red: 5}
     assert blocked_lib not in blocked_counts
 
     _terminal, _report, recovered_receipt = _seal_controller_result(
@@ -2508,9 +2739,13 @@ def test_client_selected_retry_prompt_contains_next_possible_step(
         for invocation in _red_team_invocations(provider)
         if invocation.incomplete_retry
     )
-    assert retry.retry_instruction == "Use tools before returning JSON."
+    assert retry.retry_instruction is not None
+    assert retry.retry_instruction.startswith(
+        "Your first action is a WebSearch tool call"
+    )
     prompt = _build_prompt(retry)
-    assert "Use tools before returning JSON." in prompt
+    assert retry.retry_instruction in prompt
+    assert "stopped without using tools" not in prompt
 
 
 def test_client_selected_incomplete_retry_does_not_pending_a_running_branch_under_catalog(
@@ -2672,7 +2907,7 @@ def test_client_selected_in_progress_with_fabricated_claims_is_not_completed(
                     source_id="lib-lead",
                 )
             ],
-            "branch:roster:red-team": [fabricated, fabricated],
+            "branch:roster:red-team": [fabricated for _ in range(5)],
         },
     )
     red_branch = next(
@@ -2682,8 +2917,13 @@ def test_client_selected_in_progress_with_fabricated_claims_is_not_completed(
     )
     assert red_branch.status == "BLOCKED"
     red_attempts = _red_team_attempts(result)
-    assert len(red_attempts) == 2
+    assert len(red_attempts) == 5
     assert all(attempt.status == "FAILED" for attempt in red_attempts)
+    assert [(attempt.outcome or {}).get("code") for attempt in red_attempts] == [
+        "INITIAL_PHASE_EMPTY"
+    ] * 5
+    assert red_attempts[1].session_id == red_attempts[0].session_id
+    assert red_attempts[2].session_id != red_attempts[0].session_id
     assert not any(
         attempt.status == "COMPLETED" for attempt in red_attempts
     )
@@ -2692,8 +2932,23 @@ def test_client_selected_in_progress_with_fabricated_claims_is_not_completed(
 def test_client_selected_genuine_empty_search_is_completed_absence(
     tmp_path: Path,
 ) -> None:
+    """A gap is the explicit nothing-to-report. A bare empty payload is #240."""
+
     genuine_empty = {
-        "output": output(stop_reason="No novel useful next action remains."),
+        "output": output(
+            stop_reason="No novel useful next action remains.",
+            gaps=[
+                {
+                    "gap_id": "nothing-open",
+                    "claim_id": None,
+                    "source_ids": [],
+                    "cause": "Open sources do not contain a citable page for this question.",
+                    "exact_action": "Record the open-source search as empty and do not invent a source.",
+                    "decision_change": "The panel can seal without a citation from this lens.",
+                    "actionable": True,
+                }
+            ],
+        ),
         "tool_names": ["WebSearch"],
         "num_turns": 2,
     }
@@ -2748,7 +3003,7 @@ def test_client_selected_in_progress_after_tools_is_not_a_finished_title(
                     source_id="lib-lead",
                 )
             ],
-            "branch:roster:red-team": [plan, plan],
+            "branch:roster:red-team": [plan for _ in range(5)],
         },
     )
     red_branch = next(
@@ -2758,12 +3013,15 @@ def test_client_selected_in_progress_after_tools_is_not_a_finished_title(
     )
     assert red_branch.status == "BLOCKED"
     red_attempts = _red_team_attempts(result)
-    assert len(red_attempts) == 2
+    assert len(red_attempts) == 5
     assert all(attempt.status == "FAILED" for attempt in red_attempts)
-    assert all(
-        (attempt.outcome or {}).get("code") == "INITIAL_PHASE_EMPTY"
-        for attempt in red_attempts
-    )
+    assert [(attempt.outcome or {}).get("code") for attempt in red_attempts] == [
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "INITIAL_PHASE_EMPTY",
+        "REASSIGNMENT_EMPTY",
+    ]
 
 
 def test_client_selected_one_turn_zero_tools_is_not_a_finished_title(
@@ -2781,7 +3039,7 @@ def test_client_selected_one_turn_zero_tools_is_not_a_finished_title(
                     source_id="lib-lead",
                 )
             ],
-            "branch:roster:red-team": [one_turn, one_turn],
+            "branch:roster:red-team": [one_turn for _ in range(5)],
         },
     )
     red_branch = next(
@@ -2791,8 +3049,13 @@ def test_client_selected_one_turn_zero_tools_is_not_a_finished_title(
     )
     assert red_branch.status == "BLOCKED"
     red_attempts = _red_team_attempts(result)
-    assert len(red_attempts) == 2
+    assert len(red_attempts) == 5
     assert all(attempt.status == "FAILED" for attempt in red_attempts)
+    assert [(attempt.outcome or {}).get("code") for attempt in red_attempts] == [
+        "INITIAL_PHASE_EMPTY"
+    ] * 5
+    assert red_attempts[1].session_id == red_attempts[0].session_id
+    assert red_attempts[2].session_id != red_attempts[0].session_id
 
 
 def test_ledger_findings_one_canonical_per_question_preserves_dissent() -> None:

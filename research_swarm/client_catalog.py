@@ -1,4 +1,4 @@
-"""Owner-scoped shared catalog for profiles, panels and roster resolution.
+"""Owner-scoped shared catalog for profiles, panels, presets and roster resolution.
 
 Read tools never create directories. Create/adapt always write a new immutable
 version. Default roster path: author a lens with the template, then
@@ -45,6 +45,17 @@ from .roster import (
     infer_roster_topology,
     seal_roster_member,
     validate_roster,
+)
+from .team_presets import (
+    TeamPresetError,
+    apply_owner_inputs,
+    load_shipped_presets,
+    load_shipped_profiles,
+    merge_starter_queries,
+    preset_content_sha256,
+    preset_use_when,
+    resolve_starter_placeholders,
+    validate_team_preset,
 )
 
 ROSTER_REQUIRED_GUIDANCE = (
@@ -166,6 +177,7 @@ class ClientCatalog:
             self.root / "profile-registry", ensure_dirs=False
         )
         self.panels_dir = self.root / "panel-registry" / "panels"
+        self.presets_dir = self.root / "preset-registry" / "presets"
         if sealed_root is not None:
             self.sealed_root = Path(sealed_root).expanduser().resolve()
         else:
@@ -174,6 +186,9 @@ class ClientCatalog:
 
     def _ensure_panel_dirs(self) -> None:
         self.panels_dir.mkdir(parents=True, exist_ok=True)
+
+    def _ensure_preset_dirs(self) -> None:
+        self.presets_dir.mkdir(parents=True, exist_ok=True)
 
     def _sealed_agency_profiles(self) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
         root = self.agency_catalog_root
@@ -664,4 +679,290 @@ class ClientCatalog:
             "roster": sealed,
             "source": "explicit",
             "member_usage": self._member_usage_rows(sealed),
+        }
+
+    def _wrap_preset_error(self, exc: TeamPresetError) -> ClientCatalogError:
+        return ClientCatalogError(exc.code, exc.message)
+
+    def _load_preset_file(
+        self, path: Path
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str | None]:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+            return None, None, str(exc)
+        if not isinstance(raw, dict):
+            return None, None, "team preset must be an object"
+        try:
+            return validate_team_preset(raw), raw, None
+        except TeamPresetError as exc:
+            return None, raw, exc.message
+
+    @staticmethod
+    def _preset_stem_identity(path: Path) -> tuple[str | None, str | None]:
+        stem = path.stem
+        if "__" in stem:
+            preset_id, version = stem.rsplit("__", 1)
+            return preset_id, version
+        return stem, None
+
+    def list_presets(self) -> dict[str, Any]:
+        presets: list[dict[str, Any]] = []
+        dropped: list[dict[str, str]] = []
+        if self.presets_dir.is_dir():
+            for path in sorted(self.presets_dir.glob("*.json")):
+                preset, raw, error = self._load_preset_file(path)
+                if error is not None:
+                    identity = path.name
+                    if isinstance(raw, dict) and raw.get("preset_id"):
+                        identity = str(raw["preset_id"])
+                    else:
+                        stem_id, _ = self._preset_stem_identity(path)
+                        if stem_id:
+                            identity = stem_id
+                    dropped.append({"id": identity, "reason": error})
+                    continue
+                if preset is not None:
+                    presets.append(preset)
+        shipped, shipped_dropped = load_shipped_presets()
+        dropped.extend(shipped_dropped)
+        by_key = {(row["preset_id"], row["version"]): row for row in shipped}
+        by_key.update({(row["preset_id"], row["version"]): row for row in presets})
+        rows = sorted(by_key.values(), key=lambda row: (row["preset_id"], row["version"]))
+        published: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            item["use_when"] = preset_use_when(row)
+            published.append(item)
+        return {
+            "presets": published,
+            "count": len(published),
+            "guidance": (
+                "Use start_research(preset=...) or research-swarm start --preset; "
+                "the preset expands to roster.v2 and a full request at intake."
+            ),
+            "dropped": dropped,
+        }
+
+    def get_preset(self, preset_id: str, version: str | None = None) -> dict[str, Any]:
+        matches: list[tuple[str, dict[str, Any]]] = []
+        invalids: list[str] = []
+        if self.presets_dir.is_dir():
+            for path in sorted(self.presets_dir.glob("*.json")):
+                preset, raw, error = self._load_preset_file(path)
+                if error is not None:
+                    candidate_id = None
+                    candidate_version = None
+                    if isinstance(raw, dict):
+                        if isinstance(raw.get("preset_id"), str):
+                            candidate_id = raw["preset_id"]
+                        if isinstance(raw.get("version"), str):
+                            candidate_version = raw["version"]
+                    if candidate_id is None:
+                        candidate_id, candidate_version = self._preset_stem_identity(path)
+                    if candidate_id != preset_id:
+                        continue
+                    if (
+                        version is not None
+                        and candidate_version is not None
+                        and candidate_version != version
+                    ):
+                        continue
+                    invalids.append(error)
+                    continue
+                if preset is None or preset["preset_id"] != preset_id:
+                    continue
+                if version is not None and preset["version"] != version:
+                    continue
+                matches.append(("registry", preset))
+        if not matches:
+            for preset in load_shipped_presets()[0]:
+                if preset["preset_id"] != preset_id:
+                    continue
+                if version is not None and preset["version"] != version:
+                    continue
+                matches.append(("shipped", preset))
+        if matches:
+            matches.sort(key=lambda item: item[1]["version"], reverse=True)
+            source, preset = matches[0]
+            return {"preset": preset, "source": source}
+        if invalids:
+            raise ClientCatalogError(
+                "PRESET_INVALID",
+                f"preset exists but does not validate: {preset_id}: {invalids[0]}",
+            )
+        raise ClientCatalogError("PRESET_NOT_FOUND", f"preset not found: {preset_id}")
+
+    def create_preset(self, preset: Mapping[str, Any]) -> dict[str, Any]:
+        try:
+            normalized = validate_team_preset(dict(preset))
+        except TeamPresetError as exc:
+            raise self._wrap_preset_error(exc) from exc
+        self._ensure_preset_dirs()
+        path = self.presets_dir / (
+            f"{normalized['preset_id']}__{normalized['version']}.json".replace("/", "_")
+        )
+        content = canonical_json(normalized) + b"\n"
+        if path.exists():
+            try:
+                current = validate_team_preset(json.loads(path.read_text(encoding="utf-8")))
+            except TeamPresetError as exc:
+                raise self._wrap_preset_error(exc) from exc
+            if current != normalized:
+                raise ClientCatalogError(
+                    "PRESET_COLLISION",
+                    f"immutable preset collision for {normalized['preset_id']}@{normalized['version']}",
+                )
+        else:
+            path.write_bytes(content)
+        return {
+            "preset": normalized,
+            "created": True,
+            "guidance": "Immutable preset stored. start_research(preset=...) expands it at intake.",
+        }
+
+    def adapt_preset(
+        self,
+        preset_id: str,
+        *,
+        version: str | None = None,
+        adaptations: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        if not isinstance(adaptations, Mapping) or not adaptations:
+            raise ClientCatalogError("INVALID_ADAPTATION", "adaptations must be a non-empty object")
+        current = self.get_preset(preset_id, version)["preset"]
+        forbidden = {
+            "preset_id",
+            "content_sha256",
+            "schema_version",
+            "topology",
+        }
+        illegal = forbidden.intersection(adaptations)
+        if illegal:
+            raise ClientCatalogError(
+                "INVALID_ADAPTATION",
+                f"adaptations cannot set {sorted(illegal)}",
+            )
+        adapted = deepcopy(current)
+        for key, value in adaptations.items():
+            adapted[key] = deepcopy(value)
+        adapted["version"] = _bump_version(str(current["version"]))
+        adapted["content_sha256"] = ""
+        adapted["content_sha256"] = preset_content_sha256(adapted)
+        return self.create_preset(adapted)
+
+    def ensure_preset_profiles(self, preset_id: str) -> None:
+        """Register shipped preset profiles into the live registry on first use."""
+
+        for snapshot in load_shipped_profiles(preset_id):
+            try:
+                self.create_profile(snapshot)
+            except ClientCatalogError as exc:
+                if exc.code not in {"PROFILE_STORE_ERROR", "INVALID_PROFILE"}:
+                    raise
+                message = exc.message.lower()
+                if "collision" in message:
+                    continue
+                raise
+
+    def expand_preset(
+        self,
+        preset_id: str,
+        *,
+        question: str,
+        version: str | None = None,
+        request: Mapping[str, Any] | None = None,
+        owner_inputs: Mapping[str, str] | None = None,
+        per_case: bool = False,
+        selecting_client: Mapping[str, Any] | None = None,
+        selection_reason: str | None = None,
+    ) -> dict[str, Any]:
+        fetched = self.get_preset(preset_id, version)
+        preset = fetched["preset"]
+        self.ensure_preset_profiles(str(preset["preset_id"]))
+        incoming = dict(request or {})
+        skeleton = dict(preset["request_skeleton"])
+        constraints, owner_context, missing = apply_owner_inputs(
+            skeleton_constraints=list(skeleton.get("constraints") or []),
+            owner_input_specs=list(preset["owner_inputs"]),
+            owner_inputs=owner_inputs,
+            existing_owner_context=list(incoming.get("owner_context") or [])
+            if isinstance(incoming.get("owner_context"), list)
+            else [],
+            per_case=per_case,
+        )
+        extra_constraints = incoming.get("constraints")
+        if isinstance(extra_constraints, list):
+            constraints.extend(str(item) for item in extra_constraints if isinstance(item, str))
+        merged: dict[str, Any] = dict(skeleton)
+        merged["question"] = question if question.strip() else str(incoming.get("question") or "")
+        if not str(merged.get("question") or "").strip():
+            raise ClientCatalogError("INVALID_REQUEST", "preset expansion needs a question")
+        if incoming.get("deliverable"):
+            merged["deliverable"] = incoming["deliverable"]
+        # Preset defaults cannot authorize a larger ceiling than the caller's.
+        if incoming.get("usage_budget") is not None:
+            merged["usage_budget"] = incoming["usage_budget"]
+        merged["constraints"] = constraints
+        merged["owner_context"] = owner_context
+        merged["mode"] = skeleton.get("mode") or "PANEL"
+        if incoming.get("visibility"):
+            merged["visibility"] = incoming["visibility"]
+        if incoming.get("seed_urls"):
+            merged["seed_urls"] = incoming["seed_urls"]
+        if incoming.get("local_sources"):
+            merged["local_sources"] = incoming["local_sources"]
+        if incoming.get("social_scope"):
+            merged["social_scope"] = incoming["social_scope"]
+        if incoming.get("time_window"):
+            merged["time_window"] = incoming["time_window"]
+        if incoming.get("retrieval"):
+            merged["retrieval"] = incoming["retrieval"]
+        merged["preset"] = {
+            "preset_id": preset["preset_id"],
+            "version": preset["version"],
+            "content_sha256": preset["content_sha256"],
+        }
+        merged["schema_version"] = "research-request.v1.2"
+        client = dict(
+            selecting_client
+            or {"client_kind": "CLI", "client_name": "research-swarm"}
+        )
+        members = [
+            {
+                "member_id": item["member_id"],
+                "profile_id": item["profile_id"],
+                "profile_version": item["profile_version"],
+                "profile_content_sha256": item["profile_content_sha256"],
+                "mission": item["mission"],
+                "focus": item["focus"],
+                "starter_queries": merge_starter_queries(
+                    resolve_starter_placeholders(
+                        list(item["starter_queries"]),
+                        question=str(merged.get("question") or ""),
+                        owner_inputs=owner_inputs,
+                    ),
+                    str(merged.get("question") or ""),
+                    market_seeds=str(preset.get("preset_id") or "") == "everyday-decision",
+                ),
+            }
+            for item in preset["members"]
+        ]
+        resolved = self.resolve_roster(
+            selecting_client=client,
+            selection_reason=selection_reason
+            or (
+                f"Expanded from team preset {preset['preset_id']}@{preset['version']}"
+            ),
+            members=members,
+            topology=str(preset["topology"]),
+            panel_non_substitutability_reason=str(preset["non_substitutability_reason"]),
+        )
+        return {
+            "request": merged,
+            "roster": resolved["roster"],
+            "preset": preset,
+            "source": fetched["source"],
+            "missing_owner_inputs": missing,
+            "per_case": per_case,
         }

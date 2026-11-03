@@ -28,15 +28,77 @@ from .roster import (
     public_roster_members,
     validate_roster,
 )
+from .roster_delivery import derive_roster_delivery, required_tool_notice, roster_partial_notice
 from .usage_ledger import UsageLedgerComputer, attach_list_summaries
+from .research_record import DETERMINISTIC_OUTPUT_CONTRACT
 
 TERMINAL_STATES = frozenset(
     {"COMPLETED", "BLOCKED", "FAILED", "CANCELLED", "STALE_EXTERNAL_ARCHIVE"}
 )
+_IN_FLIGHT_RECOVERY_STATES = frozenset({"RUNNING", "WAITING_FOR_INPUT", "PAUSED"})
 POLL_AFTER_MS = 2_000
+CONSUMER_REPORTING_NOTICE = (
+    "Report unexpected Argus behavior, even in COMPLETED runs, using "
+    "akivavh/argus-research-swarm issue templates; attach final/issue-packet.md when present. "
+    "Do not edit Argus code/configuration/run artifacts from a consuming project. "
+    "Publish only authorized, redacted details, noting client changes and uncertainty."
+)
 DEFAULT_ARTIFACT_CHUNK_BYTES = 256 * 1024
 MAX_ARTIFACT_CHUNK_BYTES = 1024 * 1024
+# A terminal controller result plus the canonical record is megabytes.
+# Clients that inline that payload never see the brief. #229.
+GET_RESEARCH_MAX_BYTES = 64 * 1024
 _IDENTITY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+_CLIENT_ARTIFACTS = (
+    ("brief", "brief-md"),
+    ("report", "report-md"),
+    ("record", "research-record-v1"),
+)
+
+
+def _utf8_json_bytes(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
+def _recorded_output_contract(record: Mapping[str, Any] | None) -> dict[str, Any]:
+    contract = record.get("output_contract") if isinstance(record, Mapping) else None
+    if isinstance(contract, Mapping):
+        return dict(contract)
+    return {
+        "kind": "not_recorded",
+        "language": None,
+        "custom_report_structure": None,
+        "deliverable_satisfaction": "not_assessed",
+        "limitation": "This run has no recorded output contract; current tool capabilities do not certify its language or format.",
+    }
+
+
+_COMPACT_RESULT_KEYS = (
+    "completed_at",
+    "created_at",
+    "error",
+    "executed_topology",
+    "failed_branches",
+    "provider_kind",
+    "route_mode",
+    "run_id",
+    "selection_mode",
+    "state",
+    "stop_reason",
+    "test_mode",
+    "verification",
+)
+
+
+def _compact_result(result: Mapping[str, Any]) -> dict[str, Any]:
+    return {key: result[key] for key in _COMPACT_RESULT_KEYS if key in result}
+
+
+_CONTINUE_ROSTER_REQUIRED = (
+    "continue_research inherits the prior run roster when roster and "
+    "roster_sha256 are omitted. Pass roster_sha256=<prior> to pin that digest, "
+    "or pass roster to replace it. This prior run has no roster.v1 to inherit."
+)
 
 
 class ServiceError(RuntimeError):
@@ -226,11 +288,79 @@ def _receipt_propositions(result: Mapping[str, Any]) -> dict[str, Any]:
     return propositions_block(result)
 
 
+def _receipt_verification(result: Mapping[str, Any]) -> dict[str, Any]:
+    block = result.get("verification")
+    if isinstance(block, Mapping) and block.get("mode"):
+        return dict(block)
+    request = result.get("request") if isinstance(result.get("request"), Mapping) else {}
+    from .adversarial_verification import effective_verification
+
+    return effective_verification(
+        request.get("verification") if isinstance(request, Mapping) else None
+    )
+
+
+def _receipt_pre_verification(result: Mapping[str, Any]) -> dict[str, Any] | None:
+    block = result.get("verification")
+    if not isinstance(block, Mapping):
+        return None
+    snapshot = block.get("pre_verification")
+    if isinstance(snapshot, Mapping) and snapshot:
+        return dict(snapshot)
+    return None
+
+
 def _receipt_branch_budget(request: Mapping[str, Any] | None) -> dict[str, int | None]:
     from .intake import effective_branch_budget
 
     raw = request.get("branch_budget") if isinstance(request, Mapping) else None
     return effective_branch_budget(raw)
+
+
+def _receipt_template_identity(request: Mapping[str, Any] | None) -> dict[str, str] | None:
+    """Receipt block for a start that was expanded from a roster template."""
+
+    if not isinstance(request, Mapping):
+        return None
+    template = request.get("template")
+    if not isinstance(template, Mapping):
+        return None
+    template_id = template.get("template_id")
+    digest = template.get("content_sha256")
+    version = template.get("version")
+    if not isinstance(template_id, str) or not template_id.strip():
+        return None
+    if not isinstance(digest, str) or len(digest) != 64:
+        return None
+    block = {"template_id": template_id, "content_sha256": digest}
+    if isinstance(version, str) and version.strip():
+        block["version"] = version.strip()
+    return block
+
+
+def _resolved_usage_actual(
+    run_root: Path, telemetry: Mapping[str, Any]
+) -> tuple[int | None, bool]:
+    """Prefer every stdout envelope over receipt telemetry.
+
+    Failed and retried invocations often never land in provider_receipts.
+    Their envelopes are the complete set, same as attempts_by_stop_reason.
+    """
+
+    from .provider import invocation_usage_from_envelopes
+
+    scanned = invocation_usage_from_envelopes(run_root)
+    if scanned is not None:
+        return scanned["actual"], bool(scanned["usage_missing"])
+    actual = telemetry.get("total_tokens")
+    if actual is None:
+        actual = telemetry.get("budget_observed_tokens")
+    if isinstance(actual, bool) or not isinstance(actual, int):
+        actual = None
+    missing = bool(telemetry.get("budget_usage_missing"))
+    if missing:
+        actual = None
+    return actual, missing
 
 
 def _receipt_usage_budget(
@@ -250,18 +380,13 @@ def _receipt_usage_budget(
     if not isinstance(budget, Mapping) and not estimate:
         return None
     telemetry = result.get("telemetry") if isinstance(result.get("telemetry"), Mapping) else {}
-    actual = telemetry.get("total_tokens")
-    if actual is None:
-        actual = telemetry.get("budget_observed_tokens")
-    missing = bool(telemetry.get("budget_usage_missing"))
+    actual, missing = _resolved_usage_actual(run_root, telemetry)
     stop = telemetry.get("budget_stop_reason") or result.get("stop_reason")
     ceiling = None
     if isinstance(budget, Mapping):
         ceiling = budget.get("max_total_tokens")
     if ceiling is None:
         ceiling = estimate.get("ceiling")
-    if missing:
-        actual = None
     return {
         "estimate": estimate.get("projected_total"),
         "ceiling": ceiling,
@@ -273,6 +398,39 @@ def _receipt_usage_budget(
         "measured_on": estimate.get("measured_on"),
         "recommended_width": estimate.get("recommended_width"),
     }
+
+
+def _owner_input_park_usage_budget(
+    catalog: Any,
+    run_id: str,
+    *,
+    satellite: bool,
+    owner_id: str,
+    client_id: str,
+) -> dict[str, Any] | None:
+    """Report zero spend when intake parked before any provider attempt."""
+
+    scope_owner = None if satellite else owner_id
+    scope_client = None if satellite else client_id
+    try:
+        attempts = catalog.list_attempts(
+            run_id, owner_id=scope_owner, client_id=scope_client
+        )
+    except Exception:
+        return None
+    if attempts:
+        return None
+    ceiling = None
+    try:
+        sealed = json.loads(
+            (catalog.archive(run_id).path / "request.v1.json").read_text(encoding="utf-8")
+        )
+        budget = sealed.get("usage_budget") if isinstance(sealed, dict) else None
+        if isinstance(budget, dict):
+            ceiling = budget.get("max_total_tokens")
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError, AttributeError):
+        ceiling = None
+    return {"ceiling": ceiling, "actual": 0, "usage_missing": False}
 
 
 def _receipt_campaign(
@@ -367,9 +525,16 @@ def _stop_reason_from_envelope_file(path: Path) -> str | None:
         raw = path.read_text(encoding="utf-8")
     except OSError:
         return None
-    from .provider import _cli_envelope_from_stdout, _cli_stop_reason
+    from .provider import (
+        _cli_envelope_from_stdout,
+        _cli_stop_reason,
+        _cli_structured_output_error,
+    )
 
-    return _cli_stop_reason(_cli_envelope_from_stdout(raw))
+    envelope = _cli_envelope_from_stdout(raw)
+    if _cli_structured_output_error(envelope):
+        return "structuredOutputError"
+    return _cli_stop_reason(envelope)
 
 
 def _attempts_by_stop_reason_from_envelopes(run_root: Path | None) -> dict[str, int] | None:
@@ -424,10 +589,11 @@ def _attempts_by_stop_reason(
     return counts
 
 
-def _initial_phase_empty_by_profile_id(
+def _counts_by_profile_id_for_codes(
     result_dict: Mapping[str, Any],
+    codes: frozenset[str],
 ) -> dict[str, int]:
-    """Count INITIAL_PHASE_EMPTY attempts per profile_id; omit zeros."""
+    """Count attempts whose outcome.code is in ``codes``, per profile_id; omit zeros."""
 
     counts: dict[str, int] = {}
     for attempt in result_dict.get("attempts") or []:
@@ -436,7 +602,7 @@ def _initial_phase_empty_by_profile_id(
         outcome = attempt.get("outcome") or {}
         if not isinstance(outcome, Mapping):
             continue
-        if outcome.get("code") != "INITIAL_PHASE_EMPTY":
+        if outcome.get("code") not in codes:
             continue
         profile_ref = attempt.get("profile_ref") or {}
         if not isinstance(profile_ref, Mapping):
@@ -446,6 +612,56 @@ def _initial_phase_empty_by_profile_id(
             continue
         counts[profile_id] = counts.get(profile_id, 0) + 1
     return counts
+
+
+def _initial_phase_empty_by_profile_id(
+    result_dict: Mapping[str, Any],
+) -> dict[str, int]:
+    """Count INITIAL_PHASE_EMPTY attempts per profile_id; omit zeros."""
+
+    return _counts_by_profile_id_for_codes(
+        result_dict, frozenset({"INITIAL_PHASE_EMPTY"})
+    )
+
+
+def _empty_retry_receipt_fields(result_dict: Mapping[str, Any]) -> dict[str, Any]:
+    """Reassignment and seeded URLs recorded when an empty retry changes strategy."""
+
+    telemetry = result_dict.get("telemetry")
+    if not isinstance(telemetry, Mapping):
+        return {}
+    fields: dict[str, Any] = {}
+    reassigned = telemetry.get("lost_member_reassigned_to")
+    if isinstance(reassigned, Mapping) and reassigned.get("branch_id"):
+        fields["lost_member_reassigned_to"] = {
+            "branch_id": str(reassigned.get("branch_id")),
+            "reassigned_to": reassigned.get("reassigned_to"),
+        }
+    counts = telemetry.get("seeded_source_counts")
+    if isinstance(counts, Mapping):
+        seeded = {
+            str(key): int(value)
+            for key, value in counts.items()
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0
+        }
+        if seeded:
+            fields["seeded_sources"] = seeded
+    return fields
+
+
+def _empty_resume_attempts_by_profile_id(
+    result_dict: Mapping[str, Any],
+) -> dict[str, int]:
+    """Count empty-lens attempts (plan JSON or parse-missing) per profile_id.
+
+    Includes the first miss and each in-session resume, up to the sealed
+    cap of 5. Omits zeros. Sibling of ``initial_phase_empty_by_profile_id``;
+    this field also counts ``WORKER_OUTPUT_MISSING``.
+    """
+
+    return _counts_by_profile_id_for_codes(
+        result_dict, frozenset({"INITIAL_PHASE_EMPTY", "WORKER_OUTPUT_MISSING"})
+    )
 
 
 def _http_url(value: Any) -> str | None:
@@ -623,7 +839,9 @@ def _failed_branch_notice(rows: list[Mapping[str, str]]) -> str:
     listed = ", ".join(f"`{code}`" for code in codes)
     return (
         f"{len(rows)} branch(es) failed ({listed}). "
-        "See `final/issue-packet.md` and `docs/TROUBLESHOOTING.md`."
+        "Report it in akivavh/argus-research-swarm using the issue templates and "
+        "attach `final/issue-packet.md` with authorized, redacted details. "
+        "See `docs/TROUBLESHOOTING.md`."
     )
 
 
@@ -671,6 +889,9 @@ def _build_issue_packet_markdown(
     codes = sorted({str(row["code"]) for row in rows})
     lines = [
         "# Issue packet",
+        "",
+        "Attach this packet to an issue in akivavh/argus-research-swarm using the "
+        "issue templates; publish only authorized, redacted details.",
         "",
         f"Run: `{run_id}`",
         "",
@@ -762,6 +983,54 @@ def _ledger_sources_section(result: Mapping[str, Any]) -> str:
     lines = ["", "## Sources from the ledger", ""]
     lines.extend(f"- {url}" for url in unique)
     return "\n".join(lines) + "\n"
+
+
+def _engine_identity_phrase(identity: Mapping[str, Any]) -> str:
+    return (
+        f"source={identity.get('source')} "
+        f"package_version={identity.get('package_version')} "
+        f"commit={identity.get('commit')} "
+        f"branch={identity.get('branch')} "
+        f"dirty={identity.get('dirty')} "
+        f"distribution_tree_sha256={identity.get('distribution_tree_sha256')}"
+    )
+
+
+def _engine_mismatch_message(
+    expected: Mapping[str, Any], actual: Mapping[str, Any]
+) -> str:
+    return (
+        "supervisor engine identity does not match the identity sealed "
+        "when the run was created; "
+        f"sealed engine identity ({_engine_identity_phrase(expected)}); "
+        f"current engine identity ({_engine_identity_phrase(actual)}); "
+        "reinstall the sealed version to resume, or continue the run on the new engine"
+    )
+
+
+def _supervisor_exit_code(state: str, result: Mapping[str, Any] | None) -> str:
+    if isinstance(result, Mapping):
+        error = result.get("error")
+        if isinstance(error, Mapping):
+            code = str(error.get("code") or "").strip()
+            if code:
+                return code
+    text = str(state or "").strip()
+    return text or "0"
+
+
+def _final_archive_ready(archive: Any) -> bool:
+    """True when a previous finalize wrote its terminal bytes and then died.
+
+    The receipt is the last artifact before the seal. Its presence means the
+    immutable files are already the finalize output; a later pass must seal
+    those bytes instead of regenerating them.
+    """
+
+    final = archive.path / "final"
+    return (final / "controller-result.v1.json").is_file() and (
+        final / "run-receipt.v1.json"
+    ).is_file()
 
 
 class ResearchService:
@@ -937,6 +1206,336 @@ class ResearchService:
         except ClientCatalogError as exc:
             raise ServiceError(exc.code, exc.message) from exc
 
+    def list_presets(self) -> dict[str, Any]:
+        try:
+            return self.client_catalog.list_presets()
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def get_preset(self, preset_id: str, version: str | None = None) -> dict[str, Any]:
+        try:
+            value = self.client_catalog.get_preset(preset_id, version)
+            value["output_contract"] = dict(DETERMINISTIC_OUTPUT_CONTRACT)
+            return value
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def _selecting_client(self) -> dict[str, str]:
+        kind = {
+            "cli": "CLI",
+            "codex": "CODEX",
+            "claude": "CLAUDE",
+            "cursor": "CURSOR",
+        }.get(str(self.client_id).strip().lower(), "OTHER")
+        return {"client_kind": kind, "client_name": str(self.client_id)}
+
+    def expand_preset(
+        self,
+        preset_id: str,
+        *,
+        request: Mapping[str, Any] | None = None,
+        question: str | None = None,
+        owner_inputs: Mapping[str, str] | None = None,
+        per_case: bool = False,
+        version: str | None = None,
+    ) -> dict[str, Any]:
+        payload = dict(request or {})
+        text = question if question is not None else str(payload.get("question") or "")
+        try:
+            return self.client_catalog.expand_preset(
+                preset_id,
+                question=text,
+                version=version,
+                request=payload,
+                owner_inputs=owner_inputs,
+                per_case=per_case,
+                selecting_client=self._selecting_client(),
+            )
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def list_templates(self) -> dict[str, Any]:
+        from .roster_template import TemplateError, list_templates
+
+        try:
+            return {"templates": list_templates(self.root)}
+        except TemplateError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def get_template(self, template_id: str, version: str | None = None) -> dict[str, Any]:
+        from .roster_template import TemplateError, read_template
+
+        try:
+            return {"template": read_template(self.root, template_id, version)}
+        except TemplateError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+
+    def save_template(
+        self, run_id: str, *, source_root: Path | str | None = None
+    ) -> dict[str, Any]:
+        """Save a topic-free template. A foreign source root is read, never written."""
+
+        from .archive import RunArchive
+        from .roster_template import (
+            TemplateError,
+            assemble_template_from_run_dir,
+            assert_template_source,
+            read_catalog_seal_row,
+            verified_seal_digest,
+            write_template,
+        )
+
+        try:
+            if source_root is None:
+                record = self.catalog.get_run(run_id, self.owner_id, self.client_id)
+                state = str(record.state)
+                if state != "COMPLETED":
+                    assert_template_source(
+                        state=state, declared=1, merged=1, seal_matched=True
+                    )
+                verification = self.catalog.verify_run(
+                    run_id, self.owner_id, self.client_id
+                )
+                matched = bool(
+                    verification.valid
+                    and verification.seal_digest_state == "MATCHED"
+                    and verification.seal_sha256
+                )
+                if not matched:
+                    assert_template_source(
+                        state=state, declared=1, merged=1, seal_matched=False
+                    )
+                archive = self.catalog.archive(run_id)
+                document = assemble_template_from_run_dir(
+                    run_id=run_id,
+                    run_dir=archive.path,
+                    state=state,
+                    seal_sha256=str(verification.seal_sha256),
+                    seal_matched=True,
+                )
+            else:
+                root = Path(source_root).expanduser().resolve()
+                state, recorded = read_catalog_seal_row(root, run_id)
+                if str(state).strip().upper() != "COMPLETED":
+                    assert_template_source(
+                        state=state, declared=1, merged=1, seal_matched=True
+                    )
+                archive = RunArchive(root, run_id)
+                seal = verified_seal_digest(archive, recorded)
+                document = assemble_template_from_run_dir(
+                    run_id=run_id,
+                    run_dir=archive.path,
+                    state=state,
+                    seal_sha256=seal,
+                    seal_matched=True,
+                )
+            stored = write_template(self.root, document)
+        except TemplateError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+        except ServiceError:
+            raise
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        return {"template": stored}
+
+    def expand_template(
+        self,
+        template_id: str,
+        *,
+        request: Mapping[str, Any] | None = None,
+        topic_slots: Sequence[str] | None = None,
+        width: int | None = None,
+        version: str | None = None,
+    ) -> dict[str, Any]:
+        from .roster import build_roster, seal_roster_member
+        from .roster_template import TemplateError, plan_template_start, read_template
+
+        client = dict(request or {})
+        if client.get("preset"):
+            raise ServiceError(
+                "INVALID_START_ARGS",
+                "pass template, preset, or roster, not a combination",
+            )
+        try:
+            document = read_template(self.root, template_id, version)
+            plan = plan_template_start(
+                document,
+                question=str(client.get("question") or ""),
+                topic_slots=topic_slots,
+                width=width,
+                usage_budget=client.get("usage_budget"),
+                branch_budget=client.get("branch_budget"),
+                context_budget=client.get("context_budget"),
+                tool_policy=client.get("tool_policy"),
+            )
+        except TemplateError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+        members: list[dict[str, Any]] = []
+        try:
+            for snapshot, slot_id, topic in zip(
+                plan["snapshots"], plan["slot_ids"], plan["topics"]
+            ):
+                stored = self.client_catalog.create_profile(snapshot)["profile"]
+                members.append(
+                    seal_roster_member(
+                        member_id=slot_id,
+                        profile=stored,
+                        focus=topic,
+                        mission=str(stored["mission"]),
+                        starter_queries=[topic],
+                    )
+                )
+            roster = build_roster(
+                roster_id=plan["roster_id"],
+                topology=plan["topology"],
+                selecting_client=self._selecting_client(),
+                members=members,
+                selection_reason=plan["selection_reason"],
+                panel_non_substitutability_reason=plan["non_substitutability_reason"],
+            )
+        except ClientCatalogError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+        merged: dict[str, Any] = {}
+        for key in (
+            "deliverable",
+            "constraints",
+            "social_scope",
+            "time_window",
+            "seed_urls",
+            "retrieval",
+            "local_sources",
+            "lots",
+            "owner_context",
+            "visibility",
+            "verification",
+            "campaign",
+            "prior_projection_tokens",
+        ):
+            if key in client and client[key] is not None:
+                merged[key] = client[key]
+        merged["question"] = plan["question"]
+        merged.setdefault(
+            "deliverable",
+            "Evidence-grounded answer with citations and explicit gaps.",
+        )
+        client_mode = str(client.get("mode") or "AUTO").upper()
+        merged["mode"] = plan["topology"] if client_mode == "AUTO" else client_mode
+        merged["usage_budget"] = plan["usage_budget"]
+        merged["branch_budget"] = plan["branch_budget"]
+        merged["context_budget"] = plan["context_budget"]
+        if plan.get("tool_policy"):
+            merged["tool_policy"] = plan["tool_policy"]
+        merged["template"] = plan["template"]
+        parsed = _request(merged)
+        return {"request": parsed.to_dict(), "roster": roster}
+
+    def _park_for_owner_inputs(
+        self, run_id: str, expanded: Mapping[str, Any]
+    ) -> None:
+        """Create OWNER_INPUT rows and park the run before any provider call."""
+
+        from .archive import utc_now
+        from .models import (
+            FOLLOWUP_RESPONSE_SCHEMA,
+            InputLifecycleState,
+            InputRequestKind,
+            PendingInputRequest,
+            validate_pending_input_request,
+        )
+
+        preset = expanded["preset"]
+        missing = {str(key) for key in expanded.get("missing_owner_inputs") or []}
+        specs = [
+            item
+            for item in preset.get("owner_inputs") or []
+            if isinstance(item, Mapping) and str(item.get("key")) in missing
+        ]
+        created_at = utc_now()
+        requests = []
+        for spec in specs:
+            key = str(spec["key"])
+            requests.append(
+                validate_pending_input_request(
+                    PendingInputRequest(
+                        request_id=f"input-request:owner-input:{key}",
+                        kind=InputRequestKind.OWNER_INPUT,
+                        state=InputLifecycleState.OPEN,
+                        branch_id="branch:intake",
+                        attempt_id="attempt:intake:owner-input",
+                        followup_id=f"owner-input:{key}",
+                        prompt=str(spec["prompt"]),
+                        response_schema=dict(FOLLOWUP_RESPONSE_SCHEMA),
+                        created_at=created_at,
+                    )
+                ).to_dict()
+            )
+        self.catalog.save_controller_checkpoint(
+            run_id,
+            {
+                "run_id": run_id,
+                "state": "WAITING_FOR_INPUT",
+                "branches": [],
+                "attempts": [],
+                "pending_input_requests": requests,
+                "input_bindings": [],
+            },
+            owner_id=self.owner_id,
+            client_id=self.client_id,
+        )
+        self.catalog.update_run(
+            run_id,
+            state="WAITING_FOR_INPUT",
+            owner_id=self.owner_id,
+            client_id=self.client_id,
+        )
+
+    def _materialize_bound_owner_inputs(self, run_id: str) -> None:
+        """Write bound OWNER_INPUT answers into sealed-request owner_context."""
+
+        pending = self.catalog.list_pending_input_requests(
+            run_id, owner_id=self.owner_id, client_id=self.client_id
+        )
+        bindings = {
+            str(item.get("request_id")): item
+            for item in self.catalog.list_input_bindings(
+                run_id, owner_id=self.owner_id, client_id=self.client_id
+            )
+        }
+        additions: list[dict[str, str]] = []
+        for request in pending:
+            if request.get("kind") != "OWNER_INPUT":
+                continue
+            if request.get("state") != "BOUND":
+                continue
+            key = str(request.get("followup_id") or "").rsplit(":", 1)[-1]
+            binding = bindings.get(str(request.get("request_id")))
+            if not key or not isinstance(binding, Mapping):
+                continue
+            response = binding.get("response") if isinstance(binding.get("response"), Mapping) else {}
+            answer = str(response.get("answer") or "").strip()
+            if not answer:
+                continue
+            additions.append(
+                {
+                    "provenance": "owner_stated",
+                    "statement": f"{key}: {answer}",
+                }
+            )
+        if not additions:
+            return
+        archive = self.catalog.archive(run_id)
+        path = archive.path / "request.v1.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        context = list(payload.get("owner_context") or [])
+        existing = {str(row.get("statement")) for row in context if isinstance(row, Mapping)}
+        for row in additions:
+            if row["statement"] not in existing:
+                context.append(row)
+        payload["owner_context"] = context
+        from .archive import canonical_json
+
+        archive.write_atomic("request.v1.json", canonical_json(payload) + b"\n")
+
     def resolve_roster(self, **kwargs: Any) -> dict[str, Any]:
         computer = self._usage_computer()
         kwargs.setdefault("usage_lookup", computer.selection_summary_for)
@@ -971,8 +1570,15 @@ class ResearchService:
             root=self.root,
             runtime_version=__version__,
         )
+        preset_rows = [
+            row
+            for row in (self.client_catalog.list_presets().get("presets") or [])
+            if isinstance(row, dict) and row.get("preset_id")
+        ]
         return {
             "runtime": "research-swarm",
+            "output_contract": dict(DETERMINISTIC_OUTPUT_CONTRACT),
+            "consumer_reporting_notice": CONSUMER_REPORTING_NOTICE,
             "version": __version__,
             "provider": "grok-cli",
             "provider_kind": provider_context["provider_kind"],
@@ -1039,6 +1645,15 @@ class ResearchService:
                 "worker_receives_paths": False,
                 "worker_sandbox_unchanged": True,
             },
+            "team_presets": {
+                "schema_version": "team-preset.v1",
+                "ids": [row["preset_id"] for row in preset_rows],
+                "use_when": {
+                    str(row["preset_id"]): str(row.get("use_when") or "")
+                    for row in preset_rows
+                },
+            },
+            "mcp_advanced_flag": "--advanced",
             "catalog_guidance": ROSTER_REQUIRED_GUIDANCE,
             "lens_origin": {
                 "values": ["authored_for_run", "registry", "catalog"],
@@ -1094,6 +1709,34 @@ class ResearchService:
             return frozen
 
         return load_local_sources
+
+    def _reject_batches_without_lots(
+        self, parsed: Any, validated_roster: Mapping[str, Any] | None
+    ) -> None:
+        """Reject a BATCHES roster that has no lots and no local files.
+
+        Local files keep the existing ``LOTS_REQUIRED`` message inside
+        ``_start_attachment_loader``. This path is web retrieval, or any
+        other request that brings no ``local_sources``.
+        """
+
+        if validated_roster is None or parsed.lots or parsed.local_sources:
+            return
+        from .models import is_batch_mode
+
+        if not is_batch_mode(str(validated_roster.get("topology") or "")):
+            return
+        member_ids = [
+            str(member.get("member_id"))
+            for member in (validated_roster.get("members") or [])
+            if isinstance(member, Mapping) and str(member.get("member_id") or "").strip()
+        ]
+        named = ", ".join(member_ids) if member_ids else "(no member_id)"
+        raise ServiceError(
+            "LOTS_REQUIRED",
+            "BATCHES roster members "
+            f"{named} have no lots. Each lot must declare seed_urls or local documents.",
+        )
 
     def _preflight_usage_and_campaign(
         self,
@@ -1184,7 +1827,46 @@ class ResearchService:
         idempotency_key: str,
         roster: Mapping[str, Any] | None = None,
         allow_controller_owned_topology: bool = False,
+        preset: str | None = None,
+        owner_inputs: Mapping[str, str] | None = None,
+        per_case: bool = False,
+        preset_version: str | None = None,
+        template: str | None = None,
+        topic_slots: Sequence[str] | None = None,
+        width: int | None = None,
+        template_version: str | None = None,
     ) -> dict[str, Any]:
+        exclusive = [name for name, present in (
+            ("template", template),
+            ("preset", preset),
+            ("roster", roster is not None),
+        ) if present]
+        if len(exclusive) > 1:
+            raise ServiceError(
+                "INVALID_START_ARGS",
+                "pass template, preset, or roster, not a combination",
+            )
+        expanded: dict[str, Any] | None = None
+        if template:
+            expanded_template = self.expand_template(
+                template,
+                request=request,
+                topic_slots=topic_slots,
+                width=width,
+                version=template_version,
+            )
+            request = expanded_template["request"]
+            roster = expanded_template["roster"]
+        if preset:
+            expanded = self.expand_preset(
+                preset,
+                request=request,
+                owner_inputs=owner_inputs,
+                per_case=per_case,
+                version=preset_version,
+            )
+            request = expanded["request"]
+            roster = expanded["roster"]
         parsed = _request(request)
         request_dict = _request_dict(parsed)
         validated_roster = self._start_roster(
@@ -1210,6 +1892,7 @@ class ResearchService:
         local_source_loader = self._start_attachment_loader(
             parsed, validated_roster
         )
+        self._reject_batches_without_lots(parsed, validated_roster)
         estimate, campaign_reservation = self._preflight_usage_and_campaign(
             parsed,
             request_dict,
@@ -1249,7 +1932,17 @@ class ResearchService:
             estimate,
             campaign_reservation=campaign_reservation,
         )
-        response = self._run_response(record)
+        parked = False
+        if (
+            expanded
+            and expanded.get("missing_owner_inputs")
+            and not expanded.get("per_case")
+        ):
+            self._park_for_owner_inputs(record.run_id, expanded)
+            parked = True
+        response = (
+            self.get_research(record.run_id) if parked else self._run_response(record)
+        )
         response["roster_sha256"] = (
             validated_roster["roster_sha256"] if validated_roster is not None else None
         )
@@ -1258,68 +1951,138 @@ class ResearchService:
             if validated_roster is not None
             else "LEGACY_DYNAMIC"
         )
-        if response["state"] not in TERMINAL_STATES:
+        if response["state"] not in TERMINAL_STATES and not parked:
             self._launcher(response["run_id"])
         response["context_budget"] = self._intake_context_budget(response["run_id"])
         response["retrieval"] = self._retrieval_notice(request)
         response["usage_estimate"] = estimate
         return response
 
-    def get_research(self, run_id: str) -> dict[str, Any]:
+    def _load_terminal_record(
+        self,
+        catalog: Any,
+        record: Any,
+        run_id: str,
+        satellite: bool,
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        from .catalog import Catalog
+        from .models import CatalogError
+        from .research_record import (
+            RECORD_ARTIFACT_ID,
+            RECORD_RELATIVE_PATH,
+            parse_canonical_record,
+        )
+
+        owner_id, client_id = self._catalog_scope(satellite)
+        try:
+            recorded = Catalog._recorded_seal_digest(record)
+            if recorded:
+                from .archive import (
+                    anchored_seal_inventory,
+                    read_inventoried_bytes,
+                )
+
+                inventory = anchored_seal_inventory(catalog.archive(run_id), recorded)
+                if RECORD_RELATIVE_PATH not in inventory:
+                    return None, None
+                raw = read_inventoried_bytes(
+                    catalog.archive(run_id),
+                    RECORD_RELATIVE_PATH,
+                    inventory,
+                )
+                return parse_canonical_record(raw), {
+                    "seal_sha256": recorded,
+                    "seal_digest_state": "MATCHED",
+                }
+            try:
+                artifact = catalog.read_artifact(
+                    run_id,
+                    RECORD_ARTIFACT_ID,
+                    owner_id=owner_id,
+                    client_id=client_id,
+                )
+            except CatalogError:
+                return None, None
+            return parse_canonical_record(artifact["content"]), {
+                "seal_sha256": None,
+                "seal_digest_state": "UNRECORDED_LEGACY",
+            }
+        except Exception as exc:
+            raise self._translate(exc) from exc
+
+    def _seal_verified_record_bytes(
+        self, catalog: Any, record: Any, run_id: str
+    ) -> bytes | None:
+        from .archive import read_path_against_recorded_seal
+        from .catalog import Catalog
+        from .research_record import RECORD_RELATIVE_PATH
+
+        recorded = Catalog._recorded_seal_digest(record)
+        if not recorded:
+            return None
+        try:
+            return read_path_against_recorded_seal(
+                catalog.archive(run_id),
+                RECORD_RELATIVE_PATH,
+                recorded,
+            )
+        except Exception as exc:
+            raise self._translate(exc) from exc
+
+    def _terminal_artifact_refs(self, run_id: str) -> dict[str, Any]:
+        # get_research already loaded the verified record for its contract.
+        listed = self.list_artifacts(run_id, _with_output_contract=False)
+        by_id = {
+            str(item.get("artifact_id") or ""): item
+            for item in listed.get("artifacts") or []
+            if isinstance(item, Mapping)
+        }
+        refs: dict[str, Any] = {}
+        for name, artifact_id in _CLIENT_ARTIFACTS:
+            item = by_id.get(artifact_id)
+            if item is None:
+                continue
+            refs[name] = {
+                "artifact_id": artifact_id,
+                "uri": item.get("uri") or self._artifact_uri(run_id, artifact_id),
+            }
+        return refs
+
+    def get_research(
+        self, run_id: str, *, include_record: bool = False
+    ) -> dict[str, Any]:
         catalog, record, satellite = self._resolve_run(run_id)
+        if not satellite and self._cancel_without_live_lease(record):
+            self._finalize_orphaned_cancel(run_id)
+            record = self._get(run_id)
         response = self._run_response(record, catalog=catalog, satellite=satellite)
         if response["state"] in TERMINAL_STATES:
-            from .catalog import Catalog
-            from .models import CatalogError
-            from .research_record import (
-                RECORD_ARTIFACT_ID,
-                RECORD_RELATIVE_PATH,
-                parse_canonical_record,
+            parsed, seal = self._load_terminal_record(
+                catalog, record, run_id, satellite
             )
+            if seal is not None:
+                response["record_seal"] = seal
+            if parsed is not None:
+                from .research_record import research_client_summary
 
-            owner_id, client_id = self._catalog_scope(satellite)
-            try:
-                recorded = Catalog._recorded_seal_digest(record)
-                if recorded:
-                    from .archive import (
-                        anchored_seal_inventory,
-                        read_inventoried_bytes,
-                    )
-
-                    inventory = anchored_seal_inventory(
-                        catalog.archive(run_id), recorded
-                    )
-                    if RECORD_RELATIVE_PATH in inventory:
-                        raw = read_inventoried_bytes(
-                            catalog.archive(run_id),
-                            RECORD_RELATIVE_PATH,
-                            inventory,
-                        )
-                        response["research_record"] = parse_canonical_record(raw)
-                        response["record_seal"] = {
-                            "seal_sha256": recorded,
-                            "seal_digest_state": "MATCHED",
-                        }
-                else:
-                    try:
-                        artifact = catalog.read_artifact(
-                            run_id,
-                            RECORD_ARTIFACT_ID,
-                            owner_id=owner_id,
-                            client_id=client_id,
-                        )
-                    except CatalogError:
-                        pass
-                    else:
-                        response["research_record"] = parse_canonical_record(
-                            artifact["content"]
-                        )
-                        response["record_seal"] = {
-                            "seal_sha256": None,
-                            "seal_digest_state": "UNRECORDED_LEGACY",
-                        }
-            except Exception as exc:
-                raise self._translate(exc) from exc
+                response["research_summary"] = research_client_summary(parsed)
+                response["output_contract"] = _recorded_output_contract(parsed)
+                if include_record:
+                    response["research_record"] = parsed
+            response["artifacts"] = self._terminal_artifact_refs(run_id)
+            if (
+                not include_record
+                and _utf8_json_bytes(response) >= GET_RESEARCH_MAX_BYTES
+            ):
+                # The controller result is the multi-MB body. Keep the small
+                # status fields; the summary and artifact URIs name the brief.
+                full_result = response.get("result")
+                if isinstance(full_result, Mapping):
+                    response["result"] = _compact_result(full_result)
+                if _utf8_json_bytes(response) >= GET_RESEARCH_MAX_BYTES:
+                    response.pop("result", None)
+                if _utf8_json_bytes(response) >= GET_RESEARCH_MAX_BYTES:
+                    response.pop("roster_members", None)
         if response["state"] not in TERMINAL_STATES:
             owner_id, client_id = self._catalog_scope(satellite)
             try:
@@ -1354,7 +2117,24 @@ class ResearchService:
                         response["progress"]["input_required"]
                     )
             if not satellite and self._run_needs_recovery(record):
-                if not self._has_engine_identity_mismatch(run_id, record):
+                state = str(response["state"])
+                if (
+                    state in _IN_FLIGHT_RECOVERY_STATES
+                    and self._live_engine_mismatch(run_id) is not None
+                ):
+                    # Recovery is refused in this process. A detached supervisor
+                    # is what left these runs RUNNING with an empty log.
+                    try:
+                        self.supervise(run_id)
+                    except ServiceError as exc:
+                        if exc.code != "ENGINE_IDENTITY_MISMATCH":
+                            raise
+                    response = self._run_response(
+                        self._get(run_id),
+                        catalog=catalog,
+                        satellite=satellite,
+                    )
+                elif not self._has_engine_identity_mismatch(run_id, record):
                     self._launcher(run_id)
                     response["recovery_requested"] = True
         return response
@@ -1409,6 +2189,7 @@ class ResearchService:
             )
         except Exception as exc:
             raise self._translate(exc) from exc
+        self._materialize_bound_owner_inputs(run_id)
         if launch:
             self._launcher(run_id)
         # Exact replays deliberately read the live record after the original
@@ -1425,34 +2206,37 @@ class ResearchService:
         roster_sha256: str | None = None,
     ) -> dict[str, Any]:
         prior_run = self._get(run_id)
-        parsed = _request(request)
+        prior_request = (
+            prior_run.request
+            if isinstance(getattr(prior_run, "request", None), Mapping)
+            else {}
+        )
+        from .usage_budget import (
+            continuation_ceiling_notice,
+            inherit_parent_explicit_ceiling,
+        )
+
+        request_in, inherited_ceiling = inherit_parent_explicit_ceiling(
+            request, prior_request
+        )
+        parsed = _request(request_in)
         try:
             prior = self.catalog.load_roster(run_id)
         except Exception as exc:
             raise self._translate(exc) from exc
         if roster is not None:
             validated_roster = self._require_roster(roster)
-        elif roster_sha256 is not None:
-            if prior is None:
-                raise ServiceError(
-                    "ROSTER_REQUIRED",
-                    "prior run has no roster.v1 to inherit; pass an explicit replacement roster",
-                )
-            if prior.get("roster_sha256") != roster_sha256:
-                raise ServiceError(
-                    "ROSTER_MISMATCH",
-                    "roster_sha256 does not match the prior run roster",
-                )
-            validated_roster = self._require_roster(prior)
-        else:
+        elif prior is None:
+            raise ServiceError("ROSTER_REQUIRED", _CONTINUE_ROSTER_REQUIRED)
+        elif roster_sha256 is not None and prior.get("roster_sha256") != roster_sha256:
             raise ServiceError(
-                "ROSTER_REQUIRED",
-                "continue_research requires either roster or roster_sha256 inheritance. "
-                + ROSTER_REQUIRED_GUIDANCE,
+                "ROSTER_MISMATCH",
+                "roster_sha256 does not match the prior run roster",
             )
+        else:
+            validated_roster = self._require_roster(prior)
         request_dict = _request_dict(parsed)
         prior_campaign = None
-        prior_request = prior_run.request if isinstance(getattr(prior_run, "request", None), Mapping) else {}
         if isinstance(prior_request, Mapping) and isinstance(prior_request.get("campaign"), Mapping):
             prior_campaign = prior_request["campaign"]
         local_source_loader = self._start_attachment_loader(parsed, validated_roster)
@@ -1519,6 +2303,11 @@ class ResearchService:
         response["context_budget"] = self._intake_context_budget(response["run_id"])
         response["retrieval"] = self._retrieval_notice(request)
         response["usage_estimate"] = estimate
+        response["usage_ceiling"] = continuation_ceiling_notice(
+            sealed_budget=parsed.usage_budget or {},
+            parent_request=prior_request,
+            inherited=inherited_ceiling,
+        )
         return response
 
     def cancel_research(self, run_id: str, *, idempotency_key: str) -> dict[str, Any]:
@@ -1549,6 +2338,10 @@ class ResearchService:
         except Exception as exc:
             raise self._translate(exc) from exc
         for record in records:
+            if self._cancel_without_live_lease(record):
+                orphan_id = str(_plain(record)["run_id"])
+                self._finalize_orphaned_cancel(orphan_id)
+                record = self._get(orphan_id)
             response = self._run_response(record, catalog=self.catalog, satellite=False)
             seen.add(response["run_id"])
             merged.append(response)
@@ -1735,7 +2528,7 @@ class ResearchService:
         merged.sort(key=_rank)
         return {"query": query, "matches": merged[:limit], "warnings": warnings}
 
-    def list_artifacts(self, run_id: str) -> dict[str, Any]:
+    def list_artifacts(self, run_id: str, *, _with_output_contract: bool = True) -> dict[str, Any]:
         catalog, _record, satellite = self._resolve_run(run_id)
         owner_id, client_id = self._catalog_scope(satellite)
         try:
@@ -1753,12 +2546,19 @@ class ResearchService:
             value["artifact_id"] = artifact_id
             value["uri"] = self._artifact_uri(run_id, artifact_id)
             rendered.append(value)
-        return {
+        parsed = None
+        if _with_output_contract and str(_plain(_record).get("state", "")).upper() in TERMINAL_STATES:
+            parsed, _seal = self._load_terminal_record(catalog, _record, run_id, satellite)
+        response = {
             "run_id": run_id,
             "artifacts": rendered,
+            "consumer_reporting_notice": CONSUMER_REPORTING_NOTICE,
             "archive_root": str(catalog.root),
             "satellite": satellite,
         }
+        if _with_output_contract:
+            response["output_contract"] = _recorded_output_contract(parsed)
+        return response
 
     def read_artifact(
         self,
@@ -1775,7 +2575,7 @@ class ResearchService:
                 "INVALID_ARTIFACT_RANGE",
                 f"length must be between 1 and {MAX_ARTIFACT_CHUNK_BYTES} bytes",
             )
-        catalog, _record, satellite = self._resolve_run(run_id)
+        catalog, run_record, satellite = self._resolve_run(run_id)
         owner_id, client_id = self._catalog_scope(satellite)
         try:
             artifact = catalog.read_artifact(
@@ -1790,6 +2590,10 @@ class ResearchService:
         raw = value.pop("content", value.pop("bytes", value.pop("data", None)))
         if isinstance(raw, str):
             raw = raw.encode("utf-8")
+        if artifact_id == "research-record-v1":
+            sealed = self._seal_verified_record_bytes(catalog, run_record, run_id)
+            if sealed is not None:
+                raw = sealed
         if isinstance(raw, bytes):
             total_size = len(raw)
             chunk = raw[offset : offset + length]
@@ -2173,14 +2977,13 @@ class ResearchService:
             return
         if identities_match(expected, actual):
             return
+        expected_receipt = receipt_engine(expected)
+        actual_receipt = receipt_engine(actual)
         error = {
             "code": "ENGINE_IDENTITY_MISMATCH",
-            "message": (
-                "supervisor engine identity does not match the identity sealed "
-                "when the run was created"
-            ),
-            "expected": receipt_engine(expected),
-            "actual": receipt_engine(actual),
+            "message": _engine_mismatch_message(expected_receipt, actual_receipt),
+            "expected": expected_receipt,
+            "actual": actual_receipt,
         }
         payload = {
             "code": error["code"],
@@ -2188,21 +2991,99 @@ class ResearchService:
             "actual": error["actual"],
         }
         write_engine_identity_mismatch(archive, payload)
-        archive.append_event(
-            "ENGINE_IDENTITY_MISMATCH",
-            payload,
-            event_id=f"evt_engine-identity-mismatch-{run_id}",
-        )
-        try:
-            self.catalog.update_run(
-                run_id,
-                result={"run_id": run_id, "state": "QUEUED", "error": error},
-                owner_id=self.owner_id,
-                client_id=self.client_id,
-            )
-        except Exception:
-            pass
+        self._record_engine_mismatch_event(archive, run_id, payload)
+        state = str(_plain(self._get(run_id)).get("state") or "")
+        if state in _IN_FLIGHT_RECOVERY_STATES:
+            self._seal_blocked_engine_mismatch(run_id, error)
+        else:
+            try:
+                self.catalog.update_run(
+                    run_id,
+                    result={"run_id": run_id, "state": "QUEUED", "error": error},
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                )
+            except Exception:
+                pass
         raise ServiceError(error["code"], error["message"])
+
+    def _record_engine_mismatch_event(
+        self, archive: Any, run_id: str, payload: Mapping[str, Any]
+    ) -> None:
+        """Journal the refusal once. A prior get may already hold this event id."""
+
+        from .archive import ArchiveError
+
+        try:
+            archive.append_event(
+                "ENGINE_IDENTITY_MISMATCH",
+                payload,
+                event_id=f"evt_engine-identity-mismatch-{run_id}",
+            )
+        except ArchiveError as exc:
+            if "reused with different content" not in str(exc):
+                raise
+
+    def _live_engine_mismatch(self, run_id: str) -> dict[str, Any] | None:
+        from .engine_identity import (
+            capture_engine_identity,
+            identities_match,
+            load_engine_identity,
+            receipt_engine,
+        )
+
+        expected = load_engine_identity(self.catalog.archive(run_id))
+        if expected is None:
+            return None
+        actual = capture_engine_identity()
+        if identities_match(expected, actual):
+            return None
+        return {
+            "expected": receipt_engine(expected),
+            "actual": receipt_engine(actual),
+        }
+
+    def _seal_blocked_engine_mismatch(
+        self, run_id: str, error: Mapping[str, Any]
+    ) -> None:
+        """Seal an in-flight run whose recovery the engine identity refused."""
+
+        record = _plain(self._get(run_id))
+        request = record.get("request")
+        result = {
+            "run_id": run_id,
+            "request": dict(request) if isinstance(request, Mapping) else {},
+            "state": "BLOCKED",
+            "route_mode": "SINGLE",
+            "route_reason": "Engine identity refused recovery.",
+            "branches": [],
+            "attempts": [],
+            "sources": [],
+            "claims": [],
+            "evidence": [],
+            "followups": [],
+            "coverage": [],
+            "retained_artifacts": [],
+            "source_aliases": {},
+            "staged_results": {},
+            "provider_receipts": [],
+            "summaries": [],
+            "warnings": [],
+            "stop_reason": "ENGINE_IDENTITY_MISMATCH",
+            "error": dict(error),
+        }
+        supervisor_id = f"sup-{uuid.uuid4().hex}"
+        try:
+            lease = self.catalog.acquire_lease(run_id, supervisor_id, ttl_seconds=900)
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        lease_data = _plain(lease)
+        token = lease_data.get("fencing_token")
+        lease_token = str(lease_data.get("token") or "")
+        try:
+            self._finalize(run_id, "BLOCKED", result, token)
+        finally:
+            self._release_lease(run_id, supervisor_id, lease_token)
 
     def _refuse_invalid_roster_profiles(self, run_id: str) -> None:
         """Abort before the provider factory when a live registry file is unusable."""
@@ -2271,6 +3152,93 @@ class ResearchService:
             return True
         return expires <= now
 
+    def _cancel_without_live_lease(self, record: Any) -> bool:
+        """True when cancel was requested and no supervisor still holds the run."""
+
+        value = _plain(record)
+        if not value.get("cancel_requested"):
+            return False
+        if str(value.get("state", "")).upper() not in {"QUEUED", "RUNNING"}:
+            return False
+        return not self._supervisor_lease_is_live(value)
+
+    @staticmethod
+    def _supervisor_lease_is_live(value: Mapping[str, Any]) -> bool:
+        if not value.get("lease_owner"):
+            return False
+        expires_at = value.get("lease_expires_at")
+        if not isinstance(expires_at, str) or not expires_at.strip():
+            return False
+        try:
+            expires = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        return expires > datetime.now(timezone.utc)
+
+    def _finalize_orphaned_cancel(self, run_id: str) -> None:
+        """Seal CANCELLED when the supervisor that would have stopped workers is gone.
+
+        Does not construct a provider and does not call the launcher.
+        """
+
+        record = self._get(run_id)
+        if not self._cancel_without_live_lease(record):
+            return
+        supervisor_id = f"sup-{uuid.uuid4().hex}"
+        try:
+            lease = self.catalog.acquire_lease(run_id, supervisor_id, ttl_seconds=60)
+        except Exception as exc:
+            translated = self._translate(exc)
+            if translated.code in {"LEASE_HELD", "RUN_TERMINAL"}:
+                return
+            raise translated from exc
+        lease_data = _plain(lease)
+        token = lease_data.get("fencing_token")
+        lease_token = str(lease_data.get("token") or "")
+        try:
+            current = _plain(self._get(run_id))
+            # The lease just acquired is ours. Liveness here would always be true.
+            if not current.get("cancel_requested"):
+                return
+            if str(current.get("state", "")).upper() not in {"QUEUED", "RUNNING"}:
+                return
+            try:
+                checkpoint = self.catalog.load_checkpoint(
+                    run_id,
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                )
+            except Exception:
+                checkpoint = None
+            result = dict(checkpoint) if isinstance(checkpoint, dict) else {"run_id": run_id}
+            result["state"] = "CANCELLED"
+            result["stop_reason"] = result.get("stop_reason") or "cooperative cancellation"
+            result["reason"] = "cancel requested and the supervisor lease is not live"
+            if not isinstance(result.get("request"), Mapping):
+                request_path = self.catalog.archive(run_id).path / "request.v1.json"
+                try:
+                    loaded = json.loads(request_path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                    loaded = None
+                if isinstance(loaded, dict):
+                    result["request"] = loaded
+            now = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+            attempts = result.get("attempts")
+            if isinstance(attempts, list):
+                for attempt in attempts:
+                    if isinstance(attempt, dict) and attempt.get("status") in {"PLANNED", "RUNNING"}:
+                        attempt["status"] = "CANCELLED"
+                        attempt["finished_at"] = now
+                        attempt["outcome"] = {
+                            "code": "RUN_CANCELLED",
+                            "message": "operator cancel sealed this attempt after the supervisor lease ended",
+                        }
+            self._finalize(run_id, "CANCELLED", result, token)
+        finally:
+            self._release_lease(run_id, supervisor_id, lease_token)
+
     def verify_run(self, run_id: str) -> dict[str, Any]:
         try:
             result = self.catalog.verify_run(
@@ -2328,8 +3296,27 @@ class ResearchService:
     def supervise(self, run_id: str) -> None:
         """Acquire a fenced lease, execute one run, archive, and seal it."""
 
+        exit_code = "0"
+        self._append_supervisor_marker(run_id, "start")
+        try:
+            self._supervise_body(run_id)
+        except Exception as exc:
+            exit_code = str(getattr(exc, "code", "") or "") or type(exc).__name__
+            self._append_supervisor_log(run_id, exc)
+            raise
+        finally:
+            self._append_supervisor_marker(run_id, "exit", exit_code)
+
+    def _supervise_body(self, run_id: str) -> None:
+        self._capture_supervisor_stdio()
         record = self._get(run_id)
         archive = self.catalog.archive(run_id)
+        if not archive.sealed and _final_archive_ready(archive):
+            # The controller already finished and finalize persisted its bytes.
+            # Sealing them is not provider work, so a later engine checkout
+            # must not refuse or write an identity-mismatch file into the archive.
+            self._lease_and_seal_existing(run_id)
+            return
         if not archive.sealed:
             if not _plain(record).get("cancel_requested"):
                 self._refuse_mismatched_engine(run_id, archive)
@@ -2401,11 +3388,35 @@ class ResearchService:
             finally:
                 self._release_lease(run_id, supervisor_id, lease_token)
             return
+        cancel_event = threading.Event()
+        stop_cancel_watch = threading.Event()
+
+        def watch_cancel() -> None:
+            from .provider import CANCEL_POLL_INTERVAL_SECONDS
+
+            while not stop_cancel_watch.is_set():
+                try:
+                    current = _plain(
+                        self.catalog.get_run(
+                            run_id,
+                            owner_id=self.owner_id,
+                            client_id=self.client_id,
+                        )
+                    )
+                except Exception:
+                    current = {}
+                if current.get("cancel_requested"):
+                    cancel_event.set()
+                    return
+                if stop_cancel_watch.wait(CANCEL_POLL_INTERVAL_SECONDS):
+                    return
+
         controller = self._make_controller(
             run_id,
             supervisor_id=supervisor_id,
             lease_token=lease_token,
             fencing_token=token,
+            cancel_requested=cancel_event.is_set,
         )
         checkpoint = self.catalog.load_checkpoint(
             run_id,
@@ -2440,6 +3451,12 @@ class ResearchService:
             daemon=True,
         )
         heartbeat_thread.start()
+        cancel_thread = threading.Thread(
+            target=watch_cancel,
+            name=f"research-swarm-cancel-{run_id}",
+            daemon=True,
+        )
+        cancel_thread.start()
         try:
             try:
                 result = controller.execute(
@@ -2452,11 +3469,26 @@ class ResearchService:
                     prior_research_record=prior_research_record,
                 )
             except _CooperativeCancel:
-                result = {
-                    "run_id": run_id,
-                    "state": "CANCELLED",
-                    "reason": "cooperative cancellation",
-                }
+                try:
+                    preserved = self.catalog.load_checkpoint(
+                        run_id,
+                        owner_id=self.owner_id,
+                        client_id=self.client_id,
+                    )
+                except Exception:
+                    preserved = None
+                if isinstance(preserved, dict) and preserved.get("attempts"):
+                    result = dict(preserved)
+                    result["state"] = "CANCELLED"
+                    result["stop_reason"] = (
+                        result.get("stop_reason") or "cooperative cancellation"
+                    )
+                else:
+                    result = {
+                        "run_id": run_id,
+                        "state": "CANCELLED",
+                        "reason": "cooperative cancellation",
+                    }
             if heartbeat_errors:
                 raise ServiceError(
                     "LEASE_HEARTBEAT_FAILED",
@@ -2468,9 +3500,20 @@ class ResearchService:
                 state = "FAILED"
                 result_data.setdefault("warnings", []).append("controller returned a nonterminal state")
         except Exception as exc:
+            self._append_supervisor_log(run_id, exc)
             error_code = getattr(exc, "code", "SUPERVISOR_FAILED")
             if not isinstance(error_code, str) or error_code == "":
                 error_code = "SUPERVISOR_FAILED"
+            cause: BaseException | None = exc
+            seen: set[int] = set()
+            while cause is not None and id(cause) not in seen:
+                seen.add(id(cause))
+                if isinstance(cause, sqlite3.Error) and (
+                    (getattr(cause, "sqlite_errorcode", 0) or 0) & 0xFF
+                ) == sqlite3.SQLITE_READONLY:
+                    error_code = "SQLITE_WRITE_FAILED"
+                    break
+                cause = cause.__cause__ or cause.__context__
             error = {"code": error_code, "message": str(exc)}
             result_data = {
                 "run_id": run_id,
@@ -2496,7 +3539,11 @@ class ResearchService:
                 result_data["error"] = error
         finally:
             stop_heartbeat.set()
+            stop_cancel_watch.set()
             heartbeat_thread.join(timeout=5)
+            cancel_thread.join(timeout=2)
+        from .models import ArchiveError
+
         try:
             if state == "WAITING_FOR_INPUT":
                 self.catalog.update_run(
@@ -2507,9 +3554,196 @@ class ResearchService:
                     client_id=self.client_id,
                 )
             else:
-                self._finalize(run_id, state, result_data, token)
+                try:
+                    self._finalize(
+                        run_id, state, result_data, token,
+                        persist_checkpoint=True,
+                    )
+                except ArchiveError as exc:
+                    if "already has different bytes" not in str(exc):
+                        raise
+                    self._seal_existing_terminal_archive(run_id, token)
         finally:
             self._release_lease(run_id, supervisor_id, lease_token)
+
+    def _lease_and_seal_existing(self, run_id: str) -> None:
+        """Seal an already-written final archive and publish its terminal state."""
+
+        supervisor_id = f"sup-{uuid.uuid4().hex}"
+        try:
+            lease = self.catalog.acquire_lease(run_id, supervisor_id, ttl_seconds=900)
+        except Exception as exc:
+            translated = self._translate(exc)
+            if translated.code in {"LEASE_HELD", "RUN_TERMINAL"}:
+                return
+            raise translated from exc
+        lease_data = _plain(lease)
+        token = lease_data.get("fencing_token")
+        lease_token = str(lease_data.get("token") or "")
+        try:
+            current = str(_plain(self._get(run_id)).get("state") or "")
+            if current != "RUNNING":
+                self.catalog.update_run(
+                    run_id,
+                    state="RUNNING",
+                    owner_id=self.owner_id,
+                    fencing_token=token,
+                    client_id=self.client_id,
+                )
+            self._seal_existing_terminal_archive(run_id, token)
+        finally:
+            self._release_lease(run_id, supervisor_id, lease_token)
+
+    def _seal_existing_terminal_archive(self, run_id: str, fencing_token: Any) -> None:
+        """Seal the bytes already in final/ and leave the catalog terminal.
+
+        Regenerating those bytes is what wedges a run: write_once refuses a
+        second serialization that is not byte-identical. The on-disk controller
+        result is the outcome that gets published. A non-terminal archived
+        state still becomes FAILED, with a reported code, so the run cannot
+        stay RUNNING after its supervisor is gone.
+        """
+
+        archive = self.catalog.archive(run_id)
+        result_path = archive.path / "final" / "controller-result.v1.json"
+        result_data: dict[str, Any] | None = None
+        if result_path.is_file():
+            try:
+                loaded = json.loads(result_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                loaded = None
+            if isinstance(loaded, dict):
+                result_data = loaded
+        if result_data is None:
+            result_data = {
+                "run_id": run_id,
+                "state": "FAILED",
+                "error": {
+                    "code": "FINALIZE_ARCHIVE_UNREADABLE",
+                    "message": "final/controller-result.v1.json could not be read",
+                },
+            }
+        state = str(result_data.get("state") or "FAILED").upper()
+        if state not in TERMINAL_STATES:
+            state = "FAILED"
+            result_data = {
+                "run_id": run_id,
+                "state": "FAILED",
+                "error": {
+                    "code": "FINALIZE_NONTERMINAL_ARCHIVE",
+                    "message": "archived controller result was not terminal",
+                },
+            }
+        self._append_supervisor_marker(
+            run_id,
+            "exit",
+            _supervisor_exit_code(state, result_data),
+        )
+        verification = self.catalog.seal_run(
+            run_id, owner_id=self.owner_id, client_id=self.client_id
+        )
+        if not getattr(verification, "valid", False):
+            state = "FAILED"
+            errors = getattr(verification, "errors", ())
+            result_data = {
+                "run_id": run_id,
+                "state": "FAILED",
+                "error": {
+                    "code": "SEALED_RUN_INVALID",
+                    "message": "; ".join(str(item) for item in errors),
+                },
+            }
+        published = dict(result_data)
+        published["seal"] = _plain(verification)
+        self.catalog.update_run(
+            run_id,
+            state=state,
+            result=published,
+            owner_id=self.owner_id,
+            fencing_token=fencing_token,
+            client_id=self.client_id,
+        )
+
+    def _supervisor_log_path(self, run_id: str) -> Path:
+        return self.root / "runs" / run_id / "runtime" / "supervisor.log"
+
+    def _capture_supervisor_stdio(self) -> None:
+        """Send a detached supervisor's stdout and stderr to its run log."""
+
+        raw = os.environ.get("RESEARCH_SWARM_SUPERVISOR_LOG", "").strip()
+        if not raw:
+            return
+        path = Path(raw)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            handle = path.open("a", encoding="utf-8")
+        except OSError:
+            return
+        sys.stdout = handle
+        sys.stderr = handle
+
+    def _append_supervisor_marker(
+        self, run_id: str, kind: str, code: str | None = None
+    ) -> None:
+        """Write a start or exit line before the archive is sealed.
+
+        The line has to land before ``seal_run``. A write after the seal
+        shows up as an unsealed file and ``verify`` fails.
+        """
+
+        try:
+            archive = self.catalog.archive(run_id)
+        except Exception:
+            return
+        if archive.sealed:
+            return
+        path = archive.path / "runtime" / "supervisor.log"
+        stamp = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace(
+            "+00:00", "Z"
+        )
+        if kind == "start":
+            line = f"{stamp} supervisor start\n"
+        else:
+            line = f"{stamp} supervisor exit code={code or '0'}\n"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(line)
+        except OSError:
+            return
+
+    def _append_supervisor_log(self, run_id: str, exc: BaseException) -> None:
+        """Record a supervisor failure under runtime/ before any seal."""
+
+        import traceback
+
+        try:
+            archive = self.catalog.archive(run_id)
+        except Exception:
+            return
+        if archive.sealed:
+            return
+        path = archive.path / "runtime" / "supervisor.log"
+        stamp = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace(
+            "+00:00", "Z"
+        )
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(f"{stamp} {type(exc).__name__}: {exc}\n")
+                traceback.print_exception(type(exc), exc, exc.__traceback__, file=handle)
+                cause: BaseException | None = exc
+                seen: set[int] = set()
+                while cause is not None and id(cause) not in seen:
+                    seen.add(id(cause))
+                    if isinstance(cause, sqlite3.Error):
+                        handle.write(
+                            f"sqlite_errorcode={getattr(cause, 'sqlite_errorcode', None)}; "
+                            f"sqlite_errorname={getattr(cause, 'sqlite_errorname', None)}\n"
+                        )
+                    cause = cause.__cause__ or cause.__context__
+        except OSError:
+            return
 
     def _release_lease(self, run_id: str, supervisor_id: str, lease_token: str) -> None:
         try:
@@ -2526,6 +3760,7 @@ class ResearchService:
         supervisor_id: str,
         lease_token: str,
         fencing_token: int,
+        cancel_requested: Callable[[], bool] | None = None,
     ) -> Any:
         if self._controller_factory is not None:
             return self._controller_factory(self.root, self.catalog)
@@ -2596,16 +3831,22 @@ class ResearchService:
                     "PROFILE_RUN_ID_MISMATCH",
                     "a specialist profile cannot be archived into another run",
                 )
-            heartbeat()
-            selected = self.catalog.archive_profile_selection(
-                run_id,
-                branch_id,
-                attempt_id,
-                snapshot,
-                selection_reason,
-                owner_id=self.owner_id,
-                client_id=self.client_id,
-            )
+            try:
+                heartbeat()
+                selected = self.catalog.archive_profile_selection(
+                    run_id,
+                    branch_id,
+                    attempt_id,
+                    snapshot,
+                    selection_reason,
+                    owner_id=self.owner_id,
+                    client_id=self.client_id,
+                )
+            except Exception as exc:
+                # The controller serializes profile-archive failures into its
+                # result, so retain their native traceback before that boundary.
+                self._append_supervisor_log(run_id, exc)
+                raise
             check_cancel()
             return selected
 
@@ -2673,6 +3914,7 @@ class ResearchService:
                     timeout_seconds=None,
                     artifact_fetcher=HostSourceFetcher(),
                     team_board_path=team_board_path,
+                    cancel_requested=cancel_requested,
                 )
 
         from .profiles import ProfileRegistry
@@ -2720,10 +3962,17 @@ class ResearchService:
         state: str,
         result: Mapping[str, Any],
         fencing_token: Any,
+        *,
+        persist_checkpoint: bool = False,
     ) -> None:
         """Write terminal artifacts and seal before publishing terminal state."""
 
         archive = self.catalog.archive(run_id)
+        if archive.sealed:
+            return
+        if _final_archive_ready(archive):
+            self._seal_existing_terminal_archive(run_id, fencing_token)
+            return
         from .engine_identity import (
             capture_engine_identity,
             load_engine_identity,
@@ -2735,6 +3984,12 @@ class ResearchService:
         )
         mode_resolution = _load_mode_resolution(archive)
         result_dict = dict(result)
+        if persist_checkpoint and not isinstance(result_dict.get("attempts"), list):
+            preserved = self.catalog.load_checkpoint(
+                run_id, owner_id=self.owner_id, client_id=self.client_id,
+            )
+            if isinstance(preserved, Mapping):
+                result_dict = {**preserved, **result_dict}
         observed_board = None
         if str(result_dict.get("executed_topology") or result_dict.get("route_mode") or "").upper() == "TEAM":
             from .capability_usage import CapabilityAuditError, team_board_snapshot
@@ -2746,6 +4001,9 @@ class ResearchService:
         from .proposition_identity import apply_proposition_identity
 
         apply_proposition_identity(result_dict)
+        from .host_quarantine import apply_host_quarantine
+
+        apply_host_quarantine(result_dict, archive.host_blocked_raw_sources())
         contract_document: dict[str, Any] | None = None
         self._index_controller_evidence(run_id, result_dict)
         try:
@@ -2759,6 +4017,20 @@ class ResearchService:
                 "code": str(getattr(exc, "code", "PROVIDER_ARCHIVE_INDEX_FAILED")),
                 "message": str(exc),
             }
+        terminal_checkpoint = None
+        if persist_checkpoint:
+            from .controller import ControllerResult
+
+            checkpoint_input = dict(result_dict)
+            if "request" not in checkpoint_input:
+                run_data = _plain(self._get(run_id))
+                checkpoint_input["request"] = run_data["request"]
+                checkpoint_input.setdefault("created_at", run_data["created_at"])
+            # Publication adds projections that from_checkpoint cannot restore.
+            # Keep the execution ledger canonical; recompute publication on resume.
+            terminal_checkpoint = ControllerResult.from_sealed_payload(
+                checkpoint_input
+            ).checkpoint()
         if state == "COMPLETED":
             from .controller import ControllerResult
             from .publication import publish_controller_result
@@ -2842,6 +4114,23 @@ class ResearchService:
                         )
                     warning += omission_blob
                     warnings.append(warning)
+        result_dict["state"] = state
+        result_dict["completed_at"] = result_dict.get("completed_at") or datetime.now(
+            timezone.utc
+        ).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        if terminal_checkpoint is not None:
+            # An actively supervised result has a persisted execution graph.
+            # Direct archive projections need not have that runtime history.
+            # Keep the current lease authoritative before writing final bytes.
+            terminal_checkpoint.update(
+                state=state,
+                completed_at=result_dict["completed_at"],
+                error=result_dict.get("error"),
+            )
+            self.catalog.save_controller_checkpoint(
+                run_id, terminal_checkpoint, owner_id=self.owner_id,
+                fencing_token=fencing_token, client_id=self.client_id,
+            )
         if observed_board is not None:
             result_dict["team_board"] = observed_board
         failed_rows = _failed_branch_rows(result_dict)
@@ -2850,10 +4139,27 @@ class ResearchService:
         inaccessible_audit_notice = _inaccessible_audit_source_notice(
             inaccessible_audit_sources
         )
+        try:
+            sealed_roster = self.catalog.load_roster(run_id)
+        except Exception:
+            sealed_roster = None
+        roster_delivery = derive_roster_delivery(
+            result_dict, sealed_roster=sealed_roster
+        )
+        result_dict["roster_delivery"] = roster_delivery
+        roster_notice = "\n\n".join(
+            item
+            for item in (
+                roster_partial_notice(roster_delivery),
+                required_tool_notice(roster_delivery),
+            )
+            if item
+        )
         from .research_record import (
             RECORD_ARTIFACT_ID,
             RECORD_RELATIVE_PATH,
             build_research_record,
+            render_brief,
             render_report,
         )
 
@@ -2865,6 +4171,7 @@ class ResearchService:
             contract_document=contract_document,
             failure_notice=failure_notice,
             inaccessible_audit_notice=inaccessible_audit_notice,
+            roster_partial_notice=roster_notice,
         )
         report = render_report(record)
         result_dict["report"] = report
@@ -2898,6 +4205,20 @@ class ResearchService:
             relative_path="final/report.md",
             client_id=self.client_id,
         )
+        request_block = (
+            record.get("request") if isinstance(record.get("request"), Mapping) else {}
+        )
+        if state == "COMPLETED" and isinstance(request_block.get("preset"), Mapping):
+            brief = render_brief(record, language="en")
+            self.catalog.add_artifact(
+                run_id,
+                "brief-md",
+                brief,
+                "text/markdown",
+                owner_id=self.owner_id,
+                relative_path="final/brief.md",
+                client_id=self.client_id,
+            )
         if contract_document is not None:
             self.catalog.add_artifact(
                 run_id,
@@ -2934,17 +4255,15 @@ class ResearchService:
         campaign_snapshot = None
         if isinstance(campaign_binding, Mapping):
             telemetry = result_dict.get("telemetry") if isinstance(result_dict.get("telemetry"), Mapping) else {}
-            actual = telemetry.get("total_tokens")
-            if actual is None:
-                actual = telemetry.get("budget_observed_tokens")
+            actual, usage_missing = _resolved_usage_actual(archive.path, telemetry)
             self.catalog.settle_campaign_run(
                 owner_id=self.owner_id,
                 client_id=self.client_id,
                 campaign_id=str(campaign_binding["id"]),
                 cell_slot=str(campaign_binding["cell_slot"]),
                 run_id=run_id,
-                actual_tokens=actual if isinstance(actual, int) and not isinstance(actual, bool) else None,
-                usage_missing=bool(telemetry.get("budget_usage_missing")),
+                actual_tokens=actual,
+                usage_missing=usage_missing,
             )
             campaign_snapshot = self.catalog.campaign_capacity_snapshot(
                 owner_id=self.owner_id,
@@ -2960,10 +4279,6 @@ class ResearchService:
             self.owner_id,
             self.client_id,
         )
-        try:
-            sealed_roster = self.catalog.load_roster(run_id)
-        except Exception:
-            sealed_roster = None
         provider_receipts = list(result_dict.get("provider_receipts", []))
         from .source_origin import (
             annotate_source_origins,
@@ -2972,6 +4287,7 @@ class ResearchService:
             web_url_discovery_metrics,
             with_published_claim_contributions,
         )
+        from .host_quarantine import receipt_rows
         from .tool_policy import receipt_tool_policy
 
         sources = [
@@ -3049,6 +4365,17 @@ class ResearchService:
             run_root=archive.path,
             result=result_dict,
         )
+        block_error = result_dict.get("error")
+        receipt_error = None
+        if (
+            isinstance(block_error, Mapping)
+            and str(block_error.get("code") or "") == "ROSTER_DELIVERY_EMPTY"
+        ):
+            receipt_error = {
+                "code": "ROSTER_DELIVERY_EMPTY",
+                "message": str(block_error.get("message") or ""),
+            }
+        host_quarantined_sources = receipt_rows(sources)
         receipt = {
             "schema_version": "run-receipt.v1",
             "run_id": run_id,
@@ -3098,6 +4425,11 @@ class ResearchService:
             "local_source_bundle_sha256": result_dict.get(
                 "local_source_bundle_sha256"
             ),
+            **(
+                {"host_quarantined_sources": host_quarantined_sources}
+                if host_quarantined_sources
+                else {}
+            ),
             "inaccessible_audit_source_count": len(inaccessible_audit_sources),
             "inaccessible_audit_source_ids": [
                 row["source_id"] for row in inaccessible_audit_sources
@@ -3113,6 +4445,12 @@ class ResearchService:
             "initial_phase_empty_by_profile_id": _initial_phase_empty_by_profile_id(
                 result_dict
             ),
+            **_empty_retry_receipt_fields(result_dict),
+            "empty_resume_attempts_by_profile_id": _empty_resume_attempts_by_profile_id(
+                result_dict
+            ),
+            "roster_delivery": roster_delivery,
+            **({"error": receipt_error} if receipt_error else {}),
             "coverage_manifest": manifest,
             "sources_by_origin": dict(origin_summary),
             "n_web_exclusive": discovery_metrics["n_web_exclusive"],
@@ -3121,7 +4459,24 @@ class ResearchService:
             "branch_budget": _receipt_branch_budget(
                 request_payload if isinstance(request_payload, Mapping) else None
             ),
+            **(
+                {"template": template_block}
+                if (
+                    template_block := _receipt_template_identity(
+                        request_payload if isinstance(request_payload, Mapping) else None
+                    )
+                )
+                else {}
+            ),
             "proposals": _receipt_proposals(result_dict),
+            "verification": _receipt_verification(result_dict),
+            **(
+                {"pre_verification": pre_verification}
+                if (
+                    pre_verification := _receipt_pre_verification(result_dict)
+                )
+                else {}
+            ),
             "capability_usage": capability_usage,
             **({"team_board": result_dict["team_board"]} if "team_board" in result_dict else {}),
             "context_budget": context_budget,
@@ -3157,6 +4512,11 @@ class ResearchService:
             owner_id=self.owner_id,
             relative_path="final/run-receipt.v1.json",
             client_id=self.client_id,
+        )
+        self._append_supervisor_marker(
+            run_id,
+            "exit",
+            _supervisor_exit_code(state, result_dict),
         )
         verification = self.catalog.seal_run(
             run_id, owner_id=self.owner_id, client_id=self.client_id
@@ -3243,16 +4603,27 @@ class ResearchService:
                 relative = retained.get(path_key)
                 digest = retained.get(hash_key)
                 if isinstance(relative, str) and isinstance(digest, str):
-                    self.catalog.register_existing_artifact(
-                        run_id,
-                        artifact_id(kind, relative),
-                        relative,
-                        artifact_media,
-                        digest,
-                        expected_size=retained.get(size_key),
-                        owner_id=self.owner_id,
-                        client_id=self.client_id,
-                    )
+                    try:
+                        self.catalog.register_existing_artifact(
+                            run_id,
+                            artifact_id(kind, relative),
+                            relative,
+                            artifact_media,
+                            digest,
+                            expected_size=retained.get(size_key),
+                            owner_id=self.owner_id,
+                            client_id=self.client_id,
+                        )
+                    except OSError as exc:
+                        if kind == "source-raw" and relative.startswith("sources/raw/"):
+                            from .archive import _host_quarantine_entry
+                            from .host_quarantine import apply_host_quarantine
+
+                            apply_host_quarantine(
+                                result, [_host_quarantine_entry(relative, exc)]
+                            )
+                            continue
+                        raise
         for receipt in result.get("provider_receipts", []):
             if not isinstance(receipt, Mapping):
                 continue
@@ -3840,8 +5211,11 @@ class ResearchService:
         state = str(value.get("state", "UNKNOWN")).upper()
         response: dict[str, Any] = {
             "run_id": run_id,
+            "consumer_reporting_notice": CONSUMER_REPORTING_NOTICE,
+            "output_contract": _recorded_output_contract(None),
             "uri": f"research://runs/{run_id}",
             "state": state,
+            "cancel_requested": bool(value.get("cancel_requested")),
             "poll_after_ms": 0 if state in TERMINAL_STATES else POLL_AFTER_MS,
             "continuation_of": value.get("continuation_of"),
             "created_at": value.get("created_at"),
@@ -3871,6 +5245,16 @@ class ResearchService:
                     response["inaccessible_audit_source_notice"] = (
                         _inaccessible_audit_source_notice(inaccessible_rows)
                     )
+                delivery = value["result"].get("roster_delivery")
+                if not isinstance(delivery, Mapping):
+                    delivery = derive_roster_delivery(value["result"])
+                response["roster_delivery"] = delivery
+                notice = roster_partial_notice(delivery)
+                if notice:
+                    response["roster_partial_notice"] = notice
+                tool_notice = required_tool_notice(delivery)
+                if tool_notice:
+                    response["required_tool_notice"] = tool_notice
         if "provider_kind" not in response:
             self._apply_provider_context(response, self._configured_provider_context())
         if value.get("input_required") is not None:
@@ -3892,6 +5276,16 @@ class ResearchService:
             note = None
         if note is not None:
             response["mode_resolution"] = note
+        if state == "WAITING_FOR_INPUT" and "usage_budget" not in response:
+            parked_budget = _owner_input_park_usage_budget(
+                archive_catalog,
+                run_id,
+                satellite=satellite,
+                owner_id=self.owner_id,
+                client_id=self.client_id,
+            )
+            if parked_budget is not None:
+                response["usage_budget"] = parked_budget
         return response
 
     def _retrieval_notice(self, request: Any) -> dict[str, Any]:
@@ -4062,11 +5456,14 @@ class ResearchService:
             "_supervise",
             run_id,
         ]
+        log_path = self._supervisor_log_path(run_id)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         child_env = {
             **os.environ,
             "RESEARCH_SWARM_ROOT": str(self.root),
             "RESEARCH_SWARM_OWNER_ID": self.owner_id,
             "RESEARCH_SWARM_CLIENT_ID": self.client_id,
+            "RESEARCH_SWARM_SUPERVISOR_LOG": str(log_path),
         }
         working_directory = os.getcwd()
         if os.name == "nt":
@@ -4107,12 +5504,13 @@ class ResearchService:
                     (completed.stderr or completed.stdout or "CIM process creation failed")[-2000:],
                 )
             return
+        log_handle = log_path.open("ab")
         try:
             subprocess.Popen(
                 command,
                 stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stdout=log_handle,
+                stderr=log_handle,
                 close_fds=True,
                 cwd=working_directory,
                 env=child_env,
@@ -4120,6 +5518,8 @@ class ResearchService:
             )
         except OSError as exc:
             raise ServiceError("SUPERVISOR_LAUNCH_FAILED", str(exc)) from exc
+        finally:
+            log_handle.close()
 
     @staticmethod
     def _ps_literal(value: str) -> str:
@@ -4138,6 +5538,9 @@ class ResearchService:
         target_lines = [
             f"$env:{key}={self._ps_literal(value)}" for key, value in exported.items()
         ]
+        # The child records its own stdout and stderr from
+        # RESEARCH_SWARM_SUPERVISOR_LOG. A PowerShell redirect would lock that
+        # file and the supervisor would die before the first attempt.
         target_lines.append(
             "& "
             + self._ps_literal(command[0])
@@ -4210,6 +5613,7 @@ class ResearchService:
             "RESEARCH_SWARM_TEST_PROVIDER_FIXTURE",
             "RESEARCH_SWARM_TEST_PROVIDER_BARRIER_FILE",
             "RESEARCH_SWARM_TEST_PROVIDER_BARRIER_TIMEOUT_SECONDS",
+            "RESEARCH_SWARM_SUPERVISOR_LOG",
         }
         return {
             key: value

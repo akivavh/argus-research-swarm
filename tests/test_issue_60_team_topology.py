@@ -31,6 +31,7 @@ from tests.test_dynamic_controller import output, profile_sink, request, source
 from tests.test_runtime_contract_policy import invocation
 from tests.test_specialist_profiles import profile as candidate_profile
 from tests.test_tool_policy_source_origin import _allow_list
+from tests.test_grok_isolation import context_fixture
 
 
 def _two_members():
@@ -117,6 +118,28 @@ def test_panel_web_command_does_not_allow_team_board(tmp_path: Path) -> None:
     assert all(not item.startswith("MCPTool(team-board__") for item in allowed)
     prompt = _build_prompt(invocation(tmp_path))
     assert "team-board" not in prompt
+
+
+@pytest.mark.parametrize("topology", ["PANEL", "BATCHES"])
+def test_non_team_runtime_does_not_receive_board_member_env(
+    tmp_path: Path, topology: str
+) -> None:
+    context = context_fixture(tmp_path)
+    provider = GrokCLIProvider(isolation_context=context)
+    bound = replace(invocation(tmp_path), topology=topology, host_member_id="lens-a")
+    env = provider._invocation_env(bound)
+    assert "TEAM_BOARD_PATH" not in env
+    assert "TEAM_BOARD_MEMBER_ID" not in env
+
+
+def test_team_runtime_receives_host_stamped_member_env(tmp_path: Path) -> None:
+    board = tmp_path / "run/runtime/team-board.v1.jsonl"
+    context = context_fixture(tmp_path, team_board_path=board)
+    provider = GrokCLIProvider(isolation_context=context)
+    bound = replace(invocation(tmp_path), topology="TEAM", host_member_id="lens-a")
+    env = provider._invocation_env(bound)
+    assert env["TEAM_BOARD_PATH"] == str(board.resolve())
+    assert env["TEAM_BOARD_MEMBER_ID"] == "lens-a"
 
 
 def test_team_web_command_allows_board_and_prompt_marks_untrusted(tmp_path: Path) -> None:
@@ -263,9 +286,11 @@ def test_team_board_mcp_is_skipped_on_web_trace_not_foreign() -> None:
             },
         },
     ]
-    assert _tool_names_from_trace(documents) == set()
+    assert _tool_names_from_trace(documents, team_board_allowed=True) == set()
     with pytest.raises(ProviderError) as captured:
-        _tool_names_from_trace(documents, paper_search_search_allowed=False)
+        _tool_names_from_trace(
+            documents, paper_search_search_allowed=False, team_board_allowed=True
+        )
     assert captured.value.code == "TRACE_TOOL_POLICY_VIOLATION"
 
 
@@ -283,7 +308,7 @@ def test_unknown_team_board_tool_stays_foreign() -> None:
         }
     ]
     with pytest.raises(ProviderError) as captured:
-        _tool_names_from_trace(documents)
+        _tool_names_from_trace(documents, team_board_allowed=True)
     assert captured.value.code == "TRACE_TOOL_POLICY_VIOLATION"
 
 

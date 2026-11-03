@@ -1,0 +1,530 @@
+{
+  "measured_reference": "0fe028771ad83698fce3722eb71c245bf7928ad0",
+  "later_main_context": "5d6e8b593d6fa2801f7e6563256a9d56e098778e",
+  "placeholders": {
+    "${SOURCE_ROOT}": "the checkout evaluated at the measured reference",
+    "${EVALUATION_ROOT}": "the original ignored evaluation output directory; tool-cache/runtime/temporary suffixes denote external evaluation-environment paths"
+  },
+  "raw_inventory": "raw-output-index.json records 132 retained raw outputs; publication of their bytes is not implied",
+  "entries": [
+    {
+      "source": "counts.json",
+      "published": "counts.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "tool-metadata.json",
+      "published": "tool-metadata.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "dependency-admission-metadata.json",
+      "published": "dependency-admission-metadata.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "resolver-comparison.json",
+      "published": "resolver-comparison.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "dead-code-overlap.json",
+      "published": "dead-code-overlap.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "import-contracts.ini",
+      "published": "import-contracts.ini",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "import-graph.json",
+      "published": "import-graph.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "format-manual-samples.json",
+      "published": "format-manual-samples.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "basedpyright-baselined.json",
+      "published": "basedpyright-baselined.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "deptry.json",
+      "published": "deptry.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "deptry-calibrated-current-flag.json",
+      "published": "deptry-calibrated-current-flag.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "import-contracts.txt",
+      "published": "import-contracts.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders",
+        "trailing whitespace and surplus final blank lines trimmed; native diagnostic text/line breaks otherwise retained"
+      ]
+    },
+    {
+      "source": "vulture.txt",
+      "published": "vulture.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "deadcode-python313.txt",
+      "published": "deadcode-python313.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "deadcode.stderr.txt",
+      "published": "deadcode.stderr.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "exit-status.txt",
+      "published": "exit-status.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "attribute-sample-paths.json",
+      "published": "attribute-sample-paths.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "attribute-trial-result.json",
+      "published": "attribute-trial-result.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "attributes-current.txt",
+      "published": "attributes-current.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "attributes-trial.txt",
+      "published": "attributes-trial.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "hook-trials.txt",
+      "published": "hook-trials.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "hook-normal.txt",
+      "published": "hook-normal.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "hook-no-verify.txt",
+      "published": "hook-no-verify.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "hook-path-override.txt",
+      "published": "hook-path-override.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "hook-manager-skip.txt",
+      "published": "hook-manager-skip.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "hook-commit-tree.txt",
+      "published": "hook-commit-tree.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "hook-allow-no-config.txt",
+      "published": "hook-allow-no-config.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "gitleaks-all-refs.json",
+      "published": "gitleaks-all-refs.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "gitleaks-all-refs.txt",
+      "published": "gitleaks-all-refs.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "gitleaks-changed-range.json",
+      "published": "gitleaks-changed-range.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "gitleaks-changed-range.txt",
+      "published": "gitleaks-changed-range.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "gitleaks-staged.json",
+      "published": "gitleaks-staged.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "gitleaks-staged.txt",
+      "published": "gitleaks-staged.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "launcher-native-metrics.json",
+      "published": "launcher-native-metrics.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "launcher-augmented-metrics.json",
+      "published": "launcher-augmented-metrics.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "pytest-isolated-augmented.txt",
+      "published": "pytest-isolated-augmented.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "pytest-isolated-native.txt",
+      "published": "pytest-isolated-native.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "pytest-isolated-stable-plugins.txt",
+      "published": "pytest-isolated-stable-plugins.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "pytest-flakefinder.txt",
+      "published": "pytest-flakefinder.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "pytest-timeout-visible-probe.txt",
+      "published": "pytest-timeout-visible-probe.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "ci-current.json",
+      "published": "ci-current.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "repository-reference.txt",
+      "published": "repository-reference.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "jscpd-owned.txt",
+      "published": "jscpd-owned.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "jscpd-owned-reference.txt",
+      "published": "jscpd-owned-reference.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "jscpd-reference.txt",
+      "published": "jscpd-reference.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "jscpd-changed.txt",
+      "published": "jscpd-changed.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "report-artifacts.json",
+      "published": "raw-output-index.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "basedpyright-standard.json",
+      "published": "type-trial/project-standard-config.json.example",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders",
+        "checkout-relative include paths expressed as SOURCE_ROOT placeholders",
+        "inert documentation filename; native name is used only in disposable reproduction"
+      ]
+    },
+    {
+      "source": "type-trial/supported-baseline.json",
+      "published": "type-trial/supported-baseline.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "type-trial/supported-existing-errors.json",
+      "published": "type-trial/supported-existing-errors.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "type-trial/supported-new-errors.json",
+      "published": "type-trial/supported-new-errors.json",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "type-trial/supported-write.txt",
+      "published": "type-trial/supported-write.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "type-trial/pyrightconfig.json",
+      "published": "type-trial/pyrightconfig.json.example",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders",
+        "inert documentation filename; native name is used only in disposable reproduction"
+      ]
+    },
+    {
+      "source": "type-trial/before.py",
+      "published": "type-trial/before.py.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders",
+        "inert documentation filename; native name is used only in disposable reproduction"
+      ]
+    },
+    {
+      "source": "type-trial/after.py",
+      "published": "type-trial/after.py.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders",
+        "inert documentation filename; native name is used only in disposable reproduction"
+      ]
+    },
+    {
+      "source": "hook-trial/.pre-commit-config.yaml",
+      "published": "hook-trial/pre-commit-config.yaml.example",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders",
+        "inert documentation filename; native name is used only in disposable reproduction"
+      ]
+    },
+    {
+      "source": "hook-trial/fixture.txt",
+      "published": "hook-trial/fixture.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "attribute-trial/.gitattributes",
+      "published": "attribute-trial/gitattributes.example",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders",
+        "inert documentation filename; native name is used only in disposable reproduction"
+      ]
+    },
+    {
+      "source": "attribute-trial/evaluation-only.txt",
+      "published": "attribute-trial/evaluation-only.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "attribute-trial/revision.txt",
+      "published": "attribute-trial/revision.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders"
+      ]
+    },
+    {
+      "source": "pytest-randomized.txt",
+      "published": "pytest-randomized-excerpt.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders",
+        "first 18 and last 24 lines retained with an explicit omission marker"
+      ]
+    },
+    {
+      "source": "pytest-randomized-stable.txt",
+      "published": "pytest-randomized-stable-excerpt.txt",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders",
+        "first 18 and last 24 lines retained with an explicit omission marker"
+      ]
+    },
+    {
+      "source": "evaluation.md",
+      "published": "evaluation.md",
+      "transformations": [
+        "UTF-8/LF normalization",
+        "local path prefixes replaced by documented placeholders",
+        "final report-only/DROP evaluation dispositions",
+        "later-main source inventory limit",
+        "zero-byte staged/no-positive-control Gitleaks limit",
+        "published-versus-retained selection scope"
+      ]
+    }
+  ],
+  "derived_native_summaries": "native-summaries.json projects clone statistics and JUnit counts only; each source SHA-256 matches its original raw-output-index entry. Hostnames/private environment attributes and full clone fragments are omitted."
+}

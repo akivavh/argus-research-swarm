@@ -1,0 +1,447 @@
+{
+  "schema": "argus-reviewer-pilot-execution-index.v2",
+  "protocol_sha256": "ca22010a532b0959dbdcdb3d6188923774abb5750ae919fd48ddeda9edf38f22",
+  "completed_outputs": 12,
+  "new_native_agent_dispatches": 10,
+  "reused_completed_outputs": 2,
+  "provider_calls": 0,
+  "external_reviewer_executors": 0,
+  "repeated_cases_beyond_frozen_repair": 0,
+  "isolation": "Instructions and actual native tool-call audit; not an OS sandbox",
+  "usage_accounting": "cached_input_tokens is a subset of input_tokens; reasoning_output_tokens is a subset of output_tokens. Do not add subsets again. These runtime token counts are not account charges.",
+  "money": "N/D; not exposed",
+  "queue_time": "N/D; agent task lifecycle does not independently measure the parent dispatch queue",
+  "duration_limit": "Reviewer start/finish excludes final JSON-generation tail; native task completion duration is separate. Human pause stays visible and is not treated as active review time.",
+  "totals": {
+    "selected_twelve_outputs": {
+      "input_tokens": 7376144,
+      "cached_input_tokens": 6638464,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 89462,
+      "reasoning_output_tokens": 26097,
+      "total_tokens": 7465606
+    },
+    "new_v2_dispatches_only": {
+      "input_tokens": 5528561,
+      "cached_input_tokens": 4972672,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 71396,
+      "reasoning_output_tokens": 21888,
+      "total_tokens": 5599957
+    },
+    "reused_v1_pair": {
+      "input_tokens": 1847583,
+      "cached_input_tokens": 1665792,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 18066,
+      "reasoning_output_tokens": 4209,
+      "total_tokens": 1865649
+    },
+    "original_invalid_v1_first_pair": {
+      "input_tokens": 591599,
+      "cached_input_tokens": 530560,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 10186,
+      "reasoning_output_tokens": 5095,
+      "total_tokens": 601785
+    },
+    "unique_activity_across_v1_and_v2": {
+      "input_tokens": 7967743,
+      "cached_input_tokens": 7169024,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 99648,
+      "reasoning_output_tokens": 31192,
+      "total_tokens": 8067391
+    }
+  },
+  "reviews": [
+    {
+      "case_id": "r1a730054",
+      "arm": "A",
+      "output_file": "r1a730054-A.json",
+      "normalized_output_sha256": "ab8e1e4d803ecc3430fe65ca766a574af429575f8bf089d667c80a918c82689d",
+      "original_final_text_sha256": "0e061fc79487e15ed067d8069c1912914d54efd37b54c85e50c8d4ab25db30db",
+      "reused_execution": false,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "thread_token_usage": {
+        "input_tokens": 227849,
+        "cached_input_tokens": 177280,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 3627,
+        "reasoning_output_tokens": 1024,
+        "total_tokens": 231476
+      },
+      "money": "N/D",
+      "reviewer_reported_start": "2026-11-02 21:01:45 UTC",
+      "reviewer_reported_finish": "2026-11-02 21:02:36 UTC",
+      "reported_interval_seconds": 51.0,
+      "human_pause_in_interval": false,
+      "native_task_completion_durations_ms": [
+        134022
+      ],
+      "native_tool_invocation_count": 5,
+      "reported_findings": 3
+    },
+    {
+      "case_id": "r1a730054",
+      "arm": "B",
+      "output_file": "r1a730054-B.json",
+      "normalized_output_sha256": "60d3953615a763b83e5273d6368c3b4686a40ee2a206d392d37f74aff121c3e6",
+      "original_final_text_sha256": "821c3c5ecdcc32803a9921542aab78a70abcbbabdd3b4912135b23a71ba8cc42",
+      "reused_execution": false,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "thread_token_usage": {
+        "input_tokens": 288729,
+        "cached_input_tokens": 239872,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 4432,
+        "reasoning_output_tokens": 1070,
+        "total_tokens": 293161
+      },
+      "money": "N/D",
+      "reviewer_reported_start": "2026-11-02 21:05:55 UTC",
+      "reviewer_reported_finish": "2026-11-02 21:07:46 UTC",
+      "reported_interval_seconds": 111.0,
+      "human_pause_in_interval": false,
+      "native_task_completion_durations_ms": [
+        242366
+      ],
+      "native_tool_invocation_count": 6,
+      "reported_findings": 3
+    },
+    {
+      "case_id": "r3607335d",
+      "arm": "A",
+      "output_file": "r3607335d-A.json",
+      "normalized_output_sha256": "5059564a81cb86902ad0b364f6ec29726490c25122b9bff49926bd2e80287e88",
+      "original_final_text_sha256": "026e982494c3f681ee35a6d0d05581bd4bd1b0c7e6dbc6f1cfcc17f613f2b99f",
+      "reused_execution": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "thread_token_usage": {
+        "input_tokens": 849839,
+        "cached_input_tokens": 719488,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 9225,
+        "reasoning_output_tokens": 2156,
+        "total_tokens": 859064
+      },
+      "money": "N/D",
+      "reviewer_reported_start": "2026-11-02 20:10:54 UTC",
+      "reviewer_reported_finish": "2026-11-02 20:16:35 UTC",
+      "reported_interval_seconds": 341.0,
+      "human_pause_in_interval": false,
+      "native_task_completion_durations_ms": [
+        406357
+      ],
+      "native_tool_invocation_count": 12,
+      "reported_findings": 2
+    },
+    {
+      "case_id": "r3607335d",
+      "arm": "B",
+      "output_file": "r3607335d-B.json",
+      "normalized_output_sha256": "2d0045b377cbfe347068de8ab5fa03ad6072a0340fe103d2b43ca79bb88628ad",
+      "original_final_text_sha256": "1f57cc47e217e48dc86f440cf4870ea976b7cf78a6ba0b4af10f46fa6eb2be9b",
+      "reused_execution": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "thread_token_usage": {
+        "input_tokens": 997744,
+        "cached_input_tokens": 946304,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 8841,
+        "reasoning_output_tokens": 2053,
+        "total_tokens": 1006585
+      },
+      "money": "N/D",
+      "reviewer_reported_start": "2026-11-02 20:06:54 UTC",
+      "reviewer_reported_finish": "2026-11-02 20:12:19 UTC",
+      "reported_interval_seconds": 325.0,
+      "human_pause_in_interval": false,
+      "native_task_completion_durations_ms": [
+        425640
+      ],
+      "native_tool_invocation_count": 14,
+      "reported_findings": 2
+    },
+    {
+      "case_id": "r2569a0de",
+      "arm": "A",
+      "output_file": "r2569a0de-A.json",
+      "normalized_output_sha256": "fe110114657db3c2a875724a2cf015e45a84abfbb462ad304da633dbeb9c80ae",
+      "original_final_text_sha256": "f2b96c6bc31cbef17e36cf7fed8272e154c045bde54371e17afe8a867ca9e7d7",
+      "reused_execution": false,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "thread_token_usage": {
+        "input_tokens": 259718,
+        "cached_input_tokens": 235136,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 3978,
+        "reasoning_output_tokens": 1344,
+        "total_tokens": 263696
+      },
+      "money": "N/D",
+      "reviewer_reported_start": "2026-11-02 21:24:46 UTC",
+      "reviewer_reported_finish": "2026-11-02 21:26:12 UTC",
+      "reported_interval_seconds": 86.0,
+      "human_pause_in_interval": false,
+      "native_task_completion_durations_ms": [
+        142629
+      ],
+      "native_tool_invocation_count": 5,
+      "reported_findings": 1
+    },
+    {
+      "case_id": "r2569a0de",
+      "arm": "B",
+      "output_file": "r2569a0de-B.json",
+      "normalized_output_sha256": "beb705b4b74eaa5b932ad91943b233453dfa376ba98a783bbaa6d7a012a12f04",
+      "original_final_text_sha256": "8aebee4d6f7ea51bb1e18f24b968d67de92e5ea575554b1adee1b90609dbd97e",
+      "reused_execution": false,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "thread_token_usage": {
+        "input_tokens": 392921,
+        "cached_input_tokens": 307072,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 5522,
+        "reasoning_output_tokens": 1423,
+        "total_tokens": 398443
+      },
+      "money": "N/D",
+      "reviewer_reported_start": "2026-11-02T21:30:48Z",
+      "reviewer_reported_finish": "2026-11-02T22:38:35Z",
+      "reported_interval_seconds": 4067.0,
+      "human_pause_in_interval": true,
+      "native_task_completion_durations_ms": [
+        117707
+      ],
+      "native_tool_invocation_count": 7,
+      "reported_findings": 2
+    },
+    {
+      "case_id": "r0523e183",
+      "arm": "A",
+      "output_file": "r0523e183-A.json",
+      "normalized_output_sha256": "917413a5ec45c5c4a0770af070d8fd7ec91c0597e7d9a353b4648d25fd1a0fe4",
+      "original_final_text_sha256": "74be1b95ee847373c521dfb34690e07883bd6dbbfeee296a1d45f85d7e2de61e",
+      "reused_execution": false,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "thread_token_usage": {
+        "input_tokens": 442769,
+        "cached_input_tokens": 395648,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 6968,
+        "reasoning_output_tokens": 2095,
+        "total_tokens": 449737
+      },
+      "money": "N/D",
+      "reviewer_reported_start": "2026-11-02 23:03:06 UTC",
+      "reviewer_reported_finish": "2026-11-02 23:05:10 UTC",
+      "reported_interval_seconds": 124.0,
+      "human_pause_in_interval": false,
+      "native_task_completion_durations_ms": [
+        226413
+      ],
+      "native_tool_invocation_count": 8,
+      "reported_findings": 3
+    },
+    {
+      "case_id": "r0523e183",
+      "arm": "B",
+      "output_file": "r0523e183-B.json",
+      "normalized_output_sha256": "9de950a0f74104bb8adfe5e60bb254056be8398169e757315bd5661a297f8cc1",
+      "original_final_text_sha256": "cd75c4e1ab64feb6395ae3f7d623deda37a9c8f731976ad5c3b342eae0e02a80",
+      "reused_execution": false,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "thread_token_usage": {
+        "input_tokens": 446730,
+        "cached_input_tokens": 400256,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 5556,
+        "reasoning_output_tokens": 1671,
+        "total_tokens": 452286
+      },
+      "money": "N/D",
+      "reviewer_reported_start": "2026-11-02 22:56:30 UTC",
+      "reviewer_reported_finish": "2026-11-02 22:58:40 UTC",
+      "reported_interval_seconds": 130.0,
+      "human_pause_in_interval": false,
+      "native_task_completion_durations_ms": [
+        210381
+      ],
+      "native_tool_invocation_count": 8,
+      "reported_findings": 2
+    },
+    {
+      "case_id": "r430132c8",
+      "arm": "A",
+      "output_file": "r430132c8-A.json",
+      "normalized_output_sha256": "06c5cb888a44e56f2a664a41a4858db2be9b0f26b80c24ba9b16d2febc47ed75",
+      "original_final_text_sha256": "73e22fc02903d0e08e8abfcc681bcaf767c78b457e270471c880c84a4908dcb3",
+      "reused_execution": false,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "thread_token_usage": {
+        "input_tokens": 972349,
+        "cached_input_tokens": 917888,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 9782,
+        "reasoning_output_tokens": 3398,
+        "total_tokens": 982131
+      },
+      "money": "N/D",
+      "reviewer_reported_start": "2026-11-02T23:30:29Z",
+      "reviewer_reported_finish": "2026-11-02T23:36:30Z",
+      "reported_interval_seconds": 361.0,
+      "human_pause_in_interval": false,
+      "native_task_completion_durations_ms": [
+        455411
+      ],
+      "native_tool_invocation_count": 13,
+      "reported_findings": 7
+    },
+    {
+      "case_id": "r430132c8",
+      "arm": "B",
+      "output_file": "r430132c8-B.json",
+      "normalized_output_sha256": "74a916c797802222b8b688108e2afb222ba07397f497ae343356a13b5fdee867",
+      "original_final_text_sha256": "7d08f82d7b94f905d5d3cb14f78ba2cdcf4db3cda44ce7a6e2aa7734ecc88986",
+      "reused_execution": false,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "thread_token_usage": {
+        "input_tokens": 1000823,
+        "cached_input_tokens": 916608,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 13480,
+        "reasoning_output_tokens": 5091,
+        "total_tokens": 1014303
+      },
+      "money": "N/D",
+      "reviewer_reported_start": "2026-11-02T23:30:40Z",
+      "reviewer_reported_finish": "2026-11-02T23:36:12Z",
+      "reported_interval_seconds": 332.0,
+      "human_pause_in_interval": false,
+      "native_task_completion_durations_ms": [
+        488244
+      ],
+      "native_tool_invocation_count": 13,
+      "reported_findings": 8
+    },
+    {
+      "case_id": "r0dc254f4",
+      "arm": "A",
+      "output_file": "r0dc254f4-A.json",
+      "normalized_output_sha256": "e3380caa006364a7c4d86dfcc900dc414aa909c6e83cde27e6a41dc8902e518e",
+      "original_final_text_sha256": "59ad36d4d81bff43c999ccee50ddc1ee6216a10beacd050635c8c1480e0fa434",
+      "reused_execution": false,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "thread_token_usage": {
+        "input_tokens": 748673,
+        "cached_input_tokens": 686592,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 9065,
+        "reasoning_output_tokens": 2493,
+        "total_tokens": 757738
+      },
+      "money": "N/D",
+      "reviewer_reported_start": "2026-11-02T23:40:01Z",
+      "reviewer_reported_finish": "2026-11-02T23:43:00Z",
+      "reported_interval_seconds": 179.0,
+      "human_pause_in_interval": false,
+      "native_task_completion_durations_ms": [
+        281618
+      ],
+      "native_tool_invocation_count": 11,
+      "reported_findings": 5
+    },
+    {
+      "case_id": "r0dc254f4",
+      "arm": "B",
+      "output_file": "r0dc254f4-B.json",
+      "normalized_output_sha256": "f103f69a69732f8a1b67d36a74ced663120179505cfc8fcf8f0be424e018fdb5",
+      "original_final_text_sha256": "0209eab33ad5d1bfda2e8e6bdfa0e8d68579052659a7d19e902fe8ba312b4f5e",
+      "reused_execution": false,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "thread_token_usage": {
+        "input_tokens": 748000,
+        "cached_input_tokens": 696320,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 8986,
+        "reasoning_output_tokens": 2279,
+        "total_tokens": 756986
+      },
+      "money": "N/D",
+      "reviewer_reported_start": "2026-11-02T23:39:49Z",
+      "reviewer_reported_finish": "2026-11-02T23:43:45Z",
+      "reported_interval_seconds": 236.0,
+      "human_pause_in_interval": false,
+      "native_task_completion_durations_ms": [
+        347316
+      ],
+      "native_tool_invocation_count": 11,
+      "reported_findings": 4
+    }
+  ],
+  "protocol_hash_scope": "protocol_sha256 identifies original frozen/preregistered CRLF bytes, not the LF Git blob; frozen contract unchanged",
+  "published_protocol_sha256": "c92592d9215143756cfebae229abd9c3aac6bc44eb77d55c9a946ae34cbb0f1d",
+  "original_protocol_bytes": 7883,
+  "published_protocol_bytes": 7774
+}

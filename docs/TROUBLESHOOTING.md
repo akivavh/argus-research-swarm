@@ -18,14 +18,15 @@ frozen contract and the report **without paying for a new run** — see
 | Artifact | What it tells you |
 |---|---|
 | `final/research-record.v1.json` | Canonical machine-first product: claims, sources, epistemic status, limitations, follow-ups. Downstream runs ingest this; `get_research` returns it as `research_record`. |
+| `final/brief.md` | COMPLETED preset runs only: derivation of the sealed contract (decision, sourced table, cheaper option, checks before deciding, dated sources, not-verified). Not a second source of truth. |
 | `final/report.md` | Human projection of the same record. Do not parse it as input to the next run. |
-| `final/run-receipt.v1.json` | `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/single_origin/leads/verified_via/supporting_claims/contradicting_claims by host class `x`/`web`/`local`), plus `claims_basis` — `published_contract` when the claim counters were recomputed on the emitted subset, `ledger` otherwise — and `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools` from the dispatched contracts, omitted when the request had no policy), `branch_budget` (`max_per_lens` / `max_total` / `max_waves`, `0/0/0` when the request omitted it; a cap of `0` is zero and `null` is the declared absence of a cap), `proposals` (`emitted` / `executed` / `skipped_by_reason` from worker `branch_proposals` and `branch_proposal_*` events), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds; native `calls` reuse `sources_by_origin.tool_calls`), `context_budget` (attached-material token estimate `canonical_bytes/3`, share of the per-lens budget, sealed `warn_threshold` from the request, lens input-token min/median/max from envelopes, retained claims), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation), `prior_record` (continuations only: `parent_run_id`, `parent_claims`, `projected_claims`, `omitted_claims`, `projection_tokens` — see [prior_record](#prior_record-continuation-ingest); a root run has no such key). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
+| `final/run-receipt.v1.json` | `verification` (`mode: off` or the adversarial block with `pre_verification` on the receipt, sampled coverage, and survival among judged claims — unsampled is not refuted), `contract_emitted`, terminal state, `engine` (tree hash, package version, source, and git fields at start), `roster_delivery` (`declared` / `merged` / `lost_members` from MERGED branches vs the sealed roster, never from completed attempts; `lost_members: []` on a full panel), `initial_phase_empty_by_profile_id` (counts of `INITIAL_PHASE_EMPTY` that occurred, no zeros), `empty_resume_attempts_by_profile_id` (same plus `WORKER_OUTPUT_MISSING`; sealed cap of 5 empty-lens attempts per profile, issues #165 and #211), `attempts_by_stop_reason` (grok CLI `stopReason` counts from every `provider/attempt-*/stdout*.json` envelope, failed and retried included; falls back to `provider_receipts` only when those files are absent), `coverage_manifest` (including `merged_rows`: extra coverage rows collapsed at seal), `sources_by_origin` (retained/single_origin/leads/verified_via/supporting_claims/contradicting_claims by host class `x`/`web`/`local`), plus `claims_basis` — `published_contract` when the claim counters were recomputed on the emitted subset, `ledger` otherwise — and `XSearch`/`WebSearch`/`WebFetch` call counts), `tool_policy` (declared allow/deny plus `applied_native_tools` from the dispatched contracts, omitted when the request had no policy), `branch_budget` (`max_per_lens` / `max_total` / `max_waves`, `0/0/0` when the request omitted it; a cap of `0` is zero and `null` is the declared absence of a cap), `proposals` (`emitted` / `executed` / `skipped_by_reason` from worker `branch_proposals` and `branch_proposal_*` events), `capability_usage` (derived authorised-vs-used block: native tools, paper-search, proposals, depth, owner questions, mode, source kinds, `search_result_urls_seen`, `roster_delivery`; native `calls` reuse `sources_by_origin.tool_calls`), `context_budget` (attached-material token estimate `canonical_bytes/3`, share of the per-lens budget, sealed `warn_threshold` from the request, lens input-token min/median/max from envelopes, retained claims), `contract_fallback_error` (full compile and subset compile errors when both stamps fail), `omitted_claims` / `omitted_packets` / `rebound_packets` (representable-subset pruning: claim ids, `{evidence_id, claim_id, source_id, reason}` rows — `unbound`, `unknown_source`, `citation_artifact_mismatch`, `orphan_followup` — and packets re-bound onto a drift version whose artifact sha matches the citation), `prior_record` (continuations only: `parent_run_id`, `parent_claims`, `projected_claims`, `omitted_claims`, `projection_tokens` — see [prior_record](#prior_record-continuation-ingest); a root run has no such key). A missing `engine` key means the receipt predates this field: the code that ran is not recoverable from the artifact. |
 | `final/issue-packet.md` | failed branch codes, repro command, TROUBLESHOOTING anchors (when `failed_branches` is non-empty) |
 | `final/controller-result.v1.json` | `state`, `error`, `failed_branches[].code`, sources, claims (several MB — extract fields with `python -c`, never open whole) |
 | `provider/attempt-*/stdout.json` | per-worker raw output; `num_turns` tells you whether the worker actually researched |
 | `runtime/checkpoint.v1.json` | live state while the run is executing |
 | `runtime/engine-identity.v1.json` | Snapshot of tree hash, package version, `source`, and git fields taken at run **creation**. The receipt copies this; a later checkout does not rewrite it. |
-| `runtime/engine-identity-mismatch.v1.json` | Written when the supervisor's identity differs from the creation snapshot. The run stays `QUEUED`; no provider call is made. |
+| `runtime/engine-identity-mismatch.v1.json` | Written when the supervisor's identity differs from the creation snapshot. A run that never left `QUEUED` stays `QUEUED`. A run already in flight is sealed and moves to `BLOCKED`. No provider call is made. |
 
 ## Engine identity
 
@@ -45,7 +46,10 @@ wheels of the same version are distinguished by `distribution_tree_sha256`.
 `catalog.py` writes `runtime/engine-identity.v1.json` when the run is created
 (CLI and MCP both go through `create_run`). The supervisor recaptures its own
 identity at start and compares the receipt fields; a mismatch fails with
-`ENGINE_IDENTITY_MISMATCH` before any provider call. A missing stamp (runs
+`ENGINE_IDENTITY_MISMATCH` before any provider call. A run that is still
+`QUEUED` stays `QUEUED`. A run that had already left `QUEUED` is sealed and
+moves to `BLOCKED` (see [Upgrading Argus with runs in flight](#upgrading-argus-with-runs-in-flight)).
+A missing stamp (runs
 created before #39/#80) is not a mismatch: the supervisor adopts its live
 identity, writes the file, records `engine_identity_adopted`, and continues.
 The receipt copies the creation snapshot at seal (`receipt_engine` in
@@ -76,9 +80,14 @@ python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='
 The supervisor that picked up the run is not the engine that created it. The
 creation snapshot (`runtime/engine-identity.v1.json`) and the supervisor's
 live identity differ on a receipt field (`distribution_tree_sha256`,
-`package_version`, `source`, `commit`, `branch`, or `dirty`). The run stays
-`QUEUED`. The mismatch is in `runtime/engine-identity-mismatch.v1.json`, the
-event journal, and `get_research` → `result.error`. No provider call is made.
+`package_version`, `source`, `commit`, `branch`, or `dirty`). A run that is
+still `QUEUED` stays `QUEUED`. A run already in flight (`RUNNING`,
+`WAITING_FOR_INPUT`, or `PAUSED`) is sealed and moves to `BLOCKED`. The
+mismatch is in `runtime/engine-identity-mismatch.v1.json`, the event journal,
+and `get_research` → `result.error`. The message names the sealed engine
+identity, the current engine identity, and the remedy: reinstall the sealed
+version to resume, or continue the run on the new engine. No provider call
+is made.
 
 Typical cause on Windows: `_launch_detached` used to create the supervisor
 through `Win32_Process.Create` without `CurrentDirectory`. WMI does not
@@ -91,8 +100,70 @@ dies with that session's Job Object when the turn ends, leaving `QUEUED` with
 The launcher now passes `CurrentDirectory` as the caller's cwd and still uses
 `Win32_Process.Create` so the supervisor is outside the Job Object. Launch
 from the worktree whose code should run; an editable `.pth` pointing at
-another checkout is not enough. Recreate the run from that tree — do not
-resume the mismatched one.
+another checkout is not enough. Recreate a `QUEUED` run from that tree — do not
+resume the mismatched one. An in-flight run follows the upgrade steps below.
+
+### Upgrading Argus with runs in flight
+
+Switching a worktree branch, installing another commit, or upgrading the
+package while a run is `RUNNING` is an engine change. The next `get` asks
+recovery to start. Recovery compares the creation snapshot with the process
+that is starting. When they differ, that `get` seals the archive and leaves
+the run `BLOCKED` with `ENGINE_IDENTITY_MISMATCH`. `verify <run_id>` then
+reports a matched seal. Evidence written before the refusal stays in the
+archive. `resume` does not restart a `BLOCKED` run.
+
+The error message names both identities (`source`, `package_version`,
+`commit`, `branch`, `dirty`, `distribution_tree_sha256`) and the remedy:
+reinstall the sealed version to resume, or continue the run on the new engine.
+
+1. Read the sealed identity on `result.error.expected` (the same fields are
+   in the message and in `runtime/engine-identity.v1.json`).
+2. To go on with the engine that created the run, check out or reinstall that
+   sealed commit, then `continue` the blocked run from that tree. The
+   continuation stamps the sealed engine. The blocked run itself stays
+   `BLOCKED`.
+3. To go on with the engine you have now, `continue` the blocked run from
+   this checkout. The continuation stamps the new identity.
+
+A run that never left `QUEUED` is not sealed by this path. It stays `QUEUED`
+with the same code, and `get` does not launch another supervisor while the
+mismatch remains. Recreate it from the checkout that should run.
+
+`runtime/supervisor.log` records the supervisor that handled the refusal: a
+`supervisor start` line and a `supervisor exit code=ENGINE_IDENTITY_MISMATCH`
+line. A supervisor that finishes any other way also writes a start line and
+an exit line with a code. An empty log is a supervisor that died before it
+could write those lines. Recovery of an in-flight mismatch writes them before
+the seal, so `verify` covers the log.
+
+### Windows Defender / antivirus blocks a raw source
+
+A retained page under `sources/raw/` can become unreadable after it was
+fetched. Microsoft Defender does this to shop pages that carry obfuscated
+third-party JavaScript: `path.read_bytes()` raises `OSError` errno 22
+(`Invalid argument`) and, before this behaviour, `_inventory` aborted the
+seal (`PROVIDER_ARCHIVE_INDEX_FAILED` on the controller result). Do not
+disable Defender, do not add an exclusion, and do not rename the file to
+slip past the scanner.
+
+The host records each unreadable raw file as `access_state:
+quarantined_by_host` with its path, errno, and reason. The file stays on
+disk and is left out of `seal-manifest.v1.json` `files`; the manifest lists
+it under `excluded` with that reason. `final/run-receipt.v1.json` repeats
+the row in `host_quarantined_sources`, including `source_id` when the
+retained artifact names one. `verify` still reports `MATCHED` while the
+file remains unreadable, and also after the host later allows the read:
+the sealed exclusion is not an unsealed file. Those bytes were not hashed.
+A claim supported only by quarantined sources is
+not adopted: its evidence disposition leaves `adopt`, and the decision
+brief lists it under **Cuarentena del host** (English: **Host quarantine**).
+A claim that still has another retrieved source stays adopted.
+
+The frozen shared-research contract has no `quarantined_by_host` value.
+When a contract is emitted, that source is projected as an inaccessible
+lead so the enum and the material-source rule still hold. The receipt and
+`final/research-record.v1.json` keep `quarantined_by_host`.
 
 ### Unstamped legacy runs (no `engine-identity.v1.json`)
 
@@ -103,17 +174,24 @@ as the stamp, records `engine_identity_adopted` in the event journal, and
 continues. A previous supervisor that wrote `engine-identity-mismatch.v1.json`
 against `expected: null` does not block recovery.
 
-`research-swarm cancel <run_id>` only sets `cancel_requested=1`. Cooperative
-cancellation runs inside the supervisor, which honours that flag **before**
-comparing identities and **without** constructing the provider:
+`research-swarm cancel <run_id>` sets `cancel_requested`. A live supervisor
+notices within about one second and terminates only that run's in-flight
+worker process tree (the worker PID and its descendants, never by executable
+name). The termination call is bounded by 30 seconds. A responsive tree
+stops in a few seconds, and the run reaches `CANCELLED` without waiting for
+an attempt to finish. Each cut attempt is stored `CANCELLED` with the usage
+flushed before the cut. Work that has not started does not start.
+
+`get` exposes `cancel_requested: true` while the state may still be
+`RUNNING`. If the supervisor is gone and the lease is missing or expired,
+the next `get` or `list` seals `CANCELLED` and does not start workers. A
+cancel already set when supervision starts is still honoured before the
+identity comparison and without constructing the provider:
 
 ```text
 research-swarm cancel <run_id> --idempotency-key <key>
 research-swarm get <run_id>
 ```
-
-`get` relaunches recovery when the lease is expired or null. The recovered
-supervisor takes the run to `CANCELLED` (event journal and `final/run-receipt.v1.json`).
 
 `profiles normalize` counts as active only runs whose `lease_expires_at` is
 in the future. `QUEUED`/`RUNNING` with a null or expired lease are ignored
@@ -176,16 +254,21 @@ research-swarm verify <run_id>
 
 ### `MISSING_ISOLATION_CONFIG`
 
-Intake refused to create a run because `RESEARCH_SWARM_GROK_ISOLATION_ROOT`
-and/or `RESEARCH_SWARM_GROK_AUTH_PATH` are unset. The error names the missing
-variable. No run is created and no provider call is made.
+Intake refused to create a run because `RESEARCH_SWARM_GROK_AUTH_PATH` is
+unset and the default credential is not a regular file. The error names that
+path. Windows: `%USERPROFILE%\.grok\auth.json`. POSIX: `$HOME/.grok/auth.json`.
+No run is created and no provider call is made. Credential bytes are never read.
 
-`RESEARCH_SWARM_GROK_ISOLATION_ROOT` is a writable directory the engine seals
-as the worker home. `RESEARCH_SWARM_GROK_AUTH_PATH` is a reference to the Grok
-credential file; those bytes are never read. MCP clients that register only
-`command` + `args` do not supply these unless the launching process already
-has them. Set both, then `research-swarm doctor` to confirm binary, auth
-reference, and writability.
+When `RESEARCH_SWARM_GROK_ISOLATION_ROOT` is unset, the engine uses
+`<data-root>/isolation/default-<token>`. The token hashes the resolved
+interpreter and the resolved checkout (`repo_root`, sealed as `PYTHONPATH`).
+Two interpreters do not share one sealed home, and neither do two checkouts
+that share one interpreter. A home already sealed as
+`default-<interpreter-hash>` keeps serving the checkout recorded in its
+`config.toml`. The engine does not rewrite that file. Set either variable to
+override its default.
+`research-swarm doctor` reports which values are defaults and which are
+explicit, and names the expected credential path when that file is missing.
 
 ### `PANEL_INVALID` / `PROFILE_INVALID`
 
@@ -205,7 +288,8 @@ normalize`. `get_profile`, `resolve_roster`, and supervisor start fail with
 that code **before** a provider call. Do not wait for
 `attempt profile_ref does not match its archived snapshot` after workers run.
 
-Two engine generations must not share `%LOCALAPPDATA%\ResearchSwarm`. A
+Two engine generations must not share `%LOCALAPPDATA%\ResearchSwarm` (Windows)
+or `$XDG_DATA_HOME/research-swarm` / `~/.local/share/research-swarm` (POSIX). A
 pre-#72 engine rewrites files it reads: it puts `qualification_state` back and
 re-hashes, so pins taken under the current engine drift. After the old engine
 stops, run `research-swarm profiles normalize` (owner CLI, never MCP) on that
@@ -244,6 +328,8 @@ Use the exact correction printed in the error, for example:
   "local_sources": ["C:\\work\\decision.canvas"]
 }
 ```
+
+POSIX: `"local_sources": ["/work/decision.canvas"]` and the same path in `question`.
 
 Workers do not read your disk. This is deliberate. To audit local files, use
 `local_sources`. The host freezes the bytes, hash, date, and extracted text;
@@ -296,6 +382,20 @@ failed while one file / 702 KiB passed (`estimated_local_source_prompt_bytes`
 in `local_sources.py`).
 
 Shrink the lot or add members. The engine does not split a causal group.
+
+### `OWNER_INPUT`
+
+A team-preset start is missing one or more `owner_inputs` marked `required`,
+and `--per-case` / `per_case` was not set. The run is created in
+`WAITING_FOR_INPUT` with one `pending_input_requests` row per missing key
+**before any provider call**. No tokens are spent.
+
+Relay the `prompt` on each row to the owner, answer with
+`provide_research_input` (the response lands in `owner_context` as
+`owner_stated`), then `resume_research`. To skip the pause, pass the answers
+on start (`--owner-input key=value` / MCP `owner_inputs`) or use `--per-case`
+so each missing fact becomes a constraint to answer per case and list as a
+gap.
 
 ### `ROSTER_FOCUS_REQUIRED`
 
@@ -355,6 +455,42 @@ INACCESSIBLE`. `final/run-receipt.v1.json` records
 `inaccessible_audit_source_count`, IDs, and the exact gaps. This is a material
 scope failure even when sibling evidence completes normally.
 
+### Roster partially delivered
+
+When fewer roster members merge than the sealed roster declared, the run
+still terminates `COMPLETED` (there is no `COMPLETED_WITH_ISSUES` state).
+`final/run-receipt.v1.json` → `roster_delivery` is the first-class block:
+`declared`, `merged`, and `lost_members` (`profile_id`, `branch_id`, `role`,
+`focus`, `code`, `attempts`). Counts come from branch status `MERGED` versus
+the sealed roster, not from completed attempts. `capability_usage` repeats
+the same block. MCP `get_research` returns `roster_delivery` and, when
+anyone is missing, `roster_partial_notice` — do not parse `failed_branches`
+for this. A full panel has `lost_members: []` and no banner.
+
+`final/report.md` and `final/brief.md` open with
+`ROSTER PARTIALLY DELIVERED: N of M members merged; missing: <role> (<code>
+after <n> attempts)`, next to `DECLARED AUDIT SOURCE INACCESSIBLE`. The
+banner names the missing member's role (roster `member_id`), not only the
+profile id.
+
+Without a team preset the run seals as this partial panel. With a
+`team-preset.v1` whose members are non-substitutable, exhausting the empty-lens
+cap parks `WAITING_FOR_INPUT` instead; see [`PARTIAL_ROSTER`](#partial_roster).
+
+```
+python -c "import json; r=json.load(open('final/run-receipt.v1.json', encoding='utf-8')); print(r.get('roster_delivery'))"
+```
+
+### `PARTIAL_ROSTER`
+
+Kind on `pending_input_requests` when a team-preset run loses a
+non-substitutable member after the empty-lens retry cap. The run is
+`WAITING_FOR_INPUT`. Options: `accept_partial` (seal the panel with
+`roster_delivery` and the banner above) or `retry_member` (relaunch only
+that lens). Answer with `provide_research_input`, then `resume_research`.
+Same pause mechanism as `OWNER_INPUT`. Runs without a preset do not emit
+this kind; they continue and label the result partial.
+
 ### `LIVE_CAMPAIGN_TOKEN_REQUIRED`
 
 **Hardened / shared-server mode only.** By default, an authenticated local Grok
@@ -381,27 +517,81 @@ attempt failed and retries it — it never counts as a completed sibling.
 The retry budget is shared with the other codes in `CONTRACT_RETRY_CODES`,
 not per code: `_contract_retry_miss_count` counts every contract miss on the
 branch, including a `SOURCE_PARENT_MISSING` retrieval recorded `COMPLETED`
-with `staged: false`. A branch that misses twice under any mix of those codes
-is `BLOCKED` and listed in `failed_branches`.
+with `staged: false`. The sealed empty-lens cap is 5 attempts. The second attempt of a zero-tool
+plan resumes the same session. Its user message is only a host `WebSearch`
+of the member's starter query. That line does not come from the profile
+method. If that resume is still empty, later attempts open a new session
+and the user message is only that same call, so a profile that says to
+ignore later messages in the session cannot veto the tool. Canary
+`rs_01M4XV0XW2XDXPA375HT1CQWPT` (`canary-184-plan-only@0.1.0`) resumed four
+times with that call and still returned the plan, because the first turn
+had told the session to ignore later search instructions.
+
+A preset does not skip that strategy change. On `rs_01M4XTG602FZ22MFDX67KDTHVH`
+(`source-first-question@1.0.1`) `branch:roster:community` stayed empty for
+five attempts on one session. Attempts 2 to 5 received only the vague
+"Execute now" line: the checkpoint still held `Engine seed for this retry`,
+and the end_turn short prompt dropped it. The controller then parked
+`PARTIAL_ROSTER` and did not reassign, because a preset used to skip the
+sibling branch. The fifth attempt of a preset zero-tool streak now
+reassigns onto a sibling. If that attempt is also empty, the branch still
+parks `PARTIAL_ROSTER`.
+
+Wide client-selected runs sealed before PR #255 (roster of at least 8,
+created before 2026-10-14T17:40:22Z) recovered 119 empty lenses by
+resumption: 96 on attempt 2, 14 on attempt 3, 5 on attempt 4, and 3 on
+attempt 5. Of those, 21 recovered on attempts 3 to 5 in the same session
+after two zero-tool plans. One more, `branch:roster:plan-encoding` on
+`rs_01M4D4HG2H2R726ZTWJQNJ6RFW`, recovered on attempt 5 in a new session.
+Reassigning after two plans would have replaced those 21 resumes, so a
+non-preset zero-tool streak still does not reassign.
+
+A tool-using empty payload, on a roster without a preset, still reassigns
+the fifth attempt onto a sibling. That attempt is a new session and uses
+the sibling's method. Claims from that attempt are credited to the sibling:
+their `owner_branch_id` is `lost_member_reassigned_to.reassigned_to`, not
+the branch that ran the attempt. `roster_delivery` does not count claim
+owners. It counts sealed roster branches whose status is MERGED
+(`declared` / `merged` / `lost_members`). When the reassigned attempt
+delivers, the original member's branch is MERGED, so `merged` includes
+that member and `lost_members` does not. The member can be merged while
+the mission's claims sit on the sibling. When that reassigned attempt is also empty, its code is
+`REASSIGNMENT_EMPTY` and the branch is `BLOCKED`. A still-lost
+member is listed in `failed_branches`.
 
 `stop_reason` is **not** a closed enum. The worker schema declares it as a
 free string (`minLength: 1`) so a finished title can carry information an
-enum would drop. Classification is `initial_phase_empty_retry_step` in
-`controller.py`, three cooperating checks:
+enum would drop. The schema also has no field for "open sources were
+checked and there is nothing to report". That declaration is a gap. A
+finished-sounding title and a progress title are the same payload when
+claims, gaps, verification results, and retrieved sources are all absent.
+Classification is `initial_phase_empty_retry_step` in `controller.py`:
 
 1. Exact literals `in_progress` and `tooling` (`INITIAL_PHASE_EMPTY_STOP_REASONS`).
 2. `_stop_reason_is_unfinished`: those literals after normalization, plus
    progress titles (`Starting…`, `Reading assigned…`, `Inspecting…`) and
-   tokens `offload` / `truncat`.
-3. Fallback: zero tools and `num_turns <= 1`. For `grok-cli`, zero tools
+   tokens `offload` / `truncat`. The prefix list is not extended for new
+   verbs. Issue #234's bare `searching` title is the empty-payload rule
+   below, not another prefix.
+3. An executed tool receipt whose payload has no claims, no gaps, no
+   verification results, no branch proposals, no coverage rows, and no
+   source with `access_state: retrieved`. The title does not matter
+   (`Fetching …` on #240, `searching` on #234, or any other sentence).
+   A gap, a claim, a proposal, a coverage row, or a retrieved source
+   paired with a claim or a gap is not this miss.
+4. Fallback: zero tools and `num_turns <= 1`. For `grok-cli`, zero tools
    regardless of turn count. This is what caught `init` and
    `Starting retrieval…` on `rs_01M1GHD893X0ZRY3H31TCC1VAB` — those
-   strings are not in the literal set.
+   strings are not in the literal set. `TOOL_CONTRACT_NONE` stays a
+   finished lot when it was not handed local documents: that contract
+   cannot search open sources.
 
 If you see many of these, the worker returned a plan or a progress title
 instead of using tools. `final/run-receipt.v1.json` counts them per
 `profile_id` in `initial_phase_empty_by_profile_id` (only profiles that
-had at least one; input for #56 and #49).
+had at least one; input for #56 and #49) and `empty_resume_attempts_by_profile_id`
+(same count plus `WORKER_OUTPUT_MISSING`; the controller retries in-session
+up to a sealed cap of 5 attempts, issues #165 and #211).
 
 ### `TOOL_POLICY_VIOLATION`
 
@@ -559,8 +749,28 @@ The provider emitted an internal action (`open_page`, `find_in_page` — both ar
 internal steps of WebSearch) whose identity was not in the allowed tool list,
 so the attempt was sealed as a trace failure even though the research happened.
 Both variants are recognized as legitimate WebSearch results in current
-versions. On old runs: reprocess. A genuinely unknown tool identity still
-fails — that part is deliberate.
+versions. A WebFetch (or other WEB call) that has identity but no result
+record is dropped from the receipt and does not fail the attempt
+(`rs_01M2Q6SA0CP2EWHZBENJF66T0M`). A native `Web search:` update whose own
+status is not `completed` (observed `failed` on the update and on
+`rawOutput`, beside completed siblings) is dropped the same way. A completed
+update whose id does not match, or a completed `open_page` / `find_in_page`
+without a URL or pattern, still fails closed. On old runs that still sealed
+`TRACE_TOOL_RECEIPT_ORPHAN` for a missing result: reprocess. A genuinely
+unknown tool identity still fails — that part is deliberate.
+
+### `TRACE_ARTIFACT_RECEIPT_MISSING`
+
+Grok 1.0.46 exports payloadless `tool_completed` telemetry with lifecycle
+IDs distinct from the payload-bearing WebFetch calls. Treating those notices
+as source evidence made artifact parsing reject otherwise bound responses.
+The parser now ignores completion telemetry only when it contains neither
+request arguments nor response payload. A WebFetch whose native `Fetch:`
+update never completes (no status, no rawOutput; the chat-history request
+remains) is dropped with the result-less WEB calls and does not fail the
+attempt. A real WebFetch payload that is not that incomplete update, and is
+not bound to a receipt, still fails closed. Keep the original sealed run untouched;
+validate retained traces offline before starting a linked continuation.
 
 ### `ATTEMPT_ID_COLLISION`
 
@@ -616,8 +826,10 @@ run. Three observed causes:
 3. A malformed `source_id` (e.g. an empty prefix producing `SRC--<hash>`).
 
 The runtime retries `SOURCE_PARENT_MISSING` **once** at the worker boundary
-(`CONTRACT_RETRY_CODES` in `controller.py`). A second miss blocks that
-branch alone; siblings are preserved. The budget is shared across the
+(`CONTRACT_RETRY_CODES` in `controller.py`). Sources appended earlier in
+that same rejected batch are rolled back with it. They are not part of the
+run ledger, and a later lens retry does not carry their source ids. A
+second miss blocks that branch alone; siblings are preserved. The budget is shared across the
 contract codes: a `SOURCE_PARENT_MISSING` followed by an
 `INITIAL_PHASE_EMPTY` is two misses on that branch, not one each. Retrieval
 has already sealed the attempt `COMPLETED`; the retry is a new attempt id.
@@ -709,10 +921,57 @@ A rooted branch adjudicated more than one root-level claim (novel claims must
 name a parent). Current versions isolate the offending branch and preserve the
 siblings; older versions failed the whole run closed. On old runs: reprocess.
 
+### `BLOCKED_PROVIDER_BINARY`
+
+The exact Grok executable no longer matches the version/build/channel/SHA-256
+pin in `research_swarm/grok_isolation.py`. This is an intentional fail-closed
+control, not a reason to disable binary verification.
+
+The supported local pin is Grok 1.0.46, build `2765805b9442`, stable, SHA-256
+`e09c0893cee4850a569bd90e7aed956ea503b34f551637d58187ca4dfb931611`.
+On 2026-10-01 the provider rejected the previous 1.0.5 pin with HTTP 426 and
+required 1.0.13 or later. Updating Grok alone therefore cannot repair an engine
+still pinned to 1.0.5.
+
+The supported upgrade command, measured with `grok update --help` on 2026-10-01,
+is `grok update --version <VERSION> --stable` (or `--alpha` for that channel).
+`--check --json` reports availability without installing. That command selects
+a version and a channel. It does not hash the executable, and the CLI has no
+native byte pin. Argus keeps the exact version, build, channel, and SHA-256
+together, and live inference keeps `--no-auto-update`, because an unpinned
+updater has already replaced a binary between two attempts of one campaign.
+A version range, a floating "latest", or disabling the digest check is not a
+repair.
+
+After an intentional update, validate the new exact executable through the
+existing isolation preflight, check that an incorrect digest still fails,
+rotate the default pin while retaining its predecessor in
+`SUPERSEDED_GROK_BINARY_PINS`, and run the repository gate and a live research
+validation. Never edit sealed run artifacts or replace a pin with a wildcard.
+Use a distinct isolation root when the interpreter or checkout changes.
+Already sealed failed runs remain historical evidence; reprocessing them
+cannot retry a rejected provider request. A new run is required after repair.
+
 ### `BLOCKED_PROVIDER_ISOLATION`
 
 Fail-closed when the sealed Grok home has active external content, the wrong
 binary/auth, or discovery drift.
+
+The sealed `config.toml` also pins the Python interpreter (`command`) and the
+checkout (`PYTHONPATH`) of the paper-search stdio server. Those bytes are
+write-once. Switching between the global install and `uv run`, or between
+worktrees, against the same isolation home raises `BLOCKED_PROVIDER_ISOLATION`.
+The message names the field that differs (`command`, `PYTHONPATH`, or any
+other pinned key), the sealed value, and the expected value. Do not edit
+the sealed file. Point `RESEARCH_SWARM_GROK_ISOLATION_ROOT` at a separate
+directory for each interpreter and checkout. When that variable is unset, the
+separate directory is already the default:
+`<data-root>/isolation/default-<token>`, where `<token>` hashes the resolved
+interpreter and the resolved checkout. An existing
+`default-<interpreter-hash>` home still serves the checkout that sealed it,
+and that file is not rewritten.
+
+
 
 **Observed root cause of the former skill false positive:** Grok initializes a
 new home by deploying its own packaged skills under
@@ -884,7 +1143,51 @@ On BATCHES, intake should already have rejected an over-budget lot as
 or any prompt that grew past the estimate. Shrink the lot or the synthesis
 payload.
 
+A lens retry trims carried peer material (`known_sources`,
+`current_dispositions`, `known_claims`, and the same kind of ledger on
+`failed_lots` or `prior_research_record`) until the prompt fits.
+`prompt_trim` in that prompt records each trimmed section's before and after
+byte counts. The request, the branch, the method, and seeded URLs are not
+trimmed. A prompt that still exceeds the budget keeps `prompt.md` and writes
+`provider/<attempt>/prompt-sections.v1.json`. The error `details.sections`
+maps every section to its byte size, and the message names the largest one.
+
+An emit-from-retrieved retry (the instruction begins `Emit claims or gaps
+from the URLs already retrieved`) does not trim that ledger down to the
+provider budget. It drops the ledger. The ceiling is
+`EMIT_FROM_RETRIEVED_PROMPT_BYTES` (64 KiB). `prompt_trim.reason` is
+`emit_from_retrieved` and each dropped section has `after_count: 0`. Seeded
+URLs stay. One remaining seeded URL is kept even if that single URL is past
+the ceiling.
+
 Look at `provider/attempt-*/prompt.md` size and the error `details`.
+
+### `PROVIDER_INVOCATION_AMBIGUOUS`
+
+The grok watchdog expired and its process tree was terminated. The provider
+writes `terminal.json` with `state: watchdog_timeout` and
+`reconciliation.json`. Trace export is read-only: it does not start another
+inference call. `trace_exported` says whether that export succeeded.
+
+The controller then reconciles the preassigned session. Retrieved URLs from
+that trace and from earlier attempts on the same lens are kept as observed
+leads before the lens can be listed in `failed_branches`. The attempt
+outcome `reconciliation` records `consulted`, `reconciled`, `sources_kept`,
+and `recorded_before_lost`.
+
+When those URLs exist and the empty-lens cap still has room, the next
+attempt is an emit-from-retrieved retry on that session, not a lost lens.
+At the cap, the lens is marked lost only after that reconcile. The branch
+`stop_reason` names the URL count. It does not ask the operator to authorize
+a reconcile that already ran.
+
+This is not `PROMPT_EXCEEDS_PROVIDER_BUDGET` (the prompt was accepted and
+the process was killed) and not `BLOCKED_MODEL_OR_TRACE` (trace export
+failed after a call that itself finished).
+
+Inspect `provider/attempt-*/terminal.json`, `reconciliation.json`, the
+attempt outcome `reconciliation`, and source rows with
+`access_state: observed` on that branch.
 
 ### `WORKER_OUTPUT_MISSING`
 
@@ -899,7 +1202,12 @@ The **message** tells the two cases apart:
 This is not `WORKER_SCHEMA_INVALID` (one unambiguous object that failed the
 schema) and not `WORKER_OUTPUT_AMBIGUOUS` (more than one distinct candidate).
 Pretty-printed concatenated objects are accepted; the last valid one wins
-(see #33). Inspect `provider/attempt-*/stdout.json`. `num_turns = 1` with
+(see #33). The same salvage runs on an envelope whose `structuredOutput`
+is null when `structuredOutputError` reports a JSON parse error (for
+example `trailing characters`): the objects are in `text`, and the last
+schema-valid one wins. The attempt receipt records that salvage in
+`output_salvage` (`source: text`, `selected: last_schema_valid`). See #248.
+Inspect `provider/attempt-*/stdout.json`. `num_turns = 1` with
 ~1–2 KB often means the worker answered without investigating.
 
 ### `WORKER_CANCELLED`
@@ -1236,7 +1544,8 @@ That restages `attempt_outputs` onto the pre-merge ledger (seeds from
 `request.v1.json`, not the sealed source set), runs `_merge_staged_results`
 with a shared `source_index`, and compiles the frozen contract (full, or
 the representable subset). Always work on a copy outside the catalog;
-never on `%LOCALAPPDATA%/ResearchSwarm/runs`.
+never on `%LOCALAPPDATA%/ResearchSwarm/runs` (Windows) or
+`$XDG_DATA_HOME/research-swarm/runs` / `~/.local/share/research-swarm/runs` (POSIX).
 
 If a branch still fails its validation, it is excluded from the
 representable subset — honest absence over invented certainty.

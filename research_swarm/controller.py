@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from collections import deque
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -33,6 +34,18 @@ from .contracts.policy import (
     unresolved_claim_search_breadth,
     validate_request_mapping,
 )
+from .adversarial_verification import (
+    attach_verification_classes,
+    chunk_batches,
+    map_verdicts,
+    normalize_verification as normalize_verification_block,
+    pack_batch_objective,
+    request_verification_enabled,
+    results_by_claim_from_output,
+    sample_propositions,
+    survival_block,
+    verification_branch_id,
+)
 from .intake import effective_branch_budget
 from .contracts.shared_v1 import ledger_event_hash
 from .lots import (
@@ -52,6 +65,9 @@ from .provider import (
     ProviderReceipt,
     ProviderResult,
     REQUESTED_MODEL,
+    concrete_tool_retry_instruction,
+    fresh_session_tool_instruction,
+    assigned_off_lot_retry_instruction,
     TOOL_CONTRACT_ASSIGNED,
     TOOL_CONTRACT_NONE,
     TOOL_CONTRACT_WEB,
@@ -83,6 +99,7 @@ from .retention import RetainedArtifact, RetentionError, RetentionStore
 from .models import (
     CatalogError,
     EvidenceBranch,
+    FOLLOWUP_RESPONSE_SCHEMA,
     InputLifecycleState,
     IntakeError,
     InputRequestKind,
@@ -107,14 +124,106 @@ _ATTEMPT_TERMINAL_STATUSES = frozenset(
 )
 ROSTER_ROOT_BRANCH_ID = "branch:roster-root"
 INITIAL_PHASE_EMPTY_STOP_REASONS = frozenset({"in_progress", "tooling"})
-CONTRACT_RETRY_CODES = frozenset({"INITIAL_PHASE_EMPTY", "SOURCE_PARENT_MISSING"})
+CONTRACT_RETRY_CODES = frozenset(
+    {"INITIAL_PHASE_EMPTY", "SOURCE_PARENT_MISSING", "WORKER_OUTPUT_MISSING"}
+)
+EMPTY_LENS_RETRY_CODES = frozenset({"INITIAL_PHASE_EMPTY", "WORKER_OUTPUT_MISSING"})
+# Sealed cap of empty-lens attempts (first miss + in-session resumes).
+# Issue #211: five attempts. The first opens the session; every later
+# retry resumes it. A preset parks PARTIAL_ROSTER instead of reassigning.
+# Issue #184: the second attempt of a zero-tool streak resumes the session
+# with one host WebSearch. If that resume is still empty, later attempts
+# open a new session so a profile that says "ignore later messages" cannot
+# veto the call. A preset's fifth attempt reassigns onto a sibling. A
+# tool-using empty payload on a roster without a preset still uses the
+# fifth attempt as that reassignment.
+EMPTY_LENS_ATTEMPT_CAP = 5
+EMPTY_LENS_RETRY_INSTRUCTION = (
+    "Your first action must be a WebSearch or XSearch tool call. "
+    "Do not emit any text, plan, or JSON until that tool has returned."
+)
+# Issue #184: an in-cap retry must not repeat that nag.
+EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION = (
+    "Emit claims or gaps from the URLs already retrieved. "
+    "Do not start a new search. Record a gap where the evidence is missing."
+)
+
+
+def seeded_retry_instruction(queries: Sequence[str], tool: str = "WebSearch") -> str:
+    """In-session retry after a zero-tool plan. The profile does not supply the call."""
+
+    return concrete_tool_retry_instruction(queries, tool)
+
+
+_X_OPERATOR = re.compile(r"\b(?:from|to|min_faves|min_retweets|min_replies|filter|lang|since|until):\S")
+_X_MISSION = re.compile(r"\bx\.com\b|\btwitter\b|\bX (?:discovery|search|posts?|first)\b", re.I)
+
+
+def retry_search_tool(
+    allowed: frozenset[str] | None, mission: str, queries: Sequence[str]
+) -> str:
+    """Search tool named by the empty-lens retry (issue #269).
+
+    XSearch when the member cannot call WebSearch, or when the mission or its
+    starter queries start from X; otherwise WebSearch, as before.
+    """
+
+    can = (lambda name: allowed is None or name in allowed)
+    x_first = bool(_X_MISSION.search(mission or "")) or any(_X_OPERATOR.search(q) for q in queries)
+    if can("XSearch") and (x_first or not can("WebSearch")):
+        return "XSearch"
+    return "WebSearch"
+
+
+def reassign_retry_instruction(sibling_branch_id: str, mission: str) -> str:
+    target = sibling_branch_id or "a sibling that already has claims"
+    text = " ".join((mission or "the lens mission").split())[:240]
+    return (
+        "Reassigned mission: continue this mission on the sibling that already has claims "
+        f"({target}). Mission: {text} "
+        "Emit claims or gaps for this mission from those sibling sources. "
+        "Do not repeat the previous empty plan."
+    )
+
+
+def _tool_receipt_rows(receipt: Any) -> list[Mapping[str, Any]]:
+    raw = getattr(receipt, "tool_receipts", None)
+    if raw is None and isinstance(receipt, Mapping):
+        raw = receipt.get("tool_receipts")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [row for row in raw if isinstance(row, Mapping)]
+
+
+def _result_urls_from_receipt(receipt: Any) -> list[str]:
+    urls: list[str] = []
+    for row in _tool_receipt_rows(receipt):
+        for url in row.get("result_urls") or []:
+            if isinstance(url, str) and (
+                url.startswith("http://") or url.startswith("https://")
+            ):
+                if url not in urls:
+                    urls.append(url)
+    return urls
 # Canary rs_01M1256SB3TCKM0VX120Z9KD1Q: the schema leaves stop_reason open
 # (the model writes phrases, not the two literals). Treat progress titles as
 # unfinished without closing the field on an enum the provider can ignore.
-_UNFINISHED_STOP_PREFIXES = ("in progress", "starting", "reading assigned", "inspecting")
+_UNFINISHED_STOP_PREFIXES = (
+    "in progress",
+    "starting",
+    "reading assigned",
+    "inspecting",
+    "continuing",
+)
 # Canary rs_01M12GCEZA0SZJD406Z4CY8RKC: Grok offloaded a 150-207 KB prompt
-# and the worker named that truncation as a gap. That is not a finished lot.
-_UNFINISHED_STOP_TOKENS = ("offload", "truncat")
+# and requested its missing input. A truncated page/appendix is a source gap,
+# not evidence that the worker's own prompt or assigned lot is unfinished.
+_UNFINISHED_STOP_TOKENS = ("offload", "truncat", "before emitting")
+_UNREAD_INPUT_DESCRIPTIONS = (
+    "offloaded prompt",
+    "truncated prompt",
+    "truncated local snapshot",
+)
 
 
 def _dataclass_init_kwargs(cls: type, row: Mapping[str, Any]) -> dict[str, Any]:
@@ -148,6 +257,13 @@ def _stop_reason_is_unfinished(stop: str) -> bool:
     if normalized in {"in progress", "tooling"}:
         return True
     if any(token in normalized for token in _UNFINISHED_STOP_TOKENS):
+        if "before emitting" in normalized:
+            return True
+        if normalized.startswith("need ") and any(
+            description in normalized for description in _UNREAD_INPUT_DESCRIPTIONS
+        ):
+            return True
+    if normalized.endswith(" started"):
         return True
     return any(normalized.startswith(prefix) for prefix in _UNFINISHED_STOP_PREFIXES)
 
@@ -160,15 +276,16 @@ def _worker_output_fails_contract(
     """True when a finished-looking lens left no ingestible contract payload.
 
     A retrieved source with neither a claim nor a gap spent the lens and
-    wrote nothing a downstream run can ingest. An honest empty search has
-    no retrieved sources. A BATCHES worker that was handed
-    local_source_documents is not a search: zero claims and zero gaps
-    means it did not look at its lot.
+    wrote nothing a downstream run can ingest. A payload with no retrieved
+    sources is not this miss: when tools ran, that payload is the empty-lens
+    retry. A gap is the explicit nothing-to-report. A BATCHES worker that
+    was handed local_source_documents is not a search: zero claims and zero
+    gaps means it did not look at its lot.
     """
 
     claims = output.get("claims") or []
     gaps = output.get("gaps") or []
-    if claims or gaps:
+    if claims or gaps or output.get("verification_results"):
         return False
     if assigned_local_documents:
         return True
@@ -179,17 +296,61 @@ def _worker_output_fails_contract(
     )
 
 
+def _executed_payload_is_empty(output: Mapping[str, Any]) -> bool:
+    """True when the payload has nothing a downstream run can ingest.
+
+    The schema cannot say "open sources were checked and there is nothing
+    to report" except with a gap. ``stop_reason`` is a free string, so the
+    title is not that declaration. A branch proposal or a coverage row is a
+    structured result, not this miss. Issue #234's bare ``searching`` title
+    is this same empty payload, not another prefix.
+    """
+
+    if (
+        output.get("claims")
+        or output.get("gaps")
+        or output.get("verification_results")
+        or output.get("branch_proposals")
+        or output.get("coverage")
+    ):
+        return False
+    sources = output.get("sources") or []
+    return not any(
+        isinstance(row, Mapping) and row.get("access_state") == "retrieved"
+        for row in sources
+    )
+
+
 def _receipt_tool_count(receipt: Any) -> int:
+    """Count executed tool receipts. A named tool is not a call.
+
+    ``tool_names`` can list a tool the trace only defined (canary
+    rs_01M3Y6277H27S6MDKJAFJQFXQ5 named WebFetch and executed nothing).
+    """
+
     if receipt is None:
         return 0
+    return len(_tool_receipt_rows(receipt))
+
+
+def _receipt_is_empty_cli_end_turn(receipt: Any) -> bool:
+    """True when a finished CLI envelope announced work and called no tools.
+
+    The resume turn for this miss is the short execute-now prompt. Other
+    empty-lens retries resume the session with the strategy prompt.
+    """
+
+    if receipt is None or _receipt_tool_count(receipt) != 0:
+        return False
     if isinstance(receipt, Mapping):
-        receipts = receipt.get("tool_receipts") or ()
-        names = receipt.get("tool_names") or ()
-        return max(len(receipts), len(names))
-    return max(
-        len(getattr(receipt, "tool_receipts", ()) or ()),
-        len(getattr(receipt, "tool_names", ()) or ()),
-    )
+        reasons = receipt.get("cli_stop_reasons") or ()
+        termination = receipt.get("termination_reason")
+    else:
+        reasons = getattr(receipt, "cli_stop_reasons", ()) or ()
+        termination = getattr(receipt, "termination_reason", None)
+    if tuple(str(item) for item in reasons) != ("end_turn",):
+        return False
+    return termination not in {"timeout", "trace_export_timeout"}
 
 
 def initial_phase_empty_retry_step(
@@ -205,8 +366,12 @@ def initial_phase_empty_retry_step(
     sent for one reason and recorded for another.
 
     The worker schema leaves `stop_reason` a free string. Classification is
-    the literal set, `_stop_reason_is_unfinished`, and the zero-tools /
-    `num_turns <= 1` fallback — not a closed enum.
+    the literal set, `_stop_reason_is_unfinished`, an executed tool receipt
+    whose payload has no claims, gaps, verification results, proposals,
+    coverage, or retrieved sources, and the structural fallback of zero
+    executed receipts and no
+    claims. The prefix list is not extended for new verbs. Named tools are
+    not that fallback.
     """
 
     if _worker_output_fails_contract(
@@ -216,20 +381,24 @@ def initial_phase_empty_retry_step(
             return (
                 "Read the assigned documents in the prompt and emit claims or gaps."
             )
-        return "Use tools before returning JSON."
+        return EMPTY_LENS_RETRY_INSTRUCTION
     stop = str(output.get("stop_reason") or "").strip()
     if assigned_local_documents and _stop_reason_is_unfinished(stop):
         return "Read the assigned documents in the prompt and emit claims or gaps."
     if receipt.tool_contract == TOOL_CONTRACT_NONE:
         return None
     tools = _receipt_tool_count(receipt)
+    if tools > 0 and _executed_payload_is_empty(output):
+        return EMPTY_LENS_RETRY_INSTRUCTION
     num_turns = receipt.num_turns
-    if tools == 0 and num_turns is not None and num_turns <= 1:
-        return "Use tools before returning JSON."
-    if tools == 0 and receipt.provider == "grok-cli":
-        return "Use tools before returning JSON."
+    claims = output.get("claims") or []
+    if tools == 0 and not claims:
+        if num_turns is not None and num_turns <= 1:
+            return EMPTY_LENS_RETRY_INSTRUCTION
+        if receipt.provider == "grok-cli":
+            return EMPTY_LENS_RETRY_INSTRUCTION
     if _stop_reason_is_unfinished(stop):
-        return "Use tools before returning JSON."
+        return EMPTY_LENS_RETRY_INSTRUCTION
     return None
 
 
@@ -293,6 +462,14 @@ def _request_mapping(request: Any) -> dict[str, Any]:
         payload["retrieval"] = normalize_retrieval(payload.get("retrieval"))
     except IntakeError as exc:
         raise ControllerError("INVALID_RESEARCH_REQUEST", str(exc)) from exc
+    try:
+        verification = normalize_verification_block(payload.get("verification"))
+    except IntakeError as err:
+        raise ControllerError("INVALID_RESEARCH_REQUEST", str(err)) from err
+    if verification is not None:
+        payload["verification"] = verification
+    else:
+        payload.pop("verification", None)
     return payload
 
 
@@ -826,6 +1003,7 @@ class ControllerResult:
     created_at: str = field(default_factory=_utc_now)
     completed_at: str | None = None
     prior_research_record: dict[str, Any] | None = None
+    verification: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -875,6 +1053,7 @@ class ControllerResult:
             "created_at": self.created_at,
             "completed_at": self.completed_at,
             "prior_research_record": deepcopy(self.prior_research_record),
+            "verification": deepcopy(self.verification),
         }
 
     def checkpoint(self) -> dict[str, Any]:
@@ -887,6 +1066,7 @@ class ControllerResult:
         payload.setdefault("roster_sha256", None)
         payload.setdefault("local_source_bundle_sha256", None)
         payload.setdefault("prior_research_record", None)
+        payload.setdefault("verification", None)
         payload.setdefault("roster_bindings", {})
         payload.setdefault("cleared_parent_links", [])
         branches = []
@@ -928,6 +1108,7 @@ class ControllerResult:
         payload.setdefault("selection_mode", "LEGACY_DYNAMIC")
         payload.setdefault("roster_sha256", None)
         payload.setdefault("prior_research_record", None)
+        payload.setdefault("verification", None)
         payload.setdefault("roster_bindings", {})
         payload.setdefault("cleared_parent_links", [])
         branches = []
@@ -1164,6 +1345,9 @@ class ResearchController:
             self._maybe_plan_branch_proposal_wave(
                 result, branch_index, source_index, retained_index
             )
+            self._maybe_plan_verification_wave(
+                result, branch_index, source_index
+            )
             self._update_route(result)
             queue = deque(
                 branch.branch_id
@@ -1216,6 +1400,12 @@ class ResearchController:
                 # the trace rather than blindly repeat the call.
                 self._checkpoint(result)
                 outcomes = self._invoke_wave(result, wave)
+                if any(
+                    isinstance(outcome, ProviderError) and outcome.code == "RUN_CANCELLED"
+                    for outcome in outcomes.values()
+                ):
+                    self._finish_operator_cancel(result, wave, outcomes)
+                    return result
                 provider_failures = False
                 halt = result.telemetry.get("budget_stop_reason")
                 if halt:
@@ -1235,10 +1425,17 @@ class ResearchController:
                     outcome = outcomes[attempt.attempt_id]
                     try:
                         if isinstance(outcome, ProviderError):
-                            self._block_provider_failure(
+                            if outcome.code == "WORKER_OUTPUT_MISSING":
+                                self._fail_worker_output_missing(
+                                    result, branch, attempt, outcome
+                                )
+                                if branch.status == "BLOCKED":
+                                    provider_failures = True
+                                continue
+                            if self._block_provider_failure(
                                 result, branch, attempt, outcome
-                            )
-                            provider_failures = True
+                            ):
+                                provider_failures = True
                             continue
                         self._stage_provider_result(
                             result,
@@ -1280,6 +1477,9 @@ class ResearchController:
                         retained_index,
                         wave_attempts=tuple(attempt for _, attempt, _ in wave),
                     )
+                    self._maybe_plan_verification_wave(
+                        result, branch_index, source_index
+                    )
                     for branch in result.branches:
                         if (
                             self._branch_is_runnable(result, branch)
@@ -1312,10 +1512,19 @@ class ResearchController:
                     for item in result.pending_input_requests
                     if str(item.state) == "OPEN"
                 ]
-                if open_inputs and not self._roster_panel_finishes_with_notes(result):
+                partial_open = [
+                    item
+                    for item in open_inputs
+                    if str(item.kind) == "PARTIAL_ROSTER"
+                ]
+                if partial_open or (
+                    open_inputs and not self._roster_panel_finishes_with_notes(result)
+                ):
                     result.state = "WAITING_FOR_INPUT"
                     result.stop_reason = (
-                        "Provider-declared actionable gaps require bounded owner input."
+                        "A preset roster member exhausted the empty-lens retry cap."
+                        if partial_open
+                        else "Provider-declared actionable gaps require bounded owner input."
                     )
                     self._stop_client_selected_root(result)
                     self._emit(
@@ -1338,6 +1547,21 @@ class ResearchController:
                             f"{requested_mode} was requested but no compatible two-branch frontier materialized",
                         )
                     self._stop_client_selected_root(result)
+                    requested_notes = sum(
+                        1
+                        for item in result.followups
+                        if item.get("state") == "requested"
+                    )
+                    note_warning = None
+                    if (
+                        requested_notes
+                        and self._roster_panel_finishes_with_notes(result)
+                    ):
+                        note_warning = (
+                            f"{requested_notes} follow-up note(s) preserved at the "
+                            f"end; the {result.executed_topology} run did not wait "
+                            "for owner input."
+                        )
                     if (
                         result.selection_mode == "CLIENT_SELECTED"
                         and result.failed_branches
@@ -1353,7 +1577,7 @@ class ResearchController:
                         self._emit(
                             "run_blocked", {"failed_branches": result.failed_branches}
                         )
-                    else:
+                    elif not self._block_empty_roster_delivery(result):
                         result.state = "COMPLETED"
                         self._prepare_lineage(result)
                         result.stop_reason = self._derive_stop_reason(result)
@@ -1369,26 +1593,17 @@ class ResearchController:
                                     f"{len(result.failed_branches)} CLIENT_SELECTED member(s) "
                                     "failed; successful siblings were preserved."
                                 )
-                        requested_notes = sum(
-                            1
-                            for item in result.followups
-                            if item.get("state") == "requested"
-                        )
-                        if (
-                            requested_notes
-                            and self._roster_panel_finishes_with_notes(result)
-                        ):
-                            result.warnings.append(
-                                f"{requested_notes} follow-up note(s) preserved at the "
-                                f"end; the {result.executed_topology} run did not wait "
-                                "for owner input."
-                            )
+                        if note_warning:
+                            result.warnings.append(note_warning)
                         self._emit(
                             "run_completed",
                             {"run_id": result.run_id, "stop_reason": result.stop_reason},
                         )
+                    elif note_warning:
+                        result.warnings.append(note_warning)
                     result.completed_at = _utc_now()
                     self._finalize_coverage(result)
+                    self._finalize_verification(result)
                     self._finalize_branch_genealogy(result)
                     self._aggregate_telemetry(result)
                     self._checkpoint(result)
@@ -1506,11 +1721,81 @@ class ResearchController:
                 raise ControllerError(
                     "RESEARCH_INPUT_BRANCH_STATE_INVALID", request.branch_id
                 )
-            if branch.status == "WAITING_FOR_INPUT":
+            if (
+                str(request.kind) == "PARTIAL_ROSTER"
+                and str(binding.response.get("answer") or "") == "accept_partial"
+            ):
+                if branch.status == "WAITING_FOR_INPUT":
+                    branch.status = "BLOCKED"
+                    branch.stop_reason = (
+                        branch.stop_reason
+                        or "Owner accepted a partial roster after the empty-lens cap."
+                    )
+                    branch.updated_at = _utc_now()
+                    last = next(
+                        (
+                            item
+                            for item in reversed(result.attempts)
+                            if item.branch_id == branch.branch_id
+                        ),
+                        None,
+                    )
+                    code = str((last.outcome or {}).get("code") or "INITIAL_PHASE_EMPTY") if last else "INITIAL_PHASE_EMPTY"
+                    if code == "REASSIGNMENT_EMPTY":
+                        code = "INITIAL_PHASE_EMPTY"
+                    if not any(
+                        row.get("branch_id") == branch.branch_id
+                        for row in result.failed_branches
+                    ):
+                        result.failed_branches.append(
+                            {
+                                "branch_id": branch.branch_id,
+                                "attempt_id": last.attempt_id if last else request.attempt_id,
+                                "code": code,
+                                "message": branch.stop_reason,
+                            }
+                        )
+                    now = _utc_now()
+                    last_attempt_id = last.attempt_id if last else request.attempt_id
+                    result.pending_input_requests[
+                        result.pending_input_requests.index(updated_request)
+                    ] = validate_pending_input_request(
+                        replace(
+                            updated_request,
+                            state=InputLifecycleState.CONSUMED,
+                            consumed_at=now,
+                            consumed_by_attempt_id=last_attempt_id,
+                        )
+                    )
+                    result.input_bindings[-1] = validate_research_input_binding(
+                        replace(
+                            binding,
+                            state=InputLifecycleState.CONSUMED,
+                            consumed_at=now,
+                            consumed_by_attempt_id=last_attempt_id,
+                        )
+                    )
+                    self._emit(
+                        "research_input_consumed",
+                        {
+                            "request_id": request.request_id,
+                            "input_id": binding.input_id,
+                            "attempt_id": last_attempt_id,
+                            "branch_id": branch.branch_id,
+                        },
+                    )
+            elif branch.status == "WAITING_FOR_INPUT":
                 branch.status = "PENDING"
                 branch.stop_reason = None
                 branch.next_possible_step = None
                 branch.updated_at = _utc_now()
+                if str(request.kind) == "PARTIAL_ROSTER":
+                    misses = self._contract_retry_miss_count(result, branch.branch_id)
+                    until = dict(result.telemetry.get("partial_roster_retry_until") or {})
+                    until[branch.branch_id] = max(
+                        misses + 1, int(until.get(branch.branch_id) or 0)
+                    )
+                    result.telemetry["partial_roster_retry_until"] = until
             self._emit(
                 "research_input_bound",
                 {
@@ -1670,7 +1955,7 @@ class ResearchController:
         # Intra-wave retry is planned before `_fail_initial_phase_empty`
         # writes the outcome; the classifier already decided the code.
         if previous.status in {"RUNNING", "PLANNED"}:
-            return "INITIAL_PHASE_EMPTY"
+            return str(code) if code in EMPTY_LENS_RETRY_CODES else "INITIAL_PHASE_EMPTY"
         return None
 
     def _build_provider_invocation(
@@ -1748,6 +2033,51 @@ class ResearchController:
         allowed = resolve_allowed_native_tools(
             resolved_contract, policy, member_id=member_id
         )
+        retry_instruction = (
+            branch.next_possible_step if attempt.retry_of_attempt_id else None
+        )
+        seeded_source_urls: tuple[str, ...] = ()
+        if attempt.retry_of_attempt_id:
+            stored = (result.telemetry.get("empty_retry_seed_urls") or {}).get(
+                branch.branch_id
+            ) or []
+            seeded_source_urls = tuple(
+                str(url) for url in stored if isinstance(url, str) and url
+            )
+            # Sibling claims land in the ledger at merge, after the miss that
+            # queued this retry. Resolve the URLs here, once that merge exists.
+            if not seeded_source_urls and str(retry_instruction or "").startswith(
+                "Reassigned mission:"
+            ):
+                noted = result.telemetry.get("lost_member_reassigned_to") or {}
+                sibling = (
+                    noted.get("reassigned_to")
+                    if isinstance(noted, Mapping)
+                    and noted.get("branch_id") == branch.branch_id
+                    else None
+                )
+                if isinstance(sibling, str) and sibling:
+                    seeded_source_urls = tuple(
+                        self._sibling_source_urls(result, sibling)
+                    )
+                    if seeded_source_urls:
+                        self._remember_seed_urls(
+                            result, branch.branch_id, seeded_source_urls
+                        )
+        if str(retry_instruction or "").startswith("Reassigned mission:"):
+            borrowed = self._sibling_method_for_reassignment(result, branch.branch_id)
+            if borrowed is not None:
+                method, sha = borrowed
+                # The attempt stays on the lost branch, so the method's
+                # capability has to name that branch. The mission and the
+                # checklist are the sibling's: the plan-only method stays off
+                # this prompt.
+                adapted = dict(method)
+                adapted["capability"] = str(branch.capability)
+                profile_selection = {
+                    "specialist_method": adapted,
+                    "profile_ref": {"content_sha256": sha},
+                }
         return ProviderInvocation(
             run_id=result.run_id,
             attempt_id=attempt.attempt_id,
@@ -1756,6 +2086,7 @@ class ResearchController:
             request=payload,
             known_sources=known_sources,
             known_claims=known_claims,
+            known_evidence=tuple(result.evidence),
             current_dispositions=current_dispositions,
             research_inputs=tuple(
                 binding.to_dict()
@@ -1790,14 +2121,14 @@ class ResearchController:
             ),
             incomplete_retry=bool(attempt.retry_of_attempt_id),
             contract_retry_code=self._contract_retry_code_for(result, attempt),
-            retry_instruction=(
-                branch.next_possible_step
-                if attempt.retry_of_attempt_id
-                else None
-            ),
+            retry_instruction=retry_instruction,
             prior_research_record=result.prior_research_record,
             topology=str(result.executed_topology or ""),
             host_member_id=str(member_id or ""),
+            seeded_source_urls=seeded_source_urls,
+            empty_end_turn_resume=self._prior_attempt_is_empty_end_turn(
+                result, attempt
+            ),
         )
 
     def _maybe_plan_intra_wave_retry(
@@ -1818,18 +2149,46 @@ class ResearchController:
         """
 
         if isinstance(outcome, ProviderError):
-            return None
+            if outcome.code != "WORKER_OUTPUT_MISSING":
+                return None
+            retry_step = EMPTY_LENS_RETRY_INSTRUCTION
+            if (completed.outcome or {}).get("code") != "WORKER_OUTPUT_MISSING":
+                completed.outcome = {
+                    "staged": False,
+                    "code": "WORKER_OUTPUT_MISSING",
+                    "message": outcome.message,
+                }
+        else:
+            classified = initial_phase_empty_retry_step(
+                outcome.output.to_dict(),
+                outcome.receipt,
+                assigned_local_documents=bool(invocation.local_source_documents),
+            )
+            if classified is None:
+                return None
+            # A reassigned attempt is the last strategy for a tool-using empty.
+            # Another empty plan does not open a copy after it. Issue #184.
+            if str(invocation.retry_instruction or "").startswith("Reassigned mission:"):
+                return None
+            if _tool_receipt_rows(outcome.receipt):
+                retry_step = self._assigned_off_lot_retry_step(
+                    result, branch, outcome.receipt
+                )
+                if retry_step is None:
+                    retry_step = EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION
+                    self._remember_seed_urls(
+                        result,
+                        branch.branch_id,
+                        _result_urls_from_receipt(outcome.receipt),
+                    )
+            else:
+                retry_step = self._empty_lens_strategy_step(
+                    result, branch, outcome.receipt
+                )
         if (
             result.selection_mode != "CLIENT_SELECTED"
             and in_flight >= self.max_concurrent_workers
         ):
-            return None
-        retry_step = initial_phase_empty_retry_step(
-            outcome.output.to_dict(),
-            outcome.receipt,
-            assigned_local_documents=bool(invocation.local_source_documents),
-        )
-        if retry_step is None:
             return None
         if not self._empty_retry_applies(result, branch):
             return None
@@ -1846,12 +2205,27 @@ class ResearchController:
         ):
             return None
         contract_failures = self._contract_retry_miss_count(result, branch.branch_id)
-        if contract_failures >= 1:
+        shown_attempts = sum(
+            1 for item in result.attempts if item.branch_id == branch.branch_id
+        )
+        # Recorded misses lag this wave: the attempt that just returned is
+        # not staged yet. Count attempts already opened so the fifth slot
+        # is planned only by `_fail_initial_phase_empty` (reassign or resume).
+        if (
+            contract_failures >= self._empty_lens_cap(result, branch.branch_id) - 1
+            or shown_attempts >= self._empty_lens_cap(result, branch.branch_id) - 1
+        ):
             return None
         branch.next_possible_step = retry_step
         branch.stop_reason = None
+        if completed.receipt is None and not isinstance(outcome, ProviderError):
+            completed.receipt = outcome.receipt.to_dict()
+            completed.tool_receipts = tuple(deepcopy(outcome.receipt.tool_receipts))
         attempt = self._new_attempt(
-            result, branch, retry_of_attempt_id=completed.attempt_id
+            result,
+            branch,
+            retry_of_attempt_id=completed.attempt_id,
+            resume_prior_session=True,
         )
         self._consume_branch_inputs(result, branch, attempt)
         retry_invocation = self._build_provider_invocation(result, branch, attempt)
@@ -2030,6 +2404,12 @@ class ResearchController:
                     self._note_retrieved_usage(
                         result, outcomes[attempt_id], attempt_id=attempt_id
                     )
+                    if (
+                        isinstance(outcomes[attempt_id], ProviderError)
+                        and outcomes[attempt_id].code == "RUN_CANCELLED"
+                    ):
+                        unsubmitted.clear()
+                        continue
                     halt = self._budget_halt_reason(result)
                     if halt:
                         result.telemetry["budget_stop_reason"] = halt
@@ -2058,20 +2438,261 @@ class ResearchController:
             result.telemetry["stopped_by_budget"] = halt == "USAGE_BUDGET_EXHAUSTED"
         return outcomes
 
-    def _block_provider_failure(
+    def _keep_partial_trace_sources(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        receipts: tuple[Mapping[str, Any], ...],
+    ) -> None:
+        """Keep URLs a cancelled session already retrieved.
+
+        The worker never emitted structured output. The trace still names
+        the pages. They stay observed leads, not retrieved artifacts.
+        """
+
+        known = {
+            str(row.get("url"))
+            for row in result.sources
+            if isinstance(row, Mapping) and row.get("url")
+        }
+        for receipt in receipts:
+            urls = receipt.get("result_urls")
+            if not isinstance(urls, list):
+                continue
+            call_id = str(receipt.get("call_id") or "call")
+            for url in urls:
+                if not isinstance(url, str) or not (
+                    url.startswith("http://") or url.startswith("https://")
+                ):
+                    continue
+                canonical = canonical_url(url)
+                if canonical in known:
+                    continue
+                known.add(canonical)
+                source_id = _safe_id("source", f"partial:{call_id}:{canonical}")
+                result.sources.append(
+                    {
+                        "source_id": source_id,
+                        "parent_source_id": None,
+                        "discovered_via": None,
+                        "kind": "signal" if is_social_url(canonical) else "lead",
+                        "url": canonical,
+                        "title": "Retrieved before structured output failed",
+                        "publisher": "",
+                        "authority": (
+                            "social_self_report" if is_social_url(canonical) else "none"
+                        ),
+                        "scope": (
+                            "about_the_post"
+                            if is_social_url(canonical)
+                            else "about_source_content"
+                        ),
+                        "observed_at": _utc_now(),
+                        "access_state": "observed",
+                        "artifact_ref": None,
+                        "exact_gap": (
+                            "The session retrieved this URL and then failed "
+                            "to emit structured output."
+                        ),
+                        "branch_id": branch.branch_id,
+                        "origin_event_id": None,
+                        "declared_audit_source": False,
+                        "declaration_kind": "provider_trace",
+                        "discovered_by": [],
+                    }
+                )
+
+    def _finish_operator_cancel(
+        self,
+        result: ControllerResult,
+        wave: list[tuple[DynamicBranch, DynamicAttempt, ProviderInvocation]],
+        outcomes: Mapping[str, ProviderResult | ProviderError],
+    ) -> None:
+        """Record cut attempts and stop the run. Do not start further work."""
+
+        now = _utc_now()
+        for branch, attempt, _invocation in wave:
+            outcome = outcomes.get(attempt.attempt_id)
+            if isinstance(outcome, ProviderError) and outcome.code == "RUN_CANCELLED":
+                self._mark_operator_cancelled(result, branch, attempt, outcome)
+            elif attempt.status in {"PLANNED", "RUNNING"}:
+                attempt.status = "CANCELLED"
+                attempt.finished_at = now
+                attempt.outcome = {
+                    "code": "RUN_CANCELLED",
+                    "message": "operator cancel stopped this attempt before it finished",
+                }
+                branch.status = "STOPPED"
+                branch.stop_reason = "operator cancel terminated in-flight workers"
+                branch.updated_at = now
+        for attempt in result.attempts:
+            if attempt.status in {"PLANNED", "RUNNING"}:
+                attempt.status = "CANCELLED"
+                attempt.finished_at = now
+                attempt.outcome = {
+                    "code": "RUN_CANCELLED",
+                    "message": "operator cancel stopped this attempt before it finished",
+                }
+        for branch in result.branches:
+            if branch.status in {"PENDING", "LEASED", "RUNNING"}:
+                branch.status = "STOPPED"
+                branch.stop_reason = "operator cancel terminated in-flight workers"
+                branch.updated_at = now
+        result.state = "CANCELLED"
+        result.stop_reason = "cooperative cancellation"
+
+    def _mark_operator_cancelled(
         self,
         result: ControllerResult,
         branch: DynamicBranch,
         attempt: DynamicAttempt,
         exc: ProviderError,
     ) -> None:
+        now = _utc_now()
+        details = dict(exc.details) if isinstance(exc.details, Mapping) else {}
+        attempt.status = "CANCELLED"
+        attempt.finished_at = now
+        attempt.outcome = {
+            "code": "RUN_CANCELLED",
+            "message": exc.message,
+            "ambiguous": False,
+        }
+        if details:
+            attempt.outcome["details"] = details
+        tokens = details.get("total_tokens")
+        if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens >= 0:
+            usage = details.get("usage") if isinstance(details.get("usage"), Mapping) else {}
+            receipt: dict[str, Any] = {
+                "total_tokens": tokens,
+                "provider_call_count": 1,
+                "tool_receipts": [],
+            }
+            for key in ("input_tokens", "output_tokens", "cost"):
+                value = usage.get(key) if isinstance(usage, Mapping) else None
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    receipt[key] = value
+            attempt.receipt = receipt
+            result.provider_receipts.append(dict(receipt))
+        branch.status = "STOPPED"
+        branch.stop_reason = "operator cancel terminated the in-flight worker"
+        branch.updated_at = now
+
+    def _urls_kept_from_trace(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        reconciled: ProviderReceipt | None,
+    ) -> dict[str, Any]:
+        """Keep retrieved URLs, then record that this happened before a loss.
+
+        Prior attempts on the lens and the reconciled preassigned session
+        both count. The flag is false only when this attempt is already in
+        ``failed_branches``.
+        """
+
+        rows: list[Mapping[str, Any]] = []
+        for previous in result.attempts:
+            if (
+                previous.branch_id != branch.branch_id
+                or previous.attempt_id == attempt.attempt_id
+            ):
+                continue
+            for row in previous.tool_receipts or ():
+                if isinstance(row, Mapping):
+                    rows.append(row)
+        if reconciled is not None:
+            kept_rows = tuple(
+                dict(item)
+                for item in reconciled.tool_receipts
+                if isinstance(item, Mapping)
+            )
+            attempt.tool_receipts = kept_rows
+            rows.extend(kept_rows)
+        before = sum(
+            1
+            for row in result.sources
+            if str(row.get("branch_id") or "") == branch.branch_id
+        )
+        already_lost = any(
+            row.get("attempt_id") == attempt.attempt_id
+            for row in result.failed_branches
+        )
+        self._keep_partial_trace_sources(result, branch, tuple(rows))
+        after = sum(
+            1
+            for row in result.sources
+            if str(row.get("branch_id") or "") == branch.branch_id
+        )
+        return {
+            "consulted": True,
+            "session_id": attempt.session_id,
+            "reconciled": reconciled is not None,
+            "sources_kept": max(0, after - before),
+            "recorded_before_lost": not already_lost,
+        }
+
+    def _schedule_emit_after_ambiguous(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        *,
+        sources_kept: int,
+    ) -> bool:
+        """Plan an emit retry when the cap still has room and URLs were kept."""
+
+        attempt_count = sum(
+            1 for item in result.attempts if item.branch_id == branch.branch_id
+        )
+        if sources_kept < 1 or not self._empty_retry_applies(result, branch):
+            return False
+        if attempt_count >= self._empty_lens_cap(result, branch.branch_id):
+            return False
+        if str(branch.next_possible_step or "").startswith("Reassigned mission:"):
+            return False
+        if any(
+            existing.retry_of_attempt_id == attempt.attempt_id
+            for existing in result.attempts
+        ):
+            return False
+        urls = [
+            str(row.get("url"))
+            for row in result.sources
+            if str(row.get("branch_id") or "") == branch.branch_id
+            and isinstance(row.get("url"), str)
+        ]
+        self._remember_seed_urls(result, branch.branch_id, urls)
+        branch.next_possible_step = EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION
+        branch.stop_reason = None
+        branch.status = "RUNNING"
+        self._new_attempt(
+            result,
+            branch,
+            retry_of_attempt_id=attempt.attempt_id,
+            resume_prior_session=True,
+        )
+        self._checkpoint(result)
+        return True
+
+    def _block_provider_failure(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        exc: ProviderError,
+    ) -> bool:
         details = exc.details if isinstance(exc.details, Mapping) else {}
         if details.get("retried"):
             self._emit(
                 "attempt_retried",
                 {
                     "attempt_id": attempt.attempt_id,
-                    "reason": str(details.get("stop_reason") or "cancelled"),
+                    "reason": (
+                        "structuredOutputError"
+                        if details.get("structured_output_error")
+                        else str(details.get("stop_reason") or "cancelled")
+                    ),
                     "session_id": attempt.session_id,
                     "num_turns": details.get("num_turns"),
                     "structured_output_error": details.get("structured_output_error"),
@@ -2108,16 +2729,50 @@ class ResearchController:
         }
         if exc.details is not None:
             attempt.outcome["details"] = exc.details
+            receipts = exc.details.get("tool_receipts")
+            if isinstance(receipts, list):
+                attempt.tool_receipts = tuple(
+                    dict(item) for item in receipts if isinstance(item, Mapping)
+                )
+                self._keep_partial_trace_sources(result, branch, attempt.tool_receipts)
+        reconciliation = None
+        if exc.code == "PROVIDER_INVOCATION_AMBIGUOUS":
+            reconciliation = self._urls_kept_from_trace(
+                result,
+                branch,
+                attempt,
+                reconciled if exc.ambiguous else None,
+            )
+            attempt.outcome["reconciliation"] = reconciliation
+            if self._schedule_emit_after_ambiguous(
+                result,
+                branch,
+                attempt,
+                sources_kept=int(reconciliation["sources_kept"]),
+            ):
+                return False
         branch.status = "BLOCKED"
-        branch.stop_reason = (
-            "Provider execution could not be safely reconciled; retry would risk "
-            "duplicating external work."
-        )
-        branch.next_possible_step = (
-            "Provide explicit authorization to inspect/reconcile the provider session."
-            if exc.ambiguous
-            else "Resolve the provider/model/access failure, then explicitly resume this run."
-        )
+        if reconciliation is not None:
+            kept = int(reconciliation["sources_kept"])
+            branch.stop_reason = (
+                "PROVIDER_INVOCATION_AMBIGUOUS: reconciled the preassigned session "
+                f"and kept {kept} retrieved URL(s) before marking this lens lost."
+            )
+            branch.next_possible_step = (
+                "The preassigned session was reconciled. Retrieved URLs are on the ledger."
+                if kept
+                else "The preassigned session was reconciled and held no retrieved URL."
+            )
+        else:
+            branch.stop_reason = (
+                "Provider execution could not be safely reconciled; retry would risk "
+                "duplicating external work."
+            )
+            branch.next_possible_step = (
+                "Provide explicit authorization to inspect/reconcile the provider session."
+                if exc.ambiguous
+                else "Resolve the provider/model/access failure, then explicitly resume this run."
+            )
         failure = {
             "branch_id": branch.branch_id,
             "attempt_id": attempt.attempt_id,
@@ -2130,6 +2785,73 @@ class ResearchController:
         result.error = {"code": "PARTIAL_PROVIDER_FAILURE", "message": exc.message}
         if exc.code == TOOL_POLICY_VIOLATION:
             self._emit("tool_policy_violation", failure)
+        self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
+        self._checkpoint(result)
+        return True
+
+    def _fail_worker_output_missing(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        exc: ProviderError,
+    ) -> None:
+        """Record WORKER_OUTPUT_MISSING on the same empty-lens resume path.
+
+        Parse-missing is not a provider outage: the session returned nothing
+        ingestible. Intra-wave retry is planned before this writes FAILED;
+        the attempt cap is the same sealed ceiling as INITIAL_PHASE_EMPTY.
+        """
+
+        attempt.status = "FAILED"
+        attempt.finished_at = _utc_now()
+        attempt.outcome = {
+            "staged": False,
+            "code": "WORKER_OUTPUT_MISSING",
+            "message": exc.message,
+            "ambiguous": exc.ambiguous,
+        }
+        if exc.details is not None:
+            attempt.outcome["details"] = exc.details
+        contract_misses = self._contract_retry_miss_count(result, branch.branch_id)
+        retryable = (
+            self._empty_retry_applies(result, branch)
+            and contract_misses < self._empty_lens_cap(result, branch.branch_id)
+        )
+        branch.updated_at = _utc_now()
+        if retryable:
+            branch.stop_reason = None
+            branch.next_possible_step = EMPTY_LENS_RETRY_INSTRUCTION
+            self._checkpoint(result)
+            return
+        message = (
+            "Worker returned no parseable output; this is not a finished title."
+        )
+        if self._park_exhausted_roster_member(
+            result,
+            branch,
+            attempt,
+            code="WORKER_OUTPUT_MISSING",
+            message=message,
+            retry_step=EMPTY_LENS_RETRY_INSTRUCTION,
+            contract_misses=contract_misses,
+        ):
+            return
+        branch.status = "BLOCKED"
+        branch.stop_reason = message
+        branch.next_possible_step = EMPTY_LENS_RETRY_INSTRUCTION
+        result.failed_branches.append(
+            {
+                "branch_id": branch.branch_id,
+                "attempt_id": attempt.attempt_id,
+                "code": "WORKER_OUTPUT_MISSING",
+                "message": branch.stop_reason,
+            }
+        )
+        result.error = {
+            "code": "PARTIAL_PROVIDER_FAILURE",
+            "message": branch.stop_reason,
+        }
         self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
         self._checkpoint(result)
 
@@ -2145,11 +2867,16 @@ class ResearchController:
         Frozen NONE never retries for missing tools: that path has no tools
         by contract. A BATCHES NONE worker handed local_source_documents
         still fails if it emits neither a claim nor a gap — that is not an
-        honest empty search. Scripted fixtures that omit num_turns stay
-        COMPLETED unless the assigned-document contract fails. Grok-cli
-        with zero tools is incomplete even if stop_reason looks finished.
-        A plan-like stop_reason is incomplete even after tools. ASSIGNED
-        always has URLs, so zero tools is incomplete the same as WEB.
+        honest empty search. An explicit nothing-to-report is a gap. An
+        executed receipt whose payload has no claims, gaps, verification
+        results, proposals, coverage, or retrieved sources is empty
+        whatever the title says.
+        Scripted fixtures that omit num_turns stay COMPLETED unless the
+        assigned-document contract fails. Grok-cli with zero executed
+        receipts and no claims is incomplete even if stop_reason looks
+        finished. Named tools are not receipts. A plan-like stop_reason is
+        incomplete even after tools. ASSIGNED always has URLs, so zero
+        executed receipts is incomplete the same as WEB.
         """
 
         return (
@@ -2174,9 +2901,155 @@ class ResearchController:
         The principal keeps its fail-closed behaviour.
         """
 
+        if verification_branch_id(branch.branch_id):
+            return False
         if result.selection_mode == "CLIENT_SELECTED":
             return True
         return branch.parent_branch_id is not None
+
+    @staticmethod
+    def _empty_lens_cap(result: ControllerResult, branch_id: str) -> int:
+        raw = (result.telemetry.get("partial_roster_retry_until") or {}).get(branch_id)
+        try:
+            granted = int(raw)
+        except (TypeError, ValueError):
+            granted = EMPTY_LENS_ATTEMPT_CAP
+        return max(EMPTY_LENS_ATTEMPT_CAP, granted)
+
+    @staticmethod
+    def _should_pause_partial_roster(result: ControllerResult) -> bool:
+        return isinstance((result.request or {}).get("preset"), Mapping)
+
+    def _record_required_tool_outcome(
+        self, result: ControllerResult, branch: DynamicBranch, attempt: DynamicAttempt
+    ) -> None:
+        """Annotate tool misses inside the permitted retrieval-to-merge enrichment."""
+
+        if (
+            result.selection_mode != "CLIENT_SELECTED"
+            or result.route_mode != "PANEL"
+            or branch.status != "MERGED"
+        ):
+            return
+        binding = result.roster_bindings.get(branch.branch_id) or {}
+        if branch.branch_id != f"branch:roster:{binding.get('member_id')}":
+            return
+        from .roster_delivery import derive_roster_delivery
+
+        # Reuse delivery's member-wide rule without serializing the run's
+        # sources, claims or journal for each merge.
+        delivery = derive_roster_delivery({
+            "roster_members": [binding],
+            "roster_bindings": result.roster_bindings,
+            "branches": [{"branch_id": branch.branch_id, "status": branch.status}],
+            "attempts": [
+                {"branch_id": item.branch_id, "tool_receipts": list(item.tool_receipts)}
+                for item in result.attempts if item.branch_id == branch.branch_id
+            ],
+            "telemetry": {"required_tools_by_branch": result.telemetry.get("required_tools_by_branch", {})},
+        })
+        miss = next(iter(delivery.get("required_tool_misses") or []), None)
+        if miss is None:
+            return
+        notice = {
+            **deepcopy(dict(miss)), "attempt_id": attempt.attempt_id,
+            "scope": "all_attempts_for_member",
+        }
+        if (attempt.outcome or {}).get("required_tool_outcome") == notice:
+            return
+        # Merge status and existing codes remain intact; this is a degradation
+        # notice, not a failed attempt or another retry. Persist it before the
+        # catalog freezes the staged=False terminal outcome.
+        attempt.outcome = {**(attempt.outcome or {}), "required_tool_outcome": notice}
+        self._emit("required_tool_not_used", notice)
+
+    def _block_empty_roster_delivery(self, result: ControllerResult) -> bool:
+        """BLOCK when a client roster merged nobody.
+
+        COMPLETED means at least one declared member merged. Preset
+        PARTIAL_ROSTER pauses earlier, while an owner input is still open.
+        Returns True when this run was blocked.
+        """
+
+        if result.selection_mode != "CLIENT_SELECTED":
+            return False
+        from .roster_delivery import derive_roster_delivery
+
+        delivery = derive_roster_delivery(result.to_dict())
+        declared = int(delivery.get("declared") or 0)
+        if declared < 1 or int(delivery.get("merged") or 0) > 0:
+            return False
+        message = (
+            f"CLIENT_SELECTED roster merged 0 of {declared} declared members; "
+            "COMPLETED requires at least one merged member."
+        )
+        result.state = "BLOCKED"
+        result.error = {"code": "ROSTER_DELIVERY_EMPTY", "message": message}
+        result.stop_reason = message
+        self._emit("run_blocked", {"code": "ROSTER_DELIVERY_EMPTY"})
+        return True
+
+    def _park_exhausted_roster_member(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        *,
+        code: str,
+        message: str,
+        retry_step: str,
+        contract_misses: int,
+    ) -> bool:
+        """Park a preset member at the empty-lens cap instead of BLOCKED.
+
+        Returns True when the branch was parked. After an owner-authorized
+        extra attempt the cap is higher than the sealed cap and a further
+        miss blocks.
+        """
+
+        if not self._should_pause_partial_roster(result):
+            return False
+        if contract_misses > EMPTY_LENS_ATTEMPT_CAP:
+            return False
+        binding = result.roster_bindings.get(branch.branch_id) or {}
+        role = str(binding.get("member_id") or "").strip() or branch.branch_id.rsplit(":", 1)[-1]
+        request_id = f"input-request:partial-roster:{role}"
+        if any(item.request_id == request_id for item in result.pending_input_requests):
+            return False
+        branch.status = "WAITING_FOR_INPUT"
+        branch.stop_reason = message
+        branch.next_possible_step = retry_step
+        prompt = (
+            f"ROSTER PARTIALLY DELIVERED: member {role} exhausted the empty-lens "
+            f"retry cap ({code} after {contract_misses} attempts). "
+            "Reply accept_partial to seal the remaining panel, or retry_member "
+            "to relaunch only this lens."
+        )
+        result.pending_input_requests.append(
+            validate_pending_input_request(
+                PendingInputRequest(
+                    request_id=request_id,
+                    kind=InputRequestKind.PARTIAL_ROSTER,
+                    state=InputLifecycleState.OPEN,
+                    branch_id=branch.branch_id,
+                    attempt_id=attempt.attempt_id,
+                    followup_id=f"partial-roster:{role}",
+                    prompt=prompt[:4000],
+                    response_schema=dict(FOLLOWUP_RESPONSE_SCHEMA),
+                    created_at=_utc_now(),
+                )
+            )
+        )
+        self._emit(
+            "research_input_requested",
+            {
+                "request_id": request_id,
+                "kind": "PARTIAL_ROSTER",
+                "branch_id": branch.branch_id,
+            },
+        )
+        self._checkpoint(result)
+        return True
 
     @staticmethod
     def _batches_lots_are_terminal(result: ControllerResult) -> bool:
@@ -2228,15 +3101,27 @@ class ResearchController:
         last = attempts[-1]
         if not self._is_contract_retry_miss(last):
             return False
-        return self._contract_retry_miss_count(result, branch.branch_id) < 2
+        misses = self._contract_retry_miss_count(result, branch.branch_id)
+        if misses < self._empty_lens_cap(result, branch.branch_id):
+            return True
+        # The empty-lens cap counts every contract miss. A first
+        # SOURCE_PARENT_MISSING still gets its one retry after that cap
+        # (two empty titles, then a malformed graph on the reassignment).
+        # The handler blocks a second parent miss, so this allowance is
+        # exactly one extra wave and both paths stay in agreement.
+        return (
+            (last.outcome or {}).get("code") == "SOURCE_PARENT_MISSING"
+            and self._source_parent_missing_count(result, branch.branch_id) == 1
+        )
 
     @staticmethod
     def _is_contract_retry_miss(attempt: DynamicAttempt) -> bool:
         """True when this attempt is a retryable output-contract miss.
 
-        INITIAL_PHASE_EMPTY is written FAILED before it becomes COMPLETED.
-        SOURCE_PARENT_MISSING is detected after retrieval already sealed
-        COMPLETED; catalog immutability forbids rewriting that row FAILED.
+        INITIAL_PHASE_EMPTY and WORKER_OUTPUT_MISSING are written FAILED
+        before they become COMPLETED. SOURCE_PARENT_MISSING is detected
+        after retrieval already sealed COMPLETED; catalog immutability
+        forbids rewriting that row FAILED.
         """
 
         if (attempt.outcome or {}).get("code") not in CONTRACT_RETRY_CODES:
@@ -2273,6 +3158,191 @@ class ResearchController:
             and cls._is_contract_retry_miss(attempt)
         )
 
+    @classmethod
+    def _source_parent_missing_count(
+        cls,
+        result: ControllerResult,
+        branch_id: str,
+        *,
+        excluding_attempt_id: str | None = None,
+    ) -> int:
+        """Parent-miss rows on one branch. Empty-lens misses are not included.
+
+        The empty-lens cap and this count are different budgets. A branch
+        that already spent INITIAL_PHASE_EMPTY attempts still gets the one
+        SOURCE_PARENT_MISSING retry the merge handler promises.
+        """
+
+        return sum(
+            1
+            for attempt in result.attempts
+            if attempt.branch_id == branch_id
+            and attempt.attempt_id != excluding_attempt_id
+            and cls._is_contract_retry_miss(attempt)
+            and (attempt.outcome or {}).get("code") == "SOURCE_PARENT_MISSING"
+        )
+
+    def _starter_queries(
+        self, result: ControllerResult, branch: DynamicBranch
+    ) -> list[str]:
+        binding = result.roster_bindings.get(branch.branch_id) or {}
+        raw = binding.get("starter_queries") or []
+        if not isinstance(raw, list):
+            return []
+        return [str(item).strip() for item in raw if str(item).strip()]
+
+    def _member_mission(self, result: ControllerResult, branch: DynamicBranch) -> str:
+        binding = result.roster_bindings.get(branch.branch_id) or {}
+        mission = str(binding.get("mission") or "").strip()
+        focus = str(binding.get("focus") or "").strip()
+        text = (
+            f"{mission} Focus: {focus}"
+            if mission and focus
+            else mission or focus or str(branch.objective or "")
+        )
+        return " ".join(text.split())
+
+    def _repeat_plan_needs_sibling(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        receipt: Any,
+    ) -> bool:
+        """True when this attempt and every prior one on the branch called no tools.
+
+        That streak resumes through the cap. A tool receipt, a preset, or a
+        prior attempt that did call tools leaves the fifth-attempt reassignment
+        available for a tool-using empty payload.
+        """
+
+        if self._should_pause_partial_roster(result):
+            return False
+        if (result.telemetry.get("reassignment_attempt_by_branch") or {}).get(branch.branch_id):
+            return False
+        if _receipt_tool_count(receipt) != 0:
+            return False
+        prior = [
+            item
+            for item in result.attempts
+            if item.branch_id == branch.branch_id and item.attempt_id != attempt.attempt_id
+        ]
+        if not prior:
+            return False
+        return all(_receipt_tool_count(item.receipt) == 0 for item in prior)
+
+    def _sibling_method_for_reassignment(
+        self, result: ControllerResult, origin_branch_id: str
+    ) -> tuple[Mapping[str, Any], str] | None:
+        """Sibling method for a reassignment prompt. The plan-only method stays off it."""
+
+        noted = result.telemetry.get("lost_member_reassigned_to") or {}
+        if not isinstance(noted, Mapping) or noted.get("branch_id") != origin_branch_id:
+            return None
+        sibling = noted.get("reassigned_to")
+        if not isinstance(sibling, str) or not sibling:
+            return None
+        selected = [
+            item
+            for item in result.profile_selections
+            if item.get("branch_id") == sibling and isinstance(item.get("specialist_method"), Mapping)
+        ]
+        if not selected:
+            return None
+        item = selected[-1]
+        ref = item.get("profile_ref") if isinstance(item.get("profile_ref"), Mapping) else {}
+        sha = ref.get("content_sha256")
+        if not isinstance(sha, str) or not sha:
+            return None
+        return item["specialist_method"], sha
+
+    def _assign_reassigned_claims_to_sibling(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        claim_ids_before: set[str],
+    ) -> bool:
+        """Store this attempt's claims on the sibling. Returns True when any moved."""
+
+        planned = (result.telemetry.get("reassignment_attempt_by_branch") or {}).get(
+            branch.branch_id
+        )
+        if planned != attempt.attempt_id:
+            return False
+        noted = result.telemetry.get("lost_member_reassigned_to") or {}
+        sibling = (
+            noted.get("reassigned_to")
+            if isinstance(noted, Mapping) and noted.get("branch_id") == branch.branch_id
+            else None
+        )
+        if not isinstance(sibling, str) or not sibling:
+            return False
+        moved = False
+        for claim in result.claims:
+            if claim.get("claim_id") in claim_ids_before:
+                continue
+            if claim.get("owner_branch_id") != branch.branch_id:
+                continue
+            claim["owner_branch_id"] = sibling
+            moved = True
+        return moved
+
+    def _reassign_sibling(
+        self, result: ControllerResult, branch: DynamicBranch
+    ) -> str | None:
+        others = [
+            other
+            for other in result.branches
+            if other.branch_id not in {branch.branch_id, ROSTER_ROOT_BRANCH_ID}
+            and not verification_branch_id(other.branch_id)
+        ]
+        with_claims = [
+            other
+            for other in others
+            if any(str(row.get("branch_id") or "") == other.branch_id for row in result.claims)
+        ]
+        pool = with_claims or others
+        if not pool:
+            return None
+        merged = [other for other in pool if other.status == "MERGED"]
+        return (merged or pool)[0].branch_id
+
+    def _sibling_source_urls(
+        self, result: ControllerResult, sibling_branch_id: str | None
+    ) -> list[str]:
+        if not sibling_branch_id:
+            return []
+        urls: list[str] = []
+        for row in result.sources:
+            if str(row.get("branch_id") or "") != sibling_branch_id:
+                continue
+            url = row.get("url")
+            if isinstance(url, str) and (
+                url.startswith("http://") or url.startswith("https://")
+            ) and url not in urls:
+                urls.append(url)
+        return urls
+
+    @staticmethod
+    def _remember_seed_urls(
+        result: ControllerResult, branch_id: str, urls: Sequence[str]
+    ) -> None:
+        result.telemetry.setdefault("empty_retry_seed_urls", {})[branch_id] = list(urls)
+        if urls:
+            result.telemetry.setdefault("seeded_source_counts", {})[branch_id] = len(urls)
+
+    def _note_reassignment(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        sibling_branch_id: str | None,
+    ) -> None:
+        result.telemetry["lost_member_reassigned_to"] = {
+            "branch_id": branch.branch_id,
+            "reassigned_to": sibling_branch_id,
+        }
+
     def _fail_initial_phase_empty(
         self,
         result: ControllerResult,
@@ -2282,6 +3352,7 @@ class ResearchController:
         receipt: ProviderReceipt,
         *,
         assigned_local_documents: bool = False,
+        invocation: ProviderInvocation | None = None,
     ) -> None:
         stop_reason = str(output.get("stop_reason") or "")
         attempt.status = "FAILED"
@@ -2300,31 +3371,92 @@ class ResearchController:
         ):
             result.provider_receipts.append(receipt.to_dict())
         result.attempt_outputs.setdefault(attempt.attempt_id, deepcopy(dict(output)))
-        retry_step = initial_phase_empty_retry_step(
-            output,
-            receipt,
-            assigned_local_documents=assigned_local_documents,
-        ) or (
-            "Read the assigned documents in the prompt and emit claims or gaps."
-            if assigned_local_documents
-            else "Use tools before returning JSON."
-        )
+        instruction = ""
+        if invocation is not None and invocation.retry_instruction:
+            instruction = str(invocation.retry_instruction)
+        reassigned_attempt = instruction.startswith("Reassigned mission:")
         if assigned_local_documents:
             message = (
-                "Lens had assigned local sources and returned no claim and no gap; "
-                "this is not a finished title."
+                "Lens had assigned local sources and returned an empty or unfinished result."
             )
+        elif reassigned_attempt:
+            message = (
+                "Reassigned empty-lens mission still returned no finished title."
+            )
+        elif _receipt_tool_count(receipt):
+            message = "Lens executed tool calls but returned an empty or unfinished result."
         else:
             message = "Lens stopped without using tools; this is not a finished title."
+        outcome_code = (
+            "REASSIGNMENT_EMPTY" if reassigned_attempt else "INITIAL_PHASE_EMPTY"
+        )
         attempt.outcome = {
             "staged": False,
             "summary": output.get("summary"),
             "stop_reason": stop_reason,
-            "code": "INITIAL_PHASE_EMPTY",
+            "code": outcome_code,
             "message": message,
         }
         contract_misses = self._contract_retry_miss_count(result, branch.branch_id)
-        retryable = self._empty_retry_applies(result, branch) and contract_misses < 2
+        cap = self._empty_lens_cap(result, branch.branch_id)
+        if reassigned_attempt:
+            retry_step = instruction
+            retryable = False
+        elif (
+            contract_misses == cap - 1
+            and not self._repeat_plan_needs_sibling(result, branch, attempt, receipt)
+            and self._empty_retry_applies(result, branch)
+            and not assigned_local_documents
+            and not self._should_pause_partial_roster(result)
+        ):
+            # Last slot, and this streak is not pure zero-tool. A zero-tool
+            # streak stays off the sibling path except for the preset case
+            # below. Presets used to park with no sibling at all.
+            sibling = self._reassign_sibling(result, branch)
+            retry_step = reassign_retry_instruction(
+                sibling or "", self._member_mission(result, branch)
+            )
+            self._remember_seed_urls(
+                result, branch.branch_id, self._sibling_source_urls(result, sibling)
+            )
+            self._note_reassignment(result, branch, sibling)
+            retryable = True
+        elif (
+            self._should_pause_partial_roster(result)
+            and contract_misses == cap - 1
+            and _receipt_tool_count(receipt) == 0
+            and all(
+                _receipt_tool_count(item.receipt) == 0
+                for item in result.attempts
+                if item.branch_id == branch.branch_id
+            )
+            and self._empty_retry_applies(result, branch)
+            and not assigned_local_documents
+        ):
+            # rs_01M4XTG602FZ22MFDX67KDTHVH: preset source-first-question
+            # left community empty for five same-session resumes, then
+            # parked PARTIAL_ROSTER. The end_turn short prompt had dropped
+            # the seeded WebSearch. The fifth attempt now borrows a sibling.
+            # An empty reassignment still parks below.
+            sibling = self._reassign_sibling(result, branch)
+            retry_step = reassign_retry_instruction(
+                sibling or "", self._member_mission(result, branch)
+            )
+            self._remember_seed_urls(
+                result, branch.branch_id, self._sibling_source_urls(result, sibling)
+            )
+            self._note_reassignment(result, branch, sibling)
+            retryable = True
+        else:
+            if assigned_local_documents:
+                retry_step = (
+                    "Read the assigned documents in the prompt and emit claims or gaps."
+                )
+            else:
+                retry_step = self._empty_lens_strategy_step(result, branch, receipt)
+            retryable = (
+                self._empty_retry_applies(result, branch) and contract_misses < cap
+            )
         branch.updated_at = _utc_now()
         if retryable:
             # The catalog already recorded RUNNING at wave start. PENDING is
@@ -2334,11 +3466,25 @@ class ResearchController:
             branch.next_possible_step = retry_step
             self._checkpoint(result)
             return
-        branch.status = "BLOCKED"
-        branch.stop_reason = (
+        blocked_message = (
             f"Initial-phase empty output (stop_reason={stop_reason!r}); "
             "this is not a finished title."
         )
+        shown_attempts = sum(
+            1 for item in result.attempts if item.branch_id == branch.branch_id
+        )
+        if self._park_exhausted_roster_member(
+            result,
+            branch,
+            attempt,
+            code="INITIAL_PHASE_EMPTY",
+            message=blocked_message,
+            retry_step=retry_step,
+            contract_misses=max(contract_misses, shown_attempts),
+        ):
+            return
+        branch.status = "BLOCKED"
+        branch.stop_reason = blocked_message
         branch.next_possible_step = retry_step
         result.failed_branches.append(
             {
@@ -2368,17 +3514,18 @@ class ResearchController:
         panel — or an AUTO wave on AMBIGUOUS_ROOT_CLAIM_ADJUDICATION —
         would throw away the other members' titles. SOURCE_PARENT_MISSING is
         retried once: a malformed graph is an output-contract miss, not a
-        completed empty title.
+        completed empty title. Earlier INITIAL_PHASE_EMPTY misses do not
+        spend that retry.
         """
 
         prior = attempt.outcome or {}
-        contract_failures = self._contract_retry_miss_count(
+        parent_failures = self._source_parent_missing_count(
             result, branch.branch_id, excluding_attempt_id=attempt.attempt_id
         )
         if (
             exc.code == "SOURCE_PARENT_MISSING"
             and self._empty_retry_applies(result, branch)
-            and contract_failures < 1
+            and parent_failures < 1
         ):
             # Retrieval already sealed COMPLETED. Catalog forbids COMPLETED→FAILED.
             attempt.outcome = {
@@ -2602,6 +3749,7 @@ class ResearchController:
                 output,
                 receipt,
                 assigned_local_documents=assigned_local_documents,
+                invocation=invocation,
             )
             return
         attempt.status = "COMPLETED"
@@ -2694,6 +3842,16 @@ class ResearchController:
                 row["parent_source_id"] = local_source_map.get(
                     str(parent), self._known_source_ref(result, branch, parent)
                 )
+        for row in output.get("verification_results") or []:
+            if not isinstance(row, dict):
+                continue
+            ids = row.get("source_ids") or []
+            if isinstance(ids, list):
+                row["source_ids"] = [
+                    local_source_map.get(str(item), str(item))
+                    for item in ids
+                    if str(item)
+                ]
 
         local_claim_map: dict[str, str] = {}
         known_claim_ids = {str(claim["claim_id"]) for claim in result.claims}
@@ -2885,7 +4043,13 @@ class ResearchController:
                 new_sources = self._merge_sources(
                     tuple(output["sources"]), branch, result, source_index
                 )
-                self._merge_claims(
+                moved_to_sibling = False
+                if verification_branch_id(branch.branch_id):
+                    added = []
+                    input_requests = []
+                else:
+                    claim_ids_before = {row["claim_id"] for row in result.claims}
+                    self._merge_claims(
                     tuple(output["claims"]),
                     branch,
                     result,
@@ -2893,7 +4057,10 @@ class ResearchController:
                     source_index,
                     retained_index,
                 )
-                input_requests = self._merge_gaps(
+                    moved_to_sibling = self._assign_reassigned_claims_to_sibling(
+                        result, branch, attempt, claim_ids_before
+                    )
+                    input_requests = self._merge_gaps(
                     tuple(output["gaps"]),
                     branch,
                     attempt,
@@ -2901,11 +4068,11 @@ class ResearchController:
                     claim_index,
                     source_index,
                 )
-                self._reconcile_actionable_gap_followups(result, branch)
-                self._merge_coverage(tuple(output["coverage"]), result)
-                self._project_absence_ledger(result)
-                self._challenge_thin_searches(result)
-                added = self._merge_branch_proposals(
+                    self._reconcile_actionable_gap_followups(result, branch)
+                    self._merge_coverage(tuple(output["coverage"]), result)
+                    self._project_absence_ledger(result)
+                    self._challenge_thin_searches(result)
+                    added = self._merge_branch_proposals(
                     tuple(output["branch_proposals"]),
                     branch,
                     result,
@@ -2922,7 +4089,13 @@ class ResearchController:
                     if input_requests
                     else self._terminal_branch_status(output, result, branch)
                 )
-                branch.stop_reason = str(output["stop_reason"])
+                if moved_to_sibling and not input_requests:
+                    branch.status = "MERGED"
+                    branch.stop_reason = (
+                        "Reassigned mission merged on the sibling that already had claims."
+                    )
+                else:
+                    branch.stop_reason = str(output["stop_reason"])
                 branch.next_possible_step = next(
                     (
                         gap["exact_action"]
@@ -2938,6 +4111,7 @@ class ResearchController:
                     "stop_reason": output["stop_reason"],
                     "branch_status": branch.status,
                 }
+                self._record_required_tool_outcome(result, branch, attempt)
                 result.staged_results.pop(attempt.attempt_id, None)
                 self._emit(
                     "branch_merged",
@@ -3507,12 +4681,97 @@ class ResearchController:
             "attempt", ResearchController._attempt_identity_key(result, branch, ordinal)
         )
 
+    @staticmethod
+    def _prior_attempt_is_empty_end_turn(
+        result: ControllerResult, attempt: DynamicAttempt
+    ) -> bool:
+        if not attempt.retry_of_attempt_id:
+            return False
+        previous = next(
+            (
+                item
+                for item in result.attempts
+                if item.attempt_id == attempt.retry_of_attempt_id
+            ),
+            None,
+        )
+        if previous is None:
+            return False
+        return _receipt_is_empty_cli_end_turn(previous.receipt)
+
+    def _assigned_off_lot_retry_step(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        receipt: Any,
+    ) -> str | None:
+        """Retry text when the attempt only fetched URLs outside the lot."""
+
+        audit = getattr(receipt, "assigned_fetch_audit", None)
+        if audit is None and isinstance(receipt, Mapping):
+            audit = receipt.get("assigned_fetch_audit")
+        if not isinstance(audit, Mapping):
+            return None
+        dropped = [
+            str(item) if isinstance(item, str) else str(item.get("url") or "")
+            for item in (audit.get("dropped_off_lot") or [])
+        ]
+        dropped = [item for item in dropped if item]
+        if not dropped:
+            return None
+        if audit.get("kept_in_lot") or audit.get("pagination_continuations"):
+            return None
+        assigned = [str(item) for item in (audit.get("assigned_urls") or []) if item]
+        self._remember_seed_urls(result, branch.branch_id, assigned)
+        return assigned_off_lot_retry_instruction(dropped, assigned)
+
+    def _empty_lens_strategy_step(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        receipt: Any,
+    ) -> str:
+        """In-cap retry text: seed a search, or emit from URLs already retrieved.
+
+        The classifier's bare WebSearch nag is not this text. Issue #184.
+        """
+
+        if _tool_receipt_rows(receipt):
+            off_lot = self._assigned_off_lot_retry_step(result, branch, receipt)
+            if off_lot is not None:
+                return off_lot
+            self._remember_seed_urls(
+                result, branch.branch_id, _result_urls_from_receipt(receipt)
+            )
+            return EMPTY_RETRY_FROM_RETRIEVED_INSTRUCTION
+        self._remember_seed_urls(result, branch.branch_id, [])
+        opened = [
+            item
+            for item in result.attempts
+            if item.branch_id == branch.branch_id
+        ]
+        queries = self._starter_queries(result, branch)
+        binding = result.roster_bindings.get(branch.branch_id) or {}
+        policy = result.request.get("tool_policy")
+        allowed = resolve_allowed_native_tools(
+            TOOL_CONTRACT_WEB,
+            policy if isinstance(policy, Mapping) else None,
+            member_id=str(binding["member_id"]) if binding.get("member_id") else None,
+        )
+        tool = retry_search_tool(allowed, self._member_mission(result, branch), queries)
+        if len(opened) >= 2 and all(
+            _receipt_tool_count(item.receipt) == 0 for item in opened
+        ):
+            return fresh_session_tool_instruction(queries, tool)
+        return seeded_retry_instruction(queries, tool)
+
     def _new_attempt(
         self,
         result: ControllerResult,
         branch: DynamicBranch,
         *,
         retry_of_attempt_id: str | None = None,
+        resume_prior_session: bool = False,
     ) -> DynamicAttempt:
         if branch.branch_id == ROSTER_ROOT_BRANCH_ID:
             raise ControllerError(
@@ -3543,10 +4802,29 @@ class ResearchController:
             ),
             None,
         )
-        # CLIENT_SELECTED uses per-attempt isolation homes; --resume against the
-        # prior session_id routinely fails locally. Carry owner answers via
-        # research_inputs on a fresh session instead.
-        # LEGACY_DYNAMIC SINGLE still resumes the principal session.
+        effective_retry_of = retry_of_attempt_id or (
+            last_on_branch.attempt_id
+            if last_on_branch is not None
+            and self._is_contract_retry_miss(last_on_branch)
+            else None
+        )
+        # Isolation home/config is shared and immutable; only the leader socket
+        # is per attempt. Issue #211: every empty-lens retry after the first
+        # resumes that session. Reassignment stays on a fresh session.
+        # SOURCE_PARENT_MISSING, cancelled, and timeout stay fresh too.
+        # Cross-branch ids never mix. LEGACY_DYNAMIC still reuses a live
+        # branch session.
+        reuse_empty_session = (
+            result.selection_mode == "CLIENT_SELECTED"
+            and last_on_branch is not None
+            and not str(branch.next_possible_step or "").startswith(
+                ("Reassigned mission:", "Open a new session.")
+            )
+            and (
+                resume_prior_session
+                or (last_on_branch.outcome or {}).get("code") in EMPTY_LENS_RETRY_CODES
+            )
+        )
         branch_session = None
         if (
             result.selection_mode != "CLIENT_SELECTED"
@@ -3579,6 +4857,8 @@ class ResearchController:
                 if branch_session is not None
                 else principal_session
                 if reuse_legacy_single
+                else last_on_branch.session_id
+                if reuse_empty_session and last_on_branch is not None
                 else str(
                     uuid.uuid5(
                         uuid.NAMESPACE_URL,
@@ -3599,17 +4879,7 @@ class ResearchController:
                 else "principal"
             ),
             topology_mode=result.route_mode,
-            retry_of_attempt_id=(
-                retry_of_attempt_id
-                or (
-                    last_on_branch.attempt_id
-                    if (
-                        last_on_branch is not None
-                        and self._is_contract_retry_miss(last_on_branch)
-                    )
-                    else None
-                )
-            ),
+            retry_of_attempt_id=effective_retry_of,
             idempotency_key=_safe_id("attempt-key", f"{result.run_id}:{branch.branch_id}:{ordinal}"),
         )
         self._bind_professional_profile(result, branch, attempt)
@@ -3618,6 +4888,10 @@ class ResearchController:
         branch.updated_at = _utc_now()
         branch.physical_attempts += 1
         result.attempts.append(attempt)
+        if str(branch.next_possible_step or "").startswith("Reassigned mission:"):
+            result.telemetry.setdefault("reassignment_attempt_by_branch", {})[
+                branch.branch_id
+            ] = attempt.attempt_id
         return attempt
 
     def _bind_professional_profile(
@@ -3862,6 +5136,10 @@ class ResearchController:
             result.profile_selections.append(selection_record)
         attempt.role = "professional"
         attempt.profile_ref = dict(profile_ref)
+        # Issue #270: roster delivery checks these against the calls each lens made.
+        required = sorted(str(name) for name in snapshot.get("required_tools") or ())
+        if required:
+            result.telemetry.setdefault("required_tools_by_branch", {})[branch.branch_id] = required
         self._emit(
             "profile_bound",
             {
@@ -4165,9 +5443,11 @@ class ResearchController:
                 self._validate_source_graph(
                     source_index, result.source_aliases, roots=roots
                 )
-        except ControllerError as exc:
-            if exc.code == "SOURCE_GRAPH_CYCLE":
-                _restore_source_merge()
+        except ControllerError:
+            # A rejected batch must not leave the nodes it appended. A later
+            # lens retry copies result.sources into its prompt and cites those
+            # ids; the parent then exists only on the failed attempt (#238).
+            _restore_source_merge()
             raise
         return added
 
@@ -4873,6 +6153,11 @@ class ResearchController:
                     if branch.proposed_by
                     else {}
                 ),
+                **(
+                    {"verification_of": result.run_id}
+                    if verification_branch_id(branch.branch_id)
+                    else {}
+                ),
                 "new_source_ids": [
                     str(item["source_id"])
                     for item in sources_by_branch.get(branch.branch_id, [])
@@ -5013,6 +6298,10 @@ class ResearchController:
                 "budget_stop_reason",
                 "stopped_by_budget",
                 "budget_counted_attempt_ids",
+                "empty_retry_seed_urls",
+                "seeded_source_counts",
+                "lost_member_reassigned_to",
+                "required_tools_by_branch",
             )
             if isinstance(result.telemetry, Mapping) and key in result.telemetry
         }
@@ -5526,6 +6815,266 @@ class ResearchController:
         branch_index[branch_id] = child
         result.roster_bindings[branch_id] = binding
         return child
+
+    def _verification_pre_snapshot(self, result: ControllerResult) -> dict[str, Any]:
+        from .eval_gate import metrics_from_parts
+        from .proposition_identity import summarize_propositions
+        from .source_origin import web_url_discovery_metrics
+
+        claim_ids = [
+            str(row.get("claim_id"))
+            for row in result.claims
+            if isinstance(row, Mapping) and row.get("claim_id")
+        ]
+        metrics = metrics_from_parts(
+            contract_emitted=True,
+            claims=result.claims,
+            evidence=result.evidence,
+            sources=result.sources,
+            published_claim_ids=claim_ids,
+            ledger_revisions=result.ledger_revisions,
+            unique_propositions=int(
+                summarize_propositions(result).get("unique_propositions") or 0
+            ),
+        )
+        discovery = web_url_discovery_metrics(result.sources)
+        metrics["n_web_exclusive"] = int(discovery.get("n_web_exclusive") or 0)
+        return metrics
+
+    def _maybe_plan_verification_wave(
+        self,
+        result: ControllerResult,
+        branch_index: dict[str, DynamicBranch],
+        source_index: dict[str, dict[str, Any]],
+    ) -> None:
+        if result.selection_mode != "CLIENT_SELECTED":
+            return
+        if not request_verification_enabled(result.request):
+            return
+        block = result.verification
+        if isinstance(block, Mapping) and block.get("planned"):
+            return
+        pending = [
+            branch
+            for branch in result.branches
+            if self._branch_is_runnable(result, branch)
+            and not verification_branch_id(branch.branch_id)
+        ]
+        if pending:
+            return
+        pin = result.request.get("verification")
+        if not isinstance(pin, Mapping):
+            return
+        discovery_profiles = {
+            str(member.get("profile_id") or "")
+            for member_id, member in result.roster_bindings.items()
+            if not verification_branch_id(member_id)
+            and isinstance(member, Mapping)
+        }
+        if str(pin.get("profile_id") or "") in discovery_profiles:
+            raise ControllerError(
+                "VERIFIER_PROFILE_NOT_DISTINCT",
+                "verification.profile_id must differ from discovery roster profiles",
+            )
+        member = {
+            "member_id": "verifier",
+            "profile_id": pin["profile_id"],
+            "profile_version": pin["profile_version"],
+            "profile_content_sha256": pin["profile_content_sha256"],
+        }
+        snapshot = self._resolve_roster_snapshot(member)
+        sample = sample_propositions(
+            result.claims,
+            result.evidence,
+            sources=result.sources,
+            max_claims=int(pin["sample"]["max_claims"]),
+        )
+        chunked = chunk_batches(
+            sample["selected"],
+            max_claims_per_attempt=int(pin["budget"]["max_claims_per_attempt"]),
+            max_attempts=int(pin["budget"]["max_attempts"]),
+        )
+        skipped: dict[str, int] = {}
+        if sample["unsampled"]:
+            skipped["over_sample"] = len(sample["unsampled"])
+        if chunked["over_budget"]:
+            skipped["over_budget"] = len(chunked["over_budget"])
+        planned_rows: list[dict[str, Any]] = []
+        batches_meta: list[dict[str, Any]] = []
+        for index, batch in enumerate(chunked["batches"]):
+            child = self._plan_verification_branch(
+                result, branch_index, snapshot, batch, index
+            )
+            claim_ids = [str(row["claim_id"]) for row in batch]
+            batches_meta.append({"branch_id": child.branch_id, "claim_ids": claim_ids})
+            planned_rows.extend(dict(row) for row in batch)
+            self._emit(
+                "verification_planned",
+                {
+                    "branch_id": child.branch_id,
+                    "claim_ids": claim_ids,
+                    "wave_index": index,
+                },
+            )
+        if not chunked["batches"]:
+            self._emit("verification_skipped", {"reason": "empty_sample"})
+        unsampled_ids = list(sample["unsampled_claim_ids"]) + list(
+            chunked["over_budget_claim_ids"]
+        )
+        result.verification = {
+            "mode": "adversarial",
+            "algorithm": sample["algorithm"],
+            "planned": True,
+            "profile_id": pin["profile_id"],
+            "sample": {
+                "max_claims": sample["max_claims"],
+                "universe_size": sample["universe_size"],
+                "selected_claim_ids": [row["claim_id"] for row in planned_rows],
+                "selected_proposition_ids": [
+                    row["proposition_id"] for row in planned_rows
+                ],
+                "unsampled_claim_ids": unsampled_ids,
+            },
+            "budget": dict(pin["budget"]),
+            "batches": batches_meta,
+            "pre_verification": self._verification_pre_snapshot(result),
+            "attempts": {
+                "planned": len(chunked["batches"]),
+                "executed": 0,
+                "skipped_by_reason": skipped,
+            },
+            "sampled_rows": planned_rows,
+        }
+
+    def _plan_verification_branch(
+        self,
+        result: ControllerResult,
+        branch_index: dict[str, DynamicBranch],
+        snapshot: Mapping[str, Any],
+        batch: Sequence[Mapping[str, Any]],
+        index: int,
+    ) -> DynamicBranch:
+        branch_id = _safe_id("branch", f"verification:{result.run_id}:{index}")
+        objective = pack_batch_objective(batch)
+        binding = {
+            "member_id": f"verifier-{index}",
+            "profile_id": snapshot["profile_id"],
+            "profile_version": snapshot["version"],
+            "profile_content_sha256": snapshot["content_sha256"],
+            "mission": snapshot["mission"],
+            "focus": objective,
+            "starter_queries": ["refute retained claims against sources"],
+            "lens_origin": "verification",
+            "sharpened": True,
+        }
+        parent = next(
+            branch
+            for branch in result.branches
+            if branch.branch_id == ROSTER_ROOT_BRANCH_ID
+        )
+        child = DynamicBranch(
+            branch_id=branch_id,
+            parent_branch_id=parent.branch_id,
+            capability=str(snapshot["capability"]),
+            objective=objective,
+            status="PENDING",
+            source_ids=tuple(parent.source_ids),
+            rationale="Optional adversarial verification wave.",
+            idempotency_key=_safe_id("branch-key", f"{result.run_id}:{branch_id}"),
+        )
+        result.branches.append(child)
+        branch_index[branch_id] = child
+        result.roster_bindings[branch_id] = binding
+        self._emit("branch_created", child.to_dict())
+        return child
+
+    def _finalize_verification(self, result: ControllerResult) -> None:
+        if not request_verification_enabled(result.request):
+            result.verification = {"mode": "off"}
+            return
+        block = result.verification
+        if not isinstance(block, Mapping) or not block.get("planned"):
+            result.verification = {
+                "mode": "adversarial",
+                "planned": False,
+                "verdicts": [],
+                "survival": survival_block([], retained=len(result.claims)),
+                "attempts": {
+                    "planned": 0,
+                    "executed": 0,
+                    "skipped_by_reason": {"not_planned": 1},
+                },
+            }
+            return
+        rows_by_id = {
+            str(row["claim_id"]): dict(row)
+            for row in (block.get("sampled_rows") or [])
+            if isinstance(row, Mapping) and row.get("claim_id")
+        }
+        results_by_claim: dict[str, dict[str, Any]] = {}
+        known_source_ids: set[str] = set()
+        failed: list[str] = []
+        failed_reason = "verifier_attempt_failed"
+        executed = 0
+        for meta in block.get("batches") or []:
+            if not isinstance(meta, Mapping):
+                continue
+            branch_id = str(meta.get("branch_id") or "")
+            claim_ids = [str(item) for item in (meta.get("claim_ids") or [])]
+            attempts = [
+                attempt for attempt in result.attempts if attempt.branch_id == branch_id
+            ]
+            if not attempts:
+                failed.extend(claim_ids)
+                continue
+            attempt = attempts[-1]
+            if attempt.status == "COMPLETED":
+                executed += 1
+                output = result.attempt_outputs.get(attempt.attempt_id) or {}
+                results_by_claim.update(results_by_claim_from_output(output))
+                if isinstance(output, Mapping):
+                    for source in output.get("sources") or []:
+                        if not isinstance(source, Mapping) or not source.get("source_id"):
+                            continue
+                        if source.get("access_state") == "retrieved":
+                            known_source_ids.add(str(source["source_id"]))
+            else:
+                failed.extend(claim_ids)
+                code = (attempt.outcome or {}).get("code")
+                if code == TOOL_POLICY_VIOLATION:
+                    failed_reason = "verifier_tool_policy"
+        sampled = []
+        for meta in block.get("batches") or []:
+            if not isinstance(meta, Mapping):
+                continue
+            for claim_id in meta.get("claim_ids") or []:
+                row = rows_by_id.get(str(claim_id))
+                if row is not None:
+                    sampled.append(row)
+        verdicts = attach_verification_classes(
+            map_verdicts(
+                sampled,
+                results_by_claim=results_by_claim,
+                failed_claim_ids=failed,
+                failed_reason=failed_reason,
+                known_source_ids=known_source_ids,
+            ),
+            evidence=result.evidence,
+            sources=result.sources,
+        )
+        retained = int(
+            (block.get("sample") or {}).get("universe_size") or len(result.claims)
+        )
+        unsampled = len((block.get("sample") or {}).get("unsampled_claim_ids") or [])
+        mutable = dict(block)
+        mutable["verdicts"] = verdicts
+        mutable["survival"] = survival_block(
+            verdicts, retained=retained, unsampled=unsampled
+        )
+        mutable["attempts"] = dict(mutable.get("attempts") or {})
+        mutable["attempts"]["executed"] = executed
+        mutable.pop("sampled_rows", None)
+        result.verification = mutable
 
     @staticmethod
     def _branch_signature(capability: str, objective: str, source_ids: tuple[str, ...]) -> str:

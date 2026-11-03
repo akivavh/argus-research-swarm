@@ -1,34 +1,52 @@
+<!-- mcp-name: io.github.akivavh/argus-research-swarm -->
 # Argus Research Swarm
 
-[![CI](https://github.com/akivavh/argus-research-swarm/actions/workflows/ci.yml/badge.svg)](https://github.com/akivavh/argus-research-swarm/actions/workflows/ci.yml)
+A local, source-first research runtime that your coding agents call over MCP or the CLI. Workers are Grok CLI sessions on the Grok subscription you already have.
+
+**Requires:** Python 3.11–3.14, [uv](https://docs.astral.sh/uv/), and an authenticated Grok CLI. Windows-first; POSIX paths are documented beside each Windows example.
+
+**Limits:** Grok CLI workers only; a Grok subscription or API key ([Grok Build](https://docs.x.ai/build/overview)); no other provider; Windows-first. `/deep-research` is a related first-party workflow whose output Argus does not replace but can retain and verify.
+
+- **Sealed evidence.** Source bytes stay hashed; `verify_run` reports `seal_digest_state: MATCHED` ([After start](docs/operating-model.md#after-start)).
+- **Presets park before spend.** A missing owner input stays `WAITING_FOR_INPUT` with no provider call ([Team presets](docs/operating-model.md#team-presets)).
+- **Ceiling at intake.** `usage_budget` is estimated before start and closed on `final/run-receipt.v1.json` ([Sizing a run](docs/operating-model.md#sizing-a-run)).
+
+For developers running Claude Code or Codex who want a sealed run, not a chat transcript.
+
+```jsonc
+{
+  "mcpServers": {
+    "argus": {
+      "command": "research-swarm",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+No `env` block is required. Auth defaults to the credential from `grok login`, and the isolation root defaults to a per-interpreter directory under the Argus data root. Set `RESEARCH_SWARM_GROK_AUTH_PATH` or `RESEARCH_SWARM_GROK_ISOLATION_ROOT` only to override those paths. [Quickstart (MCP, 10 minutes)](#quickstart-mcp-10-minutes).
+
+## What the runtime does
 
 ![Argus Panoptes — watcher of sources](assets/poster.png)
 
-Argus Panoptes — watcher of sources. Verify the decided. Discover the unseen.
+The poster is Argus Panoptes, watcher of sources.
 
 `research-swarm` is a local, durable, source-first research runtime. Any MCP or CLI client — Claude Code, Codex, Cursor, or the command line — drives the same controller, catalog, and archive. Plugins and skills are adapters, not the product.
 
 One swarm, four modes, source-first:
 
-| Mode | Role |
-| --- | --- |
-| **SINGLE** | One lens, one report |
-| **BATCHES** | One task, split into declared lots in parallel; a synthesis step reasons over all lots |
-| **PANEL** | Same material, different lenses on a frozen topology |
-| **AUTO** | Discovery: the run grows itself (Python API opt-in; MCP/CLI pin a roster) |
+| Mode | Role | Reachable from |
+| --- | --- | --- |
+| **SINGLE** | One lens, one report | MCP, CLI, and the Python API |
+| **BATCHES** | One task, split into declared lots in parallel; a synthesis step reasons over all lots. `lots` are required (`LOTS_REQUIRED`, #181) | MCP, CLI, and the Python API |
+| **PANEL** | Same material, different lenses on a frozen topology | MCP, CLI, and the Python API |
+| **AUTO** | Discovery: the run grows itself | Python API only (opt-in); MCP and CLI pin a roster |
 
-Which of those to pick, in what order, and what the choice means — including
-that MCP/CLI starts pin a roster **topology**, that AUTO-as-growth is
-not on those surfaces, and that `chosen_max_concurrency` does not cap a
-CLIENT_SELECTED wave — is [docs/operating-model.md](docs/operating-model.md).
-The self-improvement loop and its offline/live metric gate are
-[Self-improvement loop](docs/operating-model.md#self-improvement-loop).
-The wave itself is [Concurrency](docs/operating-model.md#concurrency).
-Do not reconstruct it from `controller.py`.
+MCP and CLI clients select SINGLE, BATCHES, or PANEL. Order, mismatch, concurrency, and engine-owned AUTO are in [docs/operating-model.md](docs/operating-model.md).
 
 Social posts and community content can open a lead. They are never enough authority for a claim about the world. If a reference cannot be followed, the run keeps the gap, the cause, and the next possible step. It does not invent a close.
 
-## What the runtime does
 
 ```text
 question / signal / URL
@@ -59,9 +77,39 @@ Four principles:
 
 A sealed contract freezes the terminal artifact. Absence is recorded in the ledger instead of being papered over. Branch genealogy keeps one logical branch, one physical attempt, and one reusable specialist profile as distinct entities. Profiles are versioned, hash-pinned, with provenance and a usage ledger; an external catalog is seed material, not the short path.
 
+## Team presets
+
+A preset is a frozen roster plus a request skeleton for one topology (currently PANEL), and "team" in `team-preset.v1` is unrelated to the TEAM topology ([issue #60](https://github.com/akivavh/argus-research-swarm/issues/60)).
+
+It expands at intake into an exact `roster.v2` and a full request: four lenses, standing constraints, a 10 M token ceiling, an owner-input questionnaire, and a brief-shaped deliverable. The sealed `request.v1.json` records `preset.preset_id`, `preset.version` and `preset.content_sha256`.
+
+Shipped presets: `everyday-decision` (a purchase: constraints, live prices, cost, verifier); `source-first-question` (primary sources and dated community reports); `capability-audit` (what a named tool can do beyond current usage); `option-comparison` (named options for one purpose); `contract-dispute` (a consumer-contract dispute: statutes and regulator pages, the provider's own terms, dated user outcomes, and a verifier that opens the provider's primary document before accepting a third-party claim).
+
+```bash
+research-swarm presets list
+research-swarm presets show everyday-decision
+
+research-swarm start --preset everyday-decision --question "..." \
+  --owner-input budget="50 EUR" --owner-input location=Germany \
+  --owner-input constraints=Standard --owner-input as_of=2026-09-06 \
+  --idempotency-key <fresh-key>
+
+research-swarm estimate --preset everyday-decision --question "..."
+```
+
+MCP: `list_presets`, `get_preset`, and `start_research(request, idempotency_key, preset="everyday-decision", owner_inputs={...})`. Missing required owner inputs without `--per-case` park the run in `WAITING_FOR_INPUT` before any provider call (`OWNER_INPUT`); `--per-case` dispatches immediately and each missing fact becomes a constraint to answer per case. Losing a non-substitutable preset member after the empty-lens cap parks `PARTIAL_ROSTER` (`accept_partial` or `retry_member`); without a preset the run seals `COMPLETED` with `roster_delivery` and a `ROSTER PARTIALLY DELIVERED` banner. A follow-up turn is `research-swarm continue` / `continue_research` with the prior record. Omitting the ceiling inherits the parent run's explicit `max_total_tokens` in full (not the unused remainder); `continue --max-total-tokens` sets another ceiling and the response warns when the parent's explicit ceiling is not carried.
+
+Author a new preset from [`templates/team-preset.template.json`](templates/team-preset.template.json). Details: [docs/operating-model.md](docs/operating-model.md#team-presets).
+
+## Empty-lens retries
+
+A lens that stops after one turn, returns a plan with no tool receipts, or uses tools and still returns no claims, no gaps, and no retrieved sources is not a finished title, whatever `stop_reason` says. A gap is the explicit nothing-to-report; the title is not. The controller retries that member up to a sealed cap of 5 attempts. The first attempt opens the session. The second attempt resumes the same session. After that cap, a team preset parks `PARTIAL_ROSTER`. A zero-tool plan resumes once, with a host search call of the first starter query that does not depend on the profile; the other starter queries follow as separate calls and the lens then continues its mission. The call is XSearch when the member cannot call WebSearch, or when its mission or starter queries start from X (`x.com`, `twitter`, `from:`, `min_faves:` and similar operators); otherwise WebSearch. If that resume is still empty, later attempts open a new session whose user message is only that call. A preset that is still empty on the fifth attempt reassigns onto a sibling and parks `PARTIAL_ROSTER` if that attempt is also empty. An empty payload that did use tools, on a roster without a preset, still spends the fifth attempt as a reassignment onto a sibling: the new claims are credited to that sibling (`owner_branch_id`), and `roster_delivery` still counts the original member as merged when its branch status is MERGED. The run's usage ceiling is unchanged. The receipt still reports `initial_phase_empty_by_profile_id`.
+
+A merged lens that never called one of its profile's `required_tools` is delivered but not complete: `roster_delivery.required_tool_misses` lists it with code `REQUIRED_TOOL_NOT_USED` and the missing tools, `roster_delivery.complete` excludes it, and `report.md`, the brief and `get_research` (`required_tool_notice`) name each lens and tool.
+
 ## Requirements
 
-Python 3.11–3.14, [`uv`](https://docs.astral.sh/uv/), and an authenticated Grok CLI. The runtime asks for `grok-4.6`; the locally observed backend is recorded separately and is not a silent fallback.
+Python 3.11–3.14, [`uv`](https://docs.astral.sh/uv/), and an authenticated Grok CLI. Windows is the primary operating system; POSIX (Linux and macOS) is supported with the path forms in Setup and MCP. CI runs the suite on `ubuntu-latest` and `windows-latest`, Python 3.13 ([.github/workflows/ci.yml](.github/workflows/ci.yml)). macOS is not in that matrix. The runtime asks for `grok-4.6`; the locally observed backend is recorded separately and is not a silent fallback.
 
 ## Security model
 
@@ -81,31 +129,38 @@ the read-only sandbox is unchanged.
 
 ## Install
 
+PyPI, available after the first release:
+
+```bash
+uv tool install research-swarm
+```
+
+From a checkout:
+
 ```bash
 uv sync --extra test
 ```
 
-Or install the CLI as a tool:
+Or install the CLI as a tool from this checkout:
 
 ```bash
 uv tool install .
 ```
 
-The archive lives at `%LOCALAPPDATA%\ResearchSwarm` on Windows, or `$XDG_DATA_HOME/research-swarm` / `~/.local/share/research-swarm` elsewhere. Override with `RESEARCH_SWARM_ROOT`.
+From a checkout, the interpreter is `.venv\Scripts\python.exe` on Windows and `.venv/bin/python` on POSIX.
+
+The archive lives at `%LOCALAPPDATA%\ResearchSwarm` on Windows, or `$XDG_DATA_HOME/research-swarm` / `~/.local/share/research-swarm` on POSIX. Override with `RESEARCH_SWARM_ROOT`.
 
 ## Setup
 
-Live Grok workers need two environment variables. MCP clients such as Codex
-register the server as `command` + `args` only; they do not inherit a custom
-`env` block unless you add one. Export these in the process that launches
-`research-swarm mcp` (or in the shell before `research-swarm start`):
+Live Grok workers resolve two paths. When the variables are unset, `RESEARCH_SWARM_GROK_AUTH_PATH` defaults to the credential from `grok login` and `RESEARCH_SWARM_GROK_ISOLATION_ROOT` defaults to `<data-root>/isolation/default-<token>`. The token hashes the interpreter and the checkout (`repo_root`) that seal `config.toml`, so two interpreters, or two checkouts that share one interpreter, do not share one home. A directory already sealed as `default-<interpreter-hash>` keeps serving the checkout in that file; it is not rewritten. The data root is `%LOCALAPPDATA%\ResearchSwarm` on Windows and `$XDG_DATA_HOME/research-swarm` or `~/.local/share/research-swarm` on POSIX. `RESEARCH_SWARM_ROOT` overrides that root. Set either variable to replace its default.
 
-| Variable | What it is |
-| --- | --- |
-| `RESEARCH_SWARM_GROK_ISOLATION_ROOT` | A writable directory the engine seals as the worker home. It is not your interactive Grok config. |
-| `RESEARCH_SWARM_GROK_AUTH_PATH` | A **reference** to the Grok credential file. Authentication bytes are never copied or serialized; Grok's credential manager consumes the path. |
+| Variable | What it is | Windows default | POSIX default |
+| --- | --- | --- | --- |
+| `RESEARCH_SWARM_GROK_ISOLATION_ROOT` | A writable directory the engine seals as the worker home. It is not your interactive Grok config. | `%LOCALAPPDATA%\ResearchSwarm\isolation\default-<hash>` | `$HOME/.local/share/research-swarm/isolation/default-<hash>` |
+| `RESEARCH_SWARM_GROK_AUTH_PATH` | A **reference** to the Grok credential file. Authentication bytes are never copied or serialized; Grok's credential manager consumes the path. | `%USERPROFILE%\.grok\auth.json` | `$HOME/.grok/auth.json` |
 
-Without both, intake rejects the request with `MISSING_ISOLATION_CONFIG` before a run exists. `research-swarm doctor` checks the binary, the auth reference, and that the isolation root is writable.
+`research-swarm doctor` reports which values are defaults and which are explicit. When the default credential is not a regular file, doctor fails and names that path, and intake rejects the start with `MISSING_ISOLATION_CONFIG` before a run exists.
 
 Git worktrees: launch from the checkout that should run. The detached supervisor inherits that cwd (`Win32_Process.Create` `CurrentDirectory` on Windows) so `python -m research_swarm` does not silently pick up the editable install's tree. If the supervisor's engine identity does not match the snapshot sealed at creation, the run stays `QUEUED` with `ENGINE_IDENTITY_MISMATCH`. Details: [docs/operating-model.md](docs/operating-model.md#worktrees-and-the-editable-install).
 
@@ -131,9 +186,11 @@ research-swarm artifacts RUN_ID
 research-swarm verify RUN_ID
 ```
 
-`start` requires `--roster`: the exact resolved `roster.v2` JSON (object, `@path`, or `-` for stdin; sealed `roster.v1` documents still start). Grok is research-only and cannot invent the roster. Default catalog flow: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start` with that roster. Imported catalogs are seed material. There is no `research-swarm resolve-roster` verb; produce the roster through MCP or by assembling roster JSON. Owner/admin profile verbs live under `research-swarm profiles` (`register`, `import-candidate`, `import-candidate-bundle`, `adapt`, `normalize`) and are never MCP tools. `profiles normalize` rewrites a live registry that a pre-#72 engine rehashed; see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#panel_invalid--profile_invalid). What each catalog step *means* is [docs/operating-model.md](docs/operating-model.md).
+POSIX local source: `--local-source "/path/to/audit.canvas"`.
 
-The request form is `"local_sources": ["C:\\path\\to\\audit.canvas"]`; the CLI
+`start --preset` is the one-call path. Without a preset, `start` requires `--roster`: the exact resolved `roster.v2` JSON (object, `@path`, or `-` for stdin; sealed `roster.v1` documents still start). Grok is research-only and cannot invent the roster. There is no `research-swarm resolve-roster` verb; produce that roster with `research-swarm mcp --advanced` ([Advanced roster authoring](#advanced-roster-authoring)) or by assembling roster JSON. Owner/admin profile verbs live under `research-swarm profiles` (`register`, `import-candidate`, `import-candidate-bundle`, `adapt`, `normalize`) and are never MCP tools. `profiles normalize` rewrites a live registry that a pre-#72 engine rehashed; see [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#panel_invalid--profile_invalid). What each catalog step *means* is [docs/operating-model.md](docs/operating-model.md).
+
+The request form is `"local_sources": ["C:\\path\\to\\audit.canvas"]` on Windows and `"local_sources": ["/path/to/audit.canvas"]` on POSIX; the CLI
 flag `--local-source` is repeatable. Supported audit formats include `.canvas`,
 `.md`, `.json`, and `.pdf` (PDF text extraction is not OCR). The worker prompt
 budget is bytes of canonical text the host embeds, not the file's container
@@ -148,6 +205,9 @@ in prose, including runtime outputs such as `report.md`, are not locators.
 **BATCHES** splits a large task into **declared lots** — causal groups the
 launcher understands (a session plus the subagents it spawned, a PR plus its
 thread). Each worker receives only its lot; retries do not see sibling claims.
+A BATCHES roster without `lots` is rejected at intake (`LOTS_REQUIRED`),
+including web retrieval with no local files; each lot must declare `seed_urls`
+or local documents.
 The worker ceiling is the grok-4.6 input budget of **475 424 tokens** (the
 `[input_too_large]` figure observed 2026-08-28/29), counting per-file wrapping
 rather than content bytes alone. A lot that does not fit fails at intake
@@ -156,7 +216,12 @@ by bytes.
 
 A lot worker is `ASSIGNED` when the lot lists `seed_urls` (fetch those URLs,
 no search) and `NONE` when `seed_urls` is empty — no tools, typical of an
-all-local lot. Synthesis is always `NONE`. SINGLE and PANEL use `NONE` the
+all-local lot. Each ASSIGNED invocation passes `--allow WebFetch(domain:<host>)`
+for the lot's hosts and `--deny WebFetch(*)`. Off-lot WebFetch that still
+happens is dropped from evidence, not a fatal attempt; a paginated
+continuation of an assigned URL (same origin and path, same query plus
+`cursor` / `page`) counts as in-lot. Unexpected retrieval tools (WebSearch,
+XSearch, MCP) still fail the attempt. Synthesis is always `NONE`. SINGLE and PANEL use `NONE` the
 same way when the run has local files and empty `seed_urls`. After every lot
 finishes, a synthesis worker reasons over the combined ledger — unifying
 agreements and naming contradictions — instead of concatenating summaries.
@@ -166,14 +231,52 @@ frozen topology.
 
 Other CLI verbs: `provide-input`, `resume`, `continue`, `cancel`, `read-artifact`.
 
+### Bulk harvest from X and YouTube
+
+`harvest-x` and `harvest-youtube` collect raw material at volume, outside the research loop. They need the media extra (`uv sync --extra media`: yt-dlp, and faster-whisper for the opt-in local transcription).
+
+```bash
+research-swarm harvest-x --query '"claude code" hooks' --since 2026-10-01 --until 2026-10-28 --max-searches 600
+research-swarm harvest-youtube --query "claude code hooks" --max-videos 20
+research-swarm harvest-youtube --url https://www.youtube.com/watch?v=VIDEO_ID
+```
+
+- **X:** Grok's X search returns at most 10 posts per call, so the range is cut into one-hour windows (`--window-hours`) and each window is paged with `max_id` until two searches in a row return nothing new. Six searches go in one Grok call. Every post ID is checked against `api.fxtwitter.com` and kept only if it exists and falls inside its window, so an invented ID never enters the corpus. `--max-searches` caps the Grok searches.
+- **Per post:** full text, links, quote, metrics; photos are read by Grok (verbatim text plus a short description, four per call) and the image file is deleted once read. X publishes no transcripts, so videos are not downloaded: `media.jsonl` records them as `skipped`. `--transcribe-videos` opts in to downloading and transcribing them locally with faster-whisper (`--whisper-model` picks the size); each file is deleted after transcription and clips without sound are recorded as `no_audio`. Links are followed: X links become posts, YouTube links get the platform transcript, other pages go through the host fetcher (private networks blocked) and are stored as text. `--posts-only` stops after the posts.
+- **YouTube:** only the transcript YouTube already publishes, one track per video (manual, then the automatic `-orig` track whose base language matches the video's, so an auto-dubbed video never yields a dubbed track; a lone `-orig` track is taken as the original); nothing is downloaded. `videos.jsonl` records the caption key in `transcript_track`. A video without such a track is recorded as `skipped`. `--whisper` opts in to transcribing its audio locally from a temporary file.
+- **Output:** `<root>/harvests/<id>/` holds `posts.jsonl`, `media.jsonl`, `links.jsonl`, `pages/`, `youtube/transcripts/` and `corpus.md`, the combined text for analysis. The default id is derived from the query and range, so repeating the same command resumes without repeating searches.
+
+## Quickstart (MCP, 10 minutes)
+
+One call, after the server is registered with `"args": ["mcp"]`:
+
+```text
+start_research(
+  request={"question": "Which maintained open-source MCP servers expose deep research to Claude Code and Codex, and what does each retain as evidence?"},
+  idempotency_key="<fresh-key>",
+  preset="everyday-decision",
+  owner_inputs={"budget": "no purchase", "location": "international", "constraints": "open-source MCP only", "as_of": "2026-09-22"}
+)
+```
+
+`list_presets` returns a one-line `use_when` for each preset. Poll `get_research(run_id)` no faster than `poll_after_ms`. A missing required owner input parks the run in `WAITING_FOR_INPUT` before any provider call; `provide_research_input` and `resume_research` continue it. `verify_run` checks the seal. On `COMPLETED`, read `final/brief.md`. Windows: `%LOCALAPPDATA%\ResearchSwarm\runs\<run_id>\final\brief.md`. POSIX: `${XDG_DATA_HOME:-$HOME/.local/share}/research-swarm/runs/<run_id>/final/brief.md`.
+
+Before that call:
+
+1. Install: `uv tool install .` from this checkout. A local interpreter is `.venv\Scripts\python.exe` on Windows and `.venv/bin/python` on POSIX.
+2. Register the server under the key `argus`, with command `research-swarm` and args `["mcp"]`. Tools then surface as `argus__start_research`. No `env` block is required.
+3. `research-swarm doctor` must pass. It reports the default credential and the per-interpreter isolation root, or names the expected credential path when that file is absent.
+
+`MISSING_ISOLATION_CONFIG` on that first call means the default credential is not a regular file. Run `grok login`, or set `RESEARCH_SWARM_GROK_AUTH_PATH` to a regular file, and use a new idempotency key.
+
 ## MCP
 
-The stdio server name is `research-swarm`. After `uv sync` or `uv tool install`:
+Register the client under the key `argus` so tools surface as `argus__start_research`. The package, the CLI, and the protocol server name stay `research-swarm`. After `uv sync` or `uv tool install`, paste this block into Claude Code or Codex. Walkthrough: [Quickstart (MCP, 10 minutes)](#quickstart-mcp-10-minutes).
 
-```json
+```jsonc
 {
   "mcpServers": {
-    "research-swarm": {
+    "argus": {
       "command": "research-swarm",
       "args": ["mcp"]
     }
@@ -181,11 +284,17 @@ The stdio server name is `research-swarm`. After `uv sync` or `uv tool install`:
 }
 ```
 
-Wire that into Claude Code, Codex, or Cursor. Same tools, same archive.
+Wire that into Claude Code, Codex, or Cursor. Same tools, same archive. To override a default, set `RESEARCH_SWARM_GROK_ISOLATION_ROOT` or `RESEARCH_SWARM_GROK_AUTH_PATH` in the server `env` block. See [Setup](#setup).
 
-MCP tools: `capabilities`, `list_profiles`, `get_profile`, `get_profile_template`, `create_profile`, `adapt_profile`, `list_panels`, `get_panel`, `create_panel`, `adapt_panel`, `resolve_roster`, `start_research`, `get_research`, `provide_research_input`, `resume_research`, `continue_research`, `cancel_research`, `list_runs`, `search_evidence`, `list_artifacts`, `read_artifact`, `verify_run`.
+MCP tools on the default server: `list_presets`, `get_preset`, `start_research`, `get_research`, `provide_research_input`, `resume_research`, `continue_research`, `verify_run`, `cancel_research`.
 
-Default catalog flow: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start_research` with the exact `roster.v2` passed separately from `research-request.v1`. Imported catalogs are seed material, not the short path. Operator meaning of that flow — mode vs topology, concurrency — is [docs/operating-model.md](docs/operating-model.md).
+`list_presets` returns a one-line `use_when` for each preset. Start with `start_research(request, idempotency_key, preset=…)`. Roster authoring is [Advanced roster authoring](#advanced-roster-authoring) (`research-swarm mcp --advanced`). Operator meaning of modes, topology, and concurrency is [docs/operating-model.md](docs/operating-model.md).
+
+## Advanced roster authoring
+
+`research-swarm mcp --advanced` adds `capabilities`, `list_profiles`, `get_profile`, `get_profile_template`, `create_profile`, `adapt_profile`, `list_panels`, `get_panel`, `create_panel`, `adapt_panel`, `resolve_roster`, `list_runs`, `search_evidence`, `list_artifacts`, and `read_artifact`. `capabilities()` names that flag as `mcp_advanced_flag`.
+
+Path when no preset fits: `get_profile_template` → `create_profile` → `resolve_roster` with explicit members and per-run focus → `start_research` with the exact `roster.v2` passed separately from `research-request.v1`. Imported catalogs are seed material, not this path. Details: [docs/operating-model.md](docs/operating-model.md).
 
 ## Papers
 
@@ -281,8 +390,11 @@ Historical 2026-09-07 same-question table:
 
 Regenerate from sealed runs (no provider call):
 
-```
+```bash
+# Windows
 python scripts/usage_table_from_sealed_runs.py --manifest scripts/data/issue138_usage_ids.json --runs-dir %LOCALAPPDATA%/ResearchSwarm/runs --historical
+# POSIX
+python scripts/usage_table_from_sealed_runs.py --manifest scripts/data/issue138_usage_ids.json --runs-dir "${XDG_DATA_HOME:-$HOME/.local/share}/research-swarm/runs" --historical
 ```
 
 Each `--run` needs `--recorded-seal` (catalog `seal_sha256`, else
@@ -301,6 +413,20 @@ uv run pytest -q
 
 ## Troubleshooting
 
+Agents consuming Argus from another project must report failures or unexpected
+behavior, including anomalies in COMPLETED runs, as an issue in this repository
+using the [issue templates](.github/ISSUE_TEMPLATE/). Attach `final/issue-packet.md`
+when present. Do not edit Argus code, configuration or sealed run artifacts to
+work around the problem. You may correct your own client; describe those changes
+and any uncertainty about the cause. Publish only authorized, redacted details;
+report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+Preset output is a deterministic English evidence ledger and brief.
+`request.deliverable` states the research goal; it does not promise a report in
+the requested language or a custom comparison structure. COMPLETED describes
+runtime completion, so read the output limitations and evidence before deciding
+whether your goal was met. No extra translation or prose generation is implied.
+
 Before the first start, [docs/operating-model.md](docs/operating-model.md)
 answers what to choose and in what order. After a failed or blocked run, every
 error code the engine emits is documented with cause and fix in
@@ -311,4 +437,4 @@ are recoverable by reprocessing a run without paying for a new one.
 
 MIT. See `LICENSE`.
 
-Specialist method bundles under `catalogs/agency-agents-candidates-v1/` are MIT derivatives of [agency-agents](https://github.com/msitarzewski/agency-agents); see that catalog's `LICENSE` and `NOTICE`.
+Specialist method bundles under `catalogs/agency-agents-candidates-v1/` are MIT derivatives of [agency-agents](https://github.com/msitarzewski/agency-agents). Aggregated notice: [catalogs/agency-agents-candidates-v1/README.md](catalogs/agency-agents-candidates-v1/README.md).

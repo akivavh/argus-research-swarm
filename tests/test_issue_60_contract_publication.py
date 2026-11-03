@@ -204,7 +204,7 @@ def test_team_board_digest_is_verified_by_existing_validator(tmp_path: Path) -> 
         row for row in document["audit"]["input_artifacts"]
         if row["path"] == TEAM_BOARD_RELATIVE_PATH
     ]
-    from scripts.shared_research_contract import _verify_artifact
+    from research_swarm.shared_research_contract import _verify_artifact
 
     artifact = document["audit"]["input_artifacts"][0]
     _verify_artifact(tmp_path, artifact, "$.audit.input_artifacts[0]")
@@ -215,7 +215,8 @@ def test_team_board_digest_is_verified_by_existing_validator(tmp_path: Path) -> 
 
 
 def _completed_team_catalog(
-    root: Path, *, topology: str = "TEAM", board_override: bytes | None = None
+    root: Path, *, topology: str = "TEAM", board_override: bytes | None = None,
+    request_mode: str | None = None,
 ):
     """Use real Catalog/Controller/Service paths with retained fixture bytes."""
     librarian, critic = _two_members()
@@ -231,7 +232,7 @@ def _completed_team_catalog(
         panel_non_substitutability_reason="Discovery and counterevidence have different methods.",
     )
     catalog = Catalog(root)
-    payload = request(mode=topology)
+    payload = request(mode=request_mode or topology)
     run = catalog.create_run(payload, owner_id="owner", client_id="client", roster=roster)
     archive = catalog.archive(run.run_id)
     lease = catalog.acquire_lease(run.run_id, "offline-finalization")
@@ -271,6 +272,9 @@ def _completed_team_catalog(
         root=catalog.root, owner_id="owner", client_id="client", catalog=catalog,
         launcher=lambda _: None,
     )
+    service._write_mode_resolution(
+        run.run_id, service._mode_resolution_note(payload, roster)
+    )
     service._finalize(run.run_id, result.state, result.to_dict(), lease.fencing_token)
     return service, catalog, run.run_id, result
 
@@ -295,6 +299,24 @@ def test_team_real_finalization_readback_and_seal(tmp_path: Path) -> None:
     assert len(contract["claims"]) == len(result.claims) == 2
     assert receipt["team_board"]["entry_count"] == 1
     assert receipt["capability_usage"]["team_topology"]["used"] is True
+    assert service.verify_run(run_id)["valid"] is True
+
+
+def test_auto_request_keeps_explicit_host_selected_team_roster(tmp_path: Path) -> None:
+    service, catalog, run_id, result = _completed_team_catalog(
+        tmp_path / "catalog", request_mode="AUTO"
+    )
+    assert result.request["mode"] == "AUTO"
+    assert result.selection_mode == "CLIENT_SELECTED"
+    assert result.executed_topology == "TEAM"
+    assert catalog.load_roster(run_id)["topology"] == "TEAM"
+    receipt = json.loads(base64.b64decode(
+        service.read_artifact(run_id, "run-receipt-v1")["data_base64"]
+    ))
+    assert receipt["mode_resolution"]["requested"] == "AUTO"
+    assert receipt["mode_resolution"]["effective"] == "TEAM"
+    assert receipt["team_board"]["entry_count"] == 1
+    assert _read_contract(service, run_id)["schema_version"] == "shared-research-contract.v1.3.0"
     assert service.verify_run(run_id)["valid"] is True
 
 

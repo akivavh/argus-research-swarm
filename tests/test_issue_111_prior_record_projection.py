@@ -500,7 +500,7 @@ def test_continue_receipt_records_prior_record_and_worker_is_told_to_cite_ids(
     assert "refer to prior claims by" in prompt.lower()
     assert "known_claim_ids" in prompt
 
-    terminal = service.get_research(continued["run_id"])
+    terminal = service.get_research(continued["run_id"], include_record=True)
     assert terminal["state"] == "COMPLETED"
     receipt = json.loads(
         (

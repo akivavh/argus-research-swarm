@@ -1,6 +1,6 @@
 """Frozen-validator eligibility applied before compile.
 
-Predicates copy ``scripts/shared_research_contract.py`` adopt/reject checks.
+Predicates copy ``research_swarm/shared_research_contract.py`` adopt/reject checks.
 The frozen validator itself is not modified.
 """
 

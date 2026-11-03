@@ -10,6 +10,7 @@ import json
 import math
 from collections.abc import Mapping
 from copy import deepcopy
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,90 @@ class ResearchRecordError(ValueError):
         super().__init__(f"{code}: {message}")
 
 
+DETERMINISTIC_OUTPUT_NOTICE = (
+    "Preset output is a deterministic English evidence ledger and brief. "
+    "Custom language and report structure requested through request.deliverable "
+    "are unsupported; COMPLETED does not certify deliverable satisfaction. "
+    "Read the evidence and limitations before deciding whether the research goal was met."
+)
+DETERMINISTIC_OUTPUT_CONTRACT = {
+    "kind": "deterministic_evidence_ledger",
+    "language": "en",
+    "custom_report_structure": False,
+    "deliverable_satisfaction": "not_assessed",
+    "limitation": DETERMINISTIC_OUTPUT_NOTICE,
+}
+
+
+def _source_time_provenance(
+    sources: list[dict[str, Any]], *, host_recorded_at: str | None
+) -> tuple[dict[str, Any], list[str]]:
+    """Annotate declared observation times without rewriting them.
+
+    The host projection clock is an upper bound, not a retrieval timestamp.
+    Tolerance is zero seconds: a future timestamp is annotated, never used to
+    reject retained bytes. Date-only and timezone-free values cannot establish
+    a precise instant and are not assigned an invented UTC time. Publication
+    dates (``published_at``) are independent of this observation check.
+    """
+
+    host_time = (
+        datetime.now(timezone.utc)
+        if host_recorded_at is None
+        else datetime.fromisoformat(host_recorded_at)
+    )
+    if host_time.tzinfo is None or host_time.utcoffset() is None:
+        raise ResearchRecordError("INVALID_HOST_TIMESTAMP", "host_recorded_at needs a timezone")
+    host_time = host_time.astimezone(timezone.utc)
+    clock = {
+        "host_recorded_at": host_time.isoformat(timespec="microseconds").replace("+00:00", "Z"),
+        "future_tolerance_seconds": 0,
+    }
+    warnings: list[str] = []
+    for source in sources:
+        kind = source.get("declaration_kind")
+        # Seed/provider-trace nodes can later be updated by a worker. Neither
+        # their declaration kind nor verified bytes certify the declared time.
+        if (
+            kind == "local_source"
+            and source.get("payload_kind") == "host_local_source_snapshot"
+            and source.get("local_source_captured_at") == source.get("observed_at")
+        ):
+            basis = "host_capture"
+        elif kind == "prior_source":
+            basis = "prior_record_assertion"
+        else:
+            basis = "worker_assertion" if kind is None else "reported_observation"
+        observed = str(source.get("observed_at") or "").strip()
+        precision, status = "unknown", "missing" if not observed else "invalid"
+        if observed:
+            try:
+                date.fromisoformat(observed)
+            except ValueError:
+                try:
+                    instant = datetime.fromisoformat(observed)
+                except ValueError:
+                    pass
+                else:
+                    precision = "timestamp"
+                    if instant.tzinfo is None or instant.utcoffset() is None:
+                        status = "timezone_missing"
+                    else:
+                        status = "future" if instant > host_time else "not_future"
+            else:
+                precision, status = "date", "date_only"
+        source["observed_at_provenance"] = {
+            "basis": basis, "precision": precision, "status": status
+        }
+        if status == "future":
+            warnings.append(
+                f"SOURCE_OBSERVED_AT_FUTURE {source.get('source_id')}: reported observation "
+                f"{observed} is after host record time {clock['host_recorded_at']} "
+                "(tolerance 0 seconds). The timestamp is unverified; retained source bytes are unchanged."
+            )
+    return clock, warnings
+
+
 def build_research_record(
     result: Mapping[str, Any],
     *,
@@ -42,7 +127,9 @@ def build_research_record(
     contract_document: Mapping[str, Any] | None,
     failure_notice: str,
     inaccessible_audit_notice: str,
+    roster_partial_notice: str = "",
     derived_from_seal: Mapping[str, Any] | None = None,
+    host_recorded_at: str | None = None,
 ) -> dict[str, Any]:
     claims = [
         deepcopy(dict(row))
@@ -57,7 +144,16 @@ def build_research_record(
     from .source_origin import annotate_source_origins
 
     annotate_source_origins(sources)
-    limitations: list[dict[str, Any]] = []
+    source_time_provenance, time_warnings = _source_time_provenance(
+        sources, host_recorded_at=host_recorded_at
+    )
+    limitations: list[dict[str, Any]] = [
+        {"kind": "source_observation_time", "text": warning}
+        for warning in time_warnings
+    ]
+    request = result.get("request")
+    if isinstance(request, Mapping) and isinstance(request.get("preset"), Mapping):
+        limitations.append({"kind": "deliverable_contract", "text": DETERMINISTIC_OUTPUT_NOTICE})
     for claim in claims:
         gap = claim.get("exact_gap")
         if isinstance(gap, str) and gap.strip():
@@ -127,6 +223,8 @@ def build_research_record(
         else {},
         "claims": claims,
         "sources": sources,
+        "source_time_provenance": source_time_provenance,
+        "output_contract": dict(DETERMINISTIC_OUTPUT_CONTRACT),
         "evidence": evidence,
         "ledger_revisions": [
             deepcopy(dict(row))
@@ -154,12 +252,13 @@ def build_research_record(
             str(row)
             for row in result.get("warnings") or []
             if row
-        ],
+        ] + time_warnings,
         "contract_fallback_error": deepcopy(result["contract_fallback_error"])
         if isinstance(result.get("contract_fallback_error"), Mapping)
         else None,
         "failed_branch_notice": failure_notice,
         "inaccessible_audit_notice": inaccessible_audit_notice,
+        "roster_partial_notice": roster_partial_notice,
         "error": deepcopy(result.get("error"))
         if isinstance(result.get("error"), Mapping)
         else result.get("error"),
@@ -441,6 +540,43 @@ def write_prior_research_record(archive: Any, ingest: Mapping[str, Any]) -> None
     archive.write_atomic(PRIOR_RECORD_RELATIVE_PATH, dict(ingest))
 
 
+_PRIMARY_PAGE_KINDS = frozenset({"material", "corroborating", "contradictory"})
+
+
+def primary_page_claim_count(record: Mapping[str, Any]) -> int:
+    """Claims whose evidence was retrieved from a retained primary page.
+
+    Adoption counts a second-lens cross-check. This counts a different fact:
+    the claim is bound to a page that was opened and kept (material,
+    corroborating, or contradictory), not to a lead or an unopened snippet.
+    """
+
+    sources: dict[str, Mapping[str, Any]] = {}
+    for row in record.get("sources") or []:
+        if not isinstance(row, Mapping):
+            continue
+        source_id = str(row.get("source_id") or "").strip()
+        if source_id:
+            sources[source_id] = row
+    counted: set[str] = set()
+    for packet in record.get("evidence") or []:
+        if not isinstance(packet, Mapping) or packet.get("retrieved") is not True:
+            continue
+        claim_id = str(packet.get("claim_id") or "").strip()
+        source_id = str(packet.get("source_id") or "").strip()
+        if not claim_id or not source_id or claim_id in counted:
+            continue
+        source = sources.get(source_id)
+        if not isinstance(source, Mapping):
+            continue
+        if source.get("access_state") != "retrieved":
+            continue
+        if source.get("kind") not in _PRIMARY_PAGE_KINDS:
+            continue
+        counted.add(claim_id)
+    return len(counted)
+
+
 def render_report(record: Mapping[str, Any]) -> str:
     """Project the canonical record into the human markdown view."""
 
@@ -453,7 +589,8 @@ def render_report(record: Mapping[str, Any]) -> str:
         report = (
             f"# Research result\n\n{recommendation['summary']}\n\n"
             f"Decision: `{recommendation['decision']}`\n\n"
-            f"Confidence: {synthesis['confidence']:.3f}\n\n"
+            f"Confidence: {synthesis['confidence']:.3f} · "
+            f"Primary-page claims: {primary_page_claim_count(record)}\n\n"
             f"Stop reason: {synthesis['stop_reason']}\n"
             f"{ResearchService._owner_context_section(record)}"
             f"{ResearchService._ledger_findings_section(record)}"
@@ -505,24 +642,375 @@ def render_report(record: Mapping[str, Any]) -> str:
         )
 
     failure_notice = str(record.get("failed_branch_notice") or "")
-    if failure_notice:
-        if report.startswith("# Research result\n\n"):
-            report = (
-                "# Research result\n\n"
-                f"{failure_notice}\n\n"
-                + report[len("# Research result\n\n") :]
-            )
-        else:
-            report = f"{failure_notice}\n\n{report}"
-
+    roster_notice = str(record.get("roster_partial_notice") or "")
     inaccessible_audit_notice = str(record.get("inaccessible_audit_notice") or "")
-    if inaccessible_audit_notice:
-        if report.startswith("# Research result\n\n"):
-            report = (
-                "# Research result\n\n"
-                f"{inaccessible_audit_notice}\n\n"
-                + report[len("# Research result\n\n") :]
-            )
-        else:
-            report = f"{inaccessible_audit_notice}\n\n{report}"
+    report = _prepend_heading_notice(report, "# Research result", failure_notice)
+    report = _prepend_heading_notice(report, "# Research result", roster_notice)
+    report = _prepend_heading_notice(report, "# Research result", inaccessible_audit_notice)
+    for limitation in record.get("limitations") or []:
+        if isinstance(limitation, Mapping) and limitation.get("kind") == "deliverable_contract":
+            report = _prepend_heading_notice(report, "# Research result", str(limitation["text"]))
+    time_notice = "\n\n".join(
+        str(warning) for warning in record.get("warnings") or []
+        if str(warning).startswith("SOURCE_OBSERVED_AT_FUTURE ")
+    )
+    report = _prepend_heading_notice(report, "# Research result", time_notice)
     return report
+
+
+def _prepend_heading_notice(document: str, heading: str, notice: str) -> str:
+    if not notice:
+        return document
+    prefix = f"{heading}\n\n"
+    if document.startswith(prefix):
+        return prefix + notice + "\n\n" + document[len(prefix) :]
+    return f"{notice}\n\n{document}"
+
+
+_BRIEF_STATUS_ORDER = (
+    "adopt",
+    "quarantined_by_host",
+    "reject",
+    "followup_required",
+    "unknown",
+    "single_origin",
+    "single-origin",
+)
+
+
+def _brief_status_label(status: str, *, es: bool) -> str:
+    labels = {
+        "adopt": ("adoptadas", "adopted"),
+        "quarantined_by_host": ("en cuarentena del host", "host-quarantined"),
+        "reject": ("rechazadas", "rejected"),
+        "followup_required": ("seguimiento requerido", "follow-up required"),
+        "unknown": ("desconocidas", "unknown"),
+        "single_origin": ("origen único", "single-origin"),
+        "single-origin": ("origen único", "single-origin"),
+    }
+    pair = labels.get(status)
+    if pair is None:
+        return status.replace("_", " ")
+    return pair[0] if es else pair[1]
+
+
+def _brief_group_heading(status: str, *, es: bool) -> str:
+    headings = {
+        "quarantined_by_host": ("Cuarentena del host", "Host quarantine"),
+        "reject": ("Rechazadas", "Rejected"),
+        "followup_required": ("Seguimiento requerido", "Follow-up required"),
+        "unknown": ("Desconocidas", "Unknown"),
+        "single_origin": ("Origen único", "Single-origin"),
+        "single-origin": ("Origen único", "Single-origin"),
+    }
+    pair = headings.get(status)
+    if pair is None:
+        return _brief_status_label(status, es=es)
+    return pair[0] if es else pair[1]
+
+
+def _brief_cell(value: str) -> str:
+    return value.replace("\n", " ").replace("|", "\\|")
+
+
+def _brief_count_line(counts: dict[str, int], *, es: bool) -> str:
+    parts: list[str] = []
+    seen: set[str] = set()
+    ordered = list(_BRIEF_STATUS_ORDER) + sorted(
+        status for status in counts if status not in _BRIEF_STATUS_ORDER
+    )
+    for status in ordered:
+        count = counts.get(status, 0)
+        if not count or status in seen:
+            continue
+        seen.add(status)
+        parts.append(f"{count} {_brief_status_label(status, es=es)}")
+    if not parts:
+        return ""
+    return ", ".join(parts) + "."
+
+
+def _brief_source_dates(source: Mapping[str, Any], *, es: bool) -> str:
+    """Keep publisher dates separate from reported/host observation times."""
+
+    parts: list[str] = []
+    published = str(source.get("published_at") or "").strip()
+    if published:
+        parts.append(("Publicación: " if es else "Published: ") + published)
+    observed = str(source.get("observed_at") or "").strip()
+    if observed:
+        provenance = source.get("observed_at_provenance") or {}
+        basis = provenance.get("basis") if isinstance(provenance, Mapping) else None
+        status = provenance.get("status") if isinstance(provenance, Mapping) else None
+        if basis == "host_capture":
+            label = "Captura del host" if es else "Host capture"
+        elif basis == "prior_record_assertion":
+            label = "Observación del registro previo" if es else "Prior-record observation"
+        elif basis == "worker_assertion":
+            label = "Observación declarada por el worker" if es else "Worker-reported observation"
+        else:
+            label = "Observación declarada" if es else "Reported observation"
+        if status == "future":
+            label += " (observación futura no verificada)" if es else " (unverified future observation)"
+        elif status == "timezone_missing":
+            label += " (sin zona horaria; no verificada)" if es else " (timezone missing; unverified)"
+        parts.append(f"{label}: {observed}")
+    return "; ".join(parts)
+
+
+def _brief_bound_rows(
+    record: Mapping[str, Any],
+    claims: list[Mapping[str, Any]],
+    sources: Mapping[str, Mapping[str, Any]],
+    epistemic: Mapping[str, Any],
+    *,
+    es: bool = False,
+) -> list[tuple[str, str, str, str]]:
+    """Rows of (text, urls, dates, status), adopted claims first."""
+
+    evidence_by_claim = _evidence_by_claim(record)
+    pending: list[tuple[int, str, str, str, str]] = []
+    for index, claim in enumerate(claims):
+        text = str(claim.get("text") or "").strip()
+        if not text:
+            continue
+        claim_id = str(claim.get("claim_id") or "")
+        evidence_rows = evidence_by_claim.get(claim_id, [])
+        status = _claim_disposition(claim_id, evidence_rows, epistemic)
+        bound_source_ids = _claim_source_ids(claim, evidence_rows)
+        if bound_source_ids and all(
+            (sources.get(source_id) or {}).get("access_state") == "quarantined_by_host"
+            for source_id in bound_source_ids
+        ):
+            status = "quarantined_by_host"
+        urls: list[str] = []
+        dates: list[str] = []
+        for source_id in _claim_source_ids(claim, evidence_rows):
+            source = sources.get(source_id) or {}
+            url = str(source.get("url") or "").strip()
+            observed = _brief_source_dates(source, es=es)
+            if url and url not in urls:
+                urls.append(url)
+            if observed and observed not in dates:
+                dates.append(observed)
+        pending.append((index, text, ", ".join(urls), ", ".join(dates), status))
+    pending.sort(key=lambda item: (item[4] != "adopt", item[0]))
+    return [(text, urls, dates, status) for _, text, urls, dates, status in pending]
+
+
+def render_brief(record: Mapping[str, Any], *, language: str = "es") -> str:
+    """Decision brief projected from the sealed record. Not a second source of truth."""
+
+    es = str(language or "es").casefold().startswith("es")
+    sources = {
+        str(row.get("source_id")): row
+        for row in record.get("sources") or []
+        if isinstance(row, Mapping) and row.get("source_id")
+    }
+    synthesis = record.get("synthesis") if isinstance(record.get("synthesis"), Mapping) else {}
+    recommendation = (
+        synthesis.get("recommendation")
+        if isinstance(synthesis, Mapping) and isinstance(synthesis.get("recommendation"), Mapping)
+        else {}
+    )
+    decision = str(recommendation.get("decision") or "").strip() or "SIN_DECISION"
+    summary = str(recommendation.get("summary") or "").strip()
+    claims = [row for row in record.get("claims") or [] if isinstance(row, Mapping)]
+    epistemic = record.get("epistemic") if isinstance(record.get("epistemic"), Mapping) else {}
+    bound_rows = _brief_bound_rows(record, claims, sources, epistemic, es=es)
+    status_counts: dict[str, int] = {}
+    for _text, _urls, _dates, status in bound_rows:
+        status_counts[status] = status_counts.get(status, 0) + 1
+    count_line = _brief_count_line(status_counts, es=es)
+    contract_claims = synthesis.get("claims")
+    contract_label = (
+        (f"Síntesis del contrato ({len(contract_claims)} afirmaciones): " if es
+         else f"Contract synthesis ({len(contract_claims)} claims): ")
+        if isinstance(contract_claims, list)
+        else ("Recomendación del contrato: " if es else "Contract recommendation: ")
+    )
+    retained_followups = [
+        row for row in record.get("followups") or [] if isinstance(row, Mapping)
+    ]
+    followups = [
+        row
+        for row in record.get("followups") or []
+        if isinstance(row, Mapping) and row.get("state") == "requested"
+    ]
+    limitations = [
+        row for row in record.get("limitations") or [] if isinstance(row, Mapping)
+    ]
+    header = (
+        "Este brief es una derivación del contrato sellado "
+        "(`final/shared-research-contract.v1.json` y `final/research-record.v1.json`). "
+        "No es una segunda fuente de verdad."
+        if es
+        else "This brief is a derivation of the sealed contract "
+        "(`final/shared-research-contract.v1.json` and `final/research-record.v1.json`). "
+        "It is not a second source of truth."
+    )
+    lines = [
+        "# Brief",
+        "",
+        header,
+        "",
+        "## Decisión" if es else "## Decision",
+        "",
+        f"{contract_label}{decision}. {summary}".strip(),
+        "",
+    ]
+    if count_line:
+        population = (
+            f"Filas de afirmaciones del registro ({len(bound_rows)}): " if es
+            else f"Record claim rows ({len(bound_rows)}): "
+        )
+        lines.extend([population + count_line, ""])
+    lines.extend([
+        (f"Entradas de seguimiento retenidas: {len(retained_followups)}; acciones solicitadas: {len(followups)}."
+         if es else f"Retained follow-up entries: {len(retained_followups)}; requested actions: {len(followups)}."),
+        "",
+    ])
+    lines.extend(
+        [
+            "## Tabla de opciones" if es else "## Options",
+            "",
+            ("| Figura | Fuente | Fecha de la fuente / observación declarada |" if es
+             else "| Figure | Source | Source date / reported observation |"),
+            "|---|---|---|",
+        ]
+    )
+    for text, urls, dates, _status in bound_rows:
+        lines.append(
+            f"| {_brief_cell(text)} | {_brief_cell(urls)} | {_brief_cell(dates)} |"
+        )
+    cheap = next(
+        (
+            str(row.get("text") or "").strip()
+            for row in claims
+            if "cheap" in str(row.get("text") or "").casefold()
+            or "barat" in str(row.get("text") or "").casefold()
+        ),
+        "",
+    )
+    lines.extend(
+        [
+            "",
+            "## Opción económica" if es else "## Cheaper option",
+            "",
+            cheap or ("No se identificó una opción más barata en el ledger." if es else "No cheaper option is named in the ledger."),
+            "",
+            "## Qué comprobar antes de decidir" if es else "## What to check before deciding",
+            "",
+        ]
+    )
+    if followups:
+        for row in followups:
+            action = str(row.get("exact_action") or row.get("gap") or "").strip()
+            if action:
+                lines.append(f"- {action}")
+    else:
+        lines.append("- " + ("Nada pendiente en el ledger." if es else "Nothing pending in the ledger."))
+    lines.extend(["", "## Fuentes" if es else "## Sources", ""])
+    for src in sources.values():
+        url = str(src.get("url") or "").strip()
+        if not url:
+            continue
+        observed = _brief_source_dates(src, es=es)
+        lines.append(f"- {url}" + (f" ({observed})" if observed else ""))
+    lines.extend(["", "## No verificado" if es else "## Not verified", ""])
+    grouped: dict[str, list[str]] = {}
+    for text, _urls, _dates, status in bound_rows:
+        if status == "adopt":
+            continue
+        grouped.setdefault(status, []).append(text)
+    listed: set[str] = set()
+    group_order = [status for status in _BRIEF_STATUS_ORDER if status != "adopt"]
+    group_order.extend(sorted(status for status in grouped if status not in group_order))
+    for status in group_order:
+        items = grouped.get(status) or []
+        if not items:
+            continue
+        lines.append(f"### {_brief_group_heading(status, es=es)}")
+        lines.append("")
+        for text in items:
+            if text in listed:
+                continue
+            listed.add(text)
+            lines.append(f"- {text}")
+        lines.append("")
+    for row in limitations:
+        text = str(row.get("text") or "").strip()
+        claim_id = str(row.get("claim_id") or "")
+        if not text or text in listed:
+            continue
+        if claim_id and _claim_disposition(
+            claim_id, _evidence_by_claim(record).get(claim_id, []), epistemic
+        ) == "adopt":
+            continue
+        listed.add(text)
+        lines.append(f"- {text}")
+    if not listed:
+        lines.append("- " + ("Ningún hueco explícito en el ledger." if es else "No explicit gap in the ledger."))
+    brief = "\n".join(lines) + "\n"
+    roster_notice = str(record.get("roster_partial_notice") or "")
+    inaccessible_audit_notice = str(record.get("inaccessible_audit_notice") or "")
+    brief = _prepend_heading_notice(brief, "# Brief", roster_notice)
+    brief = _prepend_heading_notice(brief, "# Brief", inaccessible_audit_notice)
+    return brief
+
+
+_DECISION_TEXT_MAX_CHARS = 4000
+_LEDGER_COUNT_KEYS = {
+    "adopt": "adopted",
+    "followup_required": "follow_up",
+    "unknown": "unknown",
+}
+
+
+def research_client_summary(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Fields a client can read without the canonical record body."""
+
+    synthesis = record.get("synthesis") if isinstance(record.get("synthesis"), Mapping) else {}
+    recommendation = (
+        synthesis.get("recommendation")
+        if isinstance(synthesis.get("recommendation"), Mapping)
+        else {}
+    )
+    decision = str(recommendation.get("decision") or "").strip()
+    summary = str(recommendation.get("summary") or "").strip()
+    if decision and summary:
+        decision_text = f"{decision}. {summary}"
+    else:
+        decision_text = decision or summary
+    truncated = len(decision_text) > _DECISION_TEXT_MAX_CHARS
+    if truncated:
+        decision_text = decision_text[:_DECISION_TEXT_MAX_CHARS]
+    confidence = synthesis.get("confidence")
+    if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        confidence_value: float | None = None
+    else:
+        confidence_value = float(confidence)
+    stop = synthesis.get("stop_reason")
+    if not isinstance(stop, str) or not stop.strip():
+        stop = record.get("stop_reason")
+    stop_reason = stop.strip() if isinstance(stop, str) and stop.strip() else None
+    sources = {
+        str(row.get("source_id")): row
+        for row in record.get("sources") or []
+        if isinstance(row, Mapping) and row.get("source_id")
+    }
+    claims = [row for row in record.get("claims") or [] if isinstance(row, Mapping)]
+    epistemic = record.get("epistemic") if isinstance(record.get("epistemic"), Mapping) else {}
+    counts = {"adopted": 0, "follow_up": 0, "unknown": 0}
+    for _text, _urls, _dates, status in _brief_bound_rows(record, claims, sources, epistemic):
+        key = _LEDGER_COUNT_KEYS.get(status, status)
+        counts[key] = counts.get(key, 0) + 1
+    payload: dict[str, Any] = {
+        "confidence": confidence_value,
+        "stop_reason": stop_reason,
+        "ledger_counts": counts,
+        "decision": decision_text,
+    }
+    if truncated:
+        payload["decision_truncated"] = True
+    return payload

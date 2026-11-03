@@ -1,0 +1,120 @@
+
+╔══╗─────────▶╔╗ ╔╗      ╔╗◀───┐
+╚╣╠╝◀─────┐  ╔╝╚╗║║────▶╔╝╚╗   │
+ ║║   ╔══╦══╦╩╗╔╝║║  ╔╦═╩╗╔╝╔═╦══╗
+ ║║╔══╣╔╗║╔╗║╔╣║ ║║ ╔╬╣╔╗║║ ║│║╔═╝
+╔╣╠╣║║║╚╝║╚╝║║║╚╗║╚═╝║║║║║╚╗║═╣║
+╚══╩╩╩╣╔═╩══╩╝╚═╝╚═══╩╩╝╚╩═╩╩═╩╝
+  └──▶║║                    ▲
+      ╚╝────────────────────┘
+
+Verbose mode.
+Building import graph (with caching disabled)...
+Built graph in 0.020s.
+Checking Contracts must not depend on orchestration or adapters...
+Searching for import chains from research_swarm.contracts to
+research_swarm.cli...
+Found 0 illegal chains in 0.000s.
+Searching for import chains from research_swarm.contracts to
+research_swarm.controller...
+Found 1 illegal chain in 0.000s.
+Searching for import chains from research_swarm.contracts to
+research_swarm.mcp_server...
+Found 0 illegal chains in 0.000s.
+Searching for import chains from research_swarm.contracts to
+research_swarm.provider...
+Found 2 illegal chains in 0.000s.
+Searching for import chains from research_swarm.contracts to
+research_swarm.service...
+Found 0 illegal chains in 0.000s.
+Contracts must not depend on orchestration or adapters BROKEN [0.002s]
+Checking Candidate adapter-service-runtime-domain layers...
+Candidate adapter-service-runtime-domain layers BROKEN [0.000s]
+Checking Candidate CLI and MCP independence...
+Candidate CLI and MCP independence BROKEN [0.000s]
+
+Building graph took 0.020s.
+
+---------
+Contracts
+---------
+
+Analyzed 62 files, 225 dependencies.
+------------------------------------
+
+Contracts must not depend on orchestration or adapters BROKEN [0.002s]
+Candidate adapter-service-runtime-domain layers BROKEN [0.000s]
+Candidate CLI and MCP independence BROKEN [0.000s]
+
+Contracts: 0 kept, 3 broken.
+
+
+----------------
+Broken contracts
+----------------
+
+Contracts must not depend on orchestration or adapters
+------------------------------------------------------
+
+research_swarm.contracts is not allowed to import research_swarm.controller:
+
+-   research_swarm.contracts.compiler -> research_swarm.controller (l.16)
+
+
+research_swarm.contracts is not allowed to import research_swarm.provider:
+
+-   research_swarm.contracts.compiler ->
+research_swarm.adversarial_verification (l.38)
+    research_swarm.adversarial_verification -> research_swarm.models (l.13)
+    research_swarm.models -> research_swarm.intake (l.661)
+    research_swarm.intake -> research_swarm.tool_policy (l.43)
+    research_swarm.tool_policy -> research_swarm.provider (l.273)
+
+-   research_swarm.contracts.compiler -> research_swarm.controller (l.16)
+    research_swarm.controller -> research_swarm.provider (l.60)
+
+
+Candidate adapter-service-runtime-domain layers
+-----------------------------------------------
+
+research_swarm.catalog is not allowed to import research_swarm.provider:
+
+- research_swarm.catalog -> research_swarm.local_sources (l.39)
+  research_swarm.local_sources -> research_swarm.retention (l.226)
+  research_swarm.retention -> research_swarm.provider (l.24)
+
+- research_swarm.catalog -> research_swarm.intake (l.38)
+  research_swarm.intake -> research_swarm.tool_policy (l.43)
+  research_swarm.tool_policy -> research_swarm.provider (l.273)
+
+
+research_swarm.cli is not allowed to import research_swarm.mcp_server:
+
+- research_swarm.cli -> research_swarm.mcp_server (l.1072)
+
+
+research_swarm.research_record is not allowed to import research_swarm.service:
+
+- research_swarm.research_record -> research_swarm.service (l.583)
+
+
+research_swarm.models is not allowed to import research_swarm.catalog:
+
+- research_swarm.models -> research_swarm.intake (l.661)
+  research_swarm.intake -> research_swarm.usage_budget (l.36)
+  research_swarm.usage_budget -> research_swarm.catalog (l.364)
+
+
+research_swarm.models is not allowed to import research_swarm.provider:
+
+- research_swarm.models -> research_swarm.intake (l.661)
+  research_swarm.intake -> research_swarm.tool_policy (l.43)
+  research_swarm.tool_policy -> research_swarm.provider (l.273)
+
+
+Candidate CLI and MCP independence
+----------------------------------
+
+research_swarm.cli is not allowed to import research_swarm.mcp_server:
+
+- research_swarm.cli -> research_swarm.mcp_server (l.1072)

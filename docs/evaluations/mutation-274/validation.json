@@ -1,0 +1,26 @@
+{
+  "source_revision": "c672f3039c14a65860e88d61c71f34e886a48b79",
+  "changes": "New tests and optional test dependency only; no production edits.",
+  "python": "3.14.7",
+  "pytest": "9.1.1",
+  "hypothesis": "6.170.14",
+  "command": "uv run pytest -q --tb=short",
+  "summary": "1458 passed, 12 skipped in 339.36s (0:05:39)",
+  "passed": 1458,
+  "existing_skips": 12,
+  "expected_collected": 1470,
+  "old_tests_unchanged": true,
+  "gate": {
+    "passed": true,
+    "collected": 1470,
+    "at": "2026-11-02T22:57:54.221416Z"
+  },
+  "test_source_sha256": "6895864e93780a50ee317cc7dbb0cf3d0200882c283dd0e13854feb074b96f76",
+  "uv_lock_after_sha256": "7376f9d72e3871431b66d58f6501d0bd0b858a21c150381e6df0db242ce0e1e4",
+  "after_configs_sha256": {
+    "tool_policy": "a1c1503bbbba779359b8d71fa35f498fa37953e76de72fa472239e6c3627c645",
+    "intake": "7fa763036d53af6b0ad7498ecd2a6aa8e2dbca70dea1d38a3878076ad5fa74b8"
+  },
+  "gate_command": "uv run python scripts/verify_gate.py",
+  "source_diff_empty": true
+}

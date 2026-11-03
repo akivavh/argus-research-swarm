@@ -13,7 +13,8 @@ from typing import Any, Callable, Mapping, Sequence
 from . import __version__
 from .catalog import Catalog
 from .profiles import ProfileRegistry, ProfileRegistryError
-from .service import ResearchService, ServiceError, default_archive_root
+from .service import CONSUMER_REPORTING_NOTICE, ResearchService, ServiceError, default_archive_root
+from .research_record import DETERMINISTIC_OUTPUT_NOTICE
 from .verification import (
     VerificationMarkerError,
     verify_universal_interface_marker,
@@ -184,6 +185,36 @@ def _request_from_args(args: argparse.Namespace) -> dict[str, Any]:
     return request
 
 
+def _apply_continue_ceiling_flag(
+    args: argparse.Namespace, request: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Put ``--max-total-tokens`` on a continue request built from flags or JSON.
+
+    A request body that already names ``max_total_tokens`` is the caller's
+    ceiling. The flag cannot silently override it.
+    """
+
+    ceiling = getattr(args, "max_total_tokens", None)
+    if ceiling is None:
+        return dict(request)
+    if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 1:
+        raise ServiceError(
+            "INVALID_REQUEST",
+            "--max-total-tokens must be a positive integer",
+        )
+    existing = request.get("usage_budget")
+    if isinstance(existing, Mapping) and "max_total_tokens" in existing:
+        raise ServiceError(
+            "INVALID_REQUEST",
+            "--max-total-tokens conflicts with usage_budget.max_total_tokens in --request",
+        )
+    updated = dict(request)
+    budget = dict(existing) if isinstance(existing, Mapping) else {}
+    budget["max_total_tokens"] = ceiling
+    updated["usage_budget"] = budget
+    return updated
+
+
 def _add_request_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--request",
@@ -220,6 +251,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("capabilities")
+    from .harvest_cli import add_harvest_parsers
+
+    add_harvest_parsers(sub)
     map_corpus = sub.add_parser(
         "map-corpus",
         help="structural unit graph of a directory (names and sizes, never bodies)",
@@ -264,18 +298,52 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     estimate = sub.add_parser("estimate")
-    estimate.add_argument("--request", required=True, help="JSON object, @path, or - for stdin")
-    estimate.add_argument("--roster", required=True, help="resolved roster JSON object, @path, or -")
-    start = sub.add_parser("start")
+    estimate.add_argument("--request", help="JSON object, @path, or - for stdin")
+    estimate.add_argument("--roster", help="resolved roster JSON object, @path, or -")
+    estimate.add_argument("--preset", help="preset id; expands roster and request at intake")
+    estimate.add_argument("--question", help="required when --preset is used without --request")
+    estimate.add_argument(
+        "--owner-input",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="owner answer for a preset owner_inputs key; repeatable",
+    )
+    estimate.add_argument(
+        "--per-case",
+        action="store_true",
+        help="missing required owner inputs become per-case constraints",
+    )
+    start = sub.add_parser("start", description=DETERMINISTIC_OUTPUT_NOTICE, epilog=CONSUMER_REPORTING_NOTICE)
     _add_request_arguments(start)
     start.add_argument("--idempotency-key", required=True)
     start.add_argument(
         "--roster",
-        required=True,
         help="resolved roster.v1 JSON object, @path, or - for stdin",
     )
+    start.add_argument("--preset", help="preset id; expands roster and request at intake")
+    start.add_argument("--template", help="roster template id; expands a topic-free roster")
+    start.add_argument("--width", type=int, default=None, help="template seats to keep")
+    start.add_argument(
+        "--topic-slot",
+        action="append",
+        default=None,
+        help="topic text for one selected seat; repeat once per seat",
+    )
+    start.add_argument(
+        "--owner-input",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="owner answer for a preset owner_inputs key; repeatable",
+    )
+    start.add_argument(
+        "--per-case",
+        action="store_true",
+        help="missing required owner inputs become per-case constraints",
+    )
 
-    get = sub.add_parser("get")
+    get = sub.add_parser("get", description=CONSUMER_REPORTING_NOTICE)
     get.add_argument("run_id")
 
     provide = sub.add_parser("provide-input")
@@ -299,6 +367,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--roster-sha256",
         help="inherit prior roster by exact sha256; mutually exclusive with --roster",
     )
+    continuation.add_argument(
+        "--max-total-tokens",
+        type=int,
+        default=None,
+        help=(
+            "explicit usage ceiling in tokens; when omitted, an explicit parent "
+            "ceiling is inherited in full (not the unused remainder)"
+        ),
+    )
 
     cancel = sub.add_parser("cancel")
     cancel.add_argument("run_id")
@@ -313,7 +390,7 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--run-id")
     search.add_argument("--limit", type=int, default=20)
 
-    artifacts = sub.add_parser("artifacts")
+    artifacts = sub.add_parser("artifacts", description=CONSUMER_REPORTING_NOTICE)
     artifacts.add_argument("run_id")
 
     artifact = sub.add_parser("read-artifact")
@@ -499,7 +576,39 @@ def build_parser() -> argparse.ArgumentParser:
         help="report old -> new hashes without rewriting files",
     )
 
-    sub.add_parser("mcp")
+    presets = sub.add_parser("presets", help="list or show presets")
+    preset_sub = presets.add_subparsers(dest="preset_command", required=True)
+    preset_sub.add_parser("list", help="list presets")
+    preset_show = preset_sub.add_parser("show", help="show one preset")
+    preset_show.add_argument("preset_id")
+    preset_show.add_argument("--version")
+
+    templates = sub.add_parser("template", help="save, list, or show roster templates")
+    template_sub = templates.add_subparsers(dest="template_command", required=True)
+    template_save = template_sub.add_parser(
+        "save", help="save a template from a sealed COMPLETED run"
+    )
+    template_save.add_argument("run_id")
+    template_save.add_argument(
+        "--source-root",
+        type=Path,
+        default=None,
+        help="read a sealed run from this archive root; the template is written here",
+    )
+    template_sub.add_parser("list", help="list roster templates")
+    template_show = template_sub.add_parser("get", help="show one roster template")
+    template_show.add_argument("template_id")
+    template_show.add_argument("--version")
+
+    mcp_parser = sub.add_parser(
+        "mcp",
+        help="serve the stdio MCP server; --advanced exposes roster authoring",
+    )
+    mcp_parser.add_argument(
+        "--advanced",
+        action="store_true",
+        help="also expose profile, panel, roster, artifact, and evidence tools",
+    )
 
     supervise = sub.add_parser("_supervise", help=argparse.SUPPRESS)
     supervise.add_argument("run_id")
@@ -806,11 +915,66 @@ def _dispatch(args: argparse.Namespace, service: ResearchService) -> dict[str, A
     command = args.command
     if command == "capabilities":
         return service.capabilities()
+    if command == "presets":
+        if args.preset_command == "list":
+            return service.list_presets()
+        return service.get_preset(args.preset_id, version=getattr(args, "version", None))
+    if command == "template":
+        if args.template_command == "list":
+            return service.list_templates()
+        if args.template_command == "save":
+            return service.save_template(
+                args.run_id, source_root=getattr(args, "source_root", None)
+            )
+        return service.get_template(args.template_id, version=getattr(args, "version", None))
     if command == "start":
+        roster_arg = getattr(args, "roster", None)
+        preset = getattr(args, "preset", None)
+        template = getattr(args, "template", None)
+        chosen = [name for name, present in (
+            ("--template", template),
+            ("--preset", preset),
+            ("--roster", roster_arg),
+        ) if present]
+        if not chosen:
+            raise ServiceError(
+                "ROSTER_REQUIRED",
+                "start requires --roster, --preset, or --template",
+            )
+        if len(chosen) > 1:
+            raise ServiceError(
+                "INVALID_START_ARGS",
+                "pass template, preset, or roster, not a combination",
+            )
+        owner_inputs = None
+        if getattr(args, "owner_input", None):
+            from .team_presets import TeamPresetError, parse_owner_input_flags
+
+            try:
+                owner_inputs = parse_owner_input_flags(list(args.owner_input))
+            except TeamPresetError as exc:
+                raise ServiceError(exc.code, exc.message) from exc
+        start_kwargs: dict[str, Any] = {
+            "idempotency_key": args.idempotency_key,
+            "roster": _json_value(roster_arg, label="roster") if roster_arg else None,
+        }
+        if preset:
+            start_kwargs["preset"] = preset
+        if template:
+            start_kwargs["template"] = template
+        width = getattr(args, "width", None)
+        if width is not None:
+            start_kwargs["width"] = width
+        topic_slots = getattr(args, "topic_slot", None)
+        if topic_slots:
+            start_kwargs["topic_slots"] = list(topic_slots)
+        if owner_inputs:
+            start_kwargs["owner_inputs"] = owner_inputs
+        if getattr(args, "per_case", False):
+            start_kwargs["per_case"] = True
         return service.start_research(
             _request_from_args(args),
-            idempotency_key=args.idempotency_key,
-            roster=_json_value(args.roster, label="roster"),
+            **start_kwargs,
         )
     if command == "get":
         return service.get_research(args.run_id)
@@ -834,7 +998,7 @@ def _dispatch(args: argparse.Namespace, service: ResearchService) -> dict[str, A
             )
         return service.continue_research(
             args.run_id,
-            _request_from_args(args),
+            _apply_continue_ceiling_flag(args, _request_from_args(args)),
             idempotency_key=args.idempotency_key,
             roster=roster,
             roster_sha256=roster_sha,
@@ -907,7 +1071,7 @@ def main(
     if args.command == "mcp":
         from .mcp_server import create_server
 
-        create_server(service=service).run(transport="stdio")
+        create_server(service=service, advanced=bool(args.advanced)).run(transport="stdio")
         return 0
 
     try:
@@ -945,6 +1109,16 @@ def main(
             )
             print(json.dumps(report, indent=2, sort_keys=True), file=sys.stdout, flush=True)
             return int(report["exit_code"])
+        if args.command in {"harvest-x", "harvest-youtube"}:
+            from .harvest_cli import run_harvest
+
+            root = args.root.expanduser().resolve() if args.root is not None else default_archive_root()
+            try:
+                result = run_harvest(args, root)
+            except ValueError as exc:
+                raise ServiceError("INVALID_REQUEST", str(exc)) from exc
+            print(json.dumps(result, sort_keys=True), file=sys.stdout, flush=True)
+            return 0
         if args.command == "map-corpus":
             from .corpus_map import map_corpus
 
@@ -962,8 +1136,49 @@ def main(
                 roster_member_count,
             )
 
-            request_payload = _json_value(args.request, label="request")
-            roster_payload = _json_value(args.roster, label="roster")
+            root = args.root.expanduser().resolve() if args.root is not None else default_archive_root()
+            preset = getattr(args, "preset", None)
+            request_payload: dict[str, Any]
+            roster_payload: dict[str, Any] | None
+            if preset:
+                from .team_presets import TeamPresetError, parse_owner_input_flags
+
+                if args.request:
+                    request_payload = _json_value(args.request, label="request")
+                elif getattr(args, "question", None):
+                    request_payload = {"question": args.question}
+                else:
+                    raise ServiceError(
+                        "INVALID_REQUEST",
+                        "estimate --preset needs --question or --request",
+                    )
+                owner_inputs = None
+                if getattr(args, "owner_input", None):
+                    try:
+                        owner_inputs = parse_owner_input_flags(list(args.owner_input))
+                    except TeamPresetError as exc:
+                        raise ServiceError(exc.code, exc.message) from exc
+                active = service or ResearchService.from_environment(
+                    root=root, client_id="cli"
+                )
+                expanded = active.expand_preset(
+                    preset,
+                    request=request_payload,
+                    owner_inputs=owner_inputs,
+                    per_case=bool(getattr(args, "per_case", False)),
+                )
+                request_payload = expanded["request"]
+                roster_payload = expanded["roster"]
+            else:
+                if not args.request:
+                    raise ServiceError("INVALID_REQUEST", "estimate requires --request or --preset")
+                request_payload = _json_value(args.request, label="request")
+                if not args.roster:
+                    raise ServiceError(
+                        USAGE_ESTIMATE_ROSTER_REQUIRED,
+                        "estimate requires --roster; width is not defaulted to 16",
+                    )
+                roster_payload = _json_value(args.roster, label="roster")
             if roster_payload is None:
                 raise ServiceError(
                     USAGE_ESTIMATE_ROSTER_REQUIRED,
@@ -971,7 +1186,6 @@ def main(
                 )
             parsed = validate_research_request(request_payload)
             request_dict = parsed.to_dict()
-            root = args.root.expanduser().resolve() if args.root is not None else default_archive_root()
             catalog = Catalog(root)
             estimate = estimate_usage(
                 request=request_dict,

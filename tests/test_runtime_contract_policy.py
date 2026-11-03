@@ -386,7 +386,12 @@ def test_assigned_command_allows_webfetch_without_discovery(
         command[index + 1]
         for index, value in enumerate(command)
         if value == "--allow"
-    ] == ["WebFetch"]
+    ] == ["WebFetch(domain:example.com)"]
+    assert "WebFetch(*)" in [
+        command[index + 1]
+        for index, value in enumerate(command)
+        if value == "--deny"
+    ]
     assert "WebSearch" not in command
     assert "XSearch" not in command
     assert GrokCLIProvider()._base_env(TOOL_CONTRACT_ASSIGNED)["GROK_WEB_FETCH"] == "1"
@@ -398,6 +403,10 @@ def test_web_prompt_names_xsearch_and_does_not_veto_it(tmp_path: Path) -> None:
     assert "Use only WebSearch and WebFetch" not in prompt
     assert "stop_reason must name a finished title; in_progress and tooling are not." in prompt
     assert "paper-search-mcp" in prompt
+    assert prompt.startswith(
+        "Your first action must be a WebSearch, WebFetch, XSearch, or paper-search-mcp call.\n"
+    )
+    assert "Do not emit a plan" in prompt
     # Security prose lives once on the system override, not repeated in the prompt file.
     assert "sci-hub" not in prompt.lower()
     assert "never Sci-Hub" in PROVIDER_SYSTEM_PROMPT
@@ -600,7 +609,12 @@ def test_attempt_is_incomplete_matrix() -> None:
         "Starting local-source analysis",
         "starting-local-source-inspection",
     )
-    for title in canary_titles:
+    for title in (
+        *canary_titles,
+        "Filling remaining gaps before emitting the comparison.",
+        "research_pass_started",
+        "Continuing live retrieval of remaining pages",
+    ):
         assert _stop_reason_is_unfinished(title) is True
         assert (
             ResearchController._attempt_is_incomplete(
@@ -3154,11 +3168,47 @@ def test_trace_tool_receipts_pair_split_calls_and_preserve_same_name_count() -> 
     assert [item["call_id"] for item in receipts] == ["one", "two", "three"]
     assert sum(item["tool_name"] == "WebFetch" for item in receipts) == 2
     assert all(item["result_sha256"] for item in receipts)
-    with pytest.raises(ProviderError) as orphan:
+    assert (
         _tool_receipts_from_trace(
             [{"tool_name": "WebFetch", "call_id": "orphan", "arguments": {"url": "x"}}]
         )
-    assert orphan.value.code == "TRACE_TOOL_RECEIPT_ORPHAN"
+        == []
+    )
+
+
+def test_incomplete_webfetch_does_not_orphan_completed_sibling_receipts() -> None:
+    """Live rs_01M2Q6SA0CP2EWHZBENJF66T0M: one WebFetch in a four-call batch
+    had identity and no result; failing the whole trace discarded 8 turns.
+    """
+
+    documents = [
+        {
+            "tool_name": "WebSearch",
+            "call_id": "s1",
+            "arguments": {"query": "q"},
+            "result": ["hit"],
+        },
+        {
+            "tool_name": "WebFetch",
+            "call_id": "f1",
+            "arguments": {"url": "https://a.test"},
+            "result": {"body": "A"},
+        },
+        {
+            "tool_name": "WebFetch",
+            "call_id": "f2",
+            "arguments": {"url": "https://b.test"},
+        },
+        {
+            "tool_name": "WebFetch",
+            "call_id": "f3",
+            "arguments": {"url": "https://c.test"},
+            "result": {"body": "C"},
+        },
+    ]
+    receipts = _tool_receipts_from_trace(documents)
+    assert [item["call_id"] for item in receipts] == ["s1", "f1", "f3"]
+    assert all(item["result_sha256"] for item in receipts)
 
 
 def test_grok_1_trace_shape_pairs_five_searches_and_three_fetches_without_metadata_counts() -> None:
@@ -3517,6 +3567,64 @@ def test_artifact_parser_ignores_idless_metadata_but_rejects_explicit_unmatched_
             )
         )
     assert captured.value.code == "TRACE_ARTIFACT_RECEIPT_MISSING"
+
+
+@pytest.mark.parametrize("outcome", ["success", "error"])
+def test_artifact_parser_ignores_payloadless_completion_telemetry(outcome: str) -> None:
+    output = WorkerOutput.from_mapping(empty_output())
+    documents = [{
+        "type": "tool_completed",
+        "tool_name": "web_fetch",
+        "tool_call_id": "telemetry-only-call",
+        "duration_ms": 123,
+        "outcome": outcome,
+    }]
+    assert _tool_receipts_from_trace(documents) == []
+    assert list(_artifacts_from_trace(documents, output, tool_receipts=[])) == []
+
+
+@pytest.mark.parametrize("payload_key", [
+    "arguments", "args", "input", "url", "request_url", "requestUrl",
+    "result", "output", "content",
+])
+def test_completion_telemetry_with_payload_still_requires_receipt(payload_key: str) -> None:
+    output = WorkerOutput.from_mapping(empty_output())
+    documents = [{
+        "type": "tool_completed",
+        "tool_name": "web_fetch",
+        "tool_call_id": "unbound-call",
+        payload_key: "payload",
+    }]
+    with pytest.raises(ProviderError) as captured:
+        list(_artifacts_from_trace(documents, output, tool_receipts=[{
+            "call_id": "different-call", "tool_name": "WebFetch",
+        }]))
+    assert captured.value.code == "TRACE_ARTIFACT_RECEIPT_MISSING"
+
+
+def test_default_grok_binary_pin_records_the_validated_release() -> None:
+    from research_swarm.grok_isolation import (
+        DEFAULT_GROK_BINARY_PIN,
+        SUPERSEDED_GROK_BINARY_PINS,
+    )
+
+    assert DEFAULT_GROK_BINARY_PIN.version == "1.0.46"
+    assert DEFAULT_GROK_BINARY_PIN.build == "2765805b9442"
+    assert DEFAULT_GROK_BINARY_PIN.channel == "stable"
+    assert (
+        DEFAULT_GROK_BINARY_PIN.sha256
+        == "e09c0893cee4850a569bd90e7aed956ea503b34f551637d58187ca4dfb931611"
+    )
+    superseded = {
+        (pin.version, pin.build, pin.channel, pin.sha256)
+        for pin in SUPERSEDED_GROK_BINARY_PINS
+    }
+    assert (
+        "1.0.5",
+        "5115b46bc9",
+        "stable",
+        "4b924daa801663ea20e96382408b1f2b5ba39efad62c14d20d88618a9eb0be64",
+    ) in superseded
 
 
 def test_camel_and_snake_structured_output_wrappers_cannot_disagree() -> None:

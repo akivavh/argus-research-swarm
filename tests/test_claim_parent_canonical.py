@@ -470,7 +470,7 @@ def test_continue_research_doubled_prefix_resolves_and_emits_contract(
         roster=roster1,
     )
     service.supervise(started["run_id"])
-    round1_view = service.get_research(started["run_id"])
+    round1_view = service.get_research(started["run_id"], include_record=True)
     assert round1_view["state"] == "COMPLETED"
     round1_claim_ids = {
         row.get("claim_id")
@@ -489,7 +489,7 @@ def test_continue_research_doubled_prefix_resolves_and_emits_contract(
         roster=roster2,
     )
     service.supervise(continued["run_id"])
-    round2 = service.get_research(continued["run_id"])
+    round2 = service.get_research(continued["run_id"], include_record=True)
     assert round2["state"] == "COMPLETED", round2.get("result")
     record = round2["research_record"]
     texts = {str(row.get("text") or "") for row in record["claims"]}

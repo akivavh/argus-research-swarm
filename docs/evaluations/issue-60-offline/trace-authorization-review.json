@@ -1,0 +1,138 @@
+{
+  "schema_version": "issue-60-trace-authorization-review.v1",
+  "main_base": "3dd2a897d4414aa1772880549b914365bc6627ed",
+  "repair_commit": "99f7aea14a29ca7071f9028395bf2a334d652e06",
+  "merge_status": "pending local merge; no commit or push for this delta",
+  "code_fingerprint_sha256": "31b62047b52c06e11b52c8632fe1d663cbd3e28545b330862b3481ad7814a038",
+  "code_fingerprint_file": "code-review-fingerprint.v6.json",
+  "prior_cuts": [
+    {
+      "collected": 1529,
+      "fingerprint_sha256": "94ce49527197e7b3b1c7f831e71f69dbbbbc0a9525e7cd42788c4f1819da4475"
+    },
+    {
+      "collected": 1545,
+      "fingerprint_sha256": "a163959de79d9a199e1c3c3b5d5c2d7ab06d8458aab9a757ebfcfdf91b4f2823",
+      "status": "intermediate"
+    },
+    {
+      "collected": 1567,
+      "fingerprint_sha256": "e39b115d3b1b72ec2b2593c222c576f0292fe077b7c0eed04aaf988e21565979",
+      "status": "before configuration-hash controls"
+    }
+  ],
+  "observed_regression": {
+    "event": "team-board__read_board",
+    "path": "GrokCLIProvider.invoke with fully injected runners",
+    "host_topologies_accepted_before_correction": [
+      "PANEL",
+      "BATCHES",
+      ""
+    ],
+    "research_receipts_on_incorrect_acceptance": 0,
+    "observation_scope": "trace authorization relaxation; no escape or actual board read inferred"
+  },
+  "invocation_authority": {
+    "required": [
+      "host-resolved TEAM topology",
+      "team-board in sealed isolation allowlist",
+      "existing native preflight and isolation recheck"
+    ],
+    "never_authority": [
+      "request mode text",
+      "recursive trace JSON",
+      "prior invocation state"
+    ],
+    "eligible_board_methods": [
+      "post_coverage",
+      "read_board"
+    ],
+    "extra_actions_and_foreign_servers": "rejected",
+    "auto_request": "retained; explicit TEAM roster resolves the host topology"
+  },
+  "archive_authority": {
+    "api": "reconcile(session_id, trace_dir)",
+    "required": [
+      "both exact CLI grants in host command",
+      "command bytes match receipt.command_sha256",
+      "trace bytes match receipt.trace_sha256",
+      "physical attempt, session and model binding",
+      "authorization and session binding validated by the existing archive indexer",
+      "receipt-bound native preflight",
+      "native isolation v1 PASS with internal seal and valid configuration SHA-256",
+      "the native TEAM set attested by the producer and validator together with the exact grant"
+    ],
+    "existing_validator": "ResearchService._validate_grok_attempt_bindings",
+    "dependency_note": "Local import reuses the pure static validator without constructing a service; standalone cold-provider recovery verified without an import cycle.",
+    "old_capture_limit": "The old format retained neither MCP names nor TOML. Trust comes from the host validator contract bound to the exact grant and attempt records; count two alone establishes neither identity, connection nor use.",
+    "binary_availability": "The selected historical trace is recovered from retained records with no available executable and forbidden runners.",
+    "terminal_get_read_verify": "unchanged and independent of operational reconciliation"
+  },
+  "test_first_observations": {
+    "initial_trace_authorization_red": {
+      "failed": 7,
+      "passed": 5
+    },
+    "binding_context_red": {
+      "failed": 11,
+      "passed": 7,
+      "deselected": 16
+    },
+    "binding_setup_diagnostic": "The first native-isolation fixture lacked canonical web IDs; only its synthetic binary/pin was corrected before behavioral measurements.",
+    "authorization_digest_red": {
+      "failed": 1,
+      "passed": 2,
+      "deselected": 35
+    },
+    "non_team_preflight_red": {
+      "failed": 1,
+      "deselected": 34
+    },
+    "configuration_hash_red": {
+      "failed": 2,
+      "deselected": 38
+    },
+    "counts_are": "assertions at their respective cuts, not independent defects or additive experiments"
+  },
+  "focused_verification": {
+    "trace_group_before_configuration_hash_controls": {
+      "passed": 38,
+      "failed": 0
+    },
+    "provider_policy_isolation_topology_publication_compatibility": {
+      "passed": 205,
+      "failed": 0
+    },
+    "final_configuration_delta": {
+      "passed": 4,
+      "failed": 0,
+      "deselected": 36
+    },
+    "historical_readback": "trace-auth-historical-positive.json",
+    "collection_comparison": "trace-auth-final-inventory.json",
+    "final_gate_trace_cases": 40
+  },
+  "historical_schemas": "1.0, 1.1 and 1.2 unchanged; global default remains 1.2",
+  "corpus_dependency_blob": "26a8921325f22cde2e3bbeef750bf79950642aff",
+  "main_governance_delta": [],
+  "external_provider_calls": 0,
+  "full_gate": {
+    "exit_code": 0,
+    "output_bytes": 0,
+    "receipt": {
+      "passed": true,
+      "at": "2026-11-03T06:42:51.603859Z",
+      "collected": 1569
+    },
+    "receipt_file": "trace-auth-final-gate-receipt.json",
+    "code_unchanged_through_gate": true
+  },
+  "independent_review": "required before commit or publication",
+  "acceptance_limits": [
+    "no new live coordination experiment",
+    "no effectiveness or spending-admission conclusion",
+    "no board reads inferred",
+    "no GitHub merge or issue closure"
+  ],
+  "finalized_at": "2026-11-03T06:42:51.603859Z"
+}

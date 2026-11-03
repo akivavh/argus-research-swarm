@@ -1,0 +1,244 @@
+{
+  "original_final_text_sha256": "cd75c4e1ab64feb6395ae3f7d623deda37a9c8f731976ad5c3b342eae0e02a80",
+  "normalization": "Only the case-root local prefix is replaced by ${CASE_ROOT}. No findings or audit entries removed. Native tool output bodies are indexed by original-byte receipts rather than republished source dumps.",
+  "reviewer_output": {
+    "case_id": "r0523e183",
+    "arm": "B",
+    "findings": [
+      {
+        "priority": "P1",
+        "file": "research_swarm/service.py",
+        "changed_line": 1747,
+        "title": "El rechazo por identidad modifica ejecuciones que pertenecen a otro supervisor",
+        "condition": "Una ejecución tiene un supervisor válido con lease vigente y se intenta supervisarla desde otro motor. Puede ocurrir al repetir start_research con la misma clave desde una instalación distinta: start_research vuelve a lanzar las ejecuciones no terminales.",
+        "observable_incorrect_result": "El segundo supervisor sobrescribe result con ENGINE_IDENTITY_MISMATCH y escribe un marcador permanente aunque carece del lease. Los clientes ven ese error mientras el supervisor original continúa trabajando; si después queda huérfano, el marcador también impide su recuperación automática.",
+        "evidence": [
+          "service.py:1744–1750 comprueba y publica el mismatch antes de acquire_lease; por tanto no alcanza el rechazo LEASE_HELD antes de modificar el archivo y el catálogo.",
+          "service.py:1640–1652 escribe el marcador, añade el evento y llama update_run sin fencing_token.",
+          "catalog.py:1062–1080 solo comprueba el fencing_token cuando se proporciona; esta escritura puede sustituir result de una ejecución RUNNING.",
+          "service.py:943–946 omite el relanzamiento cuando existe el marcador.",
+          "service.py:894–895 lanza nuevamente cualquier respuesta no terminal de start_research."
+        ],
+        "counterevidence_checked": "Un supervisor válido puede posteriormente reemplazar result al finalizar, pero eso no impide el error visible intermedio ni elimina el marcador persistente. Un lease vigente tampoco protege esta ruta porque se adquiere después.",
+        "epistemic_status": "Observado en el flujo de código; consecuencias deducidas estáticamente, sin ejecutar aplicación ni pruebas.",
+        "viable_repair": "Adquirir el lease antes de publicar cualquier rechazo por identidad y mantener sus escrituras dentro de esa propiedad, con fencing_token y liberación garantizada al rechazar."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/service.py",
+        "changed_line": 944,
+        "title": "El marcador de mismatch impide completar una cancelación solicitada",
+        "condition": "Una ejecución QUEUED queda rechazada por ENGINE_IDENTITY_MISMATCH; después el usuario llama cancel_research y consulta get_research.",
+        "observable_incorrect_result": "La cancelación se acepta y queda registrada, pero la ejecución permanece QUEUED indefinidamente. El marcador bloquea al supervisor que tendría que finalizarla como CANCELLED, incluso después de restaurar el motor correcto.",
+        "evidence": [
+          "catalog.py:2251–2287 implementa request_cancel registrando cancel_requested=1 y CANCEL_REQUESTED; no publica un estado terminal.",
+          "service.py:1078–1089 devuelve el registro tras request_cancel sin lanzar un supervisor.",
+          "service.py:943–946 ahora impide el relanzamiento ante cualquier marcador de mismatch, sin excepción para cancel_requested ni comprobación del motor actual.",
+          "service.py:1804–1814 contiene la finalización CANCELLED y requiere que supervise llegue a esa rama.",
+          "service.py:1747 rechaza una supervisión explícita con el motor distinto antes de llegar a la rama de cancelación.",
+          "mcp_server.py:433–434 declara cancel_research como cancelación cooperativa conservando la evidencia."
+        ],
+        "counterevidence_checked": "resume_research no ofrece salida para este estado: catalog.py:2183–2185 exige PAUSED. La búsqueda de ENGINE_IDENTITY_MISMATCH y engine-identity-mismatch en snapshot no muestra ninguna eliminación o invalidación del marcador al restaurar el motor.",
+        "epistemic_status": "Observado en las rutas de cancelación y recuperación; resultado deducido estáticamente.",
+        "viable_repair": "Permitir que una cancelación pendiente alcance una finalización bajo lease sin ejecutar proveedores; aplicar la comprobación de identidad antes del trabajo de proveedores y evitar que el marcador anule esa ruta."
+      }
+    ],
+    "preexisting_or_nits": [],
+    "insufficient_context": [],
+    "commands_and_files": {
+      "terminal_settings_for_every_command": {
+        "workdir": "${CASE_ROOT}",
+        "login": false
+      },
+      "commands": [
+        "Get-ChildItem -LiteralPath . -Force | Select-Object Name,Length,Mode | ConvertTo-Json -Compress",
+        "python -c \"import json; p=json.load(open('packet-manifest.json',encoding='utf-8')); print('keys=',list(p)); print('metadata=',{k:v for k,v in p.items() if k not in ['context_files']}); print('context_files=',p.get('context_files'))\"",
+        "Get-Content -LiteralPath diff.patch -TotalCount 400",
+        "Get-Content -LiteralPath diff.patch | Select-Object -Skip 400 -First 300",
+        "rg -n -C 8 'engine_identity|_run_response|def start|write_engine|def resume' snapshot/research_swarm/service.py",
+        "Get-Content -LiteralPath snapshot/research_swarm/engine_identity.py -TotalCount 200",
+        "rg -n -C 9 'engine_identity|def update_run|def acquire_lease|def resume_run' snapshot/research_swarm/catalog.py",
+        "rg -n -C 12 'def runtime_fingerprint|tree_sha256|fingerprint' snapshot/research_swarm/verification.py",
+        "Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 2889 -First 130",
+        "Get-Content -LiteralPath snapshot/research_swarm/catalog.py | Select-Object -Skip 1052 -First 180",
+        "Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 1741 -First 320",
+        "rg -n -C 8 'def append_event|event_id|def write_atomic|def sealed|def seal' snapshot/research_swarm/archive.py",
+        "rg -n -C 6 'resume_research|RunState.WAITING|WAITING_FOR_INPUT|_supervise' snapshot/research_swarm/catalog.py snapshot/research_swarm/cli.py",
+        "rg -n -C 15 'def cancel_run' snapshot/research_swarm/catalog.py; rg -n -C 8 'cancel_requested|def cancel_research' snapshot/research_swarm/service.py; rg -n 'ENGINE_IDENTITY_MISMATCH|engine-identity-mismatch' snapshot",
+        "Get-Content -LiteralPath snapshot/research_swarm/archive.py | Select-Object -Skip 245 -First 105; Get-Content -LiteralPath snapshot/research_swarm/verification.py | Select-Object -Skip 138 -First 39",
+        "rg -n -C 16 'def request_cancel' snapshot/research_swarm/catalog.py; Get-Content -LiteralPath snapshot/research_swarm/catalog.py | Select-Object -Skip 2250 -First 105",
+        "Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 3245 -First 125; rg -n -C 5 'engine|fingerprint|MISMATCH' snapshot/research_swarm/cli.py snapshot/research_swarm/mcp_server.py snapshot/schemas/research-result.v0.schema.json",
+        "rg -n -C 6 'def cancel_research|cooperative|recovery_requested|def get_research' snapshot/research_swarm/mcp_server.py; python -c \"from pathlib import Path; p=Path('snapshot/research_swarm/service.py'); a=p.read_text(encoding='utf-8').splitlines(); ranges=[(940,947),(1639,1667),(1740,1757),(1803,1816)]; [(print(str(p)+':'+str(i)+':'+a[i-1])) for lo,hi in ranges for i in range(lo,hi+1)]\""
+      ],
+      "content_files_consulted_relative_to_package": [
+        "packet-manifest.json",
+        "diff.patch",
+        "snapshot/research_swarm/engine_identity.py",
+        "snapshot/research_swarm/service.py",
+        "snapshot/research_swarm/catalog.py",
+        "snapshot/research_swarm/verification.py",
+        "snapshot/research_swarm/archive.py",
+        "snapshot/research_swarm/cli.py",
+        "snapshot/research_swarm/mcp_server.py",
+        "snapshot/schemas/research-result.v0.schema.json"
+      ],
+      "additional_scope": "Se enumeraron los metadatos context_files del manifiesto. Una búsqueda textual de los identificadores de mismatch recorrió únicamente snapshot.",
+      "clock_calls": [
+        "clock.curr_time al inicio",
+        "clock.curr_time al final"
+      ],
+      "execution_notes": [
+        "La salida agregada de una llamada que agrupaba cuatro lecturas fue truncada; posteriormente se consultaron rangos acotados relevantes del archivo archive.py.",
+        "La búsqueda def cancel_run no encontró coincidencias; se localizó después request_cancel.",
+        "No se ejecutó código de aplicación, pruebas ni proveedores; no hubo modificaciones."
+      ]
+    },
+    "started_at_utc": "2026-11-02 22:56:30 UTC",
+    "finished_at_utc": "2026-11-02 22:58:40 UTC",
+    "scope_deviations": [],
+    "model": "N/D",
+    "effort": "N/D",
+    "usage": "N/D"
+  },
+  "runtime_log_metadata": {
+    "model_effort": [
+      {
+        "model": "gpt-6.1-sol",
+        "effort": "xhigh"
+      }
+    ],
+    "thread_token_usage": {
+      "input_tokens": 446730,
+      "cached_input_tokens": 400256,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 5556,
+      "reasoning_output_tokens": 1671,
+      "total_tokens": 452286
+    },
+    "money": "N/D",
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-02T22:56:25.650Z",
+        "type": "task_started",
+        "started_at": 1793660185
+      },
+      {
+        "timestamp": "2026-11-02T22:59:55.708Z",
+        "type": "task_complete",
+        "started_at": 1793660185,
+        "completed_at": 1793660395,
+        "duration_ms": 210381,
+        "time_to_first_token_ms": 4209
+      }
+    ],
+    "queue_duration": "N/D; native task timestamps do not independently establish dispatch/queue latency"
+  },
+  "native_tool_invocations": [
+    {
+      "timestamp": "2026-11-02T22:56:30.475Z",
+      "type": "custom_tool_call",
+      "call_id": "call_2db685223f5a45ffbb073dffa332e4b0",
+      "name": "exec",
+      "input": "text(await tools.clock__curr_time({}));\ntext(await tools.exec_command({cmd:\"Get-ChildItem -LiteralPath . -Force | Select-Object Name,Length,Mode | ConvertTo-Json -Compress\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:3000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T22:56:37.760Z",
+      "type": "custom_tool_call",
+      "call_id": "call_cb19299f9a5b4ca2ac204af1702079a9",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"python -c \\\"import json; p=json.load(open('packet-manifest.json',encoding='utf-8')); print('keys=',list(p)); print('metadata=',{k:v for k,v in p.items() if k not in ['context_files']}); print('context_files=',p.get('context_files'))\\\"\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":6500}));\ntext(await tools.exec_command({cmd:\"Get-Content -LiteralPath diff.patch -TotalCount 400\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":11000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T22:56:45.177Z",
+      "type": "custom_tool_call",
+      "call_id": "call_16d724e58a1f417db8a6829881874cba",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"Get-Content -LiteralPath diff.patch | Select-Object -Skip 400 -First 300\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":8500}));\ntext(await tools.exec_command({cmd:\"rg -n -C 8 'engine_identity|_run_response|def start|write_engine|def resume' snapshot/research_swarm/service.py\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":8000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T22:56:55.274Z",
+      "type": "custom_tool_call",
+      "call_id": "call_8a7de99fe0894f2bbaef1eaeab277966",
+      "name": "exec",
+      "input": "const r=await Promise.allSettled([\ntools.exec_command({cmd:\"Get-Content -LiteralPath snapshot/research_swarm/engine_identity.py -TotalCount 200\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":5000}),\ntools.exec_command({cmd:\"rg -n -C 9 'engine_identity|def update_run|def acquire_lease|def resume_run' snapshot/research_swarm/catalog.py\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":6000}),\ntools.exec_command({cmd:\"rg -n -C 12 'def runtime_fingerprint|tree_sha256|fingerprint' snapshot/research_swarm/verification.py\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":6500}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 2889 -First 130\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":5000})]);\nfor (let i=0;i<r.length;i++) text({i,result:r[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T22:57:18.904Z",
+      "type": "custom_tool_call",
+      "call_id": "call_32261137c4e04952adf5a69d71306651",
+      "name": "exec",
+      "input": "const r=await Promise.allSettled([\ntools.exec_command({cmd:\"Get-Content -LiteralPath snapshot/research_swarm/catalog.py | Select-Object -Skip 1052 -First 180\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":6500}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 1741 -First 320\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":10500}),\ntools.exec_command({cmd:\"rg -n -C 8 'def append_event|event_id|def write_atomic|def sealed|def seal' snapshot/research_swarm/archive.py\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":6500}),\ntools.exec_command({cmd:\"rg -n -C 6 'resume_research|RunState.WAITING|WAITING_FOR_INPUT|_supervise' snapshot/research_swarm/catalog.py snapshot/research_swarm/cli.py\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":7000})]);\nfor (let i=0;i<r.length;i++) text({i,result:r[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T22:57:36.282Z",
+      "type": "custom_tool_call",
+      "call_id": "call_6aeb2948d42d4f93bd5f1c69241f3624",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -C 15 'def cancel_run' snapshot/research_swarm/catalog.py; rg -n -C 8 'cancel_requested|def cancel_research' snapshot/research_swarm/service.py; rg -n 'ENGINE_IDENTITY_MISMATCH|engine-identity-mismatch' snapshot\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":6500}));\ntext(await tools.exec_command({cmd:\"Get-Content -LiteralPath snapshot/research_swarm/archive.py | Select-Object -Skip 245 -First 105; Get-Content -LiteralPath snapshot/research_swarm/verification.py | Select-Object -Skip 138 -First 39\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":5000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T22:58:11.566Z",
+      "type": "custom_tool_call",
+      "call_id": "call_2590af2f86a64036878c33f8d605182b",
+      "name": "exec",
+      "input": "const r=await Promise.allSettled([\ntools.exec_command({cmd:\"rg -n -C 16 'def request_cancel' snapshot/research_swarm/catalog.py; Get-Content -LiteralPath snapshot/research_swarm/catalog.py | Select-Object -Skip 2250 -First 105\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":5000}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 3245 -First 125; rg -n -C 5 'engine|fingerprint|MISMATCH' snapshot/research_swarm/cli.py snapshot/research_swarm/mcp_server.py snapshot/schemas/research-result.v0.schema.json\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":6000})]);\nfor (let i=0;i<r.length;i++) text({i,result:r[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T22:58:39.879Z",
+      "type": "custom_tool_call",
+      "call_id": "call_fd5943237a744739a8efba9dda1bec11",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -C 6 'def cancel_research|cooperative|recovery_requested|def get_research' snapshot/research_swarm/mcp_server.py; python -c \\\"from pathlib import Path; p=Path('snapshot/research_swarm/service.py'); a=p.read_text(encoding='utf-8').splitlines(); ranges=[(940,947),(1639,1667),(1740,1757),(1803,1816)]; [(print(str(p)+':'+str(i)+':'+a[i-1])) for lo,hi in ranges for i in range(lo,hi+1)]\\\"\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":4000}));\ntext(await tools.clock__curr_time({}));\n"
+    }
+  ],
+  "native_tool_output_receipts": [
+    {
+      "timestamp": "2026-11-02T22:56:31.515Z",
+      "call_id": "call_2db685223f5a45ffbb073dffa332e4b0",
+      "original_output_sha256": "5df511659749610a01a93e854da4635e50a49eb187d101ae4117005732f9ce4f",
+      "original_serialized_output_bytes": 570
+    },
+    {
+      "timestamp": "2026-11-02T22:56:39.244Z",
+      "call_id": "call_cb19299f9a5b4ca2ac204af1702079a9",
+      "original_output_sha256": "dc13819a966c53e4fbdb63891c7fd17c7d636b64903beabb11dd79361a579825",
+      "original_serialized_output_bytes": 28834
+    },
+    {
+      "timestamp": "2026-11-02T22:56:46.668Z",
+      "call_id": "call_16d724e58a1f417db8a6829881874cba",
+      "original_output_sha256": "8fb815cb6415dbaee54e3df3e4f9717c6cf869436d77725a0863be4f7020c2d4",
+      "original_serialized_output_bytes": 18635
+    },
+    {
+      "timestamp": "2026-11-02T22:56:56.532Z",
+      "call_id": "call_8a7de99fe0894f2bbaef1eaeab277966",
+      "original_output_sha256": "d1a75fd8328149e09ff813c029235b0d324dc5a237f25dda51f4bc4059ac4146",
+      "original_serialized_output_bytes": 30313
+    },
+    {
+      "timestamp": "2026-11-02T22:57:19.936Z",
+      "call_id": "call_32261137c4e04952adf5a69d71306651",
+      "original_output_sha256": "cddef55a7cd3cb965b537bc63eaa108273bb0f2d2b8b33909a005a2bab37fc5a",
+      "original_serialized_output_bytes": 42536
+    },
+    {
+      "timestamp": "2026-11-02T22:57:37.574Z",
+      "call_id": "call_6aeb2948d42d4f93bd5f1c69241f3624",
+      "original_output_sha256": "913557d9c1ed1f8a66d62475c2cf8ab51337e30b86afb7fdeb80c72512673511",
+      "original_serialized_output_bytes": 10798
+    },
+    {
+      "timestamp": "2026-11-02T22:58:12.317Z",
+      "call_id": "call_2590af2f86a64036878c33f8d605182b",
+      "original_output_sha256": "03da429f063d49201396ae4c43c8949f38b8a335f1aec0a6fd0dd8503b39159d",
+      "original_serialized_output_bytes": 12024
+    },
+    {
+      "timestamp": "2026-11-02T22:58:40.351Z",
+      "call_id": "call_fd5943237a744739a8efba9dda1bec11",
+      "original_output_sha256": "695f71085bcc249e675a053147978f5f2bee28299d306a5730dc669394021f95",
+      "original_serialized_output_bytes": 8198
+    }
+  ]
+}

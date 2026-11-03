@@ -1,15 +1,15 @@
-"""The test session must import ``scripts`` from the checkout, not from the wheel.
+"""The test session must import ``scripts`` from the checkout, not from site-packages.
 
 ``uv sync --locked --extra test`` installs ``research_swarm`` in editable mode --
 a ``.pth`` file whose single line appends the checkout to the *end* of
-``sys.path``, after ``site-packages`` -- while ``scripts`` is copied into
-``site-packages`` holding only the two files that
-``[tool.hatch.build.targets.wheel.force-include]`` ships. Because
-``site-packages`` precedes the ``.pth`` entry, a bare ``pytest`` resolved
-``scripts`` to that two-file copy and every ``scripts.<helper>`` import raised
-``ModuleNotFoundError``; ``python -m pytest`` happened to pass only because it
-prepends the working directory. ``pythonpath = ["."]`` in ``pyproject.toml``
-puts the checkout first for both invocations. Refs #139.
+``sys.path``, after ``site-packages``. Older wheels force-included a partial
+``scripts`` package there. Because ``site-packages`` precedes the ``.pth``
+entry, a bare ``pytest`` resolved ``scripts`` to that copy and every
+``scripts.<helper>`` import raised ``ModuleNotFoundError``; ``python -m pytest``
+happened to pass only because it prepends the working directory.
+``pythonpath = ["."]`` in ``pyproject.toml`` puts the checkout first for both
+invocations. The frozen contract itself now lives in ``research_swarm`` and is
+not part of that package. Refs #139, #168.
 """
 
 from __future__ import annotations

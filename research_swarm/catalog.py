@@ -85,7 +85,7 @@ _ATTEMPT_TRANSITIONS = {
     "RUNNING": {"COMPLETED", "FAILED", "AMBIGUOUS", "CANCELLED", "BLOCKED_MODEL_OR_TRACE"},
 }
 _RUN_TRANSITIONS = {
-    "QUEUED": {"RUNNING", "CANCELLED", "BLOCKED", "FAILED"},
+    "QUEUED": {"RUNNING", "WAITING_FOR_INPUT", "CANCELLED", "BLOCKED", "FAILED"},
     "RUNNING": {"WAITING_FOR_INPUT", "PAUSED", "COMPLETED", "FAILED", "BLOCKED", "CANCELLED"},
     "WAITING_FOR_INPUT": {"RUNNING", "FAILED", "BLOCKED", "CANCELLED"},
     "PAUSED": {"RUNNING", "FAILED", "BLOCKED", "CANCELLED"},
@@ -388,12 +388,31 @@ class Catalog:
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
         connection = self._connect()
+        operation = "BEGIN IMMEDIATE"
         try:
             connection.execute("BEGIN IMMEDIATE")
+            operation = "transaction statement (SQL call in traceback)"
             yield connection
+            operation = "COMMIT"
             connection.commit()
-        except BaseException:
-            connection.rollback()
+        except BaseException as exc:
+            if isinstance(exc, sqlite3.Error):
+                try:
+                    databases = ", ".join(
+                        f"{row[1]}={row[2]}"
+                        for row in connection.execute("PRAGMA database_list")
+                    )
+                except sqlite3.Error:
+                    databases = "unavailable"
+                exc.add_note(
+                    f"SQLite databases={databases}; operation={operation}; "
+                    f"sqlite_errorcode={getattr(exc, 'sqlite_errorcode', None)}; "
+                    f"sqlite_errorname={getattr(exc, 'sqlite_errorname', None)}"
+                )
+            try:
+                connection.rollback()
+            except sqlite3.Error as rollback_exc:
+                exc.add_note(f"SQLite rollback also failed: {rollback_exc}")
             raise
         finally:
             connection.close()

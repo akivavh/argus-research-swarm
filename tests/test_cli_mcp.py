@@ -201,6 +201,12 @@ class FakeService:
     def list_profiles(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"profiles": [], "count": 0, "guidance": "", "dropped": []}
 
+    def list_presets(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"presets": [], "count": 0, "guidance": "", "dropped": []}
+
+    def get_preset(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        return self._call("get_preset", *args, **kwargs)
+
     def list_runs(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"runs": [], "warnings": []}
 
@@ -955,7 +961,7 @@ def test_capabilities_and_run_state_disclose_controlled_provider_provenance(
 
 
 def test_mcp_exposes_exact_tools_with_read_only_annotations() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     by_name = {tool.name: tool for tool in tools}
     assert set(by_name) == {
@@ -969,6 +975,11 @@ def test_mcp_exposes_exact_tools_with_read_only_annotations() -> None:
         "get_panel",
         "create_panel",
         "adapt_panel",
+        "list_presets",
+        "get_preset",
+        "list_templates",
+        "get_template",
+        "save_template",
         "resolve_roster",
         "start_research",
         "get_research",
@@ -989,6 +1000,10 @@ def test_mcp_exposes_exact_tools_with_read_only_annotations() -> None:
         "get_profile_template",
         "list_panels",
         "get_panel",
+        "list_presets",
+        "get_preset",
+        "list_templates",
+        "get_template",
         "resolve_roster",
         "get_research",
         "list_runs",
@@ -1004,6 +1019,7 @@ def test_mcp_exposes_exact_tools_with_read_only_annotations() -> None:
         "adapt_profile",
         "create_panel",
         "adapt_panel",
+        "save_template",
         "start_research",
         "provide_research_input",
         "resume_research",
@@ -1090,12 +1106,13 @@ def _call_tool_message(server: Any, name: str, arguments: dict[str, Any]) -> str
 
 
 def test_mcp_list_and_search_output_schemas_name_drops_and_warnings() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     by_name = {tool.name: tool for tool in tools}
     for name, field in (
         ("list_profiles", "dropped"),
         ("list_panels", "dropped"),
+        ("list_presets", "dropped"),
         ("list_runs", "warnings"),
         ("search_evidence", "warnings"),
     ):
@@ -1104,7 +1121,7 @@ def test_mcp_list_and_search_output_schemas_name_drops_and_warnings() -> None:
 
 
 def test_mcp_list_profiles_schema_closes_capability_without_states() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     schema = {tool.name: tool for tool in tools}["list_profiles"].input_schema
     properties = schema["properties"]
@@ -1116,14 +1133,14 @@ def test_mcp_list_profiles_schema_closes_capability_without_states() -> None:
 
 
 def test_mcp_list_profiles_schema_omits_states_parameter() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     schema = {tool.name: tool for tool in tools}["list_profiles"].input_schema
     assert "states" not in (schema.get("properties") or {})
 
 
 def test_mcp_resolve_roster_schema_closes_client_kind_members_and_topology() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     tools = asyncio.run(server.list_tools())
     resolve = {tool.name: tool for tool in tools}["resolve_roster"]
     schema = resolve.input_schema
@@ -1149,7 +1166,7 @@ def test_mcp_resolve_roster_schema_closes_client_kind_members_and_topology() -> 
 
 
 def test_mcp_resolve_roster_unknown_client_kind_names_allowed_values() -> None:
-    server = create_server(service=FakeService())  # type: ignore[arg-type]
+    server = create_server(service=FakeService(), advanced=True)  # type: ignore[arg-type]
     message = _call_tool_message(
         server,
         "resolve_roster",
@@ -1188,7 +1205,7 @@ class _RosterCaptureService(FakeService):
 
 def test_mcp_resolve_roster_passes_plain_dicts_to_the_engine() -> None:
     service = _RosterCaptureService()
-    server = create_server(service=service)  # type: ignore[arg-type]
+    server = create_server(service=service, advanced=True)  # type: ignore[arg-type]
     member = {
         "member_id": "only",
         "profile_id": "p1",
@@ -1823,7 +1840,9 @@ def test_finalize_surfaces_failed_branches_in_issue_packet_report_and_get_resear
 
     notice = (
         "2 branch(es) failed (`BLOCKED_PROVIDER_ISOLATION`). "
-        "See `final/issue-packet.md` and `docs/TROUBLESHOOTING.md`."
+        "Report it in akivavh/argus-research-swarm using the issue templates and "
+        "attach `final/issue-packet.md` with authorized, redacted details. "
+        "See `docs/TROUBLESHOOTING.md`."
     )
     response = service.get_research(run.run_id)
     assert response["state"] == "COMPLETED"
@@ -1888,7 +1907,7 @@ def test_supervisor_persists_terminal_branch_and_attempt_graph(tmp_path: Any) ->
     service.supervise(started["run_id"])
 
     terminal = service.get_research(started["run_id"])
-    assert terminal["state"] == "COMPLETED", json.dumps(terminal.get("result"), indent=2)
+    assert terminal["state"] == "BLOCKED", json.dumps(terminal.get("result"), indent=2)
     record = catalog.get_run(started["run_id"], "owner", "cursor")
     assert record.lease_owner is None
     assert record.lease_expires_at is None
@@ -1923,7 +1942,25 @@ def test_supervisor_archives_and_rebuilds_qualified_panel_profile(tmp_path: Path
         return {
             "summary": summary,
             "sources": [],
-            "claims": [],
+            "claims": [
+                {
+                    "claim_id": "fixture-finding",
+                    "parent_claim_id": None,
+                    "text": "The bounded fixture records one finding so the member merges.",
+                    "claim_type": "material",
+                    "source_id": None,
+                    "relation": "supports",
+                    "quote": None,
+                    "locator": None,
+                    "temporal_state": "current_snapshot",
+                    "exact_gap": "Exact retained support is missing.",
+                    "actionable_gap": False,
+                    "source_says": None,
+                    "evidence_supports": None,
+                    "semantic_rationale": "Fixture explicitly adjudicates the quoted proposition.",
+                    "limitation_scope": None,
+                }
+            ],
             "branch_proposals": [],
             "gaps": [],
             "coverage": [],
@@ -2169,7 +2206,25 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
                 {
                     "summary": "No useful next action remains.",
                     "sources": [],
-                    "claims": [],
+                    "claims": [
+                        {
+                            "claim_id": "fixture-finding",
+                            "parent_claim_id": None,
+                            "text": "The bounded fixture records one finding so the member merges.",
+                            "claim_type": "material",
+                            "source_id": None,
+                            "relation": "supports",
+                            "quote": None,
+                            "locator": None,
+                            "temporal_state": "current_snapshot",
+                            "exact_gap": "Exact retained support is missing.",
+                            "actionable_gap": False,
+                            "source_says": None,
+                            "evidence_supports": None,
+                            "semantic_rationale": "Fixture explicitly adjudicates the quoted proposition.",
+                            "limitation_scope": None,
+                        }
+                    ],
                     "branch_proposals": [],
                     "gaps": [],
                     "coverage": [],
@@ -2267,7 +2322,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
     async def first_client() -> str:
         params = StdioServerParameters(
             command=executable,
-            args=[*entry_prefix, "mcp"],
+            args=[*entry_prefix, "mcp", "--advanced"],
             env={**base_env, "RESEARCH_SWARM_CLIENT_ID": "cursor"},
         )
         with _mcp_server_stderr() as errors:
@@ -2286,6 +2341,11 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
                         "get_panel",
                         "create_panel",
                         "adapt_panel",
+                        "list_presets",
+                        "get_preset",
+                        "list_templates",
+                        "get_template",
+                        "save_template",
                         "resolve_roster",
                         "start_research",
                         "get_research",
@@ -2343,7 +2403,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
     async def second_client(run_id: str) -> None:
         params = StdioServerParameters(
             command=executable,
-            args=[*entry_prefix, "mcp"],
+            args=[*entry_prefix, "mcp", "--advanced"],
             env={**base_env, "RESEARCH_SWARM_CLIENT_ID": "codex"},
         )
         with _mcp_server_stderr() as errors:
@@ -2390,7 +2450,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
     async def third_client(run_id: str) -> None:
         params = StdioServerParameters(
             command=executable,
-            args=[*entry_prefix, "mcp"],
+            args=[*entry_prefix, "mcp", "--advanced"],
             env={**base_env, "RESEARCH_SWARM_CLIENT_ID": "claude-desktop"},
         )
         with _mcp_server_stderr() as errors:
@@ -2932,3 +2992,126 @@ def test_live_provider_archive_rejects_any_unexpected_attempt_artifact(
             },
             catalog.archive(run.run_id).path,
         )
+
+
+def _utf8_json_bytes(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
+def test_terminal_get_research_stays_under_64kb_and_points_at_the_brief(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A ~400 KB sealed record must not ride along in get_research.
+
+    The client reaches the brief in two MCP calls: get_research, then
+    read_resource on the brief URI from that response. The record stays
+    reachable a page at a time and is still checked against the seal.
+    """
+
+    from research_swarm.mcp_server import MCP_INSTRUCTIONS
+    from tests.test_dynamic_controller import claim, output, source
+
+    assert "brief" in MCP_INSTRUCTIONS.casefold()
+    assert "read_resource" in MCP_INSTRUCTIONS
+    assert len(MCP_INSTRUCTIONS) <= 500
+
+    fat = "finding " * 60_000  # ~480 KB of claim text, no question prose
+    service = ResearchService(
+        root=tmp_path,
+        owner_id="owner",
+        client_id="codex",
+        catalog=Catalog(tmp_path),
+        launcher=lambda _: None,
+        provider_factory=lambda: ScriptedProvider(
+            [
+                output(
+                    sources=[
+                        source(
+                            "source-a",
+                            "https://example.com/primary",
+                            kind="material",
+                            authority="primary_repository",
+                            access_state="retrieved",
+                        )
+                    ],
+                    claims=[
+                        claim(
+                            "claim-a",
+                            "source-a",
+                            fat,
+                            "short retained quote",
+                        )
+                    ],
+                    stop_reason="No novel useful next action remains.",
+                )
+            ]
+        ),
+    )
+    started = service.start_research(
+        {
+            "question": "q",
+            "deliverable": "d",
+            "preset": {
+                "preset_id": "everyday-decision",
+                "version": "9.9.9",
+                "content_sha256": "ab" * 32,
+            },
+        },
+        idempotency_key="issue-229-bounded-get",
+        roster=minimal_qualified_roster(),
+    )
+    service.supervise(started["run_id"])
+    run_id = started["run_id"]
+    record_file = (
+        service.catalog.archive(run_id).path / "final" / "research-record.v1.json"
+    )
+    assert record_file.is_file()
+    assert record_file.stat().st_size >= 400_000
+
+    terminal = service.get_research(run_id)
+    assert terminal["state"] == "COMPLETED"
+    assert "research_record" not in terminal
+    assert _utf8_json_bytes(terminal) < 64 * 1024
+    assert terminal["record_seal"]["seal_digest_state"] == "MATCHED"
+    summary = terminal["research_summary"]
+    assert set(summary["ledger_counts"]) >= {"adopted", "follow_up", "unknown"}
+    assert "stop_reason" in summary
+    assert "confidence" in summary
+    assert isinstance(summary["decision"], str)
+    artifacts = terminal["artifacts"]
+    assert artifacts["brief"]["uri"] == f"research://runs/{run_id}/artifacts/brief-md"
+    assert artifacts["report"]["uri"] == f"research://runs/{run_id}/artifacts/report-md"
+    assert artifacts["record"]["uri"] == (
+        f"research://runs/{run_id}/artifacts/research-record-v1"
+    )
+    assert service.verify_run(run_id)["valid"] is True
+
+    assert main(["--root", str(tmp_path), "get", run_id], service=service) == 0
+    cli_out = capsys.readouterr().out
+    assert len(cli_out.encode("utf-8")) < 64 * 1024
+    cli_payload = json.loads(cli_out)
+    assert "research_record" not in cli_payload
+    assert cli_payload["artifacts"]["brief"]["uri"] == artifacts["brief"]["uri"]
+
+    server = create_server(service=service)  # type: ignore[arg-type]
+    got = asyncio.run(server.call_tool("get_research", {"run_id": run_id}))
+    assert got.is_error is False
+    body = got.structured_content
+    assert body is not None
+    assert _utf8_json_bytes(body) < 64 * 1024
+    brief_uri = body["artifacts"]["brief"]["uri"]
+    contents = asyncio.run(server.read_resource(brief_uri))
+    brief = list(contents)[0].content
+    assert isinstance(brief, str)
+    assert brief.startswith("# Brief")
+
+    record_contents = asyncio.run(server.read_resource(artifacts["record"]["uri"]))
+    record_body = list(record_contents)[0].content
+    assert isinstance(record_body, str)
+    record_bytes = record_body.encode("utf-8")
+    assert len(record_bytes) == record_file.stat().st_size
+    assert json.loads(record_bytes)["schema_version"] == "research-record.v1"
+    page = service.read_artifact(run_id, "research-record-v1", offset=0, length=1024)
+    assert page["eof"] is False
+    assert base64.b64decode(page["data_base64"]) == record_bytes[:1024]

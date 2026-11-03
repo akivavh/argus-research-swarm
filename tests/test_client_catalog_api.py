@@ -329,7 +329,27 @@ def test_explicit_mode_contradicting_roster_topology_is_rejected_before_run(
 def test_legacy_batch_mode_matches_batches_roster(tmp_path: Path) -> None:
     service = _service(tmp_path)
     started = service.start_research(
-        {"question": "q", "deliverable": "d", "mode": "BATCH"},
+        {
+            "question": "q",
+            "deliverable": "d",
+            "mode": "BATCH",
+            "seed_urls": [
+                "https://example.com/lot-a",
+                "https://example.com/lot-b",
+            ],
+            "lots": [
+                {
+                    "lot_id": "a",
+                    "member_id": "lot-a",
+                    "seed_urls": ["https://example.com/lot-a"],
+                },
+                {
+                    "lot_id": "b",
+                    "member_id": "lot-b",
+                    "seed_urls": ["https://example.com/lot-b"],
+                },
+            ],
+        },
         idempotency_key="batch-batches",
         roster=_batches_roster(),
     )
@@ -387,7 +407,7 @@ def test_idempotency_includes_roster_hash(tmp_path: Path) -> None:
         )
 
 
-def test_continue_requires_roster_or_inheritance(tmp_path: Path) -> None:
+def test_continue_inherits_roster_when_the_caller_omits_it(tmp_path: Path) -> None:
     root = tmp_path / "archive"
     service = ResearchService(
         root=root,
@@ -402,12 +422,12 @@ def test_continue_requires_roster_or_inheritance(tmp_path: Path) -> None:
         idempotency_key="continue-base",
         roster=roster,
     )
-    with pytest.raises(ServiceError, match="ROSTER_REQUIRED"):
-        service.continue_research(
-            started["run_id"],
-            {"question": "q2", "deliverable": "d2"},
-            idempotency_key="continue-missing",
-        )
+    inherited = service.continue_research(
+        started["run_id"],
+        {"question": "q2", "deliverable": "d2"},
+        idempotency_key="continue-missing",
+    )
+    assert inherited["roster_sha256"] == roster["roster_sha256"]
     continued = service.continue_research(
         started["run_id"],
         {"question": "q2", "deliverable": "d2"},

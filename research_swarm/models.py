@@ -91,6 +91,11 @@ class RunState(StrEnum):
 
 class InputRequestKind(StrEnum):
     FOLLOWUP_RESPONSE = "FOLLOWUP_RESPONSE"
+    OWNER_INPUT = "OWNER_INPUT"
+    PARTIAL_ROSTER = "PARTIAL_ROSTER"
+
+
+PARTIAL_ROSTER_ANSWERS = frozenset({"accept_partial", "retry_member"})
 
 
 class InputLifecycleState(StrEnum):
@@ -124,6 +129,15 @@ class IntakeError(ResearchSwarmError, ValueError):
 
 class RouteValidationError(ResearchSwarmError, ValueError):
     pass
+
+
+def unsupported_fields_message(label: str, unknown: Any, allowed: Any) -> str:
+    """Name the rejected keys and the accepted set in one client-facing error."""
+
+    return (
+        f"{label} contains unsupported fields: {sorted(unknown)}; "
+        f"accepted fields: {sorted(allowed)}"
+    )
 
 
 class CatalogError(ResearchSwarmError):
@@ -626,6 +640,9 @@ class ResearchRequest:
     # topology client-owned: worker branch_proposals are ignored. `None` on an
     # axis is the explicit "no cap" declaration; `0` is a cap of zero.
     branch_budget: Mapping[str, int | None] | None = None
+    # Optional post-merge adversarial verification wave. Omitted or mode off
+    # leaves current behaviour. Does not change the frozen contract schema.
+    verification: Mapping[str, Any] | None = None
     # Continuation projection budget in tokens. Omitted uses the host default.
     prior_projection_tokens: int | None = None
     # Sealed per-run token ceiling. Omitted at intake becomes the documented
@@ -633,6 +650,12 @@ class ResearchRequest:
     usage_budget: Mapping[str, Any] | None = None
     # Optional campaign binding: unique cell slot plus a sealed policy digest.
     campaign: Mapping[str, Any] | None = None
+    # Pinned team-preset identity when the request was expanded from a catalog
+    # preset. Omitted on hand-built requests; present on v1.2 seals.
+    preset: Mapping[str, str] | None = None
+    # Pinned roster-template identity when the request was expanded from a
+    # saved template. Omitted on hand-built requests; present on v1.2 seals.
+    template: Mapping[str, str] | None = None
     mode: ResearchMode = ResearchMode.AUTO
     visibility: Visibility = Visibility.SHARED
     schema_version: str = "research-request.v1.1"
@@ -676,6 +699,8 @@ class ResearchRequest:
         value["context_budget"] = {"warn_threshold": threshold}
         if self.branch_budget:
             value["branch_budget"] = dict(self.branch_budget)
+        if self.verification:
+            value["verification"] = dict(self.verification)
         if self.prior_projection_tokens is not None:
             value["prior_projection_tokens"] = self.prior_projection_tokens
         if self.usage_budget:
@@ -685,6 +710,10 @@ class ResearchRequest:
             policy = self.campaign.get("policy")
             if isinstance(policy, Mapping):
                 value["campaign"]["policy"] = dict(policy)
+        if self.preset:
+            value["preset"] = dict(self.preset)
+        if self.template:
+            value["template"] = dict(self.template)
         return value
 
 
@@ -961,7 +990,7 @@ def validate_pending_input_request(
         unknown = set(value) - allowed
         if unknown:
             raise RouteValidationError(
-                f"pending input request contains unsupported fields: {sorted(unknown)}"
+                unsupported_fields_message("pending input request", unknown, allowed)
             )
         try:
             request = PendingInputRequest(
@@ -990,10 +1019,14 @@ def validate_pending_input_request(
         _input_identifier(getattr(request, field_name), field_name)
     if not request.prompt.strip() or len(request.prompt) > 4000:
         raise RouteValidationError("pending input prompt must contain 1 to 4000 characters")
-    if kind is not InputRequestKind.FOLLOWUP_RESPONSE:
+    if kind not in {
+        InputRequestKind.FOLLOWUP_RESPONSE,
+        InputRequestKind.OWNER_INPUT,
+        InputRequestKind.PARTIAL_ROSTER,
+    }:
         raise RouteValidationError("unsupported pending input request kind")
     if dict(request.response_schema) != FOLLOWUP_RESPONSE_SCHEMA:
-        raise RouteValidationError("FOLLOWUP_RESPONSE must use the frozen V1 response schema")
+        raise RouteValidationError("pending input requests must use the frozen V1 response schema")
     if state is InputLifecycleState.OPEN:
         if any(
             value is not None
@@ -1047,7 +1080,7 @@ def validate_research_input_binding(
         unknown = set(value) - allowed
         if unknown:
             raise RouteValidationError(
-                f"research input binding contains unsupported fields: {sorted(unknown)}"
+                unsupported_fields_message("research input binding", unknown, allowed)
             )
         try:
             binding = ResearchInputBinding(
@@ -1069,9 +1102,17 @@ def validate_research_input_binding(
         raise RouteValidationError(f"invalid research input binding enum: {exc}") from exc
     _input_identifier(binding.input_id, "input_id")
     _input_identifier(binding.request_id, "request_id")
-    if kind is not InputRequestKind.FOLLOWUP_RESPONSE:
+    if kind not in {
+        InputRequestKind.FOLLOWUP_RESPONSE,
+        InputRequestKind.OWNER_INPUT,
+        InputRequestKind.PARTIAL_ROSTER,
+    }:
         raise RouteValidationError("unsupported research input binding kind")
     response = _followup_response(binding.response)
+    if kind is InputRequestKind.PARTIAL_ROSTER and response["answer"] not in PARTIAL_ROSTER_ANSWERS:
+        raise RouteValidationError(
+            "PARTIAL_ROSTER answer must be accept_partial or retry_member"
+        )
     if state is InputLifecycleState.OPEN:
         raise RouteValidationError("research input bindings cannot be OPEN")
     if state is InputLifecycleState.BOUND:
@@ -1118,7 +1159,9 @@ def validate_evidence_branch(value: EvidenceBranch | Mapping[str, Any]) -> Evide
         }
         unknown = set(value) - allowed
         if unknown:
-            raise RouteValidationError(f"branch contains unsupported fields: {sorted(unknown)}")
+            raise RouteValidationError(
+                unsupported_fields_message("branch", unknown, allowed)
+            )
         try:
             branch = EvidenceBranch(
                 branch_id=str(value["branch_id"]),
@@ -1192,7 +1235,9 @@ def validate_branch_attempt(value: BranchAttempt | Mapping[str, Any]) -> BranchA
         }
         unknown = set(value) - allowed
         if unknown:
-            raise RouteValidationError(f"attempt contains unsupported fields: {sorted(unknown)}")
+            raise RouteValidationError(
+                unsupported_fields_message("attempt", unknown, allowed)
+            )
         try:
             attempt = BranchAttempt(
                 attempt_id=str(value["attempt_id"]),

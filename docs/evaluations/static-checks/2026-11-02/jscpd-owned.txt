@@ -1,0 +1,4 @@
+npm notice run npx
+npm notice run jscpd research_swarm scripts tests --format python --workers 1 --reporters json --output ${EVALUATION_ROOT}/jscpd-owned --no-colors
+JSON report saved to ${EVALUATION_ROOT}/jscpd-owned\jscpd-report.json
+time: 297.266ms

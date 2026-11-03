@@ -24,13 +24,20 @@ from .local_sources import (
     declared_local_source_paths,
     reject_undeclared_local_source_mentions,
 )
-from .models import IntakeError, ResearchMode, ResearchRequest, Visibility
+from .models import (
+    IntakeError,
+    ResearchMode,
+    ResearchRequest,
+    Visibility,
+    unsupported_fields_message,
+)
 from .campaign_policy import normalize_campaign
 from .context_budget import normalize_context_budget
 from .usage_budget import (
     ACCEPTED_REQUEST_SCHEMAS,
     REQUEST_SCHEMA_V1,
     REQUEST_SCHEMA_V1_1,
+    REQUEST_SCHEMA_V1_2,
     normalize_usage_budget,
 )
 from .tool_policy import (
@@ -57,11 +64,14 @@ ALLOWED_FIELDS = frozenset(
         "tool_policy",
         "context_budget",
         "branch_budget",
+        "verification",
         "usage_budget",
         "campaign",
         "prior_projection_tokens",
         "mode",
         "visibility",
+        "preset",
+        "template",
     }
 )
 
@@ -136,7 +146,9 @@ def _time_window(value: Any) -> Mapping[str, str] | None:
         raise IntakeError("time_window must be an object with start/end")
     unknown = set(value) - {"start", "end"}
     if unknown:
-        raise IntakeError(f"time_window contains unsupported fields: {sorted(unknown)}")
+        raise IntakeError(
+            unsupported_fields_message("time_window", unknown, {"start", "end"})
+        )
     if not value or ("start" not in value and "end" not in value):
         raise IntakeError("time_window must contain start, end, or both")
     normalized: dict[str, str] = {}
@@ -173,7 +185,11 @@ def _owner_context(value: Any) -> tuple[Mapping[str, str], ...]:
             raise IntakeError(f"{label} must be an object")
         unknown = set(item) - {"statement", "provenance", "source_ref"}
         if unknown:
-            raise IntakeError(f"{label} contains unsupported fields: {sorted(unknown)}")
+            raise IntakeError(
+                unsupported_fields_message(
+                    label, unknown, {"statement", "provenance", "source_ref"}
+                )
+            )
         statement = _text(item.get("statement"), f"{label}.statement", maximum=2_000)
         provenance = str(item.get("provenance", "")).strip()
         if provenance not in OWNER_CONTEXT_PROVENANCE:
@@ -222,28 +238,39 @@ AUTH_PATH_ENV = "RESEARCH_SWARM_GROK_AUTH_PATH"
 
 
 def require_isolation_config() -> None:
-    """Reject a start before a run exists when live isolation env is missing.
+    """Publish isolation defaults, or refuse before a run exists.
 
-    ``RESEARCH_SWARM_GROK_ISOLATION_ROOT`` is a writable directory the engine
-    seals as the worker home. ``RESEARCH_SWARM_GROK_AUTH_PATH`` is a reference
-    to the Grok credential file; those bytes are never read here.
+    Explicit ``RESEARCH_SWARM_GROK_*`` values win. When unset, auth defaults
+    to ``~/.grok/auth.json`` and the isolation root defaults to a
+    per-interpreter, per-checkout directory under the Argus data root.
+    Accepted defaults are written into the process environment so the supervisor and the
+    provider see them. Credential bytes are never read. A missing default
+    credential leaves the environment unchanged.
     """
 
-    missing = [
-        name
-        for name in (ISOLATION_ROOT_ENV, AUTH_PATH_ENV)
-        if not os.environ.get(name, "").strip()
-    ]
-    if not missing:
-        return
-    names = ", ".join(missing)
-    raise IntakeError(
-        f"{names} must be set before a run is created. "
-        f"{ISOLATION_ROOT_ENV} is a writable directory the engine seals; "
-        f"{AUTH_PATH_ENV} is a reference to the Grok credential file "
-        "whose bytes are never read.",
-        code="MISSING_ISOLATION_CONFIG",
+    from .grok_isolation import (
+        credential_is_regular_file,
+        default_auth_path,
+        default_isolation_root,
     )
+
+    auth_raw = os.environ.get(AUTH_PATH_ENV, "").strip()
+    root_raw = os.environ.get(ISOLATION_ROOT_ENV, "").strip()
+    publish_auth: str | None = None
+    if not auth_raw:
+        expected = default_auth_path()
+        if not credential_is_regular_file(expected):
+            raise IntakeError(
+                f"{AUTH_PATH_ENV} is unset and the default credential is not "
+                f"a regular file at {expected}. {AUTH_PATH_ENV} is a reference "
+                "to the Grok credential file whose bytes are never read.",
+                code="MISSING_ISOLATION_CONFIG",
+            )
+        publish_auth = str(expected)
+    if publish_auth is not None:
+        os.environ[AUTH_PATH_ENV] = publish_auth
+    if not root_raw:
+        os.environ[ISOLATION_ROOT_ENV] = str(default_isolation_root())
 
 
 def normalize_branch_budget(value: Any) -> dict[str, int | None] | None:
@@ -262,9 +289,7 @@ def normalize_branch_budget(value: Any) -> dict[str, int | None] | None:
     allowed = {"max_per_lens", "max_total", "max_waves"}
     unknown = set(value) - allowed
     if unknown:
-        raise IntakeError(
-            f"branch_budget contains unsupported fields: {sorted(unknown)}"
-        )
+        raise IntakeError(unsupported_fields_message("branch_budget", unknown, allowed))
     normalized: dict[str, int | None] = {}
     for key in ("max_per_lens", "max_total", "max_waves"):
         raw = value.get(key, 0)
@@ -354,6 +379,60 @@ def normalize_prior_projection_tokens(value: Any) -> int | None:
     return value
 
 
+def normalize_preset_identity(value: Any) -> dict[str, str] | None:
+    """Accept an omitted preset, or a pinned {preset_id, version, content_sha256}."""
+
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise IntakeError("preset must be an object")
+    required = ("preset_id", "version", "content_sha256")
+    missing = [name for name in required if name not in value]
+    if missing:
+        raise IntakeError(f"preset missing {missing}")
+    unknown = set(value) - set(required)
+    if unknown:
+        raise IntakeError(
+            unsupported_fields_message("preset", unknown, required)
+        )
+    identity: dict[str, str] = {}
+    for name in required:
+        text = value.get(name)
+        if not isinstance(text, str) or not text.strip():
+            raise IntakeError(f"preset.{name} must be a non-empty string")
+        identity[name] = text.strip()
+    digest = identity["content_sha256"]
+    if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+        raise IntakeError("preset.content_sha256 must be a lowercase sha256 hex digest")
+    return identity
+
+
+def normalize_template_identity(value: Any) -> dict[str, str] | None:
+    """Accept an omitted template, or a pinned {template_id, version, content_sha256}."""
+
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise IntakeError("template must be an object")
+    required = ("template_id", "version", "content_sha256")
+    missing = [name for name in required if name not in value]
+    if missing:
+        raise IntakeError(f"template missing {missing}")
+    unknown = set(value) - set(required)
+    if unknown:
+        raise IntakeError(unsupported_fields_message("template", unknown, required))
+    identity: dict[str, str] = {}
+    for name in required:
+        text = value.get(name)
+        if not isinstance(text, str) or not text.strip():
+            raise IntakeError(f"template.{name} must be a non-empty string")
+        identity[name] = text.strip()
+    digest = identity["content_sha256"]
+    if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
+        raise IntakeError("template.content_sha256 must be a lowercase sha256 hex digest")
+    return identity
+
+
 def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> ResearchRequest:
     """Validate and normalize an owner-authored request.
 
@@ -374,7 +453,9 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         )
     unknown = set(value) - ALLOWED_FIELDS
     if unknown:
-        raise IntakeError(f"research request contains unsupported fields: {sorted(unknown)}")
+        raise IntakeError(
+            unsupported_fields_message("research request", unknown, ALLOWED_FIELDS)
+        )
     try:
         reject_untyped_owner_provenance(value)
     except PolicyViolation as exc:
@@ -383,7 +464,8 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     schema_version = value.get("schema_version", REQUEST_SCHEMA_V1)
     if schema_version not in ACCEPTED_REQUEST_SCHEMAS:
         raise IntakeError(
-            "schema_version must be research-request.v1 or research-request.v1.1"
+            "schema_version must be research-request.v1, research-request.v1.1, "
+            "or research-request.v1.2"
         )
 
     try:
@@ -413,8 +495,15 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         mode=mode,
     )
     require_isolation_config()
+    preset = normalize_preset_identity(value.get("preset"))
+    template = normalize_template_identity(value.get("template"))
+    if preset is not None and template is not None:
+        raise IntakeError("pass template or preset, not both")
+
+    from .adversarial_verification import normalize_verification
 
     branch_budget = normalize_branch_budget(value.get("branch_budget"))
+    verification = normalize_verification(value.get("verification"))
     campaign = normalize_campaign(value.get("campaign"))
     if campaign and branch_budget:
         unbounded = [key for key, raw in branch_budget.items() if raw is None]
@@ -438,6 +527,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         tool_policy=normalize_tool_policy(value.get("tool_policy")),
         context_budget=normalize_context_budget(value.get("context_budget")),
         branch_budget=branch_budget,
+        verification=verification,
         usage_budget=normalize_usage_budget(value.get("usage_budget")),
         campaign=campaign,
         prior_projection_tokens=normalize_prior_projection_tokens(
@@ -445,5 +535,9 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         ),
         mode=mode,
         visibility=visibility,
-        schema_version=REQUEST_SCHEMA_V1_1,
+        schema_version=(
+            REQUEST_SCHEMA_V1_2 if preset is not None or template is not None else REQUEST_SCHEMA_V1_1
+        ),
+        preset=preset,
+        template=template,
     )

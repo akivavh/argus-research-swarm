@@ -21,6 +21,7 @@
     "tool_policy": {"type": ["object", "null"]},
     "context_budget": {"type": "object"},
     "branch_budget": {"type": ["object", "null"]},
+    "verification": {"type": ["object", "null"]},
     "prior_projection_tokens": {"type": ["integer", "null"]},
     "usage_budget": {
       "type": "object",
