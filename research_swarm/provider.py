@@ -1884,6 +1884,7 @@ def load_durable_completed_attempt(
     run_id: str,
     attempt_id: str,
     session_id: str,
+    resource_envelope: ResourceEnvelope | None = None,
 ) -> ProviderResult | None:
     """Adopt a completed provider attempt from archive bytes only.
 
@@ -1897,6 +1898,7 @@ def load_durable_completed_attempt(
     files outside itself.
     """
 
+    envelope = resource_envelope or ResourceEnvelope()
     try:
         root = archive_root.resolve()
     except OSError:
@@ -2045,12 +2047,13 @@ def load_durable_completed_attempt(
     artifacts: tuple[ProviderArtifact, ...] = ()
     if trace_raw is not None:
         try:
-            documents = _read_trace_documents(trace_raw)
+            documents = _read_trace_documents(trace_raw, envelope=envelope)
             artifacts = tuple(
                 _artifacts_from_trace(
                     documents,
                     output,
                     tool_receipts=receipt.tool_receipts or None,
+                    max_artifact_bytes=envelope.max_artifact_bytes,
                 )
             )
         except ProviderError:

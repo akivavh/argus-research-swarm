@@ -1944,6 +1944,7 @@ class ResearchController:
             run_id=result.run_id,
             attempt_id=attempt.attempt_id,
             session_id=attempt.session_id,
+            resource_envelope=getattr(self.provider, "resource_envelope", None),
         )
         if loaded is None:
             return False

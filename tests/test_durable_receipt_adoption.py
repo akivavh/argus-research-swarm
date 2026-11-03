@@ -17,6 +17,7 @@ from research_swarm.provider import (
     ProviderError,
     ProviderReceipt,
     REQUESTED_MODEL,
+    ResourceEnvelope,
     ScriptedProvider,
     TOOL_CONTRACT_WEB,
     load_durable_completed_attempt,
@@ -186,7 +187,9 @@ def _material_output() -> dict[str, Any]:
     return payload
 
 
-def _webfetch_trace_tar(*, session_id: str, payload: str = QUOTE) -> bytes:
+def _webfetch_trace_tar(
+    *, session_id: str, payload: str = QUOTE, include_metadata: bool = False
+) -> bytes:
     document = {
         "session_id": session_id,
         "requested_model": "grok-4.6",
@@ -202,6 +205,11 @@ def _webfetch_trace_tar(*, session_id: str, payload: str = QUOTE) -> bytes:
         info = tarfile.TarInfo("trace/events.json")
         info.size = len(encoded)
         archive.addfile(info, io.BytesIO(encoded))
+        if include_metadata:
+            metadata = json.dumps({"session_id": session_id}).encode("utf-8")
+            info = tarfile.TarInfo("trace/session_metadata.json")
+            info.size = len(metadata)
+            archive.addfile(info, io.BytesIO(metadata))
     return buffer.getvalue()
 
 
@@ -747,6 +755,105 @@ def test_load_reconstructs_trace_artifacts_and_merge_keeps_eligible_packets(
         if packet_supports_adopt(packet, source_by_id.get(str(packet.get("source_id")))).eligible
     ]
     assert eligible, result.evidence
+
+
+@pytest.mark.parametrize(
+    "limit_name",
+    [
+        "max_trace_compressed_bytes",
+        "max_trace_uncompressed_bytes",
+        "max_trace_members",
+        "max_trace_member_bytes",
+        "max_artifact_bytes",
+    ],
+)
+@pytest.mark.parametrize("within_limit", [False, True])
+def test_adopt_preserves_configured_resource_envelope(
+    tmp_path: Path, limit_name: str, within_limit: bool
+) -> None:
+    from research_swarm.controller import (
+        ControllerResult,
+        DynamicAttempt,
+        DynamicBranch,
+        ResearchController,
+    )
+    from research_swarm.retention import RetentionStore
+    from tests.test_dynamic_controller import request
+
+    run_id = "rs_fixture"
+    attempt_id = "attempt:branch:roster:m1:1"
+    session_id = "77777777-7777-4777-8777-777777777777"
+    archive = tmp_path / "runs" / run_id
+    trace = _webfetch_trace_tar(session_id=session_id, include_metadata=True)
+    with tarfile.open(fileobj=io.BytesIO(trace), mode="r:gz") as native_trace:
+        members = [member for member in native_trace.getmembers() if member.isfile()]
+    observed = {
+        "max_trace_compressed_bytes": len(trace),
+        "max_trace_uncompressed_bytes": sum(member.size for member in members),
+        "max_trace_members": len(members),
+        "max_trace_member_bytes": max(member.size for member in members),
+        "max_artifact_bytes": len(QUOTE.encode("utf-8")),
+    }[limit_name]
+    envelope = replace(
+        ResourceEnvelope(), **{limit_name: observed if within_limit else observed - 1}
+    )
+
+    class ConfiguredProvider(ScriptedProvider):
+        def __init__(self) -> None:
+            super().__init__([])
+            self.resource_envelope = envelope
+
+    provider = ConfiguredProvider()
+    directory = _write_durable_attempt(
+        archive,
+        run_id=run_id,
+        attempt_id=attempt_id,
+        session_id=session_id,
+        output=_material_output(),
+        tool_names=("WebFetch",),
+        trace_bytes=trace,
+    )
+    original_hashes = {
+        path: _sha256(path.read_bytes()) for path in directory.iterdir() if path.is_file()
+    }
+    branch = DynamicBranch(
+        branch_id="branch:roster:m1",
+        parent_branch_id=None,
+        capability="SOURCE_TRACE",
+        objective="o",
+        status="RUNNING",
+    )
+    attempt = DynamicAttempt(
+        attempt_id=attempt_id,
+        branch_id=branch.branch_id,
+        session_id=session_id,
+        status="RUNNING",
+    )
+    result = ControllerResult(
+        run_id=run_id,
+        request=request(mode="AUTO"),
+        selection_mode="CLIENT_SELECTED",
+        branches=[branch],
+        attempts=[attempt],
+    )
+    controller = ResearchController(
+        provider, retention=RetentionStore(archive), checkpoint_sink=lambda _cp: None
+    )
+    controller._active_result = result
+    assert controller._adopt_durable_disk_attempt(result, branch, attempt) is within_limit
+    assert provider.invocations == []
+    assert all(_sha256(path.read_bytes()) == sha for path, sha in original_hashes.items())
+    if within_limit:
+        assert attempt.status == "COMPLETED"
+        assert attempt_id in result.staged_results
+        assert result.retained_artifacts
+    else:
+        assert attempt.status == "RUNNING"
+        assert attempt.receipt is None
+        assert not result.staged_results
+        assert not result.provider_receipts
+        assert not result.retained_artifacts
+        assert not result.telemetry.get("budget_counted_attempt_ids")
 
 
 def test_adopt_exception_does_not_leave_duplicable_receipt_or_usage(
