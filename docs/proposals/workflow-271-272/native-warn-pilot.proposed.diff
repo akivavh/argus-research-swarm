@@ -1,0 +1,729 @@
+diff --git a/tests/test_workflow_warn_pilot.py b/tests/test_workflow_warn_pilot.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_workflow_warn_pilot.py
+@@ -0,0 +1,243 @@
++"""Proposed offline tests; native dispatch is a separate acceptance exercise."""
++import importlib.util
++import json
++from pathlib import Path
++
++import pytest
++
++SPEC = importlib.util.spec_from_file_location(
++    "workflow_warn_pilot", Path(__file__).parents[1] / "scripts/workflow_warn_pilot.py"
++)
++pilot = importlib.util.module_from_spec(SPEC)
++SPEC.loader.exec_module(pilot)
++
++
++def checkout(tmp_path, monkeypatch):
++    root = tmp_path / "checkout"
++    root.mkdir()
++    (root / "pyproject.toml").write_text("[project]\nname='argus'\n")
++    (root / "research_swarm").mkdir()
++    (root / "scripts").mkdir()
++    (root / ".git").mkdir()
++    monkeypatch.setattr(pilot, "SCRIPT_ROOT", root)
++    monkeypatch.setattr(pilot, "git", lambda cwd, *args: (
++        str(root / ".git") if args == ("rev-parse", "--absolute-git-dir") else str(root)
++    ))
++    return root
++
++
++def test_root_and_nested_cwd_use_event_worktree(tmp_path, monkeypatch):
++    root = checkout(tmp_path, monkeypatch)
++    nested = root / "research_swarm"
++    assert pilot.resolve_root(str(root)) == root
++    assert pilot.resolve_root(str(nested)) == root
++
++
++def test_wrong_checkout_and_missing_cwd_are_not_fallbacks(tmp_path, monkeypatch):
++    root = checkout(tmp_path, monkeypatch)
++    monkeypatch.setattr(pilot, "SCRIPT_ROOT", tmp_path / "other")
++    with pytest.raises(ValueError, match="script checkout"):
++        pilot.resolve_root(str(root))
++    with pytest.raises(ValueError, match="cwd"):
++        pilot.resolve_root("")
++
++
++def test_inventory_includes_all_files_and_later_dirty_edits(tmp_path, monkeypatch):
++    root = checkout(tmp_path, monkeypatch)
++    (root / "a.py").write_text("import os\n")
++    (root / "b.py").write_text("value=1\n")
++    monkeypatch.setattr(pilot, "git_paths", lambda _: ["a.py", "b.py"])
++    before = pilot.snapshot(root)
++    (root / "a.py").write_text("import os\nprint(os.name)\n")
++    (root / "b.py").write_text("value=2\n")
++    after = pilot.snapshot(root)
++    assert pilot.changed(before, after) == ["a.py", "b.py"]
++    (root / "a.py").write_text("import os\nprint(os.getcwd())\n")
++    assert pilot.changed(after, pilot.snapshot(root)) == ["a.py"]
++
++
++def test_new_deleted_and_renamed_files_are_not_lost(tmp_path, monkeypatch):
++    root = checkout(tmp_path, monkeypatch)
++    (root / "old.py").write_text("x=1\n")
++    monkeypatch.setattr(pilot, "git_paths", lambda _: ["old.py"])
++    before = pilot.snapshot(root)
++    (root / "old.py").rename(root / "new.py")
++    monkeypatch.setattr(pilot, "git_paths", lambda _: ["old.py", "new.py"])
++    assert pilot.changed(before, pilot.snapshot(root)) == ["new.py", "old.py"]
++
++
++def test_traversal_is_not_trusted(tmp_path):
++    with pytest.raises(ValueError, match="outside"):
++        pilot.safe_path(tmp_path, "../escape.py")
++
++
++def test_mapping_is_explicit_and_added_tests_select_themselves(tmp_path):
++    (tmp_path / "tests").mkdir()
++    for name in ["test_repo_root.py", "test_verify_gate.py", "test_new.py"]:
++        (tmp_path / "tests" / name).write_text("def test_ok(): assert True\n")
++    tests, reasons = pilot.select_tests(
++        tmp_path, ["scripts/repo_root.py", "tests/test_new.py"]
++    )
++    assert tests == ["tests/test_new.py", "tests/test_repo_root.py", "tests/test_verify_gate.py"]
++    assert not reasons
++
++
++@pytest.mark.parametrize("paths", [
++    ["research_swarm/controller.py"], ["tests/conftest.py"],
++    ["pyproject.toml"], ["uv.lock"], ["unknown.py"], ["deleted.py"],
++])
++def test_unknown_shared_or_missing_mapping_is_unverified(tmp_path, paths):
++    _, reasons = pilot.select_tests(tmp_path, paths)
++    assert reasons
++
++
++@pytest.mark.parametrize("output,rc,expected", [
++    ("2 passed in 0.1s", 0, "PASS"),
++    ("== 2 passed in 0.10s ==", 0, "PASS"),
++    ("test_a.py . [100%]\n== 2 passed, 1 skipped in 1.23s (0:00:01) ==\n", 0, "PASS"),
++    ("1 failed, 1 passed in 0.1s", 1, "FAIL"),
++    ("1 failed, 1 passed in 0.1s", 0, "UNVERIFIED"),
++    ("0 passed in 0.1s", 0, "UNVERIFIED"),
++    ("no tests ran in 0.1s", 5, "UNVERIFIED"),
++    ("no tests ran in 0.1s", 0, "UNVERIFIED"),
++    ("", 0, "UNVERIFIED"),
++    (None, 0, "UNVERIFIED"),
++    ("test_a.py . [100%]", 0, "UNVERIFIED"),
++    ("1 skipped in 0.1s", 0, "UNVERIFIED"),
++    ("ERROR collecting test_file.py", 2, "UNVERIFIED"),
++    ("Historical note: 1 passed in 0.1s", 0, "UNVERIFIED"),
++    ("Diagnostic contains '1 passed in 0.1s' inside text", 0, "UNVERIFIED"),
++    ("Old run: 1 passed in 0.1s\n1 skipped in 0.2s", 0, "UNVERIFIED"),
++    ("== 1 passed in 0.1s ==\n== 1 skipped in 0.2s ==", 0, "UNVERIFIED"),
++    ("1 passed in 0.1s\nno tests ran in 0.2s", 0, "UNVERIFIED"),
++    ("1 passed in 0.1s\ntest_a.py s [100%]", 0, "UNVERIFIED"),
++    ("1 passed in 0.1s\ncleanup diagnostic without a final summary", 0, "UNVERIFIED"),
++    ("1 passed, 1 passed in 0.1s", 0, "UNVERIFIED"),
++])
++def test_pytest_requires_a_current_terminal_summary(output, rc, expected):
++    assert pilot.pytest_outcome(rc, output) == expected
++
++
++def test_f401_is_reported_without_an_autofix():
++    command = pilot.ruff_command(["a.py", "b.py"])
++    assert "--no-fix" in command
++    assert "--no-cache" in command
++    assert command[-3:] == ["--", "a.py", "b.py"]
++    assert not {"--fix", "--add-noqa", "--unsafe-fixes"} & set(command)
++
++
++def event(name, **extra):
++    base = dict(session_id="native-session", turn_id="native-turn",
++                hook_event_name=name, cwd="unused")
++    if name in {"PreToolUse", "PostToolUse"}:
++        base["tool_name"] = "apply_patch"
++    return {**base, **extra}
++
++
++def test_failed_shell_write_uses_snapshots_not_command_text(tmp_path, monkeypatch):
++    root = checkout(tmp_path, monkeypatch)
++    state = pilot.fresh(event("UserPromptSubmit"), {"a.py": "before"})
++    state["pending"] = ["call-1"]
++    pilot.reconcile(state, {"a.py": "after"})
++    pilot.complete_call(state, event(
++        "PostToolUse", tool_name="Bash", tool_use_id="call-1",
++        tool_input={"command": "opaque; never inspected"},
++        tool_response={"exit_code": 1},
++    ))
++    assert state["touched"] == ["a.py"]
++    assert not state["pending"]
++
++
++def test_missing_pre_event_and_unfinished_calls_stay_unverified():
++    state = pilot.fresh(event("UserPromptSubmit"), {})
++    pilot.complete_call(state, event("PostToolUse", tool_use_id="unknown"))
++    assert "UNPAIRED_POST" in state["gaps"]
++    state["pending"] = ["still-running"]
++    assert pilot.coverage_gaps(state, "Stop") == ["UNPAIRED_POST", "PENDING_TOOLS"]
++
++
++def test_cache_freshness_and_repeated_failure_do_not_become_pass():
++    state = {"reports": {"Stop": {"digest": "same", "outcome": "UNVERIFIED"}}}
++    assert pilot.cached(state, "Stop", "same")["outcome"] == "UNVERIFIED"
++    assert pilot.cached(state, "Stop", "changed") is None
++    repeated = pilot.warning("UNVERIFIED repeated; type=UNCONFIGURED")
++    assert set(repeated) == {"systemMessage"}
++    assert "UNVERIFIED" in repeated["systemMessage"]
++
++
++def test_warning_never_requests_continuation_or_rewrites_output():
++    response = pilot.warning("FAIL; rerun explicit command")
++    encoded = json.dumps(response)
++    assert not any(key in response for key in [
++        "decision", "continue", "hookSpecificOutput", "reason", "updatedMCPToolOutput"
++    ])
++    assert json.loads(encoded) == response
++
++
++def test_symlink_is_explicitly_unverified(tmp_path, monkeypatch):
++    monkeypatch.setattr(Path, "is_symlink", lambda _: True)
++    with pytest.raises(ValueError, match="symlink"):
++        pilot.safe_path(tmp_path, "linked.py")
++
++
++def test_timeout_is_unverified_and_cleanup_is_not_claimed_proven(tmp_path, monkeypatch):
++    class TimedOut:
++        pid = 1234
++
++        def communicate(self, timeout):
++            raise pilot.subprocess.TimeoutExpired("fake", timeout)
++
++        def kill(self):
++            pass
++
++    monkeypatch.setattr(pilot.subprocess, "Popen", lambda *a, **k: TimedOut())
++    monkeypatch.setattr(pilot.subprocess, "run", lambda *a, **k: None)
++    result = pilot.run_command(["fake"], tmp_path, 0.01)
++    assert result["outcome"] == "UNVERIFIED"
++    assert result["termination"] == "REQUESTED_NOT_PROVEN"
++
++
++def test_repeated_stop_reuses_failure_without_new_checks(tmp_path, monkeypatch):
++    root = checkout(tmp_path, monkeypatch)
++    current = {"a.py": "before"}
++    monkeypatch.setattr(pilot, "snapshot", lambda _: dict(current))
++    calls = []
++
++    def fail(*args):
++        calls.append(1)
++        return dict(outcome="UNVERIFIED", paths=["a.py"], gaps=[],
++                    stages={"lint": {"outcome": "FAIL"}})
++
++    monkeypatch.setattr(pilot, "checks", fail)
++    common = dict(cwd=str(root))
++    pilot.process(event("UserPromptSubmit", **common))
++    pilot.process(event("PreToolUse", tool_use_id="call", **common))
++    current["a.py"] = "after"
++    pilot.process(event("PostToolUse", tool_use_id="call", **common))
++    pilot.process(event("Stop", **common))
++    result = pilot.process(event("Stop", **common))
++    assert len(calls) == 2  # one post report, one focused Stop report
++    assert "REPEATED_FAILURE" in result["systemMessage"]
++    assert not (root / ".grok" / "gate-last.json").exists()
++
++
++def test_receipt_change_is_detected_without_repair_or_reset(tmp_path, monkeypatch):
++    root = checkout(tmp_path, monkeypatch)
++    current = {"a.py": "before"}
++    monkeypatch.setattr(pilot, "snapshot", lambda _: dict(current))
++    gate = root / ".grok" / "gate-last.json"
++    gate.parent.mkdir()
++    gate.write_text("original")
++
++    def unexpected_write(*args):
++        gate.write_text("changed")
++        return dict(outcome="UNVERIFIED", paths=["a.py"], gaps=[],
++                    stages={"lint": {"outcome": "PASS"}})
++
++    monkeypatch.setattr(pilot, "checks", unexpected_write)
++    common = dict(cwd=str(root))
++    pilot.process(event("UserPromptSubmit", **common))
++    current["a.py"] = "after"
++    result = pilot.process(event("Stop", **common))
++    assert "FULL_GATE_RECEIPT_CHANGED" in result["systemMessage"]
++    assert gate.read_text() == "changed"  # no overwrite to hide the failure
+diff --git a/scripts/workflow_warn_pilot.py b/scripts/workflow_warn_pilot.py
+new file mode 100644
+--- /dev/null
++++ b/scripts/workflow_warn_pilot.py
+@@ -0,0 +1,418 @@
++"""Windows Codex CLI warn-only pilot; never a full-suite or protection receipt."""
++from __future__ import annotations
++
++from contextlib import contextmanager
++from datetime import datetime, timezone
++import hashlib
++import json
++import os
++from pathlib import Path
++import re
++import subprocess
++import sys
++import time
++
++SCRIPT_ROOT = Path(__file__).resolve().parents[1]
++EVENTS = {"UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop"}
++MAPPING = {
++    "scripts/repo_root.py": ["tests/test_repo_root.py", "tests/test_verify_gate.py"],
++    "scripts/verify_gate.py": ["tests/test_verify_gate.py"],
++    "scripts/workflow_warn_pilot.py": ["tests/test_workflow_warn_pilot.py"],
++}
++FULL_COMMAND = "uv run pytest -q"
++# Proposal caps, not measured percentiles: the existing two-file focused check
++# took 6.084 s including its launcher; 30 s is a reviewable ~5x allowance.
++# Ruff has no measured latency yet: its 10 s cap is provisional, not qualified.
++LINT_SECONDS = 10
++TEST_SECONDS = 30
++
++
++def warning(message):
++    # systemMessage is the sole documented, non-continuing UI warning field.
++    return {"systemMessage": "ARGUS warn pilot: " + message}
++
++
++def digest(value):
++    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
++
++
++def git(cwd, *args):
++    result = subprocess.run(
++        ["git", "-C", str(cwd), *args], capture_output=True, timeout=5, check=True
++    )
++    return os.fsdecode(result.stdout).strip()
++
++
++def resolve_root(cwd):
++    if not isinstance(cwd, str) or not cwd:
++        raise ValueError("missing event cwd")
++    root = Path(git(cwd, "rev-parse", "--show-toplevel")).resolve()
++    if not (root / "pyproject.toml").is_file() or not (root / "research_swarm").is_dir():
++        raise ValueError("not an Argus checkout")
++    if root != SCRIPT_ROOT.resolve():
++        raise ValueError("event worktree differs from script checkout")
++    return root
++
++
++def safe_path(root, name):
++    path = root / name
++    if path.is_symlink():
++        raise ValueError("symlink is outside pilot coverage")
++    try:
++        path.resolve().relative_to(root.resolve())
++    except ValueError:
++        raise ValueError("outside worktree") from None
++    return path
++
++
++def git_paths(root):
++    raw = subprocess.run(
++        ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others",
++         "--exclude-standard"],
++        capture_output=True, timeout=5, check=True,
++    ).stdout
++    return sorted({os.fsdecode(p) for p in raw.split(b"\0") if p})
++
++
++def file_hash(path):
++    if not path.exists():
++        return "MISSING"
++    h = hashlib.sha256()
++    with path.open("rb") as stream:
++        for block in iter(lambda: stream.read(65536), b""):
++            h.update(block)
++    return h.hexdigest()
++
++
++def snapshot(root):
++    # Includes tracked clean/dirty/deleted and nonignored untracked paths.
++    # HEAD diff, tool arguments and shell text are deliberately not inputs.
++    return {name: file_hash(safe_path(root, name)) for name in git_paths(root)}
++
++
++def changed(before, after):
++    return sorted(name for name in before.keys() | after.keys()
++                  if before.get(name) != after.get(name))
++
++
++def fresh(payload, files):
++    return dict(
++        version=1, session=payload["session_id"], agent=payload.get("agent_id"),
++        turn=payload["turn_id"], last=files, touched=[], gaps=[],
++        pending=[], reports={}, shell_observed=False,
++    )
++
++
++def reconcile(state, files):
++    paths = changed(state["last"], files)
++    state["touched"] = sorted(set(state["touched"]) | set(paths))
++    state["last"] = files
++    return paths
++
++
++def complete_call(state, payload):
++    call = payload.get("tool_use_id")
++    if call not in state["pending"]:
++        state["gaps"] = sorted(set(state["gaps"]) | {"UNPAIRED_POST"})
++    else:
++        state["pending"].remove(call)
++
++
++def coverage_gaps(state, event):
++    gaps = set(state["gaps"])
++    if state["pending"]:
++        gaps.add("PENDING_TOOLS")
++    if state["shell_observed"]:
++        gaps.add("SHELL_BACKGROUND_COMPLETION_UNPROVEN")
++    return sorted(gaps)
++
++
++def select_tests(root, paths):
++    tests, reasons = set(), []
++    for name in paths:
++        if name.startswith("tests/") and name.endswith(".py") and (
++            Path(name).name.startswith("test_")
++        ):
++            candidates = [name]
++        elif name in MAPPING:
++            candidates = MAPPING[name]
++        else:
++            # Includes shared fixtures/config, dynamic imports and unknown code.
++            reasons.append("NO_EXPLICIT_MAPPING:" + name)
++            continue
++        for test in candidates:
++            if safe_path(root, test).is_file():
++                tests.add(test)
++            else:
++                reasons.append("MISSING_TEST:" + test)
++    if paths and not tests:
++        reasons.append("EMPTY_SELECTION")
++    return sorted(tests), reasons
++
++
++def ruff_command(paths):
++    return ["ruff", "check", "--no-fix", "--no-cache", "--select", "E4,E7,E9,F",
++            "--output-format", "concise", "--", *paths]
++
++
++def run_command(command, root, seconds):
++    start = time.monotonic()
++    started_at = datetime.now(timezone.utc).isoformat()
++
++    def finish(result):
++        result.update(started_at=started_at, ended_at=datetime.now(timezone.utc).isoformat(),
++                      elapsed_seconds=round(time.monotonic() - start, 3))
++        return result
++
++    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", NO_COLOR="1")
++    # Do not inherit an externally narrowed pytest selection.
++    env.pop("PYTEST_ADDOPTS", None)
++    try:
++        proc = subprocess.Popen(
++            command, cwd=root, env=env, stdout=subprocess.PIPE,
++            stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
++            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
++        )
++    except OSError as exc:
++        return finish(dict(outcome="UNVERIFIED", command=command, error=str(exc)))
++    try:
++        output, _ = proc.communicate(timeout=seconds)
++        return finish(dict(
++            command=command, exit_code=proc.returncode, output=output,
++        ))
++    except subprocess.TimeoutExpired:
++        # taskkill /T is a cleanup request, NOT proof no descendants survived.
++        try:
++            subprocess.run(
++                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
++                capture_output=True, timeout=5, check=False,
++            )
++        except (OSError, subprocess.TimeoutExpired):
++            pass
++        try:
++            proc.kill()
++            proc.communicate(timeout=2)
++        except (OSError, subprocess.TimeoutExpired):
++            pass
++        return finish(dict(
++            outcome="UNVERIFIED", command=command, timeout_seconds=seconds,
++            termination="REQUESTED_NOT_PROVEN",
++        ))
++
++
++def pytest_outcome(code, output):
++    if code == 1:
++        return "FAIL"
++    if code != 0 or not isinstance(output, str):
++        return "UNVERIFIED"
++    lines = [line.strip() for line in output.splitlines() if line.strip()]
++    if not lines:
++        return "UNVERIFIED"
++    # Only the terminal nonempty line can be this command's result summary.
++    # Earlier historical/embedded "N passed" text is not result evidence.
++    line = lines[-1]
++    if line.startswith("=") or line.endswith("="):
++        framed = re.fullmatch(r"={2,}\s*(.*?)\s*={2,}", line)
++        if framed is None:
++            return "UNVERIFIED"
++        line = framed.group(1).strip()
++    item = (r"\d+ (?:passed|skipped|failed|error|errors|xfailed|xpassed|"
++            r"deselected|warning|warnings|rerun|reruns)")
++    summary = re.fullmatch(
++        rf"(?P<counts>{item}(?:, {item})*) in \d+(?:\.\d+)?s"
++        r"(?: \(\d+:\d{2}(?::\d{2})?\))?", line,
++    )
++    if summary is None:
++        return "UNVERIFIED"
++    pairs = [part.split() for part in summary["counts"].split(", ")]
++    counts = {name: int(number) for number, name in pairs}
++    if len(counts) != len(pairs) or counts.get("passed", 0) < 1:
++        return "UNVERIFIED"
++    if any(counts.get(name, 0) for name in ("failed", "error", "errors")):
++        return "UNVERIFIED"
++    return "PASS"
++
++
++def cached(state, phase, fingerprint):
++    report = state["reports"].get(phase)
++    return report if report and report["digest"] == fingerprint else None
++
++
++def checks(root, state, phase, fingerprint):
++    paths = state["touched"]
++    python = [name for name in paths if name.endswith(".py")]
++    present = [name for name in python if safe_path(root, name).is_file()]
++    prior = cached(state, "PostToolUse", fingerprint) if phase == "Stop" else None
++    lint = dict(prior["stages"]["lint"]) if prior else {"outcome": "NOT_APPLICABLE"}
++    if python and prior is None:
++        version = run_command(["ruff", "--version"], root, LINT_SECONDS)
++        if version.get("exit_code") != 0 or version.get("output", "").strip() != "ruff 0.17.3":
++            lint = dict(outcome="UNVERIFIED", reason="RUFF_0.17.3_NOT_AVAILABLE")
++        elif not present:
++            lint = dict(outcome="UNVERIFIED", reason="NO_PRESENT_PYTHON_FILES")
++        else:
++            lint = run_command(ruff_command(present), root, LINT_SECONDS)
++            lint.setdefault("outcome", {
++                0: "PASS", 1: "FAIL",
++            }.get(lint.get("exit_code"), "UNVERIFIED"))
++    types = dict(outcome="UNCONFIGURED", reason="NO_APPROVED_PROJECT_TYPE_BASELINE")
++    tests, reasons = select_tests(root, paths)
++    mapping = {name: ([name] if name in tests else MAPPING.get(name, []))
++               for name in paths}
++    focused = dict(outcome="DEFERRED_TO_STOP", selected=tests, reasons=reasons,
++                   mapping=mapping)
++    if phase == "Stop":
++        if reasons or not tests:
++            focused["outcome"] = "UNVERIFIED" if paths else "NOT_APPLICABLE"
++        else:
++            interpreter = root / ".venv" / "Scripts" / "python.exe"
++            command = [str(interpreter), "-B", "-m", "pytest", "-q", "--color=no",
++                       "-p", "no:cacheprovider", *tests]
++            focused = run_command(command, root, TEST_SECONDS)
++            focused.setdefault(
++                "outcome", pytest_outcome(
++                    focused.get("exit_code"), focused.get("output", "")
++                )
++            )
++            focused.update(selected=tests, reasons=reasons, mapping=mapping)
++    stages = {"lint": lint, "types": types, "focused": focused}
++    # Always unverified overall until types and actual event coverage qualify.
++    # Individual PASS results mean only the named command and selected bytes.
++    report = dict(
++        outcome="UNVERIFIED", stages=stages, paths=paths,
++        client="codex", event_contract="0.160.0", actual_version="NATIVE_TRACE_REQUIRED",
++        session=state["session"], agent=state["agent"],
++        worktree=str(root), turn=state["turn"], phase=phase,
++        selected_sha256={name: state["last"].get(name) for name in paths},
++        gaps=coverage_gaps(state, phase), rerun=FULL_COMMAND,
++    )
++    for stage in stages.values():
++        if "output" in stage:
++            stage["output"] = stage["output"][-4000:]
++    return report
++
++
++@contextmanager
++def locked(directory):
++    lock = directory / "busy"
++    try:
++        lock.mkdir()
++    except FileExistsError:
++        raise ValueError("BUSY_OR_STALE_LOCK: use explicit commands") from None
++    try:
++        yield
++    finally:
++        lock.rmdir()
++
++
++def process(payload):
++    event = payload.get("hook_event_name")
++    if event not in EVENTS:
++        raise ValueError("UNSUPPORTED event")
++    for key in ("session_id", "turn_id", "cwd"):
++        if not isinstance(payload.get(key), str) or not payload[key]:
++            raise ValueError("missing native " + key)
++    if event in {"PreToolUse", "PostToolUse"}:
++        for key in ("tool_use_id", "tool_name"):
++            if not isinstance(payload.get(key), str) or not payload[key]:
++                raise ValueError("missing native " + key)
++    root = resolve_root(payload["cwd"])
++    private_git = Path(git(root, "rev-parse", "--absolute-git-dir"))
++    # Worktree-private git directory, not common-git-dir or the full gate receipt.
++    key = digest([str(root), payload["session_id"], payload.get("agent_id")])
++    directory = private_git / "argus-warn-pilot" / key
++    directory.mkdir(parents=True, exist_ok=True)
++    state_path = directory / "state.json"
++    with locked(directory):
++        files = snapshot(root)
++        state = json.loads(state_path.read_text()) if state_path.exists() else None
++        if state is not None and state.get("version") != 1:
++            raise ValueError("unsupported pilot state; use explicit commands")
++        if event == "UserPromptSubmit":
++            if state is None or state["turn"] != payload["turn_id"]:
++                state = fresh(payload, files)
++            else:
++                reconcile(state, files)
++            response = {}
++        else:
++            if state is None or state["turn"] != payload["turn_id"]:
++                state = fresh(payload, files)
++                state["gaps"].append("NO_TURN_BASELINE")
++            delta = reconcile(state, files)
++            if event == "PreToolUse":
++                if not isinstance(payload.get("tool_use_id"), str):
++                    raise ValueError("missing native tool_use_id")
++                if delta:
++                    state["gaps"] = sorted(set(state["gaps"]) | {"CHANGES_BETWEEN_EVENTS"})
++                if payload["tool_use_id"] not in state["pending"]:
++                    state["pending"].append(payload["tool_use_id"])
++                if payload.get("tool_name") == "Bash":
++                    state["shell_observed"] = True
++                response = {}
++            else:
++                if event == "PostToolUse":
++                    complete_call(state, payload)
++                if not state["touched"] and not coverage_gaps(state, event):
++                    temporary = directory / "state.next"
++                    temporary.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
++                    temporary.replace(state_path)
++                    return {}
++                fingerprint = digest([files, state["touched"], state["gaps"],
++                                      state["pending"], state["shell_observed"]])
++                report = cached(state, event, fingerprint)
++                repeated = report is not None
++                if report is None:
++                    gate = root / ".grok" / "gate-last.json"
++                    gate_before = file_hash(gate)
++                    report = checks(root, state, event, fingerprint)
++                    after = snapshot(root)
++                    if after != files:
++                        report["gaps"].append("FILES_CHANGED_DURING_CHECKS")
++                        reconcile(state, after)
++                    if file_hash(gate) != gate_before:
++                        report["gaps"].append("FULL_GATE_RECEIPT_CHANGED")
++                    state["gaps"] = sorted(set(state["gaps"]) | set(report["gaps"]))
++                    report.update(digest=fingerprint, gate_hash_before=gate_before,
++                                  gate_hash_after=file_hash(gate))
++                    state["reports"][event] = report
++                stages = ", ".join(
++                    name + "=" + item["outcome"]
++                    for name, item in report["stages"].items()
++                )
++                details = "; ".join(
++                    name + ": " + str(item.get("output") or item.get("reason") or
++                                      item.get("reasons") or "")[-600:]
++                    for name, item in report["stages"].items()
++                    if item["outcome"] not in {"PASS", "NOT_APPLICABLE"}
++                )
++                response = warning(
++                    (("REPEATED_FAILURE; " if any(item["outcome"] == "FAIL"
++                        for item in report["stages"].values()) else
++                      "REPEATED_UNVERIFIED; ") if repeated else "UNVERIFIED; ") +
++                    stages + "; paths=" + json.dumps(report["paths"]) +
++                    "; tests=" + json.dumps(report["stages"].get("focused", {}).get("selected", [])) +
++                    "; mapping=" + json.dumps(report["stages"].get("focused", {}).get("mapping", {})) +
++                    "; gaps=" + json.dumps(report["gaps"]) +
++                    "; diagnostics=" + details +
++                    "; focused report=" + str(state_path) + "; full rerun: " + FULL_COMMAND
++                )
++        # One replaceable state per native session/agent, two phase reports max.
++        temporary = directory / "state.next"
++        temporary.write_text(json.dumps(state, sort_keys=True), encoding="utf-8")
++        temporary.replace(state_path)
++        return response
++
++
++def main():
++    try:
++        if sys.argv[1:] != ["--client", "codex"] or os.name != "nt":
++            raise ValueError("UNSUPPORTED client/platform; use explicit commands")
++        output = process(json.load(sys.stdin))
++    except Exception as exc:
++        output = warning("UNVERIFIED: " + str(exc) + "; full rerun: " + FULL_COMMAND)
++    print(json.dumps(output))
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/.codex/hooks.json b/.codex/hooks.json
+new file mode 100644
+--- /dev/null
++++ b/.codex/hooks.json
+@@ -0,0 +1,53 @@
++{
++  "description": "INERT REVIEW CANDIDATE: Windows Codex CLI 0.160.0 only; warnings; no continuation or trust change.",
++  "hooks": {
++    "UserPromptSubmit": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "python -c \"import json; print(json.dumps({'systemMessage':'ARGUS warn pilot: UNSUPPORTED platform; use explicit checks'}))\"",
++            "commandWindows": "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"& { $argusPilotRoot = git rev-parse --show-toplevel 2>$null; if ($LASTEXITCODE -ne 0) { @{ systemMessage = 'ARGUS warn pilot: UNVERIFIED Git root; use explicit checks' } | ConvertTo-Json -Compress; exit 0 }; & python (Join-Path $argusPilotRoot 'scripts/workflow_warn_pilot.py') --client codex; if (-not $?) { @{ systemMessage = 'ARGUS warn pilot: UNVERIFIED adapter startup; use explicit checks' } | ConvertTo-Json -Compress }; exit 0 }\"",
++            "timeout": 120
++          }
++        ]
++      }
++    ],
++    "PreToolUse": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "python -c \"import json; print(json.dumps({'systemMessage':'ARGUS warn pilot: UNSUPPORTED platform; use explicit checks'}))\"",
++            "commandWindows": "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"& { $argusPilotRoot = git rev-parse --show-toplevel 2>$null; if ($LASTEXITCODE -ne 0) { @{ systemMessage = 'ARGUS warn pilot: UNVERIFIED Git root; use explicit checks' } | ConvertTo-Json -Compress; exit 0 }; & python (Join-Path $argusPilotRoot 'scripts/workflow_warn_pilot.py') --client codex; if (-not $?) { @{ systemMessage = 'ARGUS warn pilot: UNVERIFIED adapter startup; use explicit checks' } | ConvertTo-Json -Compress }; exit 0 }\"",
++            "timeout": 120
++          }
++        ]
++      }
++    ],
++    "PostToolUse": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "python -c \"import json; print(json.dumps({'systemMessage':'ARGUS warn pilot: UNSUPPORTED platform; use explicit checks'}))\"",
++            "commandWindows": "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"& { $argusPilotRoot = git rev-parse --show-toplevel 2>$null; if ($LASTEXITCODE -ne 0) { @{ systemMessage = 'ARGUS warn pilot: UNVERIFIED Git root; use explicit checks' } | ConvertTo-Json -Compress; exit 0 }; & python (Join-Path $argusPilotRoot 'scripts/workflow_warn_pilot.py') --client codex; if (-not $?) { @{ systemMessage = 'ARGUS warn pilot: UNVERIFIED adapter startup; use explicit checks' } | ConvertTo-Json -Compress }; exit 0 }\"",
++            "timeout": 120
++          }
++        ]
++      }
++    ],
++    "Stop": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "python -c \"import json; print(json.dumps({'systemMessage':'ARGUS warn pilot: UNSUPPORTED platform; use explicit checks'}))\"",
++            "commandWindows": "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"& { $argusPilotRoot = git rev-parse --show-toplevel 2>$null; if ($LASTEXITCODE -ne 0) { @{ systemMessage = 'ARGUS warn pilot: UNVERIFIED Git root; use explicit checks' } | ConvertTo-Json -Compress; exit 0 }; & python (Join-Path $argusPilotRoot 'scripts/workflow_warn_pilot.py') --client codex; if (-not $?) { @{ systemMessage = 'ARGUS warn pilot: UNVERIFIED adapter startup; use explicit checks' } | ConvertTo-Json -Compress }; exit 0 }\"",
++            "timeout": 120
++          }
++        ]
++      }
++    ]
++  }
++}
