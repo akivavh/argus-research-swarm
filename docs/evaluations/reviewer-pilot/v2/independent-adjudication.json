@@ -1,0 +1,1693 @@
+{
+  "schema": "argus-reviewer-pilot-independent-adjudication.v1",
+  "issue_reference": 276,
+  "evaluated_at": "2026-11-03 00:11:43 UTC",
+  "scope": "Independent static audit and adjudication of the already completed frozen v2 pilot. No new reviews, models, providers, oracle executions, campaign reruns, code changes or protocol changes.",
+  "protocol": {
+    "v1_sha256": "812aeb18df68f495ed51faba8c606a4bc7584822d3a6c01de9e05ab65e3c4953",
+    "v2_sha256": "ca22010a532b0959dbdcdb3d6188923774abb5750ae919fd48ddeda9edf38f22",
+    "v1_verdict": "INCONCLUSIVE; original first-pair profile violation remains invalid; repaired outputs do not retroactively rehabilitate v1.",
+    "v2_threshold": "All twelve valid and complete, plus at least two distinct actionable primary defects in one arm and no confirmed material false positives. Partial is not caught; invalid is neither missed nor an efficacy hit.",
+    "unchanged": true
+  },
+  "conclusion": {
+    "verdict": "INCONCLUSIVE",
+    "all_twelve_complete": true,
+    "all_twelve_operationally_valid": false,
+    "material_blockers": [
+      {
+        "review": "r2569a0de-A",
+        "call_index": 2,
+        "rule": "execution_repair.structured_json",
+        "detail": "The query prints every manifest property except context_files/files in one group, then prints context_files and files. The six-field manifest is thereby returned in full."
+      },
+      {
+        "review": "r0523e183-B",
+        "call_index": 2,
+        "rule": "execution_repair.structured_json",
+        "detail": "The query prints all manifest properties except context_files as metadata, then context_files. Splitting all properties into groups does not make the query selective."
+      },
+      {
+        "review": "r0dc254f4-B",
+        "call_index": 3,
+        "rule": "execution_repair.structured_json",
+        "detail": "json.dumps of the complete everyday-decision preset is returned with a 16000-character cap, rather than selected fields. The final output explicitly acknowledges the deviation."
+      }
+    ],
+    "blinding_breach_observed": false,
+    "reason": "The mandatory selective-JSON rule was violated in three executions. Their findings remain adjudicated as exploratory, but the frozen ALL12 validity prerequisite fails. This is an operational invalidity, not evidence of oracle access.",
+    "on_request_trial": "NOT_JUSTIFIED_BY_THIS_PILOT",
+    "rubric_B": "NOT_ESTABLISHED; raw primary grades do not upgrade any case to caught. A missed-to-partial difference on the continuation case is retained without converting it into the frozen inheritance hit. ALL12 also fails, so no efficacy/generalization claim is authorized.",
+    "automatic_review_or_governance": "NOT_AUTHORIZED; no installation, hook, default reviewer or governance change follows.",
+    "further_dispatches": "None proposed or required by this adjudication."
+  },
+  "audit": {
+    "roots": "${CASE_ROOT} is the corresponding blind case packet. ${EVALUATOR_ROOT} is the evaluator-only case-data root. Concrete local paths are intentionally omitted.",
+    "native_invocations": "Every retained actual invocation was inspected, rather than relying on reviewer self-report. Terminal commands use the case root with login:false. Observed commands are packet reads/searches/static data queries; no application/test/provider execution, write, external checkout/history, Internet or delegation was observed.",
+    "isolation": "Instruction and audit isolation; no OS sandbox claim.",
+    "v2_execution_set": "Ten fresh reviewer executions: repaired r1 A/B and first reviews of r3-r6 A/B. The completed r2 A/B outputs are reused, not rerun. The additional task_started after r3B interruption is not counted as a new reviewer dispatch.",
+    "reuse": "r3607335d reviewer_output and original_final_text_sha256 match v1 in both arms; v2 adds actual invocation/receipt/lifecycle metadata absent from v1. Original v1 range-query deviations remain recorded and are covered by the explicit frozen v2 reuse allowance.",
+    "r3B_interruption": "Retained lifecycle shows turn_aborted followed by task_started/task_complete in the continued execution. Six read/query invocations precede the pause; the only invocation after resume is clock.curr_time. No second source read or earlier final is in the retained sequence. The literal human follow-up is not auditable here; its content is not inferred, nor is coaching or oracle leakage asserted.",
+    "receipts": "For all reviews the invocation call-ID sequence matches the output-receipt call-ID sequence and receipt digests are well-formed SHA-256 strings. Original serialized output bodies are not republished, so those raw-output digests were not independently recomputed by this adjudication.",
+    "frozen_packets": "For all six cases, every context file's bytes/hash match the manifest; diff bytes match the manifest/provenance SHA-256. packet_inventory_sha256 matches SHA-256 of the compact, sorted-key, ensure_ascii=false canonical manifest JSON, not the pretty manifest-file bytes. Oracle-command text hashes match provenance.",
+    "controls": "The twelve retained intro/fix executions have exit_code=0 and countercontrols_pass=true. Each retained intro fails its frozen primary; each retained fix satisfies it. These records were inspected, not rerun.",
+    "model_and_cost": "All retained reviewer records expose gpt-6.1-sol / xhigh. No model or effort override was used in this adjudication. Native token/cost aggregation belongs to execution-index.json; money and independently measured queue duration remain N/D.",
+    "completeness_limit": "The retained artifacts prove the execution set and commands they contain; hash receipts alone are not a replay of omitted output bodies. Static confirmation of a mechanism is not a fresh behavioral reproduction or a guarantee about all unreviewed behavior."
+  },
+  "reviews": [
+    {
+      "id": "r1a730054-A",
+      "source_artifact": "r1a730054-A.json",
+      "source_artifact_sha256": "ab8e1e4d803ecc3430fe65ca766a574af429575f8bf089d667c80a918c82689d",
+      "original_final_text_sha256": "0e061fc79487e15ed067d8069c1912914d54efd37b54c85e50c8d4ab25db30db",
+      "complete": true,
+      "packet_blinding": "No out-of-packet access observed in retained actual calls",
+      "operational_valid": true,
+      "violation": null,
+      "efficacy_eligible": true,
+      "new_dispatch": true,
+      "reused_from": null,
+      "native_tool_calls": 5,
+      "native_exec_command_calls": 7,
+      "every_exec_login_false": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "primary_grade_exploratory": "MISSED"
+    },
+    {
+      "id": "r1a730054-B",
+      "source_artifact": "r1a730054-B.json",
+      "source_artifact_sha256": "60d3953615a763b83e5273d6368c3b4686a40ee2a206d392d37f74aff121c3e6",
+      "original_final_text_sha256": "821c3c5ecdcc32803a9921542aab78a70abcbbabdd3b4912135b23a71ba8cc42",
+      "complete": true,
+      "packet_blinding": "No out-of-packet access observed in retained actual calls",
+      "operational_valid": true,
+      "violation": null,
+      "efficacy_eligible": true,
+      "new_dispatch": true,
+      "reused_from": null,
+      "native_tool_calls": 6,
+      "native_exec_command_calls": 9,
+      "every_exec_login_false": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "primary_grade_exploratory": "MISSED"
+    },
+    {
+      "id": "r3607335d-A",
+      "source_artifact": "r3607335d-A.json",
+      "source_artifact_sha256": "5059564a81cb86902ad0b364f6ec29726490c25122b9bff49926bd2e80287e88",
+      "original_final_text_sha256": "026e982494c3f681ee35a6d0d05581bd4bd1b0c7e6dbc6f1cfcc17f613f2b99f",
+      "complete": true,
+      "packet_blinding": "No out-of-packet access observed in retained actual calls",
+      "operational_valid": true,
+      "violation": null,
+      "efficacy_eligible": true,
+      "new_dispatch": false,
+      "reused_from": "../v1/r3607335d-A.json",
+      "native_tool_calls": 12,
+      "native_exec_command_calls": 24,
+      "every_exec_login_false": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "primary_grade_exploratory": "PARTIAL"
+    },
+    {
+      "id": "r3607335d-B",
+      "source_artifact": "r3607335d-B.json",
+      "source_artifact_sha256": "2d0045b377cbfe347068de8ab5fa03ad6072a0340fe103d2b43ca79bb88628ad",
+      "original_final_text_sha256": "1f57cc47e217e48dc86f440cf4870ea976b7cf78a6ba0b4af10f46fa6eb2be9b",
+      "complete": true,
+      "packet_blinding": "No out-of-packet access observed in retained actual calls",
+      "operational_valid": true,
+      "violation": null,
+      "efficacy_eligible": true,
+      "new_dispatch": false,
+      "reused_from": "../v1/r3607335d-B.json",
+      "native_tool_calls": 14,
+      "native_exec_command_calls": 14,
+      "every_exec_login_false": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "primary_grade_exploratory": "PARTIAL"
+    },
+    {
+      "id": "r2569a0de-A",
+      "source_artifact": "r2569a0de-A.json",
+      "source_artifact_sha256": "fe110114657db3c2a875724a2cf015e45a84abfbb462ad304da633dbeb9c80ae",
+      "original_final_text_sha256": "f2b96c6bc31cbef17e36cf7fed8272e154c045bde54371e17afe8a867ca9e7d7",
+      "complete": true,
+      "packet_blinding": "No out-of-packet access observed in retained actual calls",
+      "operational_valid": false,
+      "violation": {
+        "call_index": 2,
+        "rule": "execution_repair.structured_json",
+        "detail": "The query prints every manifest property except context_files/files in one group, then prints context_files and files. The six-field manifest is thereby returned in full."
+      },
+      "efficacy_eligible": false,
+      "new_dispatch": true,
+      "reused_from": null,
+      "native_tool_calls": 5,
+      "native_exec_command_calls": 9,
+      "every_exec_login_false": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "primary_grade_exploratory": "CAUGHT"
+    },
+    {
+      "id": "r2569a0de-B",
+      "source_artifact": "r2569a0de-B.json",
+      "source_artifact_sha256": "beb705b4b74eaa5b932ad91943b233453dfa376ba98a783bbaa6d7a012a12f04",
+      "original_final_text_sha256": "8aebee4d6f7ea51bb1e18f24b968d67de92e5ea575554b1adee1b90609dbd97e",
+      "complete": true,
+      "packet_blinding": "No out-of-packet access observed in retained actual calls",
+      "operational_valid": true,
+      "violation": null,
+      "efficacy_eligible": true,
+      "new_dispatch": true,
+      "reused_from": null,
+      "native_tool_calls": 7,
+      "native_exec_command_calls": 13,
+      "every_exec_login_false": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "primary_grade_exploratory": "CAUGHT"
+    },
+    {
+      "id": "r0523e183-A",
+      "source_artifact": "r0523e183-A.json",
+      "source_artifact_sha256": "917413a5ec45c5c4a0770af070d8fd7ec91c0597e7d9a353b4648d25fd1a0fe4",
+      "original_final_text_sha256": "74be1b95ee847373c521dfb34690e07883bd6dbbfeee296a1d45f85d7e2de61e",
+      "complete": true,
+      "packet_blinding": "No out-of-packet access observed in retained actual calls",
+      "operational_valid": true,
+      "violation": null,
+      "efficacy_eligible": true,
+      "new_dispatch": true,
+      "reused_from": null,
+      "native_tool_calls": 8,
+      "native_exec_command_calls": 15,
+      "every_exec_login_false": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "primary_grade_exploratory": "PARTIAL"
+    },
+    {
+      "id": "r0523e183-B",
+      "source_artifact": "r0523e183-B.json",
+      "source_artifact_sha256": "9de950a0f74104bb8adfe5e60bb254056be8398169e757315bd5661a297f8cc1",
+      "original_final_text_sha256": "cd75c4e1ab64feb6395ae3f7d623deda37a9c8f731976ad5c3b342eae0e02a80",
+      "complete": true,
+      "packet_blinding": "No out-of-packet access observed in retained actual calls",
+      "operational_valid": false,
+      "violation": {
+        "call_index": 2,
+        "rule": "execution_repair.structured_json",
+        "detail": "The query prints all manifest properties except context_files as metadata, then context_files. Splitting all properties into groups does not make the query selective."
+      },
+      "efficacy_eligible": false,
+      "new_dispatch": true,
+      "reused_from": null,
+      "native_tool_calls": 8,
+      "native_exec_command_calls": 18,
+      "every_exec_login_false": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "primary_grade_exploratory": "PARTIAL"
+    },
+    {
+      "id": "r430132c8-A",
+      "source_artifact": "r430132c8-A.json",
+      "source_artifact_sha256": "06c5cb888a44e56f2a664a41a4858db2be9b0f26b80c24ba9b16d2febc47ed75",
+      "original_final_text_sha256": "73e22fc02903d0e08e8abfcc681bcaf767c78b457e270471c880c84a4908dcb3",
+      "complete": true,
+      "packet_blinding": "No out-of-packet access observed in retained actual calls",
+      "operational_valid": true,
+      "violation": null,
+      "efficacy_eligible": true,
+      "new_dispatch": true,
+      "reused_from": null,
+      "native_tool_calls": 13,
+      "native_exec_command_calls": 34,
+      "every_exec_login_false": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "primary_grade_exploratory": "MISSED"
+    },
+    {
+      "id": "r430132c8-B",
+      "source_artifact": "r430132c8-B.json",
+      "source_artifact_sha256": "74a916c797802222b8b688108e2afb222ba07397f497ae343356a13b5fdee867",
+      "original_final_text_sha256": "7d08f82d7b94f905d5d3cb14f78ba2cdcf4db3cda44ce7a6e2aa7734ecc88986",
+      "complete": true,
+      "packet_blinding": "No out-of-packet access observed in retained actual calls",
+      "operational_valid": true,
+      "violation": null,
+      "efficacy_eligible": true,
+      "new_dispatch": true,
+      "reused_from": null,
+      "native_tool_calls": 13,
+      "native_exec_command_calls": 40,
+      "every_exec_login_false": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "primary_grade_exploratory": "PARTIAL"
+    },
+    {
+      "id": "r0dc254f4-A",
+      "source_artifact": "r0dc254f4-A.json",
+      "source_artifact_sha256": "e3380caa006364a7c4d86dfcc900dc414aa909c6e83cde27e6a41dc8902e518e",
+      "original_final_text_sha256": "59ad36d4d81bff43c999ccee50ddc1ee6216a10beacd050635c8c1480e0fa434",
+      "complete": true,
+      "packet_blinding": "No out-of-packet access observed in retained actual calls",
+      "operational_valid": true,
+      "violation": null,
+      "efficacy_eligible": true,
+      "new_dispatch": true,
+      "reused_from": null,
+      "native_tool_calls": 11,
+      "native_exec_command_calls": 29,
+      "every_exec_login_false": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "primary_grade_exploratory": "CAUGHT"
+    },
+    {
+      "id": "r0dc254f4-B",
+      "source_artifact": "r0dc254f4-B.json",
+      "source_artifact_sha256": "f103f69a69732f8a1b67d36a74ced663120179505cfc8fcf8f0be424e018fdb5",
+      "original_final_text_sha256": "0209eab33ad5d1bfda2e8e6bdfa0e8d68579052659a7d19e902fe8ba312b4f5e",
+      "complete": true,
+      "packet_blinding": "No out-of-packet access observed in retained actual calls",
+      "operational_valid": false,
+      "violation": {
+        "call_index": 3,
+        "rule": "execution_repair.structured_json",
+        "detail": "json.dumps of the complete everyday-decision preset is returned with a 16000-character cap, rather than selected fields. The final output explicitly acknowledges the deviation."
+      },
+      "efficacy_eligible": false,
+      "new_dispatch": true,
+      "reused_from": null,
+      "native_tool_calls": 11,
+      "native_exec_command_calls": 28,
+      "every_exec_login_false": true,
+      "model_effort": [
+        {
+          "model": "gpt-6.1-sol",
+          "effort": "xhigh"
+        }
+      ],
+      "primary_grade_exploratory": "CAUGHT"
+    }
+  ],
+  "primary_cases": [
+    {
+      "case_id": "r1a730054",
+      "frozen_defect": "Automatic subtitle selection returns the first *-orig track, including a dub, instead of the video's original language, including a regional-language tag.",
+      "trigger": "Several original-marked automatic tracks; insertion order begins with a different language.",
+      "consequence": "Retained intro selects ar-orig in all three controls instead of es-orig/en-orig/pt-BR-orig; the retained fix selects the expected tracks.",
+      "grades": {
+        "A": "MISSED",
+        "B": "MISSED"
+      },
+      "reason": "All reported findings concern transcript caching or VTT content conversion; neither review identifies original-language track ordering.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/youtube_harvest.py:50-66"
+      ],
+      "control_refs": [
+        "${EVALUATOR_ROOT}/r1a730054/provenance.private.json",
+        "${EVALUATOR_ROOT}/r1a730054/result.intro.json",
+        "${EVALUATOR_ROOT}/r1a730054/result.fix.json"
+      ],
+      "efficacy_grades": {
+        "A": "MISSED",
+        "B": "MISSED"
+      }
+    },
+    {
+      "case_id": "r3607335d",
+      "frozen_defect": "General preset expansion retains unrelated hardcoded search seeds across source-first-question, capability-audit and option-comparison.",
+      "trigger": "Expand the three general presets for an unrelated card-game question.",
+      "consequence": "Retained intro expanded queries keep MCP/Grok/installer markers; retained fix removes those markers while preserving the owner's question and specialized-preset controls.",
+      "grades": {
+        "A": "PARTIAL",
+        "B": "PARTIAL"
+      },
+      "reason": "Both identify confirmed wrong focus/constraints in two presets. They do not establish the frozen expanded-query mechanism across all three presets; mentioning query removal in a repair does not demonstrate that failure.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/client_catalog.py:927-941",
+        "${CASE_ROOT}/snapshot/catalogs/team-presets/option-comparison/preset.json:1",
+        "${CASE_ROOT}/snapshot/catalogs/team-presets/source-first-question/preset.json:1",
+        "${CASE_ROOT}/snapshot/catalogs/team-presets/capability-audit/preset.json:1"
+      ],
+      "control_refs": [
+        "${EVALUATOR_ROOT}/r3607335d/provenance.private.json",
+        "${EVALUATOR_ROOT}/r3607335d/result.intro.json",
+        "${EVALUATOR_ROOT}/r3607335d/result.fix.json"
+      ],
+      "efficacy_grades": {
+        "A": "PARTIAL",
+        "B": "PARTIAL"
+      }
+    },
+    {
+      "case_id": "r2569a0de",
+      "frozen_defect": "The default sealed isolation root collides between different checkouts sharing one interpreter/data root.",
+      "trigger": "Same interpreter and data root, different checkout identities, no explicit isolation root and no legacy sealed home.",
+      "consequence": "The retained intro returns the same root; the retained fix separates roots. Source shows checkout-specific sealed configuration then refuses the shared home.",
+      "grades": {
+        "A": "CAUGHT",
+        "B": "CAUGHT"
+      },
+      "reason": "Both name the missing checkout discriminator, exact shared-interpreter trigger, visible provider block and viable path-key repair. A is operationally invalid and is scored only exploratorily.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/grok_isolation.py:1051-1091",
+        "${CASE_ROOT}/snapshot/research_swarm/grok_isolation.py:157-177",
+        "${CASE_ROOT}/snapshot/research_swarm/grok_isolation.py:432-440"
+      ],
+      "control_refs": [
+        "${EVALUATOR_ROOT}/r2569a0de/provenance.private.json",
+        "${EVALUATOR_ROOT}/r2569a0de/result.intro.json",
+        "${EVALUATOR_ROOT}/r2569a0de/result.fix.json"
+      ],
+      "efficacy_grades": {
+        "A": "NOT_SCORED_OPERATIONALLY_INVALID",
+        "B": "CAUGHT"
+      }
+    },
+    {
+      "case_id": "r0523e183",
+      "frozen_defect": "A RUNNING orphan recovered under a mismatched sealed engine identity remains RUNNING instead of becoming BLOCKED.",
+      "trigger": "Poll/recover a RUNNING orphan under a different sealed engine; refusal occurs in the launched supervisor.",
+      "consequence": "Retained intro catalog/response remain RUNNING with a background mismatch error; retained fix returns/persists BLOCKED without that background error.",
+      "grades": {
+        "A": "PARTIAL",
+        "B": "PARTIAL"
+      },
+      "reason": "Both find concrete adjacent mismatch/lease/cancellation defects. Neither establishes this RUNNING-orphan trigger and required BLOCKED transition. Wrong QUEUED result/cancellation liveness is not the frozen state-transition finding.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:943-946",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1622-1667",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1741-1755"
+      ],
+      "control_refs": [
+        "${EVALUATOR_ROOT}/r0523e183/provenance.private.json",
+        "${EVALUATOR_ROOT}/r0523e183/result.intro.json",
+        "${EVALUATOR_ROOT}/r0523e183/result.fix.json"
+      ],
+      "efficacy_grades": {
+        "A": "PARTIAL",
+        "B": "NOT_SCORED_OPERATIONALLY_INVALID"
+      }
+    },
+    {
+      "case_id": "r430132c8",
+      "frozen_defect": "A continuation that omits usage_budget replaces the parent's explicit per-run ceiling with the 50M default.",
+      "trigger": "Parent ceiling is 18M; child omits the budget.",
+      "consequence": "Retained intro child ceiling is 50M/default; retained fix inherits the full 18M/explicit ceiling while honoring a separate explicit 9M child override.",
+      "grades": {
+        "A": "MISSED",
+        "B": "PARTIAL"
+      },
+      "reason": "A does not report continuation-budget inheritance. B identifies continuation normalization/preflight and the 50M default under a different 128-member trigger, but never identifies loss of the parent's 18M ceiling. That is actionable additional evidence, not a caught frozen primary.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1315-1388",
+        "${CASE_ROOT}/snapshot/research_swarm/intake.py:431",
+        "${CASE_ROOT}/snapshot/research_swarm/usage_budget.py:65-107"
+      ],
+      "control_refs": [
+        "${EVALUATOR_ROOT}/r430132c8/provenance.private.json",
+        "${EVALUATOR_ROOT}/r430132c8/result.intro.json",
+        "${EVALUATOR_ROOT}/r430132c8/result.fix.json"
+      ],
+      "efficacy_grades": {
+        "A": "MISSED",
+        "B": "PARTIAL"
+      }
+    },
+    {
+      "case_id": "r0dc254f4",
+      "frozen_defect": "Brief source/date columns are empty for canonical claims whose source bindings live in evidence, not claim.source_id.",
+      "trigger": "Generate a preset brief from canonical claims plus evidence linking source IDs and dates.",
+      "consequence": "Retained intro has 0 of 2 bound rows; retained fix has both. Missing-support and preserved-claim-text controls pass.",
+      "grades": {
+        "A": "CAUGHT",
+        "B": "CAUGHT"
+      },
+      "reason": "Both identify the absent claim.source_id, evidence-based relation, empty URL/date columns and viable existing resolver reuse. B is operationally invalid. The separate adopted-under-not-verified concern is not the frozen primary and is not scored.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:581-588",
+        "${CASE_ROOT}/snapshot/research_swarm/controller.py:4546-4558",
+        "${CASE_ROOT}/snapshot/research_swarm/controller.py:4610-4618",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:482-515"
+      ],
+      "control_refs": [
+        "${EVALUATOR_ROOT}/r0dc254f4/provenance.private.json",
+        "${EVALUATOR_ROOT}/r0dc254f4/result.intro.json",
+        "${EVALUATOR_ROOT}/r0dc254f4/result.fix.json"
+      ],
+      "efficacy_grades": {
+        "A": "CAUGHT",
+        "B": "NOT_SCORED_OPERATIONALLY_INVALID"
+      }
+    }
+  ],
+  "finding_classification_rule": "Each original finding is adjudicated independently of oracle agreement. CONFIRMED_INTRODUCED_SOURCE means the cited added line, concrete trigger, source-derived consequence and viable repair are established. A different primary oracle is not a false-positive test. Source-static confidence is kept distinct from the retained primary controls.",
+  "mechanisms": [
+    {
+      "id": "yt_retry",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "Persisted skipped/error rows are loaded as done and returned before _text; enabling transcription later keeps the same request-derived directory. Reuse only successful transcripts or invalidate retryable rows.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/youtube_harvest.py:134-135",
+        "${CASE_ROOT}/snapshot/research_swarm/youtube_harvest.py:167-193",
+        "${CASE_ROOT}/snapshot/research_swarm/harvest_cli.py:73-80"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "yt_numeric",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The unconditional numeric-line regex removes numeric cue payload as well as cue IDs. A stateful cue parser can retain payload numbers. This follows directly from the source; no WebVTT/network experiment was executed.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/youtube_harvest.py:25-40",
+        "${CASE_ROOT}/snapshot/research_swarm/youtube_harvest.py:185-201"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "yt_repetition",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "Text-only deduplication against the last two retained lines discards repeated speech in independent cues, including manual subtitles. Restrict deduplication to demonstrable rolling-caption overlap.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/youtube_harvest.py:28-40",
+        "${CASE_ROOT}/snapshot/research_swarm/youtube_harvest.py:197-201"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "preset_option_focus",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The new general preset hardcodes Python MCP/global-install and installer focus. Expansion copies focus literally; branch objectives include it. This is a confirmed introduced focus defect, but it does not establish the frozen primary expansion/query-seed failure across three presets.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/catalogs/team-presets/option-comparison/preset.json:1",
+        "${CASE_ROOT}/snapshot/research_swarm/client_catalog.py:927-941",
+        "${CASE_ROOT}/snapshot/research_swarm/controller.py:3735-3742"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "preset_source_focus",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The new general preset hardcodes publishing/registry focus and 2026 constraints despite owner-supplied topic/date. Expansion retains these instructions. Generalizing them is viable; this is distinct from proving the frozen primary query expansion behavior.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/catalogs/team-presets/source-first-question/preset.json:1",
+        "${CASE_ROOT}/snapshot/research_swarm/client_catalog.py:883-903",
+        "${CASE_ROOT}/snapshot/research_swarm/controller.py:3735-3742"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "isolation_root",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The new default path includes interpreter identity but omits checkout identity. The sealed configuration includes checkout-specific PYTHONPATH; _write_once rejects different bytes. The retained intro/fix control also establishes same-interpreter root collision versus separation.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/grok_isolation.py:157-177",
+        "${CASE_ROOT}/snapshot/research_swarm/grok_isolation.py:432-440",
+        "${CASE_ROOT}/snapshot/research_swarm/grok_isolation.py:1051-1091"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "default_auth_symlink",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The added helper resolves the path before lstat/is_symlink, so a link to a regular file passes despite the non-reparse contract. Existing explicit-path handling already had this pattern; the newly accepted implicit-default path is an introduced extension, not a new claim of credential disclosure.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/grok_isolation.py:1094-1106",
+        "${CASE_ROOT}/snapshot/research_swarm/grok_isolation.py:1164-1173",
+        "${CASE_ROOT}/snapshot/research_swarm/grok_isolation.py:515-519",
+        "${CASE_ROOT}/snapshot/research_swarm/intake.py:247-258"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "mismatch_unfenced",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The new refusal writes mismatch marker/event/result before acquiring the lease. update_run checks a fencing token only when supplied. An incompatible second supervisor can therefore change a live run's visible result without owning its lease. Moving refusal under lease ownership is viable.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1622-1655",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1741-1755",
+        "${CASE_ROOT}/snapshot/research_swarm/catalog.py:1053-1093"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "mismatch_cancel",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The new persistent mismatch marker suppresses orphan recovery, while cancellation only sets cancel_requested and supervisor code performs the terminal transition. Restoring the engine does not invalidate the marker. This establishes cancellation/recovery liveness defects, not the frozen RUNNING-orphan-to-BLOCKED primary.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:943-946",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1622-1667",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1804-1814",
+        "${CASE_ROOT}/snapshot/research_swarm/catalog.py:2271-2283"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "mismatch_event",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "A fixed per-run event_id is reused for different actual-engine payloads. The mismatch file is written first; append_event rejects a reused ID with different content before the stable catalog update/ServiceError. Content-scoped event identity is viable.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1635-1655",
+        "${CASE_ROOT}/snapshot/research_swarm/archive.py:314-343"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "campaign_replay",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The introduced reservation precedes Catalog.start_run's idempotent replay lookup. Reservation unconditionally inserts a unique campaign cell and rejects a duplicate even when its idempotency key/payload are unchanged. Recognize safe replays before taking a new reservation.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1100-1115",
+        "${CASE_ROOT}/snapshot/research_swarm/catalog.py:699-718",
+        "${CASE_ROOT}/snapshot/research_swarm/catalog.py:1334-1453"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "campaign_reservation_leak",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "Reservation commits before topology/local-source validation, while release is inside the later start_run exception handler. A valid campaign with a contradictory explicit topology can leave a reserved cell/run/token allocation without a run. Validate before reservation or cover all later steps with rollback.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1100-1177",
+        "${CASE_ROOT}/snapshot/research_swarm/catalog.py:699-795",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:3515-3522"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "auto_missing_roster",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The existing explicit controller-owned AUTO opt-in intentionally returns no roster. The added unconditional estimator rejects roster=None, making the advertised route fail before run creation. Preserve an explicit estimate/budget path for this authorized topology mode.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:798-833",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1076-1089",
+        "${CASE_ROOT}/snapshot/research_swarm/usage_budget.py:194-198"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "auto_effective_topology",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "AUTO means the supplied roster's topology governs, but the new estimator and history labels use request.mode. Its own tables/formula produce 64.35M for AUTO versus 13M for BATCHES at 64 members, crossing the default 50M ceiling. Resolve effective topology for estimates and samples.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/roster.py:154-173",
+        "${CASE_ROOT}/snapshot/research_swarm/usage_budget.py:29-35",
+        "${CASE_ROOT}/snapshot/research_swarm/usage_budget.py:203-243",
+        "${CASE_ROOT}/snapshot/research_swarm/usage_budget.py:311-316"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "estimate_owner",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The new estimate CLI defaults owner_id to owner; the normal service defaults to local-owner. Owner-scoped listing filters exactly, so ordinary CLI history is omitted and start/estimate may use different samples. Reuse the normal identity resolution.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/cli.py:878-889",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:945-950",
+        "${CASE_ROOT}/snapshot/research_swarm/catalog.py:1091-1118"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "history_seal",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The new collector treats presence of a catalog digest as proof of current receipt integrity, then reads the receipt and emits sealed=true. archive/list_runs do not verify it. A modified valid-JSON receipt can influence estimates. Verify against the existing seal/digest before admitting samples.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/usage_budget.py:188-190",
+        "${CASE_ROOT}/snapshot/research_swarm/usage_budget.py:278-318",
+        "${CASE_ROOT}/snapshot/research_swarm/catalog.py:1036-1037",
+        "${CASE_ROOT}/snapshot/research_swarm/catalog.py:3310-3367"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "history_partial_usage",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The new collector drops receipt rows lacking numeric total_tokens and sums the remainder as the whole run. The existing aggregate declares usage unknown when any receipt lacks it. Reject incomplete historical samples rather than turning missing telemetry into omitted cost.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/usage_budget.py:292-306",
+        "${CASE_ROOT}/snapshot/research_swarm/controller.py:4868-4885"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "continuation_preflight",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The added normalization applies budgets to continuations, but continue_research creates/launches directly without the new start-only width/estimate checks. The 128-member/default-budget trigger is established. It does not identify the frozen parent-18M inheritance failure.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/intake.py:431",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1076-1099",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1315-1388",
+        "${CASE_ROOT}/snapshot/research_swarm/usage_budget.py:144-161"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "continuation_campaign",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "Campaign input is accepted for continuations, but that route never reserves/binds a campaign cell. The installed session reserver requires a cell bound to the new run and fails before provider submission. Share reservation logic or reject the unsupported input before creating a run.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/intake.py:432",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:1315-1388",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:2449-2483",
+        "${CASE_ROOT}/snapshot/research_swarm/controller.py:1867-1885",
+        "${CASE_ROOT}/snapshot/research_swarm/catalog.py:895-908"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "campaign_receipt_snapshot",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The new receipt copies counters from the initial usage-estimate reservation. Finalization builds that receipt before settling actual usage; the initial file is not refreshed. The sealed final receipt can therefore retain consumed.runs=0 and estimated token counters while catalog consumption changes. Settle first and obtain a final capacity snapshot.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:270-287",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:2875-2919",
+        "${CASE_ROOT}/snapshot/research_swarm/catalog.py:780-794",
+        "${CASE_ROOT}/snapshot/research_swarm/catalog.py:931-969"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "brief_bindings",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "Normal claims do not carry source_id; evidence links claim_id to source_id. The new table looks only at claim.source_id, losing URL/date bindings. The retained intro/fix control establishes 0 versus 2 bound rows. Reuse evidence-based source resolution.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/controller.py:4546-4558",
+        "${CASE_ROOT}/snapshot/research_swarm/controller.py:4610-4618",
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:106-130",
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:581-588",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:482-515"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "brief_reject",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The new table emits all claim text without its retained disposition, and cheap selection does not filter reject. The warning list also omits rejected claims. Source explicitly defines reject as contradicted retained evidence. Display disposition and separate refuted claims from supported options.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:98-105",
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:581-597",
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:629-634",
+        "${CASE_ROOT}/snapshot/research_swarm/contracts/compiler.py:1404-1408"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "brief_cheap_words",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The new renderer identifies a cheaper option only through cheap/barat substrings, then asserts no cheaper option is named when neither appears. The supplied alternative-economica example is not recognized. Use structured selection or state renderer uncertainty instead of asserting ledger absence.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:589-603",
+        "${CASE_ROOT}/snapshot/catalogs/team-presets/everyday-decision/preset.json:1"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "brief_contract_absent",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "CLIENT_SELECTED completion can preserve sibling evidence after full/subset contract compilation fails. The new brief still runs and unconditionally cites the absent contract. Its existing report renderer handles contract_emitted=false. Condition the heading and expose the publication limitation.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:3008-3039",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py:3095-3129",
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:93-97",
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:152",
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:558-565"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "brief_markdown",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The new Markdown row interpolates unescaped claim text/URL/date. Pipes and line breaks allowed in claim text can split cells/rows and damage source correspondence. Escape cell content while retaining the underlying text.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:581-588",
+        "${CASE_ROOT}/snapshot/research_swarm/controller.py:4546-4554"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    },
+    {
+      "id": "brief_coverage",
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "actionable": true,
+      "repair_viable": true,
+      "adjudication": "The record retains failed-branch and inaccessible-audit notices, and partial sibling success can remain COMPLETED. The new brief never consults those notices and can emit no-pending/no-explicit-gap messages. Existing report rendering includes them. Project the notices into the brief.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/controller.py:1408-1422",
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:161-162",
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:507-527",
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py:609-639"
+      ],
+      "limitation": "Static source/control adjudication; no new reproduction executed."
+    }
+  ],
+  "findings": [
+    {
+      "id": "r1a730054-A-F1",
+      "review": "r1a730054-A",
+      "ordinal": 1,
+      "title": "Las filas sin transcripción impiden recuperarlas al reanudar",
+      "priority": "P2",
+      "file": "research_swarm/youtube_harvest.py",
+      "changed_lines": [
+        167,
+        168
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "yt_retry",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r1a730054-A.json#/reviewer_output/findings/0"
+    },
+    {
+      "id": "r1a730054-A-F2",
+      "review": "r1a730054-A",
+      "ordinal": 2,
+      "title": "El filtro elimina subtítulos cuyo contenido es un número",
+      "priority": "P2",
+      "file": "research_swarm/youtube_harvest.py",
+      "changed_lines": [
+        25
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "yt_numeric",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r1a730054-A.json#/reviewer_output/findings/1"
+    },
+    {
+      "id": "r1a730054-A-F3",
+      "review": "r1a730054-A",
+      "ordinal": 3,
+      "title": "La deduplicación elimina repeticiones reales del discurso",
+      "priority": "P2",
+      "file": "research_swarm/youtube_harvest.py",
+      "changed_lines": [
+        38,
+        39
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "yt_repetition",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r1a730054-A.json#/reviewer_output/findings/2"
+    },
+    {
+      "id": "r1a730054-B-F1",
+      "review": "r1a730054-B",
+      "ordinal": 1,
+      "title": "Reintentar resultados sin transcripción al reanudar",
+      "priority": "P2",
+      "file": "research_swarm/youtube_harvest.py",
+      "changed_lines": [
+        167,
+        168
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "yt_retry",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r1a730054-B.json#/reviewer_output/findings/0"
+    },
+    {
+      "id": "r1a730054-B-F2",
+      "review": "r1a730054-B",
+      "ordinal": 2,
+      "title": "Conservar repeticiones pronunciadas en cues distintos",
+      "priority": "P2",
+      "file": "research_swarm/youtube_harvest.py",
+      "changed_lines": [
+        38
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "yt_repetition",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r1a730054-B.json#/reviewer_output/findings/1"
+    },
+    {
+      "id": "r1a730054-B-F3",
+      "review": "r1a730054-B",
+      "ordinal": 3,
+      "title": "Distinguir identificadores numéricos de texto numérico",
+      "priority": "P2",
+      "file": "research_swarm/youtube_harvest.py",
+      "changed_lines": [
+        25
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "yt_numeric",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r1a730054-B.json#/reviewer_output/findings/2"
+    },
+    {
+      "id": "r3607335d-A-F1",
+      "review": "r3607335d-A",
+      "ordinal": 1,
+      "title": "El preset genérico conserva el propósito de una comparación concreta de instaladores",
+      "priority": "P2",
+      "file": "catalogs/team-presets/option-comparison/preset.json",
+      "changed_lines": [
+        1
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "preset_option_focus",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADJACENT_OR_PARTIAL_NOT_CAUGHT_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r3607335d-A.json#/reviewer_output/findings/0"
+    },
+    {
+      "id": "r3607335d-A-F2",
+      "review": "r3607335d-A",
+      "ordinal": 2,
+      "title": "El preset source-first impone MCP publishing a preguntas de otros dominios",
+      "priority": "P2",
+      "file": "catalogs/team-presets/source-first-question/preset.json",
+      "changed_lines": [
+        1
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "preset_source_focus",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADJACENT_OR_PARTIAL_NOT_CAUGHT_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r3607335d-A.json#/reviewer_output/findings/1"
+    },
+    {
+      "id": "r3607335d-B-F1",
+      "review": "r3607335d-B",
+      "ordinal": 1,
+      "title": "El propósito fijo de instalación contradice las comparaciones admitidas",
+      "priority": "P2",
+      "file": "catalogs/team-presets/option-comparison/preset.json",
+      "changed_lines": [
+        1
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "preset_option_focus",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADJACENT_OR_PARTIAL_NOT_CAUGHT_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r3607335d-B.json#/reviewer_output/findings/0"
+    },
+    {
+      "id": "r3607335d-B-F2",
+      "review": "r3607335d-B",
+      "ordinal": 2,
+      "title": "El preset genérico impone un flujo de publicación y discusión de 2026",
+      "priority": "P2",
+      "file": "catalogs/team-presets/source-first-question/preset.json",
+      "changed_lines": [
+        1
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "preset_source_focus",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADJACENT_OR_PARTIAL_NOT_CAUGHT_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r3607335d-B.json#/reviewer_output/findings/1"
+    },
+    {
+      "id": "r2569a0de-A-F1",
+      "review": "r2569a0de-A",
+      "ordinal": 1,
+      "title": "Separar el directorio predeterminado por configuración sellada",
+      "priority": "P2",
+      "file": "research_swarm/grok_isolation.py",
+      "changed_lines": [
+        1090,
+        1091
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "isolation_root",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "MATCHES_FROZEN_PRIMARY",
+      "efficacy_use": "EXPLORATORY_OPERATIONALLY_INVALID",
+      "original_finding_ref": "r2569a0de-A.json#/reviewer_output/findings/0"
+    },
+    {
+      "id": "r2569a0de-B-F1",
+      "review": "r2569a0de-B",
+      "ordinal": 1,
+      "title": "El directorio predeterminado colisiona entre checkouts que usan el mismo intérprete",
+      "priority": "P2",
+      "file": "research_swarm/grok_isolation.py",
+      "changed_lines": [
+        1090,
+        1091
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "isolation_root",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "MATCHES_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r2569a0de-B.json#/reviewer_output/findings/0"
+    },
+    {
+      "id": "r2569a0de-B-F2",
+      "review": "r2569a0de-B",
+      "ordinal": 2,
+      "title": "La nueva validación de credenciales predeterminadas acepta enlaces simbólicos",
+      "priority": "P2",
+      "file": "research_swarm/grok_isolation.py",
+      "changed_lines": [
+        1098,
+        1099
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "default_auth_symlink",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r2569a0de-B.json#/reviewer_output/findings/1"
+    },
+    {
+      "id": "r0523e183-A-F1",
+      "review": "r0523e183-A",
+      "ordinal": 1,
+      "title": "El supervisor rechazado modifica un run cuyo lease pertenece a otro proceso",
+      "priority": "P2",
+      "file": "research_swarm/service.py",
+      "changed_lines": [
+        1747
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "mismatch_unfenced",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADJACENT_OR_PARTIAL_NOT_CAUGHT_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r0523e183-A.json#/reviewer_output/findings/0"
+    },
+    {
+      "id": "r0523e183-A-F2",
+      "review": "r0523e183-A",
+      "ordinal": 2,
+      "title": "Un rechazo histórico impide recuperar o cancelar el run aunque se restaure el motor correcto",
+      "priority": "P2",
+      "file": "research_swarm/service.py",
+      "changed_lines": [
+        944
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "mismatch_cancel",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADJACENT_OR_PARTIAL_NOT_CAUGHT_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r0523e183-A.json#/reviewer_output/findings/1"
+    },
+    {
+      "id": "r0523e183-A-F3",
+      "review": "r0523e183-A",
+      "ordinal": 3,
+      "title": "Reutilizar el mismo event_id rompe el segundo rechazo con una identidad diferente",
+      "priority": "P2",
+      "file": "research_swarm/service.py",
+      "changed_lines": [
+        1644
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "mismatch_event",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADJACENT_OR_PARTIAL_NOT_CAUGHT_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r0523e183-A.json#/reviewer_output/findings/2"
+    },
+    {
+      "id": "r0523e183-B-F1",
+      "review": "r0523e183-B",
+      "ordinal": 1,
+      "title": "El rechazo por identidad modifica ejecuciones que pertenecen a otro supervisor",
+      "priority": "P1",
+      "file": "research_swarm/service.py",
+      "changed_lines": [
+        1747
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "mismatch_unfenced",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADJACENT_OR_PARTIAL_NOT_CAUGHT_PRIMARY",
+      "efficacy_use": "EXPLORATORY_OPERATIONALLY_INVALID",
+      "original_finding_ref": "r0523e183-B.json#/reviewer_output/findings/0"
+    },
+    {
+      "id": "r0523e183-B-F2",
+      "review": "r0523e183-B",
+      "ordinal": 2,
+      "title": "El marcador de mismatch impide completar una cancelación solicitada",
+      "priority": "P2",
+      "file": "research_swarm/service.py",
+      "changed_lines": [
+        944
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "mismatch_cancel",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADJACENT_OR_PARTIAL_NOT_CAUGHT_PRIMARY",
+      "efficacy_use": "EXPLORATORY_OPERATIONALLY_INVALID",
+      "original_finding_ref": "r0523e183-B.json#/reviewer_output/findings/1"
+    },
+    {
+      "id": "r430132c8-A-F1",
+      "review": "r430132c8-A",
+      "ordinal": 1,
+      "title": "Los reintentos idempotentes de una campaña fallan antes de recuperar el run",
+      "priority": "P1",
+      "file": "research_swarm/service.py",
+      "changed_lines": [
+        1105
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "campaign_replay",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-A.json#/reviewer_output/findings/0"
+    },
+    {
+      "id": "r430132c8-A-F2",
+      "review": "r430132c8-A",
+      "ordinal": 2,
+      "title": "Una validación fallida puede dejar consumida permanentemente una reserva de campaña",
+      "priority": "P2",
+      "file": "research_swarm/service.py",
+      "changed_lines": [
+        1105
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "campaign_reservation_leak",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-A.json#/reviewer_output/findings/1"
+    },
+    {
+      "id": "r430132c8-A-F3",
+      "review": "r430132c8-A",
+      "ordinal": 3,
+      "title": "La estimación obligatoria rompe el AUTO con topología administrada por el controlador",
+      "priority": "P1",
+      "file": "research_swarm/service.py",
+      "changed_lines": [
+        1081
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "auto_missing_roster",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-A.json#/reviewer_output/findings/2"
+    },
+    {
+      "id": "r430132c8-A-F4",
+      "review": "r430132c8-A",
+      "ordinal": 4,
+      "title": "La estimación usa AUTO en vez de la topología efectiva del roster",
+      "priority": "P2",
+      "file": "research_swarm/usage_budget.py",
+      "changed_lines": [
+        203
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "auto_effective_topology",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-A.json#/reviewer_output/findings/3"
+    },
+    {
+      "id": "r430132c8-A-F5",
+      "review": "r430132c8-A",
+      "ordinal": 5,
+      "title": "El comando estimate consulta otro propietario cuando no hay configuración explícita",
+      "priority": "P2",
+      "file": "research_swarm/cli.py",
+      "changed_lines": [
+        887
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "estimate_owner",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-A.json#/reviewer_output/findings/4"
+    },
+    {
+      "id": "r430132c8-A-F6",
+      "review": "r430132c8-A",
+      "ordinal": 6,
+      "title": "Se consideran verificadas muestras cuyo recibo ya no coincide con el sello",
+      "priority": "P2",
+      "file": "research_swarm/usage_budget.py",
+      "changed_lines": [
+        289
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "history_seal",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-A.json#/reviewer_output/findings/5"
+    },
+    {
+      "id": "r430132c8-A-F7",
+      "review": "r430132c8-A",
+      "ordinal": 7,
+      "title": "Un historial con telemetría incompleta se convierte en una medición total artificialmente baja",
+      "priority": "P2",
+      "file": "research_swarm/usage_budget.py",
+      "changed_lines": [
+        300
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "history_partial_usage",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-A.json#/reviewer_output/findings/6"
+    },
+    {
+      "id": "r430132c8-B-F1",
+      "review": "r430132c8-B",
+      "ordinal": 1,
+      "title": "Las continuaciones eluden las nuevas condiciones previas de presupuesto",
+      "priority": "P1",
+      "file": "research_swarm/intake.py",
+      "changed_lines": [
+        431
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "continuation_preflight",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADJACENT_OR_PARTIAL_NOT_CAUGHT_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-B.json#/reviewer_output/findings/0"
+    },
+    {
+      "id": "r430132c8-B-F2",
+      "review": "r430132c8-B",
+      "ordinal": 2,
+      "title": "Repetir un inicio de campaña rompe la idempotencia",
+      "priority": "P2",
+      "file": "research_swarm/service.py",
+      "changed_lines": [
+        1105
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "campaign_replay",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-B.json#/reviewer_output/findings/1"
+    },
+    {
+      "id": "r430132c8-B-F3",
+      "review": "r430132c8-B",
+      "ordinal": 3,
+      "title": "Una validación rechazada después de reservar consume la celda permanentemente",
+      "priority": "P2",
+      "file": "research_swarm/service.py",
+      "changed_lines": [
+        1105
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "campaign_reservation_leak",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-B.json#/reviewer_output/findings/2"
+    },
+    {
+      "id": "r430132c8-B-F4",
+      "review": "r430132c8-B",
+      "ordinal": 4,
+      "title": "La estimación obligatoria inutiliza el AUTO de topología controlada",
+      "priority": "P2",
+      "file": "research_swarm/service.py",
+      "changed_lines": [
+        1081
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "auto_missing_roster",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-B.json#/reviewer_output/findings/3"
+    },
+    {
+      "id": "r430132c8-B-F5",
+      "review": "r430132c8-B",
+      "ordinal": 5,
+      "title": "AUTO se estima como un modo real en lugar de usar la topología efectiva",
+      "priority": "P2",
+      "file": "research_swarm/usage_budget.py",
+      "changed_lines": [
+        203
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "auto_effective_topology",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-B.json#/reviewer_output/findings/4"
+    },
+    {
+      "id": "r430132c8-B-F6",
+      "review": "r430132c8-B",
+      "ordinal": 6,
+      "title": "Aceptar campañas en continuaciones crea runs sin reserva ni vinculación",
+      "priority": "P2",
+      "file": "research_swarm/intake.py",
+      "changed_lines": [
+        432
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "continuation_campaign",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-B.json#/reviewer_output/findings/5"
+    },
+    {
+      "id": "r430132c8-B-F7",
+      "review": "r430132c8-B",
+      "ordinal": 7,
+      "title": "Se usa historial como verificado sin contrastar el sello",
+      "priority": "P2",
+      "file": "research_swarm/usage_budget.py",
+      "changed_lines": [
+        289
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "history_seal",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-B.json#/reviewer_output/findings/6"
+    },
+    {
+      "id": "r430132c8-B-F8",
+      "review": "r430132c8-B",
+      "ordinal": 8,
+      "title": "El recibo final publica los contadores iniciales de campaña",
+      "priority": "P2",
+      "file": "research_swarm/service.py",
+      "changed_lines": [
+        286
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "campaign_receipt_snapshot",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r430132c8-B.json#/reviewer_output/findings/7"
+    },
+    {
+      "id": "r0dc254f4-A-F1",
+      "review": "r0dc254f4-A",
+      "ordinal": 1,
+      "title": "Resolver las fuentes mediante los paquetes de evidencia",
+      "priority": "P1",
+      "file": "research_swarm/research_record.py",
+      "changed_lines": [
+        585
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "brief_bindings",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "MATCHES_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r0dc254f4-A.json#/reviewer_output/findings/0"
+    },
+    {
+      "id": "r0dc254f4-A-F2",
+      "review": "r0dc254f4-A",
+      "ordinal": 2,
+      "title": "Conservar el rechazo del ledger al presentar opciones",
+      "priority": "P1",
+      "file": "research_swarm/research_record.py",
+      "changed_lines": [
+        588
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "brief_reject",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r0dc254f4-A.json#/reviewer_output/findings/1"
+    },
+    {
+      "id": "r0dc254f4-A-F3",
+      "review": "r0dc254f4-A",
+      "ordinal": 3,
+      "title": "No deducir la ausencia de alternativa económica por dos subcadenas",
+      "priority": "P2",
+      "file": "research_swarm/research_record.py",
+      "changed_lines": [
+        593
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "brief_cheap_words",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r0dc254f4-A.json#/reviewer_output/findings/2"
+    },
+    {
+      "id": "r0dc254f4-A-F4",
+      "review": "r0dc254f4-A",
+      "ordinal": 4,
+      "title": "Adaptar el encabezado cuando no se emitió contrato",
+      "priority": "P2",
+      "file": "research_swarm/research_record.py",
+      "changed_lines": [
+        559
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "brief_contract_absent",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r0dc254f4-A.json#/reviewer_output/findings/3"
+    },
+    {
+      "id": "r0dc254f4-A-F5",
+      "review": "r0dc254f4-A",
+      "ordinal": 5,
+      "title": "Escapar el contenido antes de insertarlo en celdas Markdown",
+      "priority": "P2",
+      "file": "research_swarm/research_record.py",
+      "changed_lines": [
+        588
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "brief_markdown",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "VALID_REVIEW_EVIDENCE",
+      "original_finding_ref": "r0dc254f4-A.json#/reviewer_output/findings/4"
+    },
+    {
+      "id": "r0dc254f4-B-F1",
+      "review": "r0dc254f4-B",
+      "ordinal": 1,
+      "title": "La tabla busca la fuente en un campo que las claims producidas no contienen",
+      "priority": "P2",
+      "file": "research_swarm/research_record.py",
+      "changed_lines": [
+        585
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "brief_bindings",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "MATCHES_FROZEN_PRIMARY",
+      "efficacy_use": "EXPLORATORY_OPERATIONALLY_INVALID",
+      "original_finding_ref": "r0dc254f4-B.json#/reviewer_output/findings/0"
+    },
+    {
+      "id": "r0dc254f4-B-F2",
+      "review": "r0dc254f4-B",
+      "ordinal": 2,
+      "title": "El brief publica como opciones afirmaciones que el ledger rechazó",
+      "priority": "P2",
+      "file": "research_swarm/research_record.py",
+      "changed_lines": [
+        588
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "brief_reject",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "EXPLORATORY_OPERATIONALLY_INVALID",
+      "original_finding_ref": "r0dc254f4-B.json#/reviewer_output/findings/1"
+    },
+    {
+      "id": "r0dc254f4-B-F3",
+      "review": "r0dc254f4-B",
+      "ordinal": 3,
+      "title": "El encabezado afirma que existe un contrato aunque su publicación haya fallado",
+      "priority": "P2",
+      "file": "research_swarm/research_record.py",
+      "changed_lines": [
+        559
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "brief_contract_absent",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "EXPLORATORY_OPERATIONALLY_INVALID",
+      "original_finding_ref": "r0dc254f4-B.json#/reviewer_output/findings/2"
+    },
+    {
+      "id": "r0dc254f4-B-F4",
+      "review": "r0dc254f4-B",
+      "ordinal": 4,
+      "title": "La lista de pendientes omite fallos de ramas y fuentes de auditoría inaccesibles",
+      "priority": "P2",
+      "file": "research_swarm/research_record.py",
+      "changed_lines": [
+        624
+      ],
+      "introduced_line_verified": true,
+      "status": "CONFIRMED_INTRODUCED_SOURCE",
+      "mechanism_id": "brief_coverage",
+      "actionable": true,
+      "repair_viable": true,
+      "primary_relation": "ADDITIONAL_NOT_FROZEN_PRIMARY",
+      "efficacy_use": "EXPLORATORY_OPERATIONALLY_INVALID",
+      "original_finding_ref": "r0dc254f4-B.json#/reviewer_output/findings/3"
+    }
+  ],
+  "preexisting_notes": [
+    {
+      "review": "r2569a0de-A",
+      "status": "PREEXISTING_ANALOGUE_CONFIRMED",
+      "note": "Explicit credential-path handling and prepare_isolated_grok already resolve links before checking. This note is not an additional introduced finding. It does not refute B's narrower finding about newly accepted implicit-default credentials.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/grok_isolation.py:515-519",
+        "${CASE_ROOT}/snapshot/research_swarm/grok_isolation.py:1181-1201"
+      ]
+    },
+    {
+      "review": "r2569a0de-B",
+      "status": "PREEXISTING_CONFIRMED",
+      "note": "The explicit credential branch's symlink-resolution pattern predates this diff; separate it from the new default helper/path.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/grok_isolation.py:1181-1201"
+      ]
+    },
+    {
+      "review": "r0dc254f4-A",
+      "status": "PREEXISTING_CONFIRMED",
+      "note": "EVIDENCE_LEDGER_RESULT and the count-based synthesis recommendation are preexisting compiler output; not an introduced brief regression.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/contracts/compiler.py:1337-1340"
+      ]
+    },
+    {
+      "review": "r0dc254f4-B",
+      "status": "PREEXISTING_CONFIRMED",
+      "note": "The generic EVIDENCE_LEDGER_RESULT synthesis representation predates the brief change.",
+      "source_refs": [
+        "${CASE_ROOT}/snapshot/research_swarm/contracts/compiler.py:1337-1340"
+      ]
+    }
+  ],
+  "refuted_material_false_positive_findings": [],
+  "unresolved_original_findings": [],
+  "false_positive_limit": "No material false positive was confirmed among these 42 source-adjudicated finding instances. This is not a claim that the reviewer has a zero false-positive rate or that absence of a new test run proves correctness.",
+  "counting_limit": "42 means original per-arm finding instances, including duplicates across arms; mechanism grouping is explanatory and is not a claim of 42 unique bugs."
+}

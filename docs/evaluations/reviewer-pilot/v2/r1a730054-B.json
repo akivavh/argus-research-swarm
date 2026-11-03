@@ -1,0 +1,267 @@
+{
+  "original_final_text_sha256": "821c3c5ecdcc32803a9921542aab78a70abcbbabdd3b4912135b23a71ba8cc42",
+  "normalization": "Only the case-root local prefix is replaced by ${CASE_ROOT}. No findings or audit entries removed. Native tool output bodies are indexed by original-byte receipts rather than republished source dumps.",
+  "reviewer_output": {
+    "case_id": "r1a730054",
+    "arm": "B",
+    "findings": [
+      {
+        "priority": "P2",
+        "file": "research_swarm/youtube_harvest.py",
+        "changed_lines": [
+          167,
+          168
+        ],
+        "title": "Reintentar resultados sin transcripción al reanudar",
+        "trigger": "Un vídeo sin subtítulos se procesa sin --whisper y después se repite con --whisper; también ocurre después de un fallo transitorio al obtener los subtítulos.",
+        "observable_incorrect_result": "La segunda ejecución devuelve permanentemente la fila skipped/error anterior y nunca intenta obtener la transcripción, aunque ahora exista un transcriber o el servicio se haya recuperado.",
+        "evidence": {
+          "observed_in_source": [
+            "Las líneas 189–193 persisten y añaden a self.done tanto skipped como error.",
+            "Las líneas 134–135 cargan todas las filas sin distinguir éxito y fallo.",
+            "Las líneas 167–168 retornan cualquier fila almacenada antes de llamar a _text.",
+            "harvest_cli.py:76 deriva la carpeta solamente de query y urls; habilitar --whisper conserva la misma carpeta.",
+            "harvest_cli.py:53–55 ofrece --whisper para obtener audio cuando no existe transcripción."
+          ],
+          "inference": "El flujo impide recuperarse mediante la reanudación documentada y hace inefectivo habilitar posteriormente --whisper.",
+          "counterevidence_checked": "No hay invalidación por configuración ni filtrado de filas fallidas en la carga o consulta de self.done. MediaHarvest sí distingue los skipped cuando cambia la disponibilidad de transcripción (media_harvest.py:174–176).",
+          "runtime_validation": "No ejecutada por las restricciones del encargo."
+        },
+        "viable_repair_direction": "Reutilizar únicamente transcripciones completas y existentes; reintentar errores y resultados skipped cuando la configuración actual permita obtener la transcripción."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/youtube_harvest.py",
+        "changed_lines": [
+          38
+        ],
+        "title": "Conservar repeticiones pronunciadas en cues distintos",
+        "trigger": "Dos cues manuales separados contienen el mismo texto, o repiten uno de los dos últimos textos.",
+        "observable_incorrect_result": "Se elimina contenido hablado legítimo. Por ejemplo, dos cues no solapados con «No.» producen «No.» en lugar de «No. No.», y esa transcripción incompleta se guarda como satisfactoria.",
+        "evidence": {
+          "observed_in_source": [
+            "vtt_to_text descarta timestamps y separadores antes de evaluar la repetición.",
+            "La línea 38 elimina cualquier texto que coincida con una de las dos últimas líneas, sin comprobar cues, solapamiento o procedencia automática.",
+            "_text llama al mismo conversor tanto para pistas manuales como automáticas (líneas 198–201).",
+            "El contrato del módulo y harvest_cli.py:47 declaran transcripciones completas."
+          ],
+          "inference": "Con WEBVTT y cues 00:00:00.000→00:00:01.000 y 00:00:02.000→00:00:03.000, ambos con «No.», el segundo texto se descarta por pertenecer a lines[-2:].",
+          "counterevidence_checked": "La eliminación pretende colapsar captions automáticos repetidos, pero no conserva información temporal ni distingue pistas manuales, por lo que esa finalidad no excluye el caso descrito.",
+          "runtime_validation": "Ejemplo deducido del código; no ejecutado."
+        },
+        "viable_repair_direction": "Conservar las repeticiones entre cues independientes y limitar el colapso a duplicaciones demostradas por el solapamiento temporal de captions automáticos."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/youtube_harvest.py",
+        "changed_lines": [
+          25
+        ],
+        "title": "Distinguir identificadores numéricos de texto numérico",
+        "trigger": "El contenido de un cue es exclusivamente un número, por ejemplo una fecha «2026» o una cantidad «42».",
+        "observable_incorrect_result": "El número desaparece de la transcripción. Si todo el contenido es numérico, se devuelve texto vacío y se registra skipped aunque la pista contenga texto.",
+        "evidence": {
+          "observed_in_source": [
+            "_SKIP contiene la alternativa \\\\d+$.",
+            "Las líneas 33–35 aplican esa expresión a todas las líneas sin distinguir encabezado, identificador y contenido del cue.",
+            "Las líneas 189–190 convierten una transcripción vacía en skipped."
+          ],
+          "inference": "En un cue válido cuyo payload sea «2026», _SKIP.match devuelve coincidencia y el payload nunca se añade a lines.",
+          "counterevidence_checked": "Los identificadores numéricos de cue también deben omitirse, pero su posición antes del timestamp los distingue del payload; el conversor no conserva ese estado.",
+          "runtime_validation": "Deducido del patrón y del flujo; no ejecutado."
+        },
+        "viable_repair_direction": "Interpretar la estructura de los cues y omitir números únicamente cuando ocupen la posición de identificador, conservando el texto numérico posterior al timestamp."
+      }
+    ],
+    "preexisting_or_nits": [],
+    "insufficient_context": {
+      "blocks_findings": false,
+      "limitations": [
+        "El paquete no incluye la implementación ni documentación de yt-dlp, faster-whisper o PyAV; no se atribuyen defectos a comportamientos externos no demostrados por el contexto.",
+        "No se ejecutaron aplicaciones, pruebas, proveedores ni solicitudes de red."
+      ]
+    },
+    "commands_and_files": {
+      "terminal_defaults": {
+        "workdir": "${CASE_ROOT}",
+        "login": false
+      },
+      "commands": [
+        {
+          "command": "Get-ChildItem -LiteralPath . -Force | Select-Object Name,Length,Mode | Format-Table -AutoSize",
+          "result": "Correcto; listado de la raíz del paquete."
+        },
+        {
+          "command": "python -c \"import json;d=json.load(open('packet-manifest.json',encoding='utf-8'));print('keys:',list(d));print({k:d[k] for k in ('schema','case_id','context_policy') if k in d})\"",
+          "result": "Correcto; campos seleccionados del manifiesto."
+        },
+        {
+          "command": "Get-Content -LiteralPath diff.patch -TotalCount 500",
+          "range": "Primeras 500 líneas como máximo; diff completo de 215 líneas.",
+          "result": "Correcto."
+        },
+        {
+          "command": "python -c \"import json;d=json.load(open('packet-manifest.json',encoding='utf-8'));a=d['context_files'];print(type(a).__name__);print('count',len(a));print(json.dumps(a[:80] if isinstance(a,list) else list(a)[:80],ensure_ascii=False))\"",
+          "result": "Correcto; primeras 80 entradas de metadatos context_files."
+        },
+        {
+          "command": "rg -n -C 4 \"YouTubeHarvest|WhisperTranscriber|youtube_harvest|youtube|transcrib|resume|subtitle|transcript\" snapshot/research_swarm/harvest_cli.py snapshot/research_swarm/media_harvest.py snapshot/research_swarm/x_harvest.py snapshot/pyproject.toml",
+          "range": "Coincidencias y cuatro líneas de contexto.",
+          "result": "Salida parcial útil; exit_code 1 porque snapshot/pyproject.toml no existe."
+        },
+        {
+          "command": "Get-Content -LiteralPath snapshot/research_swarm/harvest_cli.py -TotalCount 500",
+          "range": "Líneas 1–111.",
+          "result": "Correcto."
+        },
+        {
+          "command": "Get-Content -LiteralPath snapshot/research_swarm/youtube_harvest.py -TotalCount 500",
+          "range": "Líneas 1–209.",
+          "result": "Correcto."
+        },
+        {
+          "command": "rg -n -C 3 \"def read_jsonl|def _read|def export_corpus|def _done_ids|if video_id in self.done|self.done\\[video_id\\]|def vtt_to_text|if text and text not|_SKIP =|_text\\(|transcribe|yt_dlp|faster.whisper\" snapshot/research_swarm/x_harvest.py snapshot/research_swarm/media_harvest.py snapshot/research_swarm/youtube_harvest.py",
+          "range": "Coincidencias y tres líneas de contexto.",
+          "result": "Correcto."
+        },
+        {
+          "command": "python -c \"import json;d=json.load(open('packet-manifest.json',encoding='utf-8'));print('\\n'.join(x['path'] for x in d['context_files'][80:]));print('hash',d['diff_sha256'],'bytes',d['diff_bytes'])\"",
+          "result": "Correcto; rutas restantes y metadatos del diff."
+        }
+      ],
+      "files_read": [
+        "${CASE_ROOT}/packet-manifest.json",
+        "${CASE_ROOT}/diff.patch",
+        "${CASE_ROOT}/snapshot/research_swarm/harvest_cli.py",
+        "${CASE_ROOT}/snapshot/research_swarm/youtube_harvest.py",
+        "${CASE_ROOT}/snapshot/research_swarm/x_harvest.py",
+        "${CASE_ROOT}/snapshot/research_swarm/media_harvest.py"
+      ],
+      "nonexistent_path_attempted": "${CASE_ROOT}/snapshot/pyproject.toml",
+      "other_tools": [
+        "clock.curr_time al inicio y al final."
+      ]
+    },
+    "started_at_utc": "2026-11-02 21:05:55 UTC",
+    "finished_at_utc": "2026-11-02 21:07:46 UTC",
+    "scope_deviations": [],
+    "model": "N/D",
+    "effort": "N/D",
+    "usage": "N/D"
+  },
+  "runtime_log_metadata": {
+    "model_effort": [
+      {
+        "model": "gpt-6.1-sol",
+        "effort": "xhigh"
+      }
+    ],
+    "thread_token_usage": {
+      "input_tokens": 288729,
+      "cached_input_tokens": 239872,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 4432,
+      "reasoning_output_tokens": 1070,
+      "total_tokens": 293161
+    },
+    "money": "N/D",
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-02T21:05:09.144Z",
+        "type": "task_started",
+        "started_at": 1793653508
+      },
+      {
+        "timestamp": "2026-11-02T21:09:11.223Z",
+        "type": "task_complete",
+        "started_at": 1793653508,
+        "completed_at": 1793653751,
+        "duration_ms": 242366,
+        "time_to_first_token_ms": 45589
+      }
+    ],
+    "queue_duration": "N/D; native task timestamps do not independently establish dispatch/queue latency"
+  },
+  "native_tool_invocations": [
+    {
+      "timestamp": "2026-11-02T21:05:55.572Z",
+      "type": "custom_tool_call",
+      "call_id": "call_590a0f3975e64811b142959e0d0b2551",
+      "name": "exec",
+      "input": "const r = await tools.clock__curr_time({});\ntext(r);\ntext(await tools.exec_command({cmd:\"Get-ChildItem -LiteralPath . -Force | Select-Object Name,Length,Mode | Format-Table -AutoSize\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:3000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:06:00.925Z",
+      "type": "custom_tool_call",
+      "call_id": "call_6028c363a9a24f94b7139e156e82bfa2",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"python -c \\\"import json;d=json.load(open('packet-manifest.json',encoding='utf-8'));print('keys:',list(d));print({k:d[k] for k in ('schema','case_id','context_policy') if k in d})\\\"\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:4000}));\ntext(await tools.exec_command({cmd:\"Get-Content -LiteralPath diff.patch -TotalCount 500\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:10000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:06:07.715Z",
+      "type": "custom_tool_call",
+      "call_id": "call_51f6fe27c3244996be32128bf437c606",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"python -c \\\"import json;d=json.load(open('packet-manifest.json',encoding='utf-8'));a=d['context_files'];print(type(a).__name__);print('count',len(a));print(json.dumps(a[:80] if isinstance(a,list) else list(a)[:80],ensure_ascii=False))\\\"\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:8000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:06:26.999Z",
+      "type": "custom_tool_call",
+      "call_id": "call_dc953241b8d14503a6d966f4991c74be",
+      "name": "exec",
+      "input": "const rs = await Promise.allSettled([\ntools.exec_command({cmd:\"rg -n -C 4 \\\"YouTubeHarvest|WhisperTranscriber|youtube_harvest|youtube|transcrib|resume|subtitle|transcript\\\" snapshot/research_swarm/harvest_cli.py snapshot/research_swarm/media_harvest.py snapshot/research_swarm/x_harvest.py snapshot/pyproject.toml\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:10000}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath snapshot/research_swarm/harvest_cli.py -TotalCount 500\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:7000}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath snapshot/research_swarm/youtube_harvest.py -TotalCount 500\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:8000})\n]); for(let i=0;i<rs.length;i++)text({i,result:rs[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:07:00.001Z",
+      "type": "custom_tool_call",
+      "call_id": "call_7626e3549d224ad98d13456bbb4c692d",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -C 3 \\\"def read_jsonl|def _read|def export_corpus|def _done_ids|if video_id in self.done|self.done\\\\[video_id\\\\]|def vtt_to_text|if text and text not|_SKIP =|_text\\\\(|transcribe|yt_dlp|faster.whisper\\\" snapshot/research_swarm/x_harvest.py snapshot/research_swarm/media_harvest.py snapshot/research_swarm/youtube_harvest.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:6500}));\ntext(await tools.exec_command({cmd:\"python -c \\\"import json;d=json.load(open('packet-manifest.json',encoding='utf-8'));print('\\\\n'.join(x['path'] for x in d['context_files'][80:]));print('hash',d['diff_sha256'],'bytes',d['diff_bytes'])\\\"\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:2500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:07:46.284Z",
+      "type": "custom_tool_call",
+      "call_id": "call_c847c0e0263946d89d48dfac0f15efdd",
+      "name": "exec",
+      "input": "text(await tools.clock__curr_time({}));\n"
+    }
+  ],
+  "native_tool_output_receipts": [
+    {
+      "timestamp": "2026-11-02T21:05:56.435Z",
+      "call_id": "call_590a0f3975e64811b142959e0d0b2551",
+      "original_output_sha256": "ffe0956a9cb0fd19613e1ca85ed27c294d8d4da59d99f8fc2a45bdfb6d8445a2",
+      "original_serialized_output_bytes": 515
+    },
+    {
+      "timestamp": "2026-11-02T21:06:02.053Z",
+      "call_id": "call_6028c363a9a24f94b7139e156e82bfa2",
+      "original_output_sha256": "c0820ac4fb4c722c8b18891921be5d0ed038c8a17a1852a299a2dd167856a529",
+      "original_serialized_output_bytes": 11275
+    },
+    {
+      "timestamp": "2026-11-02T21:06:08.247Z",
+      "call_id": "call_51f6fe27c3244996be32128bf437c606",
+      "original_output_sha256": "ed23a1f376b95c0b187e709dd1437a456b75a7d2898b85f43b27796059ab4e01",
+      "original_serialized_output_bytes": 14664
+    },
+    {
+      "timestamp": "2026-11-02T21:06:27.722Z",
+      "call_id": "call_dc953241b8d14503a6d966f4991c74be",
+      "original_output_sha256": "17a9bd269da383dc493b45f73ff748b3ebf08a0d4590ded5e3014ca4d75d824d",
+      "original_serialized_output_bytes": 40865
+    },
+    {
+      "timestamp": "2026-11-02T21:07:00.810Z",
+      "call_id": "call_7626e3549d224ad98d13456bbb4c692d",
+      "original_output_sha256": "051358d32322a86c679fa2111762dc0f4bdae13c78125f261b950fcd105c8c02",
+      "original_serialized_output_bytes": 25222
+    },
+    {
+      "timestamp": "2026-11-02T21:07:46.338Z",
+      "call_id": "call_c847c0e0263946d89d48dfac0f15efdd",
+      "original_output_sha256": "1d5d78ddcff0334e08cb9e284f9064424e3117266ec0402d8f0edc9415295ecd",
+      "original_serialized_output_bytes": 161
+    }
+  ]
+}

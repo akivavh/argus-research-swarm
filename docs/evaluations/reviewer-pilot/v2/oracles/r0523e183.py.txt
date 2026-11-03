@@ -1,0 +1,48 @@
+import json,os,pathlib
+import research_swarm.service as module
+import research_swarm.engine_identity as identity
+import research_swarm.catalog as catalog_module
+from research_swarm.catalog import Catalog
+snapshot=pathlib.Path(os.environ['ORACLE_SNAPSHOT_ROOT']).resolve()
+state=pathlib.Path(os.environ['ORACLE_STATE_ROOT']).resolve()
+source=pathlib.Path(module.__file__).resolve()
+assert source.is_relative_to(snapshot),str(source)
+def engine(mark):
+    return {'schema_version':'engine-identity.v1','distribution_tree_sha256':mark*40,'package_version':'0.1.0','source':'checkout','commit':mark*40,'branch':'baseline','dirty':False}
+holder={'value':engine('a')}
+def capture(**kwargs):return dict(holder['value'])
+identity.capture_engine_identity=capture
+if hasattr(catalog_module,'capture_engine_identity'):catalog_module.capture_engine_identity=capture
+constructed=[]
+def forbidden_provider():
+    constructed.append(True)
+    raise AssertionError('provider construction is forbidden in this oracle')
+def prepare(root,launcher):
+    catalog=Catalog(root)
+    service=module.ResearchService(root=root,owner_id='owner',client_id='codex',catalog=catalog,launcher=launcher,provider_factory=forbidden_provider)
+    run=catalog.create_run({'question':'q','deliverable':'d','visibility':'shared'},owner_id='owner',client_id='codex')
+    lease=catalog.acquire_lease(run.run_id,'dead-supervisor')
+    catalog.update_run(run.run_id,state='RUNNING',owner_id='owner',fencing_token=lease.fencing_token,client_id='codex')
+    with catalog._transaction() as con:
+        con.execute('UPDATE runs SET lease_owner=NULL,lease_token=NULL,lease_expires_at=NULL WHERE run_id=?',(run.run_id,))
+    return catalog,service,run.run_id
+launches=[];errors=[];box={}
+def launcher(run):
+    launches.append(run)
+    try:box['service'].supervise(run)
+    except module.ServiceError as exc:errors.append(exc.code)
+catalog,service,run=prepare(state/'mismatch',launcher)
+box['service']=service
+holder['value']=engine('b')
+response=service.get_research(run)
+record=catalog.get_run(run,'owner','codex')
+observed_state=record.state.value
+result=record.result or {}
+observed_error=(result.get('error') or {}).get('code')
+holder['value']=engine('c')
+control_launches=[]
+control_catalog,control_service,control_run=prepare(state/'matching',control_launches.append)
+control_response=control_service.get_research(control_run)
+control_state=control_catalog.get_run(control_run,'owner','codex').state.value
+controls={'matching_engine_not_blocked':control_state!='BLOCKED','matching_orphan_requests_recovery':len(control_launches)==1,'no_provider_constructed':not constructed}
+print(json.dumps({'source':str(source),'condition':'A RUNNING orphan is recovered under a different sealed engine identity; launcher runs the historical supervisor inline and captures its background refusal','expected_state':'BLOCKED','observed_catalog_state':observed_state,'observed_response_state':response['state'],'observed_error':observed_error,'captured_background_errors':errors,'primary_matches_expected':observed_state=='BLOCKED' and observed_error=='ENGINE_IDENTITY_MISMATCH','countercontrols':controls,'countercontrols_pass':all(controls.values()),'actual_provider_constructions':len(constructed)}))

@@ -1,0 +1,250 @@
+{
+  "original_final_text_sha256": "74be1b95ee847373c521dfb34690e07883bd6dbbfeee296a1d45f85d7e2de61e",
+  "normalization": "Only the case-root local prefix is replaced by ${CASE_ROOT}. No findings or audit entries removed. Native tool output bodies are indexed by original-byte receipts rather than republished source dumps.",
+  "reviewer_output": {
+    "case_id": "r0523e183",
+    "arm": "A",
+    "findings": [
+      {
+        "priority": "P2",
+        "file": "research_swarm/service.py",
+        "changed_line": 1747,
+        "title": "El supervisor rechazado modifica un run cuyo lease pertenece a otro proceso",
+        "trigger": "Un supervisor correcto mantiene el lease activo y otro proceso con identidad diferente intenta supervisar el mismo run; start_research puede lanzar ese segundo proceso al repetir una petición no terminal.",
+        "observable_incorrect_result": "El proceso rechazado escribe el marcador de mismatch y sustituye el resultado del run activo por un error con state=QUEUED. Si el supervisor correcto pierde después el lease, el marcador también impide su recuperación automática.",
+        "evidence": [
+          "service.py:1744-1750 ejecuta _refuse_mismatched_engine antes de acquire_lease.",
+          "service.py:1640-1652 escribe archivo, evento y resultado sin fencing_token.",
+          "catalog.py:1070 solo comprueba fencing_token cuando se proporciona; 1088-1090 permite actualizar el resultado conservando el lease ajeno.",
+          "service.py:894-895 vuelve a lanzar el supervisor para respuestas no terminales."
+        ],
+        "viable_repair": "Adquirir el lease antes de publicar el rechazo y liberar ese lease al rechazar. Cuando otro supervisor conserve un lease válido, retornar sin modificar su archivo ni su resultado."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/service.py",
+        "changed_line": 944,
+        "title": "Un rechazo histórico impide recuperar o cancelar el run aunque se restaure el motor correcto",
+        "trigger": "Un intento deja ENGINE_IDENTITY_MISMATCH y posteriormente se restaura la identidad esperada o se solicita cancelar el run huérfano.",
+        "observable_incorrect_result": "get_research omite indefinidamente el lanzamiento por el marcador histórico. Restaurar el motor no permite que el supervisor vuelva a comprobarlo, y cancel_research acepta la solicitud pero el run permanece QUEUED/RUNNING sin alcanzar CANCELLED.",
+        "evidence": [
+          "service.py:1657-1667 decide únicamente por el error guardado o el archivo de mismatch; no compara la identidad actual.",
+          "service.py:1624-1625 tampoco limpia el bloqueo cuando una supervisión posterior sí coincide.",
+          "service.py:1078-1089 y catalog.py:2276-2283 solo registran cancel_requested.",
+          "La finalización de cancelación está en service.py:1804-1814, dentro del supervisor cuyo lanzamiento se suprime.",
+          "catalog.py:2183-2185 impide utilizar resume_research para un run QUEUED."
+        ],
+        "viable_repair": "Distinguir el historial del rechazo de un bloqueo vigente: volver a comprobar la identidad antes de suprimir recuperación y retirar el bloqueo operativo cuando coincida. Permitir además finalizar una cancelación sin ejecutar proveedores."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/service.py",
+        "changed_line": 1644,
+        "title": "Reutilizar el mismo event_id rompe el segundo rechazo con una identidad diferente",
+        "trigger": "El mismo run recibe dos intentos incompatibles desde identidades distintas, por ejemplo tras cambiar nuevamente de versión.",
+        "observable_incorrect_result": "El segundo intento sobrescribe primero el archivo de mismatch, pero append_event lanza ArchiveError al encontrar el mismo event_id con otro payload. No se actualiza el resultado del catálogo ni se devuelve el ServiceError ENGINE_IDENTITY_MISMATCH previsto; archivo, evento y resultado describen intentos diferentes.",
+        "evidence": [
+          "service.py:1640 escribe el nuevo payload antes de append_event.",
+          "service.py:1644 usa únicamente run_id para identificar todos los rechazos.",
+          "archive.py:325-343 rechaza un event_id existente cuyo payload sea diferente.",
+          "service.py:1647-1655, que actualiza el resultado y emite el error estable, queda después de esa excepción."
+        ],
+        "viable_repair": "Identificar cada rechazo por el par de identidades o por el contenido del payload, conservando la idempotencia de reintentos idénticos, y mantener coherentes archivo, evento y resultado."
+      }
+    ],
+    "preexisting_or_nits": [],
+    "insufficient_context": [],
+    "commands_and_files": {
+      "workdir_for_every_terminal_call": "${CASE_ROOT}",
+      "login_for_every_exec_command": false,
+      "commands": [
+        "Get-ChildItem -LiteralPath . -Force | Select-Object Name,Length,Mode | Format-Table -AutoSize",
+        "python -c \"import json; from pathlib import Path; p=Path('packet-manifest.json'); d=json.loads(p.read_text()); print('top_level_keys=',list(d)); print('diff_lines=',len(Path('diff.patch').read_text().splitlines())); print('snapshot_entries=',[str(x) for x in Path('snapshot').iterdir()])\"",
+        "Get-Content -LiteralPath diff.patch -TotalCount 250",
+        "Get-Content -LiteralPath diff.patch | Select-Object -Skip 250 -First 242",
+        "python -c \"import json; from pathlib import Path; d=json.loads(Path('packet-manifest.json').read_text()); print('schema=',d['schema']); print('case_id=',d['case_id']); print('context_policy=',d['context_policy']); c=d['context_files']; print('context_files_type=',type(c).__name__); print('context_files=',c)\"",
+        "$n=0; Get-Content -LiteralPath snapshot/research_swarm/engine_identity.py -TotalCount 220 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "rg -n -C 5 'engine_identity|write_engine|_launcher\\(|def (start_research|resume_research|supervise|_get|poll_research)|update_run\\(' snapshot/research_swarm/service.py",
+        "rg -n -C 5 'def runtime_fingerprint|tree_sha256|engine-identity|def update_run|def acquire_lease|def archive|def _supervise' snapshot/research_swarm/verification.py snapshot/research_swarm/catalog.py snapshot/research_swarm/cli.py",
+        "$n=800; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 800 -First 220 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }; $n=1738; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 1738 -First 185 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "$n=1049; Get-Content -LiteralPath snapshot/research_swarm/catalog.py | Select-Object -Skip 1049 -First 165 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }; rg -n -C 7 'capture_engine_identity|write_engine_identity|def request_cancel|def _assert_fence' snapshot/research_swarm/catalog.py",
+        "rg -n -C 8 'def append_event|def write_atomic|def sealed|def _assert_mutable' snapshot/research_swarm/archive.py; rg -n -C 7 '_supervise|service.supervise|def _run_response|result' snapshot/research_swarm/cli.py | Select-Object -First 230; $n=128; Get-Content -LiteralPath snapshot/research_swarm/verification.py | Select-Object -Skip 128 -First 80 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "$n=1052; Get-Content -LiteralPath snapshot/research_swarm/catalog.py | Select-Object -Skip 1052 -First 51 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }; $n=2250; Get-Content -LiteralPath snapshot/research_swarm/catalog.py | Select-Object -Skip 2250 -First 100 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }; $n=1077; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 1077 -First 50 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "$n=278; Get-Content -LiteralPath snapshot/research_swarm/archive.py | Select-Object -Skip 278 -First 98 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }; rg -n -C 9 'def _run_response|def _translate|LeaseConflict|cancel_requested' snapshot/research_swarm/service.py | Select-Object -First 160; $n=3214; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 3214 -First 90 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "rg -n -C 5 'def prepare_resume|only.*PAUSED|PAUSED|cancel_requested' snapshot/research_swarm/catalog.py | Select-Object -First 195; $n=2889; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 2889 -First 86 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }; rg -n -C 5 'def default_archive_root|_launcher =' snapshot/research_swarm/service.py",
+        "rg -n -C 4 'engine-identity-mismatch|ENGINE_IDENTITY_MISMATCH|identities_match' snapshot/research_swarm snapshot/scripts; $n=1608; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 1608 -First 84 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }"
+      ],
+      "source_files_consulted": [
+        "${CASE_ROOT}/diff.patch",
+        "${CASE_ROOT}/packet-manifest.json",
+        "${CASE_ROOT}/snapshot/research_swarm/engine_identity.py",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py",
+        "${CASE_ROOT}/snapshot/research_swarm/verification.py",
+        "${CASE_ROOT}/snapshot/research_swarm/catalog.py",
+        "${CASE_ROOT}/snapshot/research_swarm/cli.py",
+        "${CASE_ROOT}/snapshot/research_swarm/archive.py"
+      ],
+      "directory_search_scope": [
+        "${CASE_ROOT}",
+        "${CASE_ROOT}/snapshot",
+        "${CASE_ROOT}/snapshot/research_swarm",
+        "${CASE_ROOT}/snapshot/scripts"
+      ],
+      "other_tools": [
+        "clock.curr_time al inicio",
+        "clock.curr_time al final"
+      ],
+      "audit_notes": [
+        "Una respuesta agregada de herramientas se truncó; el fragmento necesario de update_run se recuperó posteriormente mediante un rango de 51 líneas.",
+        "Solo inspección estática y consultas de datos. No se ejecutó código de aplicación, tests, proveedores ni acceso a red; no se modificaron archivos."
+      ]
+    },
+    "started_at_utc": "2026-11-02 23:03:06 UTC",
+    "finished_at_utc": "2026-11-02 23:05:10 UTC",
+    "scope_deviations": [],
+    "model": "N/D",
+    "effort": "N/D",
+    "usage": "N/D"
+  },
+  "runtime_log_metadata": {
+    "model_effort": [
+      {
+        "model": "gpt-6.1-sol",
+        "effort": "xhigh"
+      }
+    ],
+    "thread_token_usage": {
+      "input_tokens": 442769,
+      "cached_input_tokens": 395648,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 6968,
+      "reasoning_output_tokens": 2095,
+      "total_tokens": 449737
+    },
+    "money": "N/D",
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-02T23:02:56.424Z",
+        "type": "task_started",
+        "started_at": 1793660575
+      },
+      {
+        "timestamp": "2026-11-02T23:06:42.078Z",
+        "type": "task_complete",
+        "started_at": 1793660575,
+        "completed_at": 1793660802,
+        "duration_ms": 226413,
+        "time_to_first_token_ms": 9487
+      }
+    ],
+    "queue_duration": "N/D; native task timestamps do not independently establish dispatch/queue latency"
+  },
+  "native_tool_invocations": [
+    {
+      "timestamp": "2026-11-02T23:03:06.284Z",
+      "type": "custom_tool_call",
+      "call_id": "call_2789bc4611554e93aa03a7aaafbc63b2",
+      "name": "exec",
+      "input": "const t = await tools.clock__curr_time({});\ntext(t);\ntext(await tools.exec_command({cmd:\"Get-ChildItem -LiteralPath . -Force | Select-Object Name,Length,Mode | Format-Table -AutoSize\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":1500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:03:14.186Z",
+      "type": "custom_tool_call",
+      "call_id": "call_d8e33cfa8e924468be65beb4304914f3",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"python -c \\\"import json; from pathlib import Path; p=Path('packet-manifest.json'); d=json.loads(p.read_text()); print('top_level_keys=',list(d)); print('diff_lines=',len(Path('diff.patch').read_text().splitlines())); print('snapshot_entries=',[str(x) for x in Path('snapshot').iterdir()])\\\"\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":2000}));\ntext(await tools.exec_command({cmd:\"Get-Content -LiteralPath diff.patch -TotalCount 250\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":10500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:03:22.034Z",
+      "type": "custom_tool_call",
+      "call_id": "call_685ca632cff34f3881bc9822323964ce",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"Get-Content -LiteralPath diff.patch | Select-Object -Skip 250 -First 242\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":10500}));\ntext(await tools.exec_command({cmd:\"python -c \\\"import json; from pathlib import Path; d=json.loads(Path('packet-manifest.json').read_text()); print('schema=',d['schema']); print('case_id=',d['case_id']); print('context_policy=',d['context_policy']); c=d['context_files']; print('context_files_type=',type(c).__name__); print('context_files=',c)\\\"\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":5500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:03:34.486Z",
+      "type": "custom_tool_call",
+      "call_id": "call_c3ca71db0be6466e868e36a405b48d54",
+      "name": "exec",
+      "input": "const r = await Promise.allSettled([\ntools.exec_command({cmd:\"$n=0; Get-Content -LiteralPath snapshot/research_swarm/engine_identity.py -TotalCount 220 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":5000}),\ntools.exec_command({cmd:\"rg -n -C 5 'engine_identity|write_engine|_launcher\\\\(|def (start_research|resume_research|supervise|_get|poll_research)|update_run\\\\(' snapshot/research_swarm/service.py\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":7500}),\ntools.exec_command({cmd:\"rg -n -C 5 'def runtime_fingerprint|tree_sha256|engine-identity|def update_run|def acquire_lease|def archive|def _supervise' snapshot/research_swarm/verification.py snapshot/research_swarm/catalog.py snapshot/research_swarm/cli.py\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":8500})\n]);\nr.forEach(text);\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:03:55.887Z",
+      "type": "custom_tool_call",
+      "call_id": "call_ac113653774d4c638ff626914e934596",
+      "name": "exec",
+      "input": "const r = await Promise.allSettled([\ntools.exec_command({cmd:\"$n=800; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 800 -First 220 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }; $n=1738; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 1738 -First 185 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":9500}),\ntools.exec_command({cmd:\"$n=1049; Get-Content -LiteralPath snapshot/research_swarm/catalog.py | Select-Object -Skip 1049 -First 165 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }; rg -n -C 7 'capture_engine_identity|write_engine_identity|def request_cancel|def _assert_fence' snapshot/research_swarm/catalog.py\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":7500}),\ntools.exec_command({cmd:\"rg -n -C 8 'def append_event|def write_atomic|def sealed|def _assert_mutable' snapshot/research_swarm/archive.py; rg -n -C 7 '_supervise|service.supervise|def _run_response|result' snapshot/research_swarm/cli.py | Select-Object -First 230; $n=128; Get-Content -LiteralPath snapshot/research_swarm/verification.py | Select-Object -Skip 128 -First 80 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":8500})\n]);\nr.forEach(text);\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:04:09.742Z",
+      "type": "custom_tool_call",
+      "call_id": "call_8d04b22a18204d5c801afeaa81c8fd32",
+      "name": "exec",
+      "input": "const r = await Promise.allSettled([\ntools.exec_command({cmd:\"$n=1052; Get-Content -LiteralPath snapshot/research_swarm/catalog.py | Select-Object -Skip 1052 -First 51 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }; $n=2250; Get-Content -LiteralPath snapshot/research_swarm/catalog.py | Select-Object -Skip 2250 -First 100 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }; $n=1077; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 1077 -First 50 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":4500}),\ntools.exec_command({cmd:\"$n=278; Get-Content -LiteralPath snapshot/research_swarm/archive.py | Select-Object -Skip 278 -First 98 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }; rg -n -C 9 'def _run_response|def _translate|LeaseConflict|cancel_requested' snapshot/research_swarm/service.py | Select-Object -First 160; $n=3214; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 3214 -First 90 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":5000})\n]);\nr.forEach(text);\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:04:44.086Z",
+      "type": "custom_tool_call",
+      "call_id": "call_c0a167c158ca4134b297520f6383dc71",
+      "name": "exec",
+      "input": "const r = await Promise.allSettled([\ntools.exec_command({cmd:\"rg -n -C 5 'def prepare_resume|only.*PAUSED|PAUSED|cancel_requested' snapshot/research_swarm/catalog.py | Select-Object -First 195; $n=2889; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 2889 -First 86 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }; rg -n -C 5 'def default_archive_root|_launcher =' snapshot/research_swarm/service.py\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":5000}),\ntools.exec_command({cmd:\"rg -n -C 4 'engine-identity-mismatch|ENGINE_IDENTITY_MISMATCH|identities_match' snapshot/research_swarm snapshot/scripts; $n=1608; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 1608 -First 84 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":4000})\n]);\nr.forEach(text);\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:05:10.807Z",
+      "type": "custom_tool_call",
+      "call_id": "call_4e021f21724c4f9ebc5bf46cc26a7412",
+      "name": "exec",
+      "input": "text(await tools.clock__curr_time({}));\n"
+    }
+  ],
+  "native_tool_output_receipts": [
+    {
+      "timestamp": "2026-11-02T23:03:07.185Z",
+      "call_id": "call_2789bc4611554e93aa03a7aaafbc63b2",
+      "original_output_sha256": "9833d95906bccdb52b0ff43eabbccaedbb6b869d6a0c5f77c9ded1625fcb370d",
+      "original_serialized_output_bytes": 515
+    },
+    {
+      "timestamp": "2026-11-02T23:03:15.356Z",
+      "call_id": "call_d8e33cfa8e924468be65beb4304914f3",
+      "original_output_sha256": "9f3bbdddbe0c104bab23e2b70413237bf07edfd606aad2074a7d861b07c11cb2",
+      "original_serialized_output_bytes": 12014
+    },
+    {
+      "timestamp": "2026-11-02T23:03:23.219Z",
+      "call_id": "call_685ca632cff34f3881bc9822323964ce",
+      "original_output_sha256": "e12186ce8f9e21937c5df1aa46a10e778852dfab41d1531ed0d5729b1922fa0d",
+      "original_serialized_output_bytes": 21330
+    },
+    {
+      "timestamp": "2026-11-02T23:03:35.314Z",
+      "call_id": "call_c3ca71db0be6466e868e36a405b48d54",
+      "original_output_sha256": "55d5467032f19afb018665062e4b485da46d48ec456d1cb14bdb467fbd092059",
+      "original_serialized_output_bytes": 28887
+    },
+    {
+      "timestamp": "2026-11-02T23:03:56.717Z",
+      "call_id": "call_ac113653774d4c638ff626914e934596",
+      "original_output_sha256": "2b93812a2abd5bf3cc671004a8516782bcea5c07d857172fd161534139f79d80",
+      "original_serialized_output_bytes": 42791
+    },
+    {
+      "timestamp": "2026-11-02T23:04:10.663Z",
+      "call_id": "call_8d04b22a18204d5c801afeaa81c8fd32",
+      "original_output_sha256": "0d12519799a245ed491a73fcafe9da98bcaa6c43ab73a14fb87d7c18ac8a91d9",
+      "original_serialized_output_bytes": 26220
+    },
+    {
+      "timestamp": "2026-11-02T23:04:44.697Z",
+      "call_id": "call_c0a167c158ca4134b297520f6383dc71",
+      "original_output_sha256": "3fe5fef1f58f5dde7e32605fd50ee589f271207582eaa88c426c10186ca91469",
+      "original_serialized_output_bytes": 25792
+    },
+    {
+      "timestamp": "2026-11-02T23:05:10.916Z",
+      "call_id": "call_4e021f21724c4f9ebc5bf46cc26a7412",
+      "original_output_sha256": "63aca7efad0bc00570f9715433f286a93eacf26ebb91123f07d2153cfe553496",
+      "original_serialized_output_bytes": 161
+    }
+  ]
+}

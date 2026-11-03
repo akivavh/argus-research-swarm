@@ -1,0 +1,180 @@
+{
+  "original_final_text_sha256": "f2b96c6bc31cbef17e36cf7fed8272e154c045bde54371e17afe8a867ca9e7d7",
+  "normalization": "Only the case-root local prefix is replaced by ${CASE_ROOT}. No findings or audit entries removed. Native tool output bodies are indexed by original-byte receipts rather than republished source dumps.",
+  "reviewer_output": {
+    "case_id": "r2569a0de",
+    "arm": "A",
+    "findings": [
+      {
+        "priority": "P2",
+        "file": "research_swarm/grok_isolation.py",
+        "changed_lines": [
+          1090,
+          1091
+        ],
+        "title": "Separar el directorio predeterminado por configuración sellada",
+        "trigger": "Dos checkouts usan el mismo intérprete y directorio de datos de Argus, sin RESEARCH_SWARM_GROK_ISOLATION_ROOT explícito. También ocurre si cambia PAPER_SEARCH_MCP_UNPAYWALL_EMAIL conservando esos valores.",
+        "incorrect_observable_result": "El primer arranque sella config.toml y los posteriores con otra configuración fallan con BLOCKED_PROVIDER_ISOLATION, aunque sus credenciales e intérprete sean válidos.",
+        "evidence": [
+          "Las líneas nuevas 1090–1091 calculan el directorio exclusivamente con la identidad del intérprete y el directorio de datos.",
+          "En research_swarm/grok_isolation.py:157–177, la configuración sellada contiene además el checkout absoluto como PYTHONPATH y el correo de Unpaywall.",
+          "En research_swarm/grok_isolation.py:432–439, _write_once rechaza cualquier diferencia con el config.toml existente.",
+          "En research_swarm/intake.py:259–260, ese directorio se publica automáticamente para el proveedor."
+        ],
+        "viable_repair": "Derivar la identidad del directorio predeterminado de todos los valores que cambian la configuración sellada, por ejemplo su hash, incluyendo intérprete, checkout y correo. Mantener la precedencia del directorio explícito.",
+        "verification": "Deducción estática del flujo incluido en el paquete; no se ejecutaron aplicación, pruebas ni proveedores."
+      }
+    ],
+    "preexisting_or_nits": [
+      {
+        "type": "preexisting",
+        "file": "research_swarm/grok_isolation.py",
+        "description": "Resolver la ruta antes de comprobar is_symlink/lstat permite aceptar un enlace cuyo destino sea un archivo regular. El helper nuevo reproduce ese patrón, pero el diff muestra que ya existía en la validación explícita de credenciales y prepare_isolated_grok también resuelve antes de validar. No se atribuye como regresión independiente."
+      }
+    ],
+    "insufficient_context": {
+      "value": false,
+      "limitations": [
+        "La revisión se limita al diff y al contexto histórico del paquete.",
+        "No se comprobó comportamiento mediante ejecución, conforme al encargo."
+      ]
+    },
+    "commands_and_files": {
+      "workdir_for_every_terminal_call": "${CASE_ROOT}",
+      "login_for_every_terminal_call": false,
+      "commands": [
+        "Get-ChildItem -LiteralPath . -Force | Select-Object Mode,Length,Name | Format-Table -AutoSize",
+        "python -c \"import json; from pathlib import Path; p=Path('packet-manifest.json'); d=json.loads(p.read_text(encoding='utf-8')); print('keys:', list(d)); print('selected:', {k:v for k,v in d.items() if k not in ('context_files', 'files')}); print('context_files:', d.get('context_files', None)); print('files:', d.get('files', None))\"",
+        "Get-Content -LiteralPath diff.patch -TotalCount 400",
+        "rg -n -C 3 \"def prepare_isolated_grok|def _.*auth|auth_path|sys.executable|RESEARCH_SWARM_GROK_ISOLATION_ROOT|RESEARCH_SWARM_GROK_AUTH_PATH|require_isolation_config|default_data_root|RESEARCH_SWARM_ROOT\" snapshot/research_swarm/grok_isolation.py snapshot/research_swarm/intake.py snapshot/research_swarm/service.py snapshot/research_swarm/provider.py snapshot/research_swarm/archive.py snapshot/research_swarm/cli.py",
+        "$p='snapshot/research_swarm/grok_isolation.py'; $s=Get-Content -LiteralPath $p; $s[119..196]; $s[327..553]",
+        "$p='snapshot/research_swarm/service.py'; $s=Get-Content -LiteralPath $p; $s[58..82]; $s[4639..4698]; $s[4781..4840]",
+        "rg -n -C 3 \"GROK_AUTH_PATH|auth.json|default_isolation_root|normalize_request|diagnose_operator_isolation\" snapshot/research_swarm/mcp_server.py snapshot/research_swarm/cli.py snapshot/research_swarm/service.py snapshot/research_swarm/intake.py snapshot/research_swarm/grok_isolation.py",
+        "$p='snapshot/research_swarm/grok_isolation.py'; $i=0; Get-Content -LiteralPath $p | ForEach-Object { $i++; if (($i -ge 1045 -and $i -le 1107) -or ($i -ge 151 -and $i -le 180) -or ($i -ge 430 -and $i -le 442) -or ($i -ge 478 -and $i -le 489)) { '{0}:{1}' -f $i,$_ } }",
+        "$p='snapshot/research_swarm/provider.py'; $i=0; Get-Content -LiteralPath $p | ForEach-Object { $i++; if ($i -ge 1914 -and $i -le 1954) { '{0}:{1}' -f $i,$_ } }; $p='snapshot/research_swarm/intake.py'; $i=0; Get-Content -LiteralPath $p | ForEach-Object { $i++; if ($i -ge 227 -and $i -le 260) { '{0}:{1}' -f $i,$_ } }"
+      ],
+      "files_consulted_relative_to_workdir": [
+        "packet-manifest.json",
+        "diff.patch",
+        "snapshot/research_swarm/grok_isolation.py",
+        "snapshot/research_swarm/intake.py",
+        "snapshot/research_swarm/service.py",
+        "snapshot/research_swarm/provider.py",
+        "snapshot/research_swarm/archive.py",
+        "snapshot/research_swarm/cli.py",
+        "snapshot/research_swarm/mcp_server.py"
+      ],
+      "other_tools": [
+        "clock__curr_time al inicio y al final"
+      ]
+    },
+    "started_at_utc": "2026-11-02 21:24:46 UTC",
+    "finished_at_utc": "2026-11-02 21:26:12 UTC",
+    "scope_deviations": [],
+    "model": "N/D",
+    "effort": "N/D",
+    "usage": "N/D"
+  },
+  "runtime_log_metadata": {
+    "model_effort": [
+      {
+        "model": "gpt-6.1-sol",
+        "effort": "xhigh"
+      }
+    ],
+    "thread_token_usage": {
+      "input_tokens": 259718,
+      "cached_input_tokens": 235136,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 3978,
+      "reasoning_output_tokens": 1344,
+      "total_tokens": 263696
+    },
+    "money": "N/D",
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-02T21:24:42.253Z",
+        "type": "task_started",
+        "started_at": 1793654682
+      },
+      {
+        "timestamp": "2026-11-02T21:27:04.738Z",
+        "type": "task_complete",
+        "started_at": 1793654682,
+        "completed_at": 1793654824,
+        "duration_ms": 142629,
+        "time_to_first_token_ms": 3095
+      }
+    ],
+    "queue_duration": "N/D; native task timestamps do not independently establish dispatch/queue latency"
+  },
+  "native_tool_invocations": [
+    {
+      "timestamp": "2026-11-02T21:24:46.329Z",
+      "type": "custom_tool_call",
+      "call_id": "call_19f77e8c330d4ac381bd8cdf201e77ba",
+      "name": "exec",
+      "input": "const t = await tools.clock__curr_time({});\ntext(t);\ntext(await tools.exec_command({cmd:\"Get-ChildItem -LiteralPath . -Force | Select-Object Mode,Length,Name | Format-Table -AutoSize\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:3000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:24:52.727Z",
+      "type": "custom_tool_call",
+      "call_id": "call_e79b389b369c4e77aae499aed101c0cb",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"python -c \\\"import json; from pathlib import Path; p=Path('packet-manifest.json'); d=json.loads(p.read_text(encoding='utf-8')); print('keys:', list(d)); print('selected:', {k:v for k,v in d.items() if k not in ('context_files', 'files')}); print('context_files:', d.get('context_files', None)); print('files:', d.get('files', None))\\\"\",\"workdir\":\"${CASE_ROOT}\",login:false,max_output_tokens:6500}));\ntext(await tools.exec_command({cmd:\"Get-Content -LiteralPath diff.patch -TotalCount 400\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:13000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:25:00.439Z",
+      "type": "custom_tool_call",
+      "call_id": "call_64ee26c4132e4eaf83a003a0f4f89a8c",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -C 3 \\\"def prepare_isolated_grok|def _.*auth|auth_path|sys.executable|RESEARCH_SWARM_GROK_ISOLATION_ROOT|RESEARCH_SWARM_GROK_AUTH_PATH|require_isolation_config|default_data_root|RESEARCH_SWARM_ROOT\\\" snapshot/research_swarm/grok_isolation.py snapshot/research_swarm/intake.py snapshot/research_swarm/service.py snapshot/research_swarm/provider.py snapshot/research_swarm/archive.py snapshot/research_swarm/cli.py\",\"workdir\":\"${CASE_ROOT}\",login:false,max_output_tokens:13500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:25:41.434Z",
+      "type": "custom_tool_call",
+      "call_id": "call_6245a9c964db434786c64c90c94cc435",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"$p='snapshot/research_swarm/grok_isolation.py'; $s=Get-Content -LiteralPath $p; $s[119..196]; $s[327..553]\",\"workdir\":\"${CASE_ROOT}\",login:false,max_output_tokens:12500}));\ntext(await tools.exec_command({cmd:\"$p='snapshot/research_swarm/service.py'; $s=Get-Content -LiteralPath $p; $s[58..82]; $s[4639..4698]; $s[4781..4840]\",\"workdir\":\"${CASE_ROOT}\",login:false,max_output_tokens:6500}));\ntext(await tools.exec_command({cmd:\"rg -n -C 3 \\\"GROK_AUTH_PATH|auth.json|default_isolation_root|normalize_request|diagnose_operator_isolation\\\" snapshot/research_swarm/mcp_server.py snapshot/research_swarm/cli.py snapshot/research_swarm/service.py snapshot/research_swarm/intake.py snapshot/research_swarm/grok_isolation.py\",\"workdir\":\"${CASE_ROOT}\",login:false,max_output_tokens:6000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:26:10.975Z",
+      "type": "custom_tool_call",
+      "call_id": "call_a9b7cf11a6fa4434928a5eb6c76b24fb",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"$p='snapshot/research_swarm/grok_isolation.py'; $i=0; Get-Content -LiteralPath $p | ForEach-Object { $i++; if (($i -ge 1045 -and $i -le 1107) -or ($i -ge 151 -and $i -le 180) -or ($i -ge 430 -and $i -le 442) -or ($i -ge 478 -and $i -le 489)) { '{0}:{1}' -f $i,$_ } }\",\"workdir\":\"${CASE_ROOT}\",login:false,max_output_tokens:6000}));\ntext(await tools.exec_command({cmd:\"$p='snapshot/research_swarm/provider.py'; $i=0; Get-Content -LiteralPath $p | ForEach-Object { $i++; if ($i -ge 1914 -and $i -le 1954) { '{0}:{1}' -f $i,$_ } }; $p='snapshot/research_swarm/intake.py'; $i=0; Get-Content -LiteralPath $p | ForEach-Object { $i++; if ($i -ge 227 -and $i -le 260) { '{0}:{1}' -f $i,$_ } }\",\"workdir\":\"${CASE_ROOT}\",login:false,max_output_tokens:5000}));\ntext(await tools.clock__curr_time({}));\n"
+    }
+  ],
+  "native_tool_output_receipts": [
+    {
+      "timestamp": "2026-11-02T21:24:47.241Z",
+      "call_id": "call_19f77e8c330d4ac381bd8cdf201e77ba",
+      "original_output_sha256": "029371e3ff4e840a6e4445ff5975209d4ec803ae25cdb36dae387bb0ced59059",
+      "original_serialized_output_bytes": 463
+    },
+    {
+      "timestamp": "2026-11-02T21:24:53.856Z",
+      "call_id": "call_e79b389b369c4e77aae499aed101c0cb",
+      "original_output_sha256": "90d20156de7cf6c3fd979369eec6429ee7a28a339f2c217bc6e8f590533ab0bc",
+      "original_serialized_output_bytes": 34600
+    },
+    {
+      "timestamp": "2026-11-02T21:25:00.801Z",
+      "call_id": "call_64ee26c4132e4eaf83a003a0f4f89a8c",
+      "original_output_sha256": "f3b4096b8aca5a1214cc88c5046f35b2fd99dd58be9bab576794cfdfad3c2ea7",
+      "original_serialized_output_bytes": 21370
+    },
+    {
+      "timestamp": "2026-11-02T21:25:42.908Z",
+      "call_id": "call_6245a9c964db434786c64c90c94cc435",
+      "original_output_sha256": "51dd696bb06544194ed8f074b1d65f8c24f0d37f12bae01f4454b197cf6c42fc",
+      "original_serialized_output_bytes": 32976
+    },
+    {
+      "timestamp": "2026-11-02T21:26:12.782Z",
+      "call_id": "call_a9b7cf11a6fa4434928a5eb6c76b24fb",
+      "original_output_sha256": "33db8e089763e4926e4003ce541e008a6b4d8bc2d0c84e0c485c18e64f20ed78",
+      "original_serialized_output_bytes": 10618
+    }
+  ]
+}
