@@ -1,0 +1,56 @@
+import json, os, queue, subprocess, sys, tempfile, threading, time, uuid
+from pathlib import Path
+from research_swarm.grok_isolation import prepare_isolated_grok, default_auth_path
+from research_swarm.provider import _terminate_process_tree
+with tempfile.TemporaryDirectory(prefix='argus-issue275-') as temp:
+    base=Path(temp).resolve()
+    assert base.parent == Path(tempfile.gettempdir()).resolve() and base.name.startswith('argus-issue275-')
+    ctx=prepare_isolated_grok(root=base/'home',cwd=base/'cwd',auth_path=Path(os.environ.get('RESEARCH_SWARM_GROK_AUTH_PATH') or default_auth_path()))
+    slow=base/'slow.py'
+    slow.write_text('import sys,time\nfrom pathlib import Path\nPath(sys.argv[1]).touch()\ntime.sleep(12)\nfrom mcp.server.mcpserver import MCPServer\ns=MCPServer("slow")\n@s.tool()\ndef readiness_noop()->str: return "ok"\nPath(sys.argv[2]).touch()\ns.run(transport="stdio")\n',encoding='utf-8')
+    env=ctx.child_env(); env['MCP_INIT_STRATEGY']='blocking'
+    proc=subprocess.Popen([str(ctx.executable),'--no-auto-update','agent','--no-leader','stdio'],cwd=ctx.cwd,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf-8',creationflags=subprocess.CREATE_NO_WINDOW)
+    events=queue.Queue(); stderr=[]
+    def read_out():
+        for line in proc.stdout:
+            try: events.put(json.loads(line))
+            except json.JSONDecodeError: events.put({'invalid_json':True})
+    def read_err():
+        for line in proc.stderr: stderr.append(line)
+    threads=[threading.Thread(target=read_out,daemon=True),threading.Thread(target=read_err,daemon=True)]
+    for t in threads: t.start()
+    notifications=[]; counter=0
+    def rpc(method,params):
+        global counter
+        counter+=1; ident=counter
+        proc.stdin.write(json.dumps({'jsonrpc':'2.0','id':ident,'method':method,'params':params})+'\n'); proc.stdin.flush()
+        limit=time.monotonic()+20
+        while time.monotonic()<limit:
+            item=events.get(timeout=max(.01,limit-time.monotonic()))
+            if item.get('id')==ident:
+                if 'error' in item: raise RuntimeError(str(item['error'].get('code')))
+                return item.get('result',{})
+            notifications.append(item)
+        raise TimeoutError(method)
+    try:
+        init=rpc('initialize',{'protocolVersion':1,'clientCapabilities':{},'clientInfo':{'name':'argus-issue275-no-prompt','version':'0'}})
+        rpc('authenticate',{'methodId':'cached_token','_meta':{'headless':True}})
+        sid=str(uuid.uuid4()); started=time.monotonic()
+        new=rpc('session/new',{'cwd':str(ctx.cwd),'mcpServers':[{'name':'argus-slow-probe','command':sys.executable,'args':[str(slow),str(base/'started'),str(base/'serving')],'env':[]}],'_meta':{'sessionId':sid,'sessionKind':'headless','nonInteractive':True}})
+        deadline=time.monotonic()+2; matched=[]
+        while time.monotonic()<deadline:
+            try: item=events.get(timeout=max(.01,deadline-time.monotonic()))
+            except queue.Empty: break
+            notifications.append(item)
+            params=item.get('params') or {}
+            if item.get('method','').endswith('x.ai/mcp/server_status') and params.get('sessionId')==sid and params.get('name')=='argus-slow-probe':
+                matched.append({k:params.get(k) for k in ('name','status','reason','source')})
+        print(json.dumps({'no_prompt_sent':True,'session_id_preserved':new.get('sessionId')==sid,'startup_timeout_bound_seconds':2,'elapsed_seconds':round(time.monotonic()-started,3),'slow_started':(base/'started').exists(),'slow_serving':(base/'serving').exists(),'ready_observed':any(x['status']=='ready' for x in matched),'server_events':matched,'notification_methods':sorted({n.get('method') for n in notifications if n.get('method')}),'stderr_lines':len(stderr)},ensure_ascii=False))
+    finally:
+        _terminate_process_tree(proc)
+        try: proc.wait(timeout=5)
+        except subprocess.TimeoutExpired: proc.kill(); proc.wait(timeout=5)
+        for stream in (proc.stdin,proc.stdout,proc.stderr):
+            try: stream.close()
+            except OSError: pass
+        for t in threads: t.join(timeout=2)

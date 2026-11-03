@@ -1,0 +1,11 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+____ test_strict_cancellation_cannot_retry_before_exporting_native_history ____
+tests\test_issue_275_mcp_readiness.py:321: in test_strict_cancellation_cannot_retry_before_exporting_native_history
+    assert not (directory / "attempt-retried.json").exists()
+E   AssertionError: assert not True
+E    +  where True = exists()
+E    +    where exists = (WindowsPath('<task-temp>/argus-275-pytest-cancel-red/test_strict_cancellation_canno0/attempt-b6652cab30c4b20e36544710') / 'attempt-retried.json').exists
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_mcp_readiness.py::test_strict_cancellation_cannot_retry_before_exporting_native_history
+1 failed, 39 deselected in 0.46s

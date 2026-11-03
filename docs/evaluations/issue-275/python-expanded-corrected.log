@@ -1,0 +1,17 @@
+........................................................................ [ 24%]
+........................................................................ [ 48%]
+..................................................F..................... [ 72%]
+........................................................................ [ 96%]
+...........                                                              [100%]
+================================== FAILURES ===================================
+_____________ test_real_provider_uses_dedicated_sterile_workspace _____________
+tests\test_live_service_boundary.py:105: in test_real_provider_uses_dedicated_sterile_workspace
+    service._make_controller(
+research_swarm\service.py:3787: in _make_controller
+    self._assert_run_candidate_binding(run_id)
+research_swarm\service.py:5361: in _assert_run_candidate_binding
+    raise ServiceError("BLOCKED_PROVIDER_CANDIDATE_DRIFT",
+E   research_swarm.service.ServiceError: BLOCKED_PROVIDER_CANDIDATE_DRIFT: Operator Grok candidate configuration differs from the run binding
+=========================== short test summary info ===========================
+FAILED tests/test_live_service_boundary.py::test_real_provider_uses_dedicated_sterile_workspace
+1 failed, 298 passed in 54.44s

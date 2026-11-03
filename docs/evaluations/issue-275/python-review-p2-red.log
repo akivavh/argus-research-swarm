@@ -1,0 +1,32 @@
+FFFF                                                                     [100%]
+================================== FAILURES ===================================
+_ test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[binary_missing] _
+tests\test_issue_275_grok_candidate.py:322: in test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable
+    catalog.update_run(active.run_id, state="PAUSED", owner_id="owner", client_id="codex",
+research_swarm\catalog.py:1683: in update_run
+    raise CatalogError(f"invalid run lifecycle transition {current.value} -> {target.value}")
+E   research_swarm.models.CatalogError: invalid run lifecycle transition QUEUED -> PAUSED
+_ test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[manifest_missing] _
+tests\test_issue_275_grok_candidate.py:322: in test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable
+    catalog.update_run(active.run_id, state="PAUSED", owner_id="owner", client_id="codex",
+research_swarm\catalog.py:1683: in update_run
+    raise CatalogError(f"invalid run lifecycle transition {current.value} -> {target.value}")
+E   research_swarm.models.CatalogError: invalid run lifecycle transition QUEUED -> PAUSED
+_ test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[binary_drift] _
+tests\test_issue_275_grok_candidate.py:322: in test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable
+    catalog.update_run(active.run_id, state="PAUSED", owner_id="owner", client_id="codex",
+research_swarm\catalog.py:1683: in update_run
+    raise CatalogError(f"invalid run lifecycle transition {current.value} -> {target.value}")
+E   research_swarm.models.CatalogError: invalid run lifecycle transition QUEUED -> PAUSED
+_ test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[manifest_drift] _
+tests\test_issue_275_grok_candidate.py:322: in test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable
+    catalog.update_run(active.run_id, state="PAUSED", owner_id="owner", client_id="codex",
+research_swarm\catalog.py:1683: in update_run
+    raise CatalogError(f"invalid run lifecycle transition {current.value} -> {target.value}")
+E   research_swarm.models.CatalogError: invalid run lifecycle transition QUEUED -> PAUSED
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_grok_candidate.py::test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[binary_missing]
+FAILED tests/test_issue_275_grok_candidate.py::test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[manifest_missing]
+FAILED tests/test_issue_275_grok_candidate.py::test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[binary_drift]
+FAILED tests/test_issue_275_grok_candidate.py::test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[manifest_drift]
+4 failed, 24 deselected in 5.67s

@@ -1,0 +1,18 @@
+FF                                                                       [100%]
+================================== FAILURES ===================================
+_ test_provider_native_trace_and_receipt_preserve_post_ready_diagnostic_and_usage _
+tests\test_issue_275_mcp_readiness.py:289: in test_provider_native_trace_and_receipt_preserve_post_ready_diagnostic_and_usage
+    assert recovered.mcp_readiness == result.receipt.mcp_readiness
+E   AssertionError: assert None == {'schemaVersion': 'mcp-readiness.v1', 'sessionId': '00000000-0000-0000-0000-000000000275', 'code': 'MCP_READY', 'phase': 'before_prompt', ...}
+E    +  where None = ProviderReceipt(provider='grok-cli', requested_model='grok-4.6', expected_backend_model='grok-4.6-build', resolved_mod...=None, cli_stop_reasons=(), output_salvage=None, assigned_fetch_audit=None, mcp_readiness=None, mcp_history_audit=None).mcp_readiness
+E    +  and   {'schemaVersion': 'mcp-readiness.v1', 'sessionId': '00000000-0000-0000-0000-000000000275', 'code': 'MCP_READY', 'phase': 'before_prompt', ...} = ProviderReceipt(provider='grok-cli', requested_model='grok-4.6', expected_backend_model='grok-4.6-build', resolved_mod...912622c7935c5316631d14e631f78878e325b41ddad3fc2ca1f1a'}}, 'prompt_index': 0, 'history_lines': [2], 'event_lines': [3]}).mcp_readiness
+E    +    where ProviderReceipt(provider='grok-cli', requested_model='grok-4.6', expected_backend_model='grok-4.6-build', resolved_mod...912622c7935c5316631d14e631f78878e325b41ddad3fc2ca1f1a'}}, 'prompt_index': 0, 'history_lines': [2], 'event_lines': [3]}) = ProviderResult(output=WorkerOutput(summary='done', sources=(), claims=(), branch_proposals=(), gaps=(), coverage=(), s...6631d14e631f78878e325b41ddad3fc2ca1f1a'}}, 'prompt_index': 0, 'history_lines': [2], 'event_lines': [3]}), artifacts=()).receipt
+_ test_missing_worker_output_still_records_actual_post_ready_usage_in_receipt _
+tests\test_issue_275_mcp_readiness.py:298: in test_missing_worker_output_still_records_actual_post_ready_usage_in_receipt
+    receipt = captured.value.details["receipt"]
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'receipt'
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_mcp_readiness.py::test_provider_native_trace_and_receipt_preserve_post_ready_diagnostic_and_usage
+FAILED tests/test_issue_275_mcp_readiness.py::test_missing_worker_output_still_records_actual_post_ready_usage_in_receipt
+2 failed, 33 deselected in 0.65s

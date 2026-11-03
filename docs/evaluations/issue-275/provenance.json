@@ -1,0 +1,63 @@
+{
+  "upstream_repository": "https://github.com/xai-org/grok-build",
+  "upstream_base": "2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8",
+  "upstream_candidate": "c845c64290aaae607c4e2994ac6b82843a30acd8",
+  "upstream_commits": [
+    "c845c64290aaae607c4e2994ac6b82843a30acd8",
+    "e5498cfc71ce5d4d34345309cd234b766c248375",
+    "4a7c656c0004d1c7705116fdb3ba04f6a7a0836e"
+  ],
+  "upstream_dirty": false,
+  "common_build_and_test_inputs": [
+    {
+      "path": "Cargo.lock",
+      "candidate_sha256": "5e22931f0c48f44a9652c89669261c19f5a219847aadfb37a05f796b81d19812",
+      "baseline_sha256": "5e22931f0c48f44a9652c89669261c19f5a219847aadfb37a05f796b81d19812"
+    },
+    {
+      "path": "crates/build/xai-proto-build/src/lib.rs",
+      "candidate_sha256": "22fdc6850c5e898b41d26f3acd472fbe6e8b0d3104bced55dba1a8bbed4ec462",
+      "baseline_sha256": "22fdc6850c5e898b41d26f3acd472fbe6e8b0d3104bced55dba1a8bbed4ec462"
+    },
+    {
+      "path": "crates/codegen/xai-grok-shell/src/leader/transport.rs",
+      "candidate_sha256": "5f3af3cb027de23290db9d9b37b09f2540aa60469efa3f48ff50096cbf2adbe5",
+      "baseline_sha256": "5f3af3cb027de23290db9d9b37b09f2540aa60469efa3f48ff50096cbf2adbe5"
+    },
+    {
+      "path": "crates/codegen/xai-grok-shell/src/session/acp_session_tests/support.rs",
+      "candidate_sha256": "b72f43973ba3c3ccbbc8c1b71afd1931b96f74c01c37317773b0bd9a99203614",
+      "baseline_sha256": "b72f43973ba3c3ccbbc8c1b71afd1931b96f74c01c37317773b0bd9a99203614"
+    },
+    {
+      "path": "crates/codegen/xai-grok-shell/src/session/acp_session_tests/tool_layer_images_bridge_tests.rs",
+      "candidate_sha256": "bde3bab9d78b507274e48bf0908f131d7467b20c33fa3f013b04d6d8410bded5",
+      "baseline_sha256": "bde3bab9d78b507274e48bf0908f131d7467b20c33fa3f013b04d6d8410bded5"
+    },
+    {
+      "path": "crates/codegen/xai-grok-shell/src/session/helpers/session_compact_retain_session_asset_files_tests.rs",
+      "candidate_sha256": "df40b3813d1b85862b4bb3ff48e1d4f0ee64e7285207e5632ff7764122006e51",
+      "baseline_sha256": "df40b3813d1b85862b4bb3ff48e1d4f0ee64e7285207e5632ff7764122006e51"
+    }
+  ],
+  "native_binary": {
+    "version": "1.0.45",
+    "build": "c845c64290aa",
+    "channel": "stable",
+    "sha256": "f1a1d9273cb0cec2a4397f62917325e8718554dedf467906e6b1fbb8cee5e278",
+    "bytes": 251838976,
+    "readonly": true,
+    "activated": false
+  },
+  "argus_code_commit": "e7fdd21982aa49d2ad2e4d4f8c82ede28f24775a",
+  "argus_integrated_main": "8168df2db02b2b5a04785c29c51cc209afbfd622",
+  "argus_gate": {
+    "passed": true,
+    "at": "2026-11-03T02:12:54.797574Z",
+    "collected": 1558
+  },
+  "operator_environment_configured_here": false,
+  "external_inference_calls": 0,
+  "live_profile_registrations": 0,
+  "live_run_launches": 0
+}

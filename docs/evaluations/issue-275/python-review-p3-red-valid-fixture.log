@@ -1,0 +1,16 @@
+FF                                                                       [100%]
+================================== FAILURES ===================================
+_ test_failed_native_attempt_artifacts_are_indexed_sealed_and_readable[False] _
+tests\test_issue_275_failed_artifacts.py:39: in test_failed_native_attempt_artifacts_are_indexed_sealed_and_readable
+    assert len(provider_artifacts) == 11
+E   assert 0 == 11
+E    +  where 0 = len([])
+_ test_failed_native_attempt_artifacts_are_indexed_sealed_and_readable[True] __
+tests\test_issue_275_failed_artifacts.py:39: in test_failed_native_attempt_artifacts_are_indexed_sealed_and_readable
+    assert len(provider_artifacts) == 11
+E   assert 0 == 11
+E    +  where 0 = len([])
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_failed_artifacts.py::test_failed_native_attempt_artifacts_are_indexed_sealed_and_readable[False]
+FAILED tests/test_issue_275_failed_artifacts.py::test_failed_native_attempt_artifacts_are_indexed_sealed_and_readable[True]
+2 failed in 1.54s

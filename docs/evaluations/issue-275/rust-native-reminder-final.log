@@ -1,0 +1,18 @@
+
+running 13 tests
+test session::acp_session::mcp_connecting_reminder_tests::declared_delivery_tools_are_named_in_the_reminder ... ok
+test session::acp_session::mcp_connecting_reminder_tests::default_reminder_lists_connecting_servers ... ok
+test session::acp_session::mcp_connecting_reminder_tests::pre_init_reconnect_defers_disconnected_reminder ... ok
+test session::acp_session::mcp_connecting_reminder_tests::apply_attach_policy_tracks_the_current_attachment ... ok
+test session::acp_session::mcp_connecting_reminder_tests::unresolved_reconnect_defers_disconnected_reminder ... ok
+test session::acp_session::mcp_connecting_reminder_tests::apply_attach_policy_rearms_connecting_reminder_only_on_change ... ok
+test session::acp_session::mcp_connecting_reminder_tests::resolved_disconnect_is_still_reported ... ok
+test session::acp_session::mcp_connecting_reminder_tests::deferred_set_change_injects_once_init_resolves ... ok
+test session::acp_session::mcp_connecting_reminder_tests::abandoned_init_defers_disconnected_reminder ... ok
+test session::acp_session::mcp_connecting_reminder_tests::connecting_reminder_after_ready_restart_has_native_event_and_typed_history_proof ... ok
+test session::acp_session::mcp_connecting_reminder_tests::blocking_prompt_mid_handshake_gets_no_stale_connecting_reminder ... ok
+test session::acp_session::mcp_connecting_reminder_tests::real_turn_identity_uses_the_accepted_prompt_before_the_scope_guard ... ok
+test session::acp_session::mcp_connecting_reminder_tests::progressive_prompt_mid_handshake_still_announces_connecting ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 6924 filtered out; finished in 0.31s
+

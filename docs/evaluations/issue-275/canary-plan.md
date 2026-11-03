@@ -1,0 +1,132 @@
+# Issue #275 — proposed 20-lens service validation
+
+Status: proposal only. No live template/profile registration, operator manifest,
+run creation, launch or provider call has occurred for this plan. Supervising
+review, the final adapter gate and spending acceptance must precede execution.
+
+The acceptance target is the behavior in [issue #275](https://github.com/akivavh/argus-research-swarm/issues/275):
+first and resumed prompts wait for their own session's MCP readiness; a bounded
+failure has its own infrastructure outcome; a verified reconnect-related empty
+turn preserves the ordinary empty ladder and retries the full task once.
+The generated research report cannot establish those runtime facts.
+
+## Concrete request and roster
+
+[canary-20-lens.proposed.json](canary-20-lens.proposed.json) contains the normalized
+request, all twenty member snapshots and pins, the roster and its source template.
+Canonical LF SHA-256:
+`f02f435bfb02d25b79d76cb9112e9be8d55bbc2f9b7bc4fac04908af2347fe48`.
+The service consistency record retains the original Windows-byte digest;
+[artifact-digests.json](artifact-digests.json) binds both representations and
+the unchanged canonical request/roster identities.
+
+Question: “For Argus issue #275, which maintained native ACP/MCP mechanisms
+support waiting for same-session MCP readiness before the first prompt and
+resume, and safely attributing/recovering an empty turn after a reconnect?
+Retain primary evidence and explicit counterexamples.”
+
+Each lens retrieves one or two directly relevant primary pages, retains a finding
+or an explicit gap, then stops. The plan does not use paused design-law material.
+It reuses only capability/tool methods and budgets from the issue's sealed
+40-member reference through the existing roster-template implementation.
+The twenty foci are:
+
+1. Same-session readiness on `session/new`.
+2. Same UUID and readiness on `session/load`.
+3. Resolved initialization and enabled/disabled/unclaimed servers.
+4. Finite deadline and distinct pre-prompt timeout.
+5. Auth-required and unavailable servers.
+6. Malformed status and unknown readiness.
+7. Cached native list RPC, deadline and observer identity.
+8. Prompt UUID, turn coordinates and typed UTC clocks.
+9. Post-ready disconnect/restart and connecting reminder.
+10. Native role/event/hash proof versus quoted content.
+11. Physical attempt receipt and zero-tool attribution.
+12. Shared infrastructure allowance versus ordinary empty ladder.
+13. Checkpoint, full-task resume and immutable policy home.
+14. Actual/unknown usage and budget cutoff.
+15. WEB tool fencing.
+16. ASSIGNED source/domain fencing.
+17. NONE tool policy.
+18. Detached worker executable/manifest/pin identity.
+19. JSON/schema and exact `grok-4.6` → `grok-4.6-build` mapping.
+20. Cleanup, reconciliation and complete native history spans.
+
+The native template selects 18 DISCOVERY and 2 SOURCE_TRACE seats, with native
+member IDs `slot-01` through `slot-18`, `slot-35`, `slot-36`. The selecting client
+is CODEX/codex. This is a 20-seat PANEL; all branch-expansion axes are zero.
+
+The first helper-only proposal was preserved separately. The current proposal
+was then produced through the real `ResearchService.expand_template` →
+`ClientCatalog.create_profile` → `_start_roster` → `verify_roster_profile_pins`
+path in a temporary validation catalog. All twenty foci and stored profile pins
+matched, the request retained the 20M-token budget, and the catalog had zero
+runs and zero launches. Twenty fixture profiles were created only inside that
+temporary catalog; no live catalog was changed.
+[Consistency result](canary-service-consistency.json), roster SHA-256:
+`624d7ad09cf3f54643b0a34693cf6944e3d2dcc05cf2a197a23d3442f589e306`.
+
+## Estimated tokens and independent credit ceiling
+
+[canary-usage-proposal.json](canary-usage-proposal.json) retains the estimate and
+source digests. The existing native estimator used one catalog-anchored, sealed
+reference from issue #275: 40 lenses, 69 metered provider receipts, 36,573,446
+tokens. It projects **19,201,056 tokens** for twenty seats, including its existing
+914,336-token retry allowance. The proposed explicit request cutoff is
+**20,000,000 tokens**, with `acknowledge_over_estimate=false`.
+
+This is an uncertain planning estimate from another question/engine/configuration,
+not a controlled cost prediction or a spending target. The token cutoff stops
+subsequent dispatch; already-running calls can overshoot it. No conversion to
+money or weekly-credit percentage has been established.
+
+The latest supervising native billing observation was 49.0% of the WEEKLY
+period at 2026-11-03T01:40:55.062486Z, for the period from
+2026-10-28T20:37:48.286Z to 2026-11-04T20:37:48.286Z. It is dated evidence,
+not a current balance guarantee. Refresh the native billing API immediately
+before any spend. The independent ceiling is **80% of total weekly quota**;
+the supervisor must accept a guard and in-flight margin in that native unit.
+Without that acceptance, do not launch. No autonomous run loop or credit purchase
+is authorized by this plan.
+
+## Execution boundary and evidence
+
+Use the real service and detached-worker path with the accepted operator-only
+manifest. A direct controller run is partial evidence. Bind the code revision,
+normalized request/roster hashes, manifest path/digest and exact candidate bytes
+before launch, and retain the worker's matching identity. The immutable native
+candidate is `1.0.45 (c845c64290aa)`, SHA-256
+`f1a1d9273cb0cec2a4397f62917325e8718554dedf467906e6b1fbb8cee5e278`.
+The installed/default 1.0.46 pin remains unchanged.
+
+For every physical attempt, including resumes and failures, retain:
+
+- Branch/attempt/session/prompt identities, the native readiness snapshot and
+  first-prompt/turn coordinates. Its snapshot is a pre-prompt observation, not
+  a guarantee of continuous server availability.
+- Exact native history, event and export-metadata members and hashes; audit every
+  current-turn span for the connecting reminder, including failed/empty turns.
+- Tool receipts, actual usage or explicit unknown, the first failed receipt and
+  terminal evidence. Completed model calls with full receipts expose all eleven
+  captured-input/trace/receipt artifacts through public read-back and a valid seal;
+  pre-prompt or interrupted captures state their partial/unknown evidence honestly.
+- Full-task same-UUID infrastructure retry, its shared allowance and unchanged
+  ordinary empty-ladder counters, request/method/focus/seeds/tool policy/budgets.
+- Actual alias/backend mapping, native allowed-tool policy and cleanup state.
+
+Acceptance requires at least twenty declared lenses and **zero attempts** whose
+native current-turn history contains the connecting reminder. An ordinary empty
+attempt is not itself a barrier failure. If a reminder occurs, preserve it and
+the bounded recovery evidence; do not claim the replication criterion passed.
+Twenty clean lenses also cannot replace the separate injected ready/restart,
+spoofing and retry-budget controls already exercised offline.
+
+Stop further dispatch on unknown readiness/history, binding or binary drift,
+unknown usage, exhausted budget, missing failed-call evidence or the supervisor's
+weekly-credit guard. Retain evidence and use the existing lifecycle controls;
+do not relaunch automatically. A current-query comparison is needed before
+claiming a change in empty-output rates; the old issue counts are not that control.
+
+Rollback removes the operator opt-in and uses the installed default for new
+runs. Existing candidate runs remain bound and cannot silently resume on another
+executable. Their terminal archives remain readable after candidate removal.
