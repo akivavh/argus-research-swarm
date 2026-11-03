@@ -50,10 +50,15 @@ The concrete native gap is not batching capacity: `_scope_attempt_ids` normally
 namespaces every output claim to the attempt, except one rooted adjudication;
 `verification_results` only emits verdict/source IDs. Add a narrowly scoped
 host-owned `target_claim_ids`/text-hash manifest to the invocation and merge path
-for this phase. Accept existing worker `claims` rows on a target's canonical ID
-only when the ID is whitelisted and text is byte-identical. New exact rows append
-packets to that same claim across retained attempts. The native worker protocol
-already rejects duplicate IDs inside one output; reuse `WORKER_DUPLICATE_ID`.
+for this phase. Each worker evidence row has a unique local `claim_id` and uses
+`parent_claim_id` for the exact canonical target ID, with byte-identical target
+text. Several rows can then append distinct packets to the same target without
+violating worker-output uniqueness. Bind only within this member's frozen batch,
+with matching frozen/current text and canonical owner; preserve the canonical
+claim's existing parent instead of introducing a self-parent. A single exact row
+on the canonical ID remains compatible. The native worker protocol still rejects
+duplicate IDs inside one output with `WORKER_DUPLICATE_ID`. No row, quote or
+conflicting relation is selected away or coalesced by this binding.
 Changed assertions become new children of the target.
 Do not make arbitrary known IDs globally reusable or change ordinary discovery.
 

@@ -4124,9 +4124,10 @@ class ResearchController:
 
         local_claim_map: dict[str, str] = {}
         batch = ((result.telemetry.get("web_followup") or {}).get("branches") or {}).get(branch.branch_id) or {}
-        host_targets = {cid: result.telemetry["web_followup"]["targets"][cid]["text_sha256"]
+        host_targets = {cid: result.telemetry["web_followup"]["targets"][cid]
                         for cid in batch.get("claim_ids", [])}
-        known_claim_ids = {str(claim["claim_id"]) for claim in result.claims}
+        known_claims = {str(claim["claim_id"]): claim for claim in result.claims}
+        known_claim_ids = set(known_claims)
         known_claim_text = {
             str(claim["claim_id"]): claim.get("text") for claim in result.claims
         }
@@ -4142,13 +4143,25 @@ class ResearchController:
         for row in output["claims"]:
             local = str(row["claim_id"])
             attempt_scoped = _safe_id("claim", f"{attempt.attempt_id}:{local}")
-            if local in host_targets:
-                if (text_sha256(str(row.get("text") or "")) == host_targets[local]
-                        and text_sha256(str(known_claim_text.get(local) or "")) == host_targets[local]):
-                    local_claim_map[local] = local
+            # A worker row has one source/quote and a unique local ID. Several
+            # rows may adjudicate one frozen target through parent_claim_id;
+            # only this host batch may bind those rows to an existing claim.
+            host_target_id = local if local in host_targets else str(row.get("parent_claim_id") or "")
+            if host_target_id in host_targets:
+                target = host_targets[host_target_id]
+                canonical = known_claims.get(host_target_id) or {}
+                if (text_sha256(str(row.get("text") or "")) == target["text_sha256"]
+                        and text_sha256(str(target.get("text") or "")) == target["text_sha256"]
+                        and text_sha256(str(canonical.get("text") or "")) == target["text_sha256"]
+                        and canonical.get("owner_branch_id") == target["owner_branch_id"]
+                        and target["member_id"] == batch["member_id"]):
+                    local_claim_map[local] = host_target_id
+                    # The inbound parent is a routing reference, not a new
+                    # parent link. Keep the canonical claim's existing lineage.
+                    row["parent_claim_id"] = canonical.get("parent_claim_id")
                 else:
                     local_claim_map[local] = attempt_scoped
-                    demoted_from_root[local] = local
+                    demoted_from_root[local] = host_target_id
                 continue
             rooted = str(branch.root_claim_id) if branch.root_claim_id else None
             if rooted is None or row.get("parent_claim_id") is not None:
@@ -7255,7 +7268,9 @@ class ResearchController:
         branch_id = _safe_id("branch", f"web-followup:{result.run_id}:{member_id}:{followup_digest(identity)[:16]}")
         objective = (
             "Verify ALL of these exact target claims against primary web material. Return ordinary claims "
-            "with the exact target ID/text and retained supporting or contradicting quotes, or a gap per target. "
+            "with a unique claim_id per evidence row, parent_claim_id set to the exact target ID, "
+            "the exact target text and a retained supporting or contradicting quote. "
+            "Keep every distinct quote/relation in its own row, or return a gap per target. "
             "Do not propose branches.\n" + json.dumps([
                 {"claim_id": cid, "text": block["targets"][cid]["text"]} for cid in ids], ensure_ascii=False)
         )

@@ -171,3 +171,93 @@ obstacle/provenance report SHA-256 is
 `5979dd94a6c9fd2834cf2b73ab2201ab8c76b62e0e8f9dfc66c322be9dc4c213`.
 This establishes a boundary of that catalog-backed route, not a successful
 live phase replay or a claim that every standalone controller route is impossible.
+
+## Fresh normal case: duplicate evidence-row identities
+
+After the native phase-import route stopped, one separately authorized fresh
+`start_research` case ran as `rs_01M6HA91XFMAKJBAG3VG1RX66R`, without continuation
+or imported state. The clean worker used `9e17b103ed26748397e9bf2712f5d111b0d62e61`;
+its executable source was unchanged from material correction `2473ab1`. The
+complete archived request, two pinned profiles, roster, model, candidate, queries
+and operational ceiling were checked against the reference before dispatch and
+read back afterwards. The reused request explicitly contains the sealed
+`x_first` default; this case does not newly exercise default omission.
+
+Discovery completed with 53 claims, 53 packets and 32 sources. Both native plan
+observations remain `order_unobservable`: neither list position nor generic
+timestamps establish the first invoked search. Ten genuine `only_x` targets
+were frozen into member batches of six and four. Both host subprocesses ran,
+used tools, and retained final outputs, but failed `WORKER_DUPLICATE_ID` with
+`duplicate claim_id` before provider receipt/terminal publication. All ten target
+outcomes are `access_failed`, with no merged host evidence. The run terminal
+state is COMPLETED with PARTIAL_PROVIDER_FAILURE; it is not accepted.
+
+The archive is valid, sealed and MATCHED, with 292 checked files and digest
+`f04078da899abb2b5fde5bda1c1c4b34d576a552a74aab1ee6b517b51633f3b1`.
+All 105 indexed artifacts were fully paged and checked for hash and size. The
+negative audit SHA-256 is
+`4d9015c9a0f5020a3ff22c7c903240c2a53cf4536d1a9694bb8e6442fcec448a`.
+Its receipt-based `real_host_followup=false` records missing host receipts,
+not absence of the captured host executions. The controller observes 1,990,762
+tokens from discovery; both host receipts are missing. Complete authoritative
+run usage remains unknown. Missing hosts are never assigned zero consumption,
+and raw CLI usage observations do not repair the original budget meter.
+
+### Exact failure boundary
+
+Offline inspection rechecked all 292 sealed files, then used the existing native
+current-turn reader to bind each host's prompt, readiness snapshot, session,
+history and events. Both audits are clear. The last native assistant JSON equals
+both CLI `structuredOutput` and the unmodified Argus parser's selected payload.
+The concatenated `stdout.text` has earlier empty claim arrays; the final single
+assistant message itself contains the duplicates. This rules out accumulation
+by the Argus adapter for these captures. The two fresh host attempt/session
+identities are distinct; the duplicated field is the worker row's `claim_id`.
+
+The six-target output has 20 rows and six unique claim IDs; the four-target
+output has 13 rows and four unique IDs. For example, the release-primary
+`claim:x-only:cli-search-plugins` target occurs six times, and the maintainer
+`claim:practitioner-cli-xsearch-x-only` target five times. The complete proof
+retains every full ID, row hash, quote hash, source reference and relation.
+Each repeated ID and text exactly matches its frozen target. Ordinary worker
+claims are flat source/quote rows, so different evidence rows reused that same
+canonical ID. The prompt and batch objective asked for exact target IDs/text;
+the strict worker contract requires unique row IDs. `WorkerOutput.from_mapping`
+reproduces the exact error on both original payloads, before namespace/merge.
+The frontier proof SHA-256 is
+`e440970f68c96e0cf4739cca3ff808abea4c03705b45838107bafa4cea47882f`.
+
+### Minimal future-contract correction and offline limits
+
+Reuse the existing `parent_claim_id`, without adding a worker schema or weakening
+uniqueness: instruct each evidence row to use a unique local ID and the exact
+target ID as parent, repeating its exact text. The host namespace boundary binds
+such rows only to a target in its own frozen member batch, with matching text
+hash and canonical owner. It retains the canonical claim's existing parent.
+Changed assertions remain children; an outside-batch parent cannot alias a
+target. All quotes, relations, source references and artifact hashes still pass
+through normal retention and packet eligibility. Contradictory qualifying rows
+remain explicit and produce a conflicting target outcome.
+
+Three new controls failed before the change. The focused host group now passes
+55 tests, and all 239 issue-specific tests pass. The pre-existing
+`test_conflicting_rows_cannot_alias_a_target_through_the_last_local_id` and its
+`WORKER_DUPLICATE_ID` expectation are unchanged. New controls cover multiple
+citations, supporting/contradicting packets, quote/artifact hashes, canonical
+parent preservation, changed text, owner/member binding, and outside-batch IDs.
+The complete `scripts/verify_gate.py` exited zero with `passed: true` and 1,798
+collected tests at `2026-11-03T19:00:44.996306Z`; its receipt SHA-256 is
+`f30b07fb17e067e5eec74b3d68d9268158f18667ad93d9b85e5c73ae27e984b1`.
+
+A separate **derived consumer fixture** copies the 33 captured rows and 43
+source records, assigns unique row IDs, and moves each original target ID into
+`parent_claim_id`. Every other field, quote, relation and source row is preserved.
+Before the correction these rows create new claims; afterwards all 33 bind to
+their original ten targets. No provider is invoked. The before/after proof hashes
+are `f30c49a37274790a43c884ddf1f2614a6e6309e944e57ca0c3d7ea1623b111b9`
+and `7d0ca0bff4908e3e63b068a5c5ad162927550fe17bd3971f22f1a7ecc8265d67`.
+This transformed fixture tests the future contract's consumer, not automatic
+acceptance of original captured bytes or adherence to the new prompt. Both
+original payloads still fail strict validation; the original sealed run stays
+negative and unchanged. No qualifying replay, real improvement or accepted
+canary is claimed, and no automatic provider retry follows.

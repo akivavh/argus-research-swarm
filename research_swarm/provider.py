@@ -5610,8 +5610,10 @@ def _plan_first_action(invocation: "ProviderInvocation") -> str | None:
     if invocation.phase_purpose == "web_followup":
         tool = "WebSearch" if "WebSearch" in (invocation.allowed_native_tools or ()) else "WebFetch"
         return ("Host web-follow-up phase: verify every whitelisted claim on primary web material. "
-                "Discovery/X obligations do not apply. Preserve exact target IDs/text and cite exact retained quotes "
-                "supporting or contradicting them, or return an explicit gap for each target. "
+                "Discovery/X obligations do not apply. Use a unique claim_id per evidence row, "
+                "set parent_claim_id to the exact target ID, repeat the exact target text, "
+                "and cite one exact retained quote supporting or contradicting it. "
+                "Keep every distinct quote/relation in its own row, or return an explicit gap for each target. "
                 "Do not propose branches or use XSearch. "
                 + first_action({"effective": "web_first", "plan_required_tools": [tool]}))
     return first_action(_invocation_search_plan(invocation))
