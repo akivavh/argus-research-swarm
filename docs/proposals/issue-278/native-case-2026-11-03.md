@@ -108,3 +108,40 @@ The existing classifier was also replayed directly against both captured native
 output/receipt pairs, with zero provider calls, and recognized both as unfinished.
 Any material real recheck is recorded separately; the negative native case is
 not overwritten by the correction.
+
+## Authorized material recheck: host not exercised
+
+Native continuation `rs_01M6H4Y1D08M0EJ879Q7EF6F6D` used clean correction
+revision `2473ab1027dd14f3802942f463809b956c1417c2`, with the negative reference
+as `continuation_of`. Its archived normalized request is identical to that
+reference, including the explicit operational ceiling and acknowledgment false.
+The profile pins, model, candidate, queries, release lead and frozen oracles were
+unchanged. All four CI checks passed on this material code revision.
+
+The native prior projection retained all 47 claim IDs, 29 sources and 18 followups,
+but shortened two of the 13 prior target texts. More importantly, the continued
+ledger has no evidence packets on any of its 47 inherited claims. New discovery
+produced 31 additional claims and 31 packets. At the host boundary the derived
+classes were nine `only_web` and 69 unclassified: **zero `only_x` targets**.
+Consequently no host branch ran. This is not a successful real demonstration of
+the host correction, and it is not an exact replay of the original 13 targets.
+The original target ledger and backing evidence remain sealed in the reference;
+no record was edited to simulate their inheritance.
+
+Five physical discovery receipts recorded three INITIAL_PHASE_EMPTY failures
+and two completed attempts, with 15 XSearch, 15 WebSearch and 19 WebFetch call
+records. Both members' initial attempts lacked tools. Their final native plan
+observations remain `order_unobservable`; the first-item position in a derived
+receipt list is not substituted for that native observation. All five MCP
+snapshots were READY and current-turn audits clear. Recorded usage was 1,432,472
+tokens. This recheck plus the reference has 3,596,214 known tokens; the total
+including the initial cancelled admission remains unknown.
+
+The recheck archive is valid, sealed and MATCHED, with 255 checked files, digest
+`24710a3516c759162c8130db3babef6c6fdfb03f297e192ff524e5ab9e9b8789`.
+All 106 indexed artifacts were fully read back and hash-matched. Its audit
+SHA-256 is `3204da7df624b4953ee293250c0e16d6cee294ce501e0bb8b7b2e880838c08ac`.
+The original reference audit still hashes to
+`499f974df2467225f281bf9069ed687a8e9375092f3e7add0b311b46bc8eede3`.
+The original acceptance criteria remain unmet. PR #301 stays draft and the issue
+stays open; no further provider execution or automatic retry follows this result.

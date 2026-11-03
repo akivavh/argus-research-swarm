@@ -5,8 +5,9 @@ real native service case. Discovery followed the default X-first plan, but
 both host batches returned unfinished empty outputs that the controller
 accepted as completed. The case therefore failed its original acceptance
 criteria. A correction reuses the existing bounded empty-turn recovery on
-the same frozen host batch. PR #301 remains draft pending complete validation
-and a justified real check of that correction. See the
+the same frozen host batch. Its gate and CI pass, but the authorized native
+continuation selected no X-only targets and did not exercise host recovery.
+PR #301 remains draft pending real host acceptance. See the
 [native case and retained negative evidence](native-case-2026-11-03.md).
 
 **End condition for the future implementation:** a new run seals a search plan
