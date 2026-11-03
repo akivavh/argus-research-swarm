@@ -1,8 +1,9 @@
 # Issue #275 — isolated implementation and offline validation
 
-Status: isolated native build, lifecycle checks and the final integrated adapter
-suite passed. Independent re-review is complete and all three findings are
-addressed. Live admission remains blocked by the weekly-spending boundary and
+Status: isolated native build, lifecycle checks and the integrated adapter gate
+passed, with 1,559 tests collected after the retry-retention follow-up. Independent
+review is complete for the three original findings and that follow-up.
+Live admission remains blocked by the weekly-spending boundary and
 outstanding real service acceptance. No candidate executable
 has been activated. No external inference provider was called; inference fixtures
 use local mock endpoints. The installed Grok executable, default pin,
@@ -158,12 +159,21 @@ That regression was reproduced separately and corrected. The selected legacy
 case and all operator-candidate tests then passed 29/29. Earlier fixture setup
 errors are retained but are not claimed as behavior reproductions.
 
-The corrected Argus commit is `e7fdd21982aa49d2ad2e4d4f8c82ede28f24775a`
-on main `8168df2` (merged through `2ab6e8e`). The complete code diff is
+The prior reviewed Argus code cut is `e7fdd21982aa49d2ad2e4d4f8c82ede28f24775a`,
+based on main `8168df2` (merged through `2ab6e8e`). Its retained code diff is
 [argus-final-code.diff](argus-final-code.diff), SHA-256
 `a0bc556d556b32c749dc9c2ae85edb771915b9a8eecf8550d1916c283a72dd27`.
 Independent re-review confirmed the three corrections; none remains an open
-review finding.
+review finding. That historical diff does not include the subsequent follow-up.
+
+The current code also includes the [MCP retry-retention follow-up](mcp-retry-retention/change.md),
+with its separate [delta against published `62dfdee1`](mcp-retry-retention/delta.diff)
+and [provenance](mcp-retry-retention/provenance.json). Telemetry aggregation now
+retains the consumed infrastructure allowance after useful output. The restored
+planner rejects another infrastructure retry. The 89 focused tests and final
+gate with 1,559 collected passed; supervising review also accepted the delta
+after an independent regression run. The original 167 indexed evidence files
+and their digests remain intact. Native binary bytes and controls are unchanged.
 
 ## Frozen native artifact and Windows build boundary
 
@@ -226,7 +236,7 @@ establishes safe weekly admission here.
 
 The pinned source's `handle_get_billing` deserializes a typed
 `BillingConfigResponse` without `flatten`
-([source](https://github.com/xai-org/grok-build/blob/c845c64290aaae607c4e2994ac6b82843a30acd8/crates/codegen/xai-grok-shell/src/extensions/billing.rs#L100)).
+([source](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/billing.rs#L100)).
 This limits the conclusion to the reviewed surfaces; it does not prove that
 unmodeled backend fields or controls do not exist globally. No quota refresh,
 calibration or provider call is part of this offline publication.

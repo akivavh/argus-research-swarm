@@ -3,7 +3,9 @@
 Status: proposal only. No live template/profile registration, operator manifest,
 run creation, launch or provider call has occurred for this plan. Isolated
 application, compilation and tests were already authorized. The final adapter
-gate passed and independent re-review addressed all three findings. Live
+gate passed and independent re-review addressed all three findings. The later
+[retry-retention follow-up](mcp-retry-retention/change.md) also passed its gate
+with 1,559 collected tests and supervising review. Live
 execution remains blocked by weekly-spending protection and outstanding real
 service acceptance; this publication does not request the isolated authorization
 again.
@@ -102,7 +104,7 @@ call or purchase is part of this publication.
 
 The pinned `handle_get_billing` deserializes a typed `BillingConfigResponse`
 without `flatten`
-([source](https://github.com/xai-org/grok-build/blob/c845c64290aaae607c4e2994ac6b82843a30acd8/crates/codegen/xai-grok-shell/src/extensions/billing.rs#L182)).
+([source](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/billing.rs#L182)).
 We do not infer global absence of backend fields or controls; the required
 spending control has not been established on the reviewed surfaces.
 

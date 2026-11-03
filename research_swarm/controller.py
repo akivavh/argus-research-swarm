@@ -6441,6 +6441,7 @@ class ResearchController:
                 "seeded_source_counts",
                 "lost_member_reassigned_to",
                 "required_tools_by_branch",
+                "mcp_infrastructure_retries",
             )
             if isinstance(result.telemetry, Mapping) and key in result.telemetry
         }
