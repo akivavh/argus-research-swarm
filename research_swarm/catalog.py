@@ -103,6 +103,10 @@ _CAPACITY_TOOL_CONTRACT = {
     "version": "web-tools.v1",
     "allowed_tools": ["WebSearch", "WebFetch"],
 }
+_CAPACITY_TOOL_CONTRACT_V2 = {
+    "version": "web-tools.v2",
+    "allowed_tools": ["WebSearch", "WebFetch", "XSearch"],
+}
 _CAPACITY_CONFIG_FIELDS = frozenset(
     {"tool_contract", "reasoning_effort", "subagents"}
 )
@@ -250,6 +254,75 @@ def capacity_benchmark_pack_sha256(pack: Mapping[str, Any]) -> str:
     return sha256_bytes(canonical_json(body))
 
 
+def capacity_tool_contract(value: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Select one exact historical/native grant; this grants no permission."""
+    selected = _CAPACITY_TOOL_CONTRACT if value is None else value
+    if selected not in (_CAPACITY_TOOL_CONTRACT, _CAPACITY_TOOL_CONTRACT_V2):
+        raise CatalogError("capacity tool_contract must be exact web-tools.v1 or web-tools.v2")
+    return json.loads(canonical_json(selected))
+
+
+def _capacity_v2_evidence_errors(receipt: Mapping[str, Any]) -> list[str]:
+    """Check the live adapter's retained X-call/web-capture binding, not help."""
+    from .provider import GROK_X_SEARCH_VARIANTS
+
+    proof = receipt.get("capacity_tool_evidence")
+    if (not isinstance(proof, Mapping) or set(proof) != {"tool_contract", "x_calls", "web_captures", "native_trace", "native_members"}
+        or proof.get("tool_contract") != _CAPACITY_TOOL_CONTRACT_V2):
+        return ["v2 requires retained native X calls and web captures"]
+    members = proof["native_members"]
+    expected_members = {"metadata": "export_metadata.json", "history": "chat_history.jsonl", "updates": "updates.jsonl"}
+    if not isinstance(members, Mapping) or set(members) != set(expected_members):
+        return ["v2 requires exact native member provenance"]
+    for key, filename in expected_members.items():
+        member = members[key]
+        if (not isinstance(member, Mapping) or set(member) != {"name", "sha256"}
+            or member.get("name") != f"{receipt.get('session_id')}/{filename}"
+            or not isinstance(member.get("sha256"), str) or len(member["sha256"]) != 64
+            or any(c not in "0123456789abcdef" for c in member["sha256"])):
+            return ["v2 native member identity differs from the receipt"]
+    trace = proof["native_trace"]
+    if (not isinstance(trace, Mapping) or set(trace) != {"path", "sha256", "size"}
+        or not isinstance(trace.get("path"), str) or not trace["path"]
+        or type(trace.get("size")) is not int or trace["size"] < 1
+        or not isinstance(trace.get("sha256"), str) or len(trace["sha256"]) != 64
+        or any(c not in "0123456789abcdef" for c in trace["sha256"])
+        or trace["sha256"] != receipt.get("trace_sha256")):
+        return ["v2 native trace differs from the receipt"]
+    rows = {row.get("call_id"): row for row in receipt.get("tool_receipts", []) if isinstance(row, Mapping)}
+    x_calls, captures = proof["x_calls"], proof["web_captures"]
+    if not isinstance(x_calls, list) or not x_calls or not isinstance(captures, list) or not captures:
+        return ["v2 requires a completed native X call and bound web capture"]
+    errors = []
+    for call in x_calls:
+        if not isinstance(call, Mapping):
+            errors.append("invalid native X evidence")
+            continue
+        row = rows.get(call.get("call_id"), {})
+        if (set(call) != {"call_id", "variant", "arguments_sha256", "result_sha256"}
+            or call.get("variant") not in GROK_X_SEARCH_VARIANTS
+            or row.get("tool_name") != "XSearch" or row.get("status") != "completed"
+            or any(not isinstance(call.get(k), str) or len(call[k]) != 64
+                   or any(c not in "0123456789abcdef" for c in call[k])
+                   or row.get(k) != call[k] for k in ("arguments_sha256", "result_sha256"))):
+            errors.append("native X evidence differs from the completed receipt")
+    for capture in captures:
+        if not isinstance(capture, Mapping):
+            errors.append("invalid web capture evidence")
+            continue
+        row = rows.get(capture.get("tool_call_id"), {})
+        if (set(capture) != {"path", "sha256", "size", "tool_call_id", "tool_result_sha256"}
+            or not isinstance(capture.get("path"), str) or not capture["path"]
+            or type(capture.get("size")) is not int or capture["size"] < 1
+            or not isinstance(capture.get("sha256"), str) or len(capture["sha256"]) != 64
+            or any(c not in "0123456789abcdef" for c in capture.get("sha256", ""))
+            or capture.get("sha256") != row.get("artifact_sha256")
+            or row.get("tool_name") != "WebFetch" or row.get("status") not in {"observed", "completed"}
+            or not row.get("result_sha256") or row.get("result_sha256") != capture.get("tool_result_sha256")):
+            errors.append("web capture differs from the completed receipt")
+    return errors
+
+
 def validate_capacity_benchmark_pack(pack: Mapping[str, Any]) -> dict[str, Any]:
     """Validate a sealed, provider-specific pack without executing it."""
 
@@ -327,10 +400,9 @@ def validate_capacity_benchmark_pack(pack: Mapping[str, Any]) -> dict[str, Any]:
             "capacity benchmark config requires exactly: reasoning_effort, subagents, "
             "tool_contract"
         )
-    if config["tool_contract"] != _CAPACITY_TOOL_CONTRACT:
-        raise CatalogError(
-            "capacity benchmark tool_contract must be WebSearch/WebFetch web-tools.v1"
-        )
+    if not isinstance(config["tool_contract"], Mapping):
+        raise CatalogError("capacity benchmark tool_contract must be an exact contract object")
+    capacity_tool_contract(config["tool_contract"])
     if config["reasoning_effort"] != "provider_default":
         raise CatalogError(
             "capacity benchmark reasoning_effort must be provider_default (flag omitted)"
@@ -3930,6 +4002,7 @@ class Catalog:
             item["evidence"] for item in profile["levels"]
         ]
         root = self.root.resolve()
+        v2 = False
         for reference in references:
             if not isinstance(reference, Mapping) or set(reference) != {"path", "sha256", "size"}:
                 raise CatalogError("capacity evidence reference has an invalid shape")
@@ -3948,6 +4021,27 @@ class Catalog:
             content = path.read_bytes()
             if sha256_bytes(content) != reference["sha256"] or len(content) != reference["size"]:
                 raise CatalogError(f"capacity evidence drift: {reference['path']}")
+            if reference == profile["benchmark_pack"]["artifact"]:
+                try:
+                    pack = json.loads(content)
+                except (ValueError, UnicodeError):
+                    continue  # Historical opaque evidence retains its original scope.
+                config = pack.get("config") if isinstance(pack, Mapping) else None
+                v2 = isinstance(config, Mapping) and config.get("tool_contract") == _CAPACITY_TOOL_CONTRACT_V2
+                if v2:
+                    validate_capacity_benchmark_pack(pack)
+                    if (sha256_bytes(canonical_json(pack["config"])) != profile["config_sha256"]
+                        or sha256_bytes(canonical_json(pack["workloads"])) != profile["workloads_sha256"]):
+                        raise CatalogError("v2 capacity pack differs from the profile binding")
+            elif v2 and any(level["status"] == "PASS" and reference == level["evidence"] for level in profile["levels"]):
+                evidence = json.loads(content)
+                receipts = (evidence.get("runner_result") or {}).get("receipts", [])
+                for receipt in receipts:
+                    if _capacity_v2_evidence_errors(receipt):
+                        raise CatalogError("v2 capacity tool evidence is incomplete")
+                    references.append(receipt["capacity_tool_evidence"]["native_trace"])
+                    references.extend({key: capture[key] for key in ("path", "sha256", "size")}
+                                      for capture in receipt["capacity_tool_evidence"]["web_captures"])
 
     def _write_capacity_profile(
         self, profile: Mapping[str, Any], *, allow_uncalibrated: bool
@@ -4013,6 +4107,7 @@ class Catalog:
         result: Mapping[str, Any],
         config_sha256: str,
         workloads_sha256: str,
+        tool_contract: Mapping[str, Any] | None = None,
     ) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
         required = {
             "concurrency",
@@ -4094,6 +4189,10 @@ class Catalog:
             }.items():
                 if receipt.get(field) != expected:
                     validation_errors.append(f"receipt {session_id} {field} mismatch")
+            if "tool_names" in receipt and set(receipt["tool_names"]) - set(capacity_tool_contract(tool_contract)["allowed_tools"]):
+                validation_errors.append(f"receipt {session_id} exceeds selected tool contract")
+            if tool_contract == _CAPACITY_TOOL_CONTRACT_V2:
+                validation_errors.extend(_capacity_v2_evidence_errors(receipt))
         trace_sessions: list[str] = []
         derived_trace_integrity = True
         for trace in traces:
@@ -4210,7 +4309,7 @@ class Catalog:
                         raise CatalogError("capacity runner result must be an object")
                     result = json.loads(canonical_json(raw_result))
                     summary, evidence_payload = self._normalize_capacity_level(
-                        concurrency, result, config_sha256, workloads_sha256
+                        concurrency, result, config_sha256, workloads_sha256, pack["config"]["tool_contract"]
                     )
                 except Exception as exc:
                     message = f"{type(exc).__name__}: {str(exc)[:500]}"

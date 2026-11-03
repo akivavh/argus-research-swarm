@@ -61,6 +61,7 @@ from .mcp_readiness import (
 )
 from .grok_isolation import PAPER_SEARCH_MCP_SERVER_NAME
 from .grok_candidate import GrokCandidate
+from .web_followup import phase_purpose as branch_phase_purpose, text_sha256
 
 
 REQUESTED_MODEL = "grok-4.6"
@@ -1660,8 +1661,24 @@ class ProviderInvocation:
     known_evidence: tuple[Mapping[str, Any], ...] = ()
     resolved_search_plan: Mapping[str, Any] | None = None
     member_id: str | None = None
+    phase_purpose: str = "discovery"
+    target_claim_text_sha256: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
+        inferred_phase = branch_phase_purpose(str(self.branch.get("branch_id") or ""))
+        if self.phase_purpose == "discovery" and inferred_phase != "discovery":
+            object.__setattr__(self, "phase_purpose", inferred_phase)
+        if self.phase_purpose not in {"discovery", "web_followup", "adversarial", "synthesis"}:
+            raise ProviderError("PHASE_PURPOSE_INVALID", "Unknown host phase purpose")
+        if self.target_claim_text_sha256 and self.phase_purpose != "web_followup":
+            raise ProviderError("HOST_TARGET_SCOPE_INVALID", "Only host web follow-up may bind target IDs")
+        if self.phase_purpose == "web_followup":
+            permitted = set(self.allowed_native_tools if self.allowed_native_tools is not None else WEB_TOOLS)
+            object.__setattr__(self, "allowed_native_tools", tuple(sorted(permitted & {"WebSearch", "WebFetch"})))
+            claims = {c["claim_id"]: c for c in self.known_claims}
+            if any(cid not in claims or text_sha256(str(claims[cid].get("text") or "")) != sha
+                   for cid, sha in (self.target_claim_text_sha256 or {}).items()):
+                raise ProviderError("HOST_TARGET_SCOPE_INVALID", "Target ID/text differs from host binding")
         if isinstance(self.request.get("tool_policy"), Mapping):
             from .tool_policy import resolve_allowed_native_tools
             member = self.member_id or str(self.branch.get("branch_id") or "").removeprefix("branch:roster:")
@@ -5130,6 +5147,7 @@ def _fit_incomplete_retry_prompt(
                     candidate[name] = []
                 branch = payload["branch"]
                 claim_ids = {row["claim_id"] for row in candidate["known_claims"]}
+                claim_ids.update(invocation.target_claim_text_sha256 or {})
                 if branch.get("root_claim_id"):
                     claim_ids.add(branch["root_claim_id"])
                 source_ids = {row["source_id"] for row in candidate["known_sources"]}
@@ -5226,6 +5244,8 @@ def _close_prompt_ledger(
     sources = [row for row in sources if row.get("source_id") in source_ids]
     payload["known_sources"] = sources
     payload["known_claims"] = claims
+    if "known_evidence" in payload:
+        payload["known_evidence"] = [dict(row) for row in evidence if row.get("claim_id") in claim_ids]
     payload["current_dispositions"] = [
         row for row in payload["current_dispositions"] if row.get("claim_id") in claim_ids
     ]
@@ -5239,7 +5259,8 @@ def _scope_lens_prompt_ledger(
     branch = invocation.branch
     proposal = bool(branch.get("proposed_by"))
     repair = invocation.incomplete_retry and invocation.contract_retry_code == "SOURCE_PARENT_MISSING"
-    if not proposal and not repair:
+    host = invocation.phase_purpose == "web_followup"
+    if not proposal and not repair and not host:
         return
     branch_id = str(branch.get("branch_id") or "")
     lens_id = str(branch.get("parent_branch_id") or branch_id) if proposal else branch_id
@@ -5249,6 +5270,8 @@ def _scope_lens_prompt_ledger(
         row["claim_id"] for row in payload["known_claims"]
         if row.get("claim_id") and row.get("owner_branch_id") in owners
     }
+    if host:
+        claim_ids = set(invocation.target_claim_text_sha256 or {})
     if branch.get("root_claim_id"):
         claim_ids.add(branch["root_claim_id"])
     source_ids = {
@@ -5263,7 +5286,7 @@ def _scope_lens_prompt_ledger(
     payload["request"] = _prompt_request(invocation.request, sources)
     payload["prompt_scope"] = {
         "lens_branch_id": lens_id,
-        "reason": "branch_proposal" if proposal else "source_parent_repair",
+        "reason": "web_followup" if host else "branch_proposal" if proposal else "source_parent_repair",
         "before_counts": before,
         "after_counts": _carried_counts(payload),
     }
@@ -5319,6 +5342,10 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             for binding in invocation.research_inputs
         ],
     }
+    if invocation.phase_purpose == "web_followup":
+        payload["phase_purpose"] = "web_followup"
+        payload["target_claim_text_sha256"] = dict(invocation.target_claim_text_sha256 or {})
+        payload["known_evidence"] = [deepcopy(dict(row)) for row in invocation.known_evidence]
     if fresh_session and invocation.specialist_method is not None:
         # The failed method remains bypassed (#184). A copied mission that
         # explicitly declares PLAN ONLY must not restore that failed strategy;
@@ -5531,7 +5558,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
         invocation.retry_instruction or ""
     ).startswith(EMIT_FROM_RETRIEVED_PROMPT_PREFIX):
         return _fit_emit_from_retrieved_prompt(prefix_lines, payload, tail)
-    if invocation.incomplete_retry or invocation.branch.get("proposed_by"):
+    if invocation.incomplete_retry or invocation.branch.get("proposed_by") or invocation.phase_purpose == "web_followup":
         return _fit_incomplete_retry_prompt(prefix_lines, payload, tail, invocation=invocation)
     return _render_worker_prompt(prefix_lines, payload, tail)
 
@@ -5567,11 +5594,10 @@ def _first_action_instruction(invocation: "ProviderInvocation") -> str:
 
 def _invocation_search_plan(invocation: "ProviderInvocation") -> Mapping[str, Any]:
     from .search_plan import member_plan
-    from .adversarial_verification import verification_branch_id
     member_id = invocation.member_id or str(invocation.branch.get("branch_id") or "").removeprefix("branch:roster:")
     resolved = member_plan(invocation.request, member_id=member_id,
         tool_contract=invocation.tool_contract, allowed=invocation.allowed_native_tools,
-        phase="verification" if verification_branch_id(str(invocation.branch.get("branch_id") or "")) else "discovery")
+        phase=invocation.phase_purpose)
     if invocation.frozen_corpus is not None:
         resolved["reason"] = "frozen_corpus"
     if invocation.resolved_search_plan is not None and dict(invocation.resolved_search_plan) != resolved:
@@ -5581,6 +5607,13 @@ def _invocation_search_plan(invocation: "ProviderInvocation") -> Mapping[str, An
 
 def _plan_first_action(invocation: "ProviderInvocation") -> str | None:
     from .search_plan import first_action
+    if invocation.phase_purpose == "web_followup":
+        tool = "WebSearch" if "WebSearch" in (invocation.allowed_native_tools or ()) else "WebFetch"
+        return ("Host web-follow-up phase: verify every whitelisted claim on primary web material. "
+                "Discovery/X obligations do not apply. Preserve exact target IDs/text and cite exact retained quotes "
+                "supporting or contradicting them, or return an explicit gap for each target. "
+                "Do not propose branches or use XSearch. "
+                + first_action({"effective": "web_first", "plan_required_tools": [tool]}))
     return first_action(_invocation_search_plan(invocation))
 
 

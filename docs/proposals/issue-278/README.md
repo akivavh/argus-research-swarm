@@ -1,12 +1,15 @@
 # Issue #278: reviewable implementation proposal
 
-Status: slices 1–2 implemented for offline review on 2026-11-03 against
+Status: slices 1–2 implemented and reviewed on 2026-11-03 against
 `origin/main` at `b672280dba314234397560758fb1db23faaf872d`, after approval of
-the initial proposal based on `8168df2`. The uncommitted cut adds sealed
-request intent, permission resolution and discovery prompt/trace/retry metadata.
-Host web follow-up, capacity migration and complete metrics remain future work.
-No provider call, live canary/configuration, profile registry, commit, push or PR
-is part of this work. [Issue #278](https://github.com/akivavh/argus-research-swarm/issues/278)
+the initial proposal based on `8168df2`. The reviewed local integration at
+`344b6fcd8da21628916b804753eacab6f74dbacd` also includes the approved #275
+readiness/retention contract. Slice 3 now implements finite host follow-up,
+target history and published-subset metrics in a separate uncommitted offline
+cut. The separately reviewed capacity/defaults commit `d791f4f8` is now applied
+locally without committing, for combined verification. No real provider call,
+live canary/configuration, profile registry change or publication is part of
+this slice. [Issue #278](https://github.com/akivavh/argus-research-swarm/issues/278)
 was read with its comments; it had no comments at inspection time.
 
 **End condition for the future implementation:** a new run seals a search plan
@@ -49,11 +52,10 @@ A verifier verdict or an HTTP fetch alone is insufficient evidence.
 - #268, #269, #270, #277 are integrated dependencies according to the parent
   task; their current code and tests were inspected. They are reused, not
   re-opened here. #266 supplies canonical evidence/ancestry prompt closure.
-- #275 is a separate candidate awaiting integration/review. Nothing in that
-  worktree was activated, edited or adopted. Reuse current budget, cancellation
-  and dispatcher controls and later integrate #275's infra-retry ledger fixes.
-  Do not create another generic admission or budget layer. Host-phase code waits
-  for its integrated contract and explicit authorization.
+- #275 published cuts `62dfdee1` and `913617fb` are integrated locally and
+  reviewed. No manifest, binary or separate worktree was activated. Host work
+  reuses the same budget, cancellation, dispatcher and infrastructure-retry
+  ledger. No generic admission or budget layer is added.
 - The repository indexes are `docs/operating-model.md` and
   `docs/TROUBLESHOOTING.md`. No ADR index or ADR-0028 file was found in the
   inspected tracked Markdown inventory. An obsolete code comment is not a

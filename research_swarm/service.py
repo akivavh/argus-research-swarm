@@ -396,6 +396,9 @@ def _receipt_usage_budget(
         ceiling = estimate.get("ceiling")
     return {
         "estimate": estimate.get("projected_total"),
+        **{key: deepcopy(estimate[key]) for key in ("known_projection_tokens", "projection_scope",
+            "projection_complete", "host_cost_unmeasured", "host_estimated_tokens", "budget_sufficiency",
+            "host_followup", "potential_host_member_count") if key in estimate},
         "ceiling": ceiling,
         "actual": actual,
         "usage_missing": missing,
@@ -1678,7 +1681,7 @@ class ResearchService:
             "mcp_advanced_flag": "--advanced",
             "search_plan": {"schema_version": "research-request.v1.3",
                             "values": ["x_first", "parallel", "web_first"],
-                            "default": "x_first", "host_web_followup": False},
+                            "default": "x_first", "host_web_followup": True},
             "catalog_guidance": ROSTER_REQUIRED_GUIDANCE,
             "lens_origin": {
                 "values": ["authored_for_run", "registry", "catalog"],
@@ -1824,13 +1827,16 @@ class ResearchService:
                 "projected {projected} tokens exceed usage_budget.max_total_tokens "
                 "{ceiling}; set acknowledge_over_estimate true to pass preflight "
                 "(runtime cutoff still applies) or raise max_total_tokens".format(
-                    projected=estimate["projected_total"],
+                    projected=estimate["known_projection_tokens"],
                     ceiling=estimate["ceiling"],
                 ),
             )
         campaign_reservation = None
         if campaign:
             from .campaign_policy import CampaignReservationError
+            if estimate.get("projection_complete") is False:
+                raise ServiceError("HOST_COST_UNMEASURED",
+                    "Host follow-up cost is unmeasured; a complete campaign token reservation cannot be made.")
 
             try:
                 campaign_reservation = self.catalog.reserve_campaign_start(
@@ -4436,8 +4442,16 @@ class ResearchService:
                 "message": str(block_error.get("message") or ""),
             }
         host_quarantined_sources = receipt_rows(sources)
+        from .web_followup import receipt_block as web_followup_receipt
+        web_followup = web_followup_receipt(result_dict, contract_document, final_claims=record["claims"])
+        if web_followup is not None:
+            self.catalog.add_artifact(run_id, "web-followup-v1",
+                json.dumps(web_followup, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
+                "application/json", owner_id=self.owner_id, relative_path="final/web-followup.v1.json",
+                client_id=self.client_id)
         receipt = {
             "schema_version": "run-receipt.v1",
+            **({"web_followup": web_followup} if web_followup is not None else {}),
             **({"search_plan": deepcopy((result_dict.get("telemetry") or {}).get("search_plan"))}
                if isinstance((result_dict.get("telemetry") or {}).get("search_plan"), Mapping)
                else ({"search_plan": resolve_search_plan(request_payload, sealed_roster)}
@@ -4563,6 +4577,7 @@ class ResearchService:
                 "controller-result-v1",
                 RECORD_ARTIFACT_ID,
                 "report-md",
+                *(["web-followup-v1"] if web_followup is not None else []),
                 *(["shared-research-contract-v1"] if contract_document is not None else []),
                 *(["issue-packet-md"] if issue_packet_written else []),
             ],

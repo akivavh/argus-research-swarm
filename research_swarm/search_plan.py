@@ -45,6 +45,10 @@ def member_plan(request: Mapping[str, Any], *, member_id: str | None = None,
     plan = normalize_search_plan(raw)
     mode = plan["members"].get(member_id, plan["default"])
     native = list(allowed) if allowed is not None else list(NATIVE_RESEARCH_TOOLS)
+    if tool_contract == "NONE":
+        native = []
+    elif tool_contract == "ASSIGNED":
+        native = [name for name in native if name == "WebFetch"]
     policy_allowed = resolve_allowed_native_tools(tool_contract, request.get("tool_policy"), member_id=member_id)
     if policy_allowed is not None:
         native = [name for name in native if name in policy_allowed]

@@ -159,7 +159,7 @@ def test_estimate_uses_real_width_as_per_lens_denominator() -> None:
 
 def test_estimate_uses_sealed_samples_not_raw() -> None:
     roster = {"members": [{"member_id": f"m{i}"} for i in range(8)]}
-    request = validate_research_request(_base_request(mode="PANEL")).to_dict()
+    request = validate_research_request(_base_request(mode="PANEL", search_plan={"default": "web_first"})).to_dict()
     raw = [{"mode": "PANEL", "width": 8, "total_tokens": 999_999_999, "sealed": False}]
     sealed = [
         {"mode": "PANEL", "width": 8, "total_tokens": 4_500_000, "sealed": True},
@@ -177,8 +177,8 @@ def test_estimate_uses_sealed_samples_not_raw() -> None:
 
 def test_estimate_keeps_batches_distinct_from_panel() -> None:
     roster = {"members": [{"member_id": "a"}, {"member_id": "b"}]}
-    panel = validate_research_request(_base_request(mode="PANEL")).to_dict()
-    batches = validate_research_request(_base_request(mode="BATCHES")).to_dict()
+    panel = validate_research_request(_base_request(mode="PANEL", search_plan={"default": "web_first"})).to_dict()
+    batches = validate_research_request(_base_request(mode="BATCHES", search_plan={"default": "web_first"})).to_dict()
     samples = [
         {"mode": "PANEL", "width": 4, "total_tokens": 8_000_000, "sealed": True},
         {"mode": "BATCHES", "width": 4, "total_tokens": 400_000, "sealed": True},
@@ -459,9 +459,9 @@ def test_usage_table_script_reads_synthetic_receipt(tmp_path: Path, capsys: pyte
     assert "recorded seal" in err or "unsealed" in err
 
 
-def test_8_member_default_is_under_ceiling() -> None:
+def test_8_member_web_first_default_budget_is_under_ceiling() -> None:
     roster = {"members": [{}] * 8}
-    request = validate_research_request(_base_request(mode="PANEL")).to_dict()
+    request = validate_research_request(_base_request(mode="PANEL", search_plan={"default": "web_first"})).to_dict()
     estimate = estimate_usage(request=request, roster=roster, samples=None)
     assert estimate["exceeds_ceiling"] is False
     assert estimate["projected_total"] < DEFAULT_USAGE_CEILING_TOKENS
@@ -609,6 +609,7 @@ def test_identical_start_research_replays_same_run(tmp_path: Path) -> None:
         "max_total_tokens": 50_000_000,
     }
     request = _base_request(
+        search_plan={"default": "web_first"},
         campaign={
             "id": "cmp_idemp",
             "cell_slot": "cell-1",

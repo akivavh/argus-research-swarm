@@ -51,9 +51,10 @@ namespaces every output claim to the attempt, except one rooted adjudication;
 `verification_results` only emits verdict/source IDs. Add a narrowly scoped
 host-owned `target_claim_ids`/text-hash manifest to the invocation and merge path
 for this phase. Accept existing worker `claims` rows on a target's canonical ID
-only when the ID is whitelisted and text is byte-identical. Repeated exact rows
-for different sources append packets to that same claim. Reject ambiguous text
-for one ID; changed assertions must use a new child ID parented to the target.
+only when the ID is whitelisted and text is byte-identical. New exact rows append
+packets to that same claim across retained attempts. The native worker protocol
+already rejects duplicate IDs inside one output; reuse `WORKER_DUPLICATE_ID`.
+Changed assertions become new children of the target.
 Do not make arbitrary known IDs globally reusable or change ordinary discovery.
 
 Pack all targets of a member first. Split deterministically only when the real
@@ -116,6 +117,24 @@ packets; keep the original X packet, source, discovery link, and claim owner.
 Do not replace X with web or count a renamed/new child as target verification.
 Existing frozen compiler/source-closure validators remain authoritative.
 
+The implemented, host-only dedup exception preserves distinct X/web-primary
+source identities when canonical bytes coincide. It requires the web source's
+own trace-verified HTTP retrieval bound to its declared URL. Equal hashes may
+share storage; they do not establish independent corroboration. X source and
+packet authority/scope remain unchanged. Same-origin/mirror aliasing remains;
+the host cannot promote an aliased X node into decision material. Normal native
+primary-world authority, raw-byte provenance and exact-quote eligibility apply
+before a host packet can support or refute the target.
+
+The original proposal assumed a stable proposition ID. That assumption was
+corrected after a red test: #125 intentionally includes evidence scopes in its
+native identity. A new world-scoped packet can change it. The stable target is
+claim ID, exact text, owner and original evidence; the manifest preserves
+`original_proposition_id`, checkpoints expose `latest_proposition_id`, and final
+publication records the actual research-record `final_proposition_id` with an
+`evidence_scope_expanded` transition. No hash/group/relink algorithm is changed,
+and an intermediate ID is never labelled final.
+
 | Observed result | Required state and counting |
 |---|---|
 | Retrieved, exact-cited supporting web packet on the target | Recompute `x_verified_web` with `claim_evidence_profile`; preserve both packets. A decisive adopt additionally needs existing material/authority eligibility and a non-conflicting ledger result. Classification alone is not permission to decide. |
@@ -125,7 +144,7 @@ Existing frozen compiler/source-closure validators remain authoritative.
 | Search finds no suitable primary web source | `no_qualifying_web`; leave target follow-up requested. Executed search plus a gap is valid; do not retry as empty merely to manufacture support. |
 | Worker omits a target from the batch output | `target_omitted`; preserve that target's original follow-up/evidence and report missing coverage. A returned batch is not evidence that every target was considered. |
 | Fetch failed / unsupported media / blocked access | Keep failed coverage and exact error; no retrieved/cited packet is invented. `access_failed` is distinct from unsupported X or missing-X behavior. |
-| Provider cannot use required capability | `unsupported`/`capability_unverified`; preserve trace/error, no downgrade to another model and no invented tool call. |
+| Provider cannot use required capability | `access_failed` with the original typed capability error; preserve trace/error, no downgrade to another model and no invented tool call. |
 | Budget, cancellation, or closure prevents dispatch | `skipped_budget`, `cancelled`, or `prompt_budget_exceeded` by target/member. Remains unresolved, not sampled and failed or refuted. |
 
 Close/settle an internal follow-up object only after the host sees eligible new
@@ -143,12 +162,14 @@ Admit the packed member batches/chunks through the shared active-worker limit;
 do not fan out one worker per claim. Actual global parallelism belongs to that
 shared path, not a private concurrency setting in this phase.
 
-Before each prospective batch/chunk dispatch, compute marginal reservation from
-observed remaining run/campaign budget, outstanding reservations, and the existing
-estimator's relevant maximum/labelled fallback. Reuse the existing budget,
-cancellation and dispatcher controls, then integrate #275 infra-retry ledger
-accounting after review. Do not build a second reservation ledger or generic
-admission module, or treat logical branch count as free. Missing usage (`USAGE_UNOBSERVED`),
+The integrated #275 ledger supplies the existing infrastructure allowance;
+host chunks cannot mint another slot after their member/owner used it. Reuse
+existing sealed-run cutoff, campaign reserver, cancellation and dispatcher
+controls. Host cost is currently unmeasured: the estimator exposes its known
+discovery/shared-retry component separately and leaves the complete projection
+null. Campaign/cell admission rejects that incomplete projection before reserve
+or dispatch. There is no numerical host fallback, second ledger, admission
+layer or percentage-to-token conversion. Missing usage (`USAGE_UNOBSERVED`),
 budget exhaustion, or operator cancellation stops new dispatch immediately.
 An estimate is not a hard maximum: preserve any in-flight overshoot and report
 that limitation; never promise an exact upper bound the provider cannot enforce.
@@ -182,7 +203,15 @@ The latter includes the frozen target manifest identity, before/after claim
 classes, selected/executed/settled/remaining target IDs, outcome counts,
 reservations/observed usage, skipped reasons, and original owner member.
 Use `coverage: complete|partial|not_applicable`; `complete` means every eligible
-target has an observed terminal operational outcome, not that all were supported.
+target has been addressed with an observed terminal response, not that all were
+supported. Omission, access failure, budget/cancel or irreducible closure leaves
+coverage partial. `executed_target_ids` requires retained provider observation;
+a merely PLANNED attempt is not execution. A validated terminal native
+pre-prompt error also excludes that attempt: it proves the prompt was not
+submitted. An ordinary `MCP_READY` snapshot with `promptSubmitted: false` is
+only the readiness snapshot before submission and does not exclude a later
+observed result. Attempted IDs, raw receipts, usage and provider calls remain
+visible. Other backend dispatch/order remains unknown.
 Each target row stores all claim-instance IDs, original/new evidence IDs,
 member ID, chunk/attempt IDs, outcome, and whether it survived publication.
 Do not collapse instances into one representative and lose the other packets.
@@ -212,3 +241,15 @@ to produce run unique counts. Explicitly use owner membership for claims and
 `discovered_by` for source discovery; keep follow-up work attributed to its
 original owner. Do not equate discovered-by with supported-by. Derive counters
 from retained calls/packets and the published contract, never worker summaries.
+
+Native tool counts independently union `(session_id, call_id)` in each receipt
+set; repeated full-session exports do not create new calls. Missing native
+identity uses an explicitly labelled attempt/index fallback. Progress from
+observed to completed updates that one call. Conflicting tool/argument/result
+identities remain visible as unverified rather than inventing completion; an
+ambiguous tool name is unclassified. Provider calls, physical attempts and token
+usage remain separate counts. Phase/member tool views describe observations in
+their grouped receipts, not proven native dispatch in that phase. A call can
+appear in multiple phase views while the run union contains it once; phase or
+member totals must not be summed to obtain the run count. No native time-window
+auditor or trace producer is changed by this projection.

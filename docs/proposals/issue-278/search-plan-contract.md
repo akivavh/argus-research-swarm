@@ -1,11 +1,13 @@
 # Sealed search-plan contract
 
 Slices 1–2 implement the request/resolution and discovery behavior described
-here. The capacity migration and host-phase portions remain proposals. The
+here. The host phase is implemented in the current offline slice; capacity
+migration remains separately owned work. The
 current resolution seals declared intent, roster digest and effective member
 obligations. Provenance labels (`origin`, `legacy_parent_default`), a separate
-request-digest echo in that block and complete phase metrics are not yet emitted;
+request-digest echo in that block are not yet emitted;
 request identity remains bound by the existing archive seal/mutation digest.
+Host phase/member metrics now persist in the `web_followup` receipt/artifact.
 
 ## Public API and canonical form
 

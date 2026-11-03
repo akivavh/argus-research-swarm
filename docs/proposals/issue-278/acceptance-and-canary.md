@@ -25,22 +25,26 @@ more true claims, more sources, or a particular improvement percentage.
 
 Expected marginal cost is the initial lens work, any shared-cap retry, each
 admitted member-batch/chunk web-follow-up invocation, optional verifier work
-(off unless the frozen design requires it), and host capture/storage. Estimate
-native member batches and only byte-limit-required chunks. Before launch use the current
+(off unless the frozen design requires it), and host capture/storage. Before
+discovery, report only potential member groups; targets and chunks are unknown.
+After the manifest, report actual batches and byte-limit-required chunks.
+Before launch use the current
 `estimate` / service estimator and catalog-anchored sealed history, labelled by
 matching plan/phase/engine/config. Until relevant follow-up history exists,
-report the fallback and its uncertainty rather than using generic old runs as
-a precise estimate. Extend the estimator so the new phase is not free.
+report that host cost is unmeasured rather than using generic old runs as
+a precise estimate. Discovery's historical median is not a host-cost fallback.
 
-Proposed estimate decomposition (symbols are quantities to measure, not supplied
-numbers): `projected_total = discovery_estimate + shared_retry_allowance +
-sum(followup_batch_estimate) + optional_verifier_estimate`. Preserve the current
-estimator's retry allowance exactly once; do not add another copy per target.
-Each batch estimate includes carried closure and expected tool/output work;
-use matching sealed phase history where available, otherwise a labelled
-conservative existing fallback. Record candidate count and prompt bytes so a
-reviewer can see why a split/cost was estimated. No numeric estimate is claimed
-here because the frozen roster/material and fresh quota have not been supplied.
+The estimator retains `known_projection_tokens` with scope
+`discovery_plus_shared_retry_allowance`, applying that allowance exactly once.
+For potential X-led host work it reports `projected_total: null`,
+`projection_complete: false`, `host_cost_unmeasured: true` and unknown budget
+sufficiency. The known component is not the complete new-flow prediction.
+Campaign starts and cell admission reject `HOST_COST_UNMEASURED` before a
+reservation or dispatch, including campaigns without a token cap. No override
+is added. Phase-attributed sealed history contributes only its discovery meter
+to the old estimator; a host-inclusive run total is not relabeled discovery.
+No numeric host estimate is claimed. Prompt bytes establish packing, not token
+cost or credit headroom.
 
 For a prospective batch/chunk `b`, document `benefit(b)`, all target IDs, token
 estimate basis and the existing run/campaign token reservation before dispatch.
@@ -77,10 +81,13 @@ raw tool traces, and `verify_run`, not the launcher summary:
 2. The host manifest contains at least one genuine `only_x` target and a host
    web-follow-up attempt occurs before synthesis. If no such target occurs,
    the run does not demonstrate this path; retain that limit, do not relabel it.
-3. At least one target has the same canonical claim/proposition identity and
+3. At least one target has the same canonical claim ID, text and owner and
    both original X and new qualifying web packets in the published contract,
    exact citations tied to retained artifacts, and source ancestry intact.
    Its `x_verified_web` is host-recomputed, with disposition/authority separate.
+   Retain the original proposition ID and final native record ID. Adding a
+   world-scoped packet can change #125's evidence-scope identity; expose that
+   transition rather than pinning or silently rewriting the native identity.
 4. Member/run X calls, X sources, and claim classes reproduce from retained
    traces and the published subset. Refutation, conflict, unclassified and
    excluded/remaining targets are visible and cannot inflate verified support.

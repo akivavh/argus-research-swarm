@@ -222,7 +222,7 @@ def test_old_checkpoint_does_not_get_new_default_or_reinvoke(tmp_path):
     assert len(provider.invocations) == 1
 
 
-def test_sealed_receipt_keeps_original_miss_and_advertises_no_host_pass(tmp_path):
+def test_sealed_receipt_keeps_original_miss_with_no_eligible_host_targets(tmp_path):
     import json
     from research_swarm.service import ResearchService
     from tests.roster_fixtures import minimal_qualified_roster
@@ -239,8 +239,9 @@ def test_sealed_receipt_keeps_original_miss_and_advertises_no_host_pass(tmp_path
     assert block["members"]["principal"]["first_attempt"]["missing_tools"] == ["XSearch"]
     assert block["members"]["principal"]["final_compliance"] == "satisfied"
     assert len(block["attempts"]) == 2 and len(receipt["provider_receipts"]) == 2
-    assert service.capabilities()["search_plan"]["host_web_followup"] is False
-    assert "web_followup" not in receipt
+    assert service.capabilities()["search_plan"]["host_web_followup"] is True
+    assert receipt["web_followup"]["coverage"] == "not_applicable"
+    assert receipt["web_followup"]["targets"] == {}
 
 
 def test_web_first_fetch_only_retry_never_asks_for_a_denied_search(tmp_path):

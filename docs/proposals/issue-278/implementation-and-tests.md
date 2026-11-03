@@ -1,8 +1,9 @@
 # Implementation sequence and red-first tests
 
-Slices 1–2 were authorized after proposal review and are implemented in this
-uncommitted offline cut. Slices 3–4 remain a file-level plan requiring review
-and authorization. Do not edit unrelated defects encountered during implementation.
+Slices 1–2 and their local #275 integration are committed and reviewed. Slice 3
+is authorized and implemented in the current uncommitted offline cut from
+`344b6fcd`; slice 4 remains separately owned work. The matrix below preserves
+the original plan. Do not edit unrelated defects encountered during implementation.
 If a shared gate is broken, report the exact blocking dependency before adding
 feature code. Do not suppress, skip, delete, or weaken tests.
 
@@ -222,3 +223,151 @@ capacity/X preflight proof and complete phase/published-subset metrics. No
 provider call, host phase, calibration, canary, registry/configuration change or
 Git publication was executed. Offline success does not make issue #278 complete
 or authorize merge.
+
+## Slice 3 offline implementation and review boundary
+
+The parent review accepted base `344b6fcd8da21628916b804753eacab6f74dbacd`,
+its 1,628-test gate and both original interfaces. Host work is a separate,
+uncommitted delta. No runtime candidate, manifest, binary, registry, credentials,
+governance or other worktree is activated. No real provider/canary/calibration,
+push, PR or GitHub mutation was performed.
+
+The controller now freezes every eligible X-led member's only-X target, then
+uses its existing branch/attempt/dispatcher/checkpoint path for a finite batch
+per member. Proposal budget zero still permits the pass. Byte splitting occurs
+only after measuring the existing complete renderer and #266 closure; a single
+irreducible target is explicit and never dispatched. Chunks retain one active
+unit per member. Native MCP retry allowance is shared with its discovery/child
+binding, with no new empty/contract retry ladder or recursive host proposals.
+
+Invocation phase purpose intersects the original member grant with the two web
+tools, suppresses inherited discovery-X requirements and preserves exact profile
+pins. The narrow target ID/text-hash binding appends packets to the original
+claim; changed text remains a child. Duplicate IDs use the existing worker
+validator. Eligibility additionally reuses primary-world authority and verified
+origin-byte rules; neither a verdict, page fetch, weak source nor mirror verifies
+the target. Useful discovery and raw first misses/receipts remain intact.
+
+Two material decisions followed demonstrated reds. Equal X/web-primary bytes
+need distinct retrieval provenance in this host phase: preserve both source
+identities and original X authority/packets, retaining shared hash accounting
+without claiming independent corroboration. #125's native proposition ID can
+change when evidence scopes expand. Preserve original/latest IDs and publish
+the final research-record ID with an explicit transition; do not modify native
+hash/group/relink algorithms or label an intermediate value final.
+
+`web_followup` histories/metrics survive checkpoints and are emitted as the
+`web-followup-v1` artifact and receipt block. They retain original/new packet
+IDs, member/phase usage, first use/miss, unresolved/access/closure causes and
+the published subset. Run counts use source/claim/final-proposition unions;
+member overlaps are not added together. Unobserved native order, provider-call
+count or token total remains unknown. PLANNED alone is not execution.
+
+Host cost is not measured. Existing usage estimation keeps a positive known
+discovery/shared-retry component but exposes a null complete projection and
+unknown sufficiency. Existing campaign/cell guards reject
+`HOST_COST_UNMEASURED` before reserve/dispatch, even without a token cap.
+`live_campaign.py` only preserves this estimate metadata into that guard;
+no published schema or budget/ledger layer is added. Potential member groups
+precede discovery; actual target/chunk counts follow manifest freezing. The
+configured historical token pool is not native weekly credit quota.
+
+Initial test scaffolding errors were corrected before counting behavioral
+failure evidence. The valid original eight host cases failed against an isolated
+copy of the reviewed base and then passed. Later reds covered actual-byte
+packing, budget/cancel, nonmaterial and nonprimary authority, exact retrieval
+provenance, unchanged X authority, first-miss/infra interaction, checkpoint
+execution attribution, nullable estimates and proposition transition. Existing
+duplicate-ID/closure/ambiguity controls were reused rather than replaced.
+The earlier expanded group passed 141 tests before subsequent changes; it is
+not evidence for the final cut. Seven historical estimation/prepare fixtures
+then failed because default X introduces unknown host cost; explicit
+`web_first` retains their original numeric-budget/replay objectives and every
+assertion. That group passed 31 tests. A whitelist fixture was scoped to distinct
+pages after instrumentation showed shared-URL changed-body version aliasing;
+its purpose is target authorization, not a global version-dedup repair.
+
+Final focused/gate results and physical fingerprints are recorded only after
+the corrected code is frozen. Capacity provenance and native ordering remain
+separate pending work. Offline success does not authorize publication, live
+spend, or issue closure.
+
+Before freezing, review reproduced a width-only roster with a WEB-first default
+and an X-led member override incorrectly reporting a complete estimate. Four
+red estimate/prepare cases (X-first/parallel, token cap present/absent) now keep
+the potential group count unknown and reject admission, without fabricating
+member IDs. The first final focused attempt then reported 232 passed and two
+failures: mixed unclassified/known-origin rows caused the new class counter to
+sort `None` with strings. Both existing #125 regressions and an added mixed
+counter control pass after using the explicit `unclassified` label. The failed
+focused log is preserved separately; it is not described as a green run.
+
+The corrected final focused group passed **235 tests** in 35.41 seconds.
+The full `uv run python scripts/verify_gate.py` then exited 0 without block
+output. Receipt read-back: `passed: true`, `collected: 1694`,
+`at: 2026-11-03T07:18:50.168589Z` (66 more collected than the integrated base).
+The frozen physical code/test/schema/script/dependency checksum is
+`8b3e753278a5f71e7c48f469d393a9cd8e6c66595bcf9458b7031bb09118a619`
+across 293 files; read-back after the gate found no changed file. These are
+physical hashes, not claims of identity with Git's LF-normalized blobs.
+The maintainer independently reproduced all four unknown-roster overlay/cap
+combinations and the accepted WEB-first positive control, with no provider or
+source edit. The final paragraph is documentation-only and does not change
+the tested code. This cut remains uncommitted for review; no LIVE acceptance,
+capacity candidate integration or publication is implied.
+
+## Derived-metrics review delta after the 1,694-test cut
+
+The independent review found two material projection defects after that gate;
+the earlier gate/checksum remain evidence for their previous cut only. Repeated
+full-session traces were counted by attempt rather than native session/call
+identity. A retained native pre-prompt timeout receipt also incorrectly marked
+every target executed despite its validated negative submission proof.
+
+Only `web_followup.py` and two new regression modules change executable code in
+this review delta. Eight union failures and one sealed-service timeout failure
+were demonstrated before their corrections. The current focused delta passes
+18 controls: native session/call unions and distinct identities, progress and
+partial snapshots, explicit identity fallback/conflicts, all three validated
+pre-prompt terminal codes, mismatched snapshots, and complete service/artifact/
+receipt/terminal-readback/seal paths. Normal `MCP_READY` snapshots still record
+`promptSubmitted: false` and useful following results still count. No protocol,
+native reader, producer, global parser, raw attempt, retry or usage is changed.
+
+Tool counts are unions of native `(session_id, call_id)` with labelled fallback
+when either identity component is absent. Phase views are grouped receipt
+observations, not native dispatch attribution; the run performs its own union.
+Terminal pre-prompt exclusion reuses #275's validator and error contract, not a
+search for text or an arbitrary false field. The previous 235-focused/1,694-gate
+results do not validate this delta; its new freeze and verification follow.
+
+The P2 metrics cut passed **253 focused tests** and its full gate exited 0:
+`passed: true`, `collected: 1712`,
+`at: 2026-11-03T08:01:55.101253Z`. Its frozen physical checksum was
+`631c341171f237fb300e10c8225d07a82b040e4e3d2d57710d7963fa72c26746`
+across 295 files. This gate remains the previous cut's receipt after the next
+integration test was added; it is not repeated or presented as a later gate.
+
+The additional cumulative-export control uses the actual `GrokCLIProvider`
+adapter with injected runners and blocked sockets, through controller resume,
+Service publication, native receipt/trace files, artifact/get read-back and seal
+verification. An actual `SEARCH_PLAN_NOT_FOLLOWED` repair resumes the same UUID;
+the sealed two-token fixture ceiling stops the next repair. Two cumulative TARs
+retain the same WebFetch call ID while their assistant histories/hashes differ.
+The previous d939 module reproduces a count of two; current code counts one in
+run/member/phase views with two physical attempts/provider calls and all usage,
+raw receipts and hashes intact. Completion remains whatever the adapter's
+retained status actually observes. The single added test passes, and its
+pertinent union/pre-prompt group passes **19 tests**. This is transport-injected
+adapter replay, not evidence of real inference, native ordering or v2 capacity
+qualification. No production change was needed for this extra control.
+
+After that control, the host's 23 explicitly staged paths and approved capacity
+commit `d791f4f8300eb3ec4561d7a6202158c14ab3c913` were confirmed disjoint.
+Native `git cherry-pick --no-commit` applied its eight paths without conflict;
+HEAD remains `344b6fcd`. The approved capacity blobs are preserved exactly in
+the index. No temporary commit, overwrite, manifest activation or publication
+was used. The combined cut is frozen for brief review before its single final
+suite; standalone gates 1,700 and 1,712 are retained as prior evidence, not a
+claim about the combined tree. The four documentation-only #173 additions on
+main remain a later native integration step under maintainer coordination.

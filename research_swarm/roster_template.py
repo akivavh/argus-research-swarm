@@ -161,6 +161,8 @@ def render_profile(
     template_id: str,
     slot: Mapping[str, Any],
     topic: str,
+    defaults_version: int = 2,
+    resolved_plan: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a topic-specific profile from capability and tools only."""
 
@@ -177,12 +179,29 @@ def render_profile(
         raise TemplateError("TEMPLATE_TOPIC_SLOTS", "a topic slot must be non-empty")
     slot_id = str(slot["slot_id"])
     steps = _METHOD_STEPS[capability]
-    tools = [str(item) for item in slot.get("required_tools") or _DEFAULT_TOOLS]
+    if type(defaults_version) is not int or defaults_version not in {1, 2}:
+        raise TemplateError("TEMPLATE_INVALID", "unknown profile_defaults_version")
+    if defaults_version == 1:
+        tools = [str(item) for item in slot.get("required_tools") or _DEFAULT_TOOLS]
+    else:
+        from .search_plan import member_plan
+        plan = resolved_plan if resolved_plan is not None else member_plan({"search_plan": {}})
+        if plan.get("effective") not in {None, "x_first", "parallel", "web_first"}:
+            raise TemplateError("TEMPLATE_SEARCH_PLAN", "unknown resolved search plan")
+        defaults = (["XSearch", *_DEFAULT_TOOLS] if plan.get("effective") in {"x_first", "parallel"}
+                    else list(_DEFAULT_TOOLS))
+        allowed = plan.get("allowed_native_tools", defaults)
+        tools = ([str(item) for item in slot["required_tools"]] if "required_tools" in slot
+                 else [name for name in defaults if name in allowed])
     topic_digest = sha256_bytes(text.encode("utf-8"))[:12]
+    identity = ("" if defaults_version == 1 else "-m" + sha256_bytes(canonical_json({
+        "capability": capability, "required_tools": tools, "defaults_version": defaults_version,
+        "template_id": template_id, "slot_id": slot_id, "topic": text,
+    })))
     snapshot: dict[str, Any] = {
         "schema_version": "specialist-profile-snapshot.v1",
-        "profile_id": f"tpl-{_safe_id(template_id)}-{slot_id}-{topic_digest}",
-        "version": "1.0.0",
+        "profile_id": f"tpl-{_safe_id(template_id)}-{slot_id}-{topic_digest}{identity}",
+        "version": "1.0.0" if defaults_version == 1 else "1.1.0",
         "content_sha256": "",
         "domain": text[:180],
         "capability": capability,
@@ -309,6 +328,7 @@ def build_template_document(
         "schema_version": TEMPLATE_SCHEMA,
         "template_id": f"rt-{run_id}",
         "version": "1",
+        "profile_defaults_version": 2,
         "source": {
             "run_id": run_id,
             "seal_sha256": seal_sha256,
@@ -370,7 +390,7 @@ def _budget_axis(budget: Mapping[str, Any], key: str) -> int:
 
 def _tools_of(profile: Mapping[str, Any]) -> list[str]:
     raw = profile.get("required_tools")
-    if not isinstance(raw, list) or not raw:
+    if not isinstance(raw, list):
         return list(_DEFAULT_TOOLS)
     tools: list[str] = []
     for item in raw:
@@ -809,7 +829,7 @@ def plan_template_start(
                 "context_budget does not match the template",
             )
     slot_ids = [str(slot["slot_id"]) for slot in chosen]
-    from .search_plan import normalize_search_plan
+    from .search_plan import member_plan, normalize_search_plan
     applied_search_plan = (normalize_search_plan(document["search_plan"])
                            if "search_plan" in document else normalize_search_plan())
     unknown_plan_slots = set(applied_search_plan["members"]) - {str(slot["slot_id"]) for slot in slots}
@@ -829,7 +849,10 @@ def plan_template_start(
     template_id = str(document["template_id"])
     version = str(document["version"])
     snapshots = [
-        render_profile(template_id=template_id, slot=slot, topic=topic)
+        render_profile(template_id=template_id, slot=slot, topic=topic,
+                       defaults_version=document.get("profile_defaults_version", 1),
+                       resolved_plan=member_plan({"search_plan": applied_search_plan,
+                           "tool_policy": applied_policy}, member_id=str(slot["slot_id"])))
         for slot, topic in zip(chosen, topics)
     ]
     topology = "SINGLE" if len(chosen) == 1 else str(document.get("topology") or "PANEL")
