@@ -1,6 +1,13 @@
 # Issue #275 — proposed 20-lens service validation
 
-Status: proposal only. No live template/profile registration, operator manifest,
+Execution update, 2026-11-03: the single 20-lens service test has now
+completed. [Live result and limitations](live-canary-2026-11-03/README.md) record
+the bindings, native over-estimate acknowledgement, unchanged 20M cutoff,
+all receipts and the valid seal. The
+original proposal below is preserved as the pre-execution plan; its admission
+block was superseded for this one execution by the recorded admission change.
+
+Original proposal status: no live template/profile registration, operator manifest,
 run creation, launch or provider call has occurred for this plan. Isolated
 application, compilation and tests were already authorized. The final adapter
 gate passed and independent re-review addressed all three findings. The later
