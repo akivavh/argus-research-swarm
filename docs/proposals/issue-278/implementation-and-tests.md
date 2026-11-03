@@ -362,7 +362,8 @@ pertinent union/pre-prompt group passes **19 tests**. This is transport-injected
 adapter replay, not evidence of real inference, native ordering or v2 capacity
 qualification. No production change was needed for this extra control.
 
-After that control, the host's 23 explicitly staged paths and approved capacity
+Historical snapshot before combined validation: after that control, the host's
+23 explicitly staged paths and approved capacity
 commit `d791f4f8300eb3ec4561d7a6202158c14ab3c913` were confirmed disjoint.
 Native `git cherry-pick --no-commit` applied its eight paths without conflict;
 HEAD remains `344b6fcd`. The approved capacity blobs are preserved exactly in
@@ -371,3 +372,15 @@ was used. The combined cut is frozen for brief review before its single final
 suite; standalone gates 1,700 and 1,712 are retained as prior evidence, not a
 claim about the combined tree. The four documentation-only #173 additions on
 main remain a later native integration step under maintainer coordination.
+
+Final combined offline validation ran on commit
+`ff4225713474b98e32bbd53f2da760f1b7154113`, tree
+`8620ad1d636bc2eeb3d25eb459eeda1035bf4800`. All 298 physical code/dependency
+hashes still reproduce
+`dc37b5bbf5b910571cb180c4b0d5753d7ee00026db6f630bb18d226cc04a3776`.
+The single combined gate reports `passed: true`, `collected: 1785`, at
+`2026-11-03T08:43:52.198276Z`; the native main merge already incorporated exactly
+the four #173 documents without changing code. This subsequent evidence paragraph
+is documentary metadata only; that gate remains bound to the validated commit
+above, and CI will validate the complete published HEAD. Real-provider acceptance
+remains pending: no live inference, calibration, canary or spending was performed.
