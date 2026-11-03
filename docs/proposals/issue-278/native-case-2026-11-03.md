@@ -35,8 +35,9 @@ ingestion truthfully recorded a CANCELLED parent with no completed claims.
 ## Result at the clean reference revision
 
 The detached worker used clean revision
-`f48957d7806cc2483706781629e402d4341ece88`. Both discovery members' first
-retained research calls were XSearch. The trace-derived call records contain
+`f48957d7806cc2483706781629e402d4341ece88`. Both derived call lists begin with
+XSearch, but both native plan observations are `order_unobservable`: traversal
+order is not substituted for established chronological compliance. The records contain
 19 XSearch, 15 WebSearch and 39 WebFetch calls. Before host follow-up, the
 ledger contained 47 claims: 13 `only_x`, 14 `only_web`, three `x_verified_web`
 and 17 unclassified. The three already verified claims are discovery results;
@@ -145,3 +146,28 @@ The original reference audit still hashes to
 `499f974df2467225f281bf9069ed687a8e9375092f3e7add0b311b46bc8eede3`.
 The original acceptance criteria remain unmet. PR #301 stays draft and the issue
 stays open; no further provider execution or automatic retry follows this result.
+
+## Exact offline reconstruction and phase preparation boundary
+
+The unchanged `scripts/replay_sealed_run.py` reconstructed the original reference
+in an isolated copy, using the catalog-recorded seal as its external anchor.
+All 13 target IDs, text hashes, owners and evidence-packet hashes match, all
+remain `only_x`, and all 70 retained artifact files match their sealed hashes.
+The 311 inventoried files in both original and copy remained unchanged. No
+provider was called. The proof SHA-256 is
+`0ff9c53e79b0d858a0c7694e6bfe4afc2184f9af1e11cb40abed982d142fd173`.
+The replay request equals the archived request; the controller's additional
+empty `local_sources` array explains its sole shape difference.
+
+An isolated catalog-backed phase preparation allocated
+`rs_01M6H9Q5BT9JXJQFGMFF7W1N81` without launching a worker. It stopped before
+dispatch: native graph synchronization rejects a new branch already MERGED
+(`new branch branch:roster-root must begin PENDING`). Creating artificial
+discovery transitions to circumvent that guard was not attempted. A copied
+profile artifact also collided with the native profile archive's canonical
+path; database uniqueness was not bypassed. The preparation record was
+cancelled natively, with zero provider calls and no worker launched. The
+obstacle/provenance report SHA-256 is
+`5979dd94a6c9fd2834cf2b73ab2201ab8c76b62e0e8f9dfc66c322be9dc4c213`.
+This establishes a boundary of that catalog-backed route, not a successful
+live phase replay or a claim that every standalone controller route is impossible.
