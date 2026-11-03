@@ -3,7 +3,7 @@
 Refs #275. Run `rs_01M6GXD5VCVR7XYG84T4YBJ8H7` completed through the real
 `ResearchService.start_research` and detached-worker path, using the isolated
 native candidate. No direct-controller substitute, second run or campaign was
-used. The immutable candidate was opted into only for this execution; the
+used. The pinned candidate was opted into only for this execution; the
 installed/default client and instruction/hook configuration were not changed.
 
 ## Result
@@ -36,7 +36,7 @@ controller completed at `2026-11-03T14:43:24.426123Z`. The final audit finished
 at `2026-11-03T14:45:52.710984Z`. See [evidence.json](evidence.json) for each
 receipt, native audit, captured-file hash and public read-back result.
 
-## Admission and immutable bindings
+## Admission and frozen bindings
 
 The proposed request remains preserved in the original proposal. Its planning
 estimate was 19,201,056 tokens. The live service instead selected one sealed
