@@ -2287,7 +2287,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
         )
         timed_service.supervise(timed_start["run_id"])
         timed_terminal = timed_service.get_research(timed_start["run_id"])
-        assert timed_terminal["state"] == "BLOCKED"
+        assert timed_terminal["state"] == "BLOCKED", timed_terminal
         assert timed_terminal["result"]["failed_branches"][0]["code"] == (
             "TEST_PROVIDER_BARRIER_TIMEOUT"
         )
@@ -2468,11 +2468,62 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
                         report.structured_content["data_base64"]
                     )
                     verified = await session.call_tool("verify_run", {"run_id": run_id})
-                    assert verified.structured_content["valid"] is True
+                    diagnostic_dir = None
+                    diagnostic_root = os.environ.get(
+                        "RESEARCH_SWARM_TEST_RECONNECT_DIAGNOSTICS"
+                    )
+                    if diagnostic_root:
+                        import sqlite3
+
+                        diagnostic_dir = Path(diagnostic_root) / run_id
+                        diagnostic_dir.mkdir(parents=True, exist_ok=False)
+                        diagnostic = {
+                            "verify_run": verified.structured_content,
+                            "get_research": final.structured_content,
+                            "snapshot_after_verify_non_atomic": True,
+                        }
+                        try:
+                            database = (archive_root / "catalog.sqlite").resolve()
+                            with contextlib.closing(
+                                sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
+                            ) as connection:
+                                connection.row_factory = sqlite3.Row
+                                row = connection.execute(
+                                    "SELECT * FROM runs WHERE run_id = ?", (run_id,)
+                                ).fetchone()
+                                diagnostic["catalog_row"] = dict(row) if row else None
+                            source = archive_root / "runs" / run_id
+                            snapshot = diagnostic_dir / "run-before-tamper"
+                            if snapshot.resolve().is_relative_to(source.resolve()):
+                                raise ValueError("diagnostic snapshot must be outside run")
+                            shutil.copytree(source, snapshot)
+                            diagnostic["snapshot_files"] = [
+                                {
+                                    "path": path.relative_to(snapshot).as_posix(),
+                                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                                    "bytes": path.stat().st_size,
+                                }
+                                for path in sorted(snapshot.rglob("*"))
+                                if path.is_file()
+                            ]
+                        except (OSError, sqlite3.Error, ValueError) as capture_error:
+                            diagnostic["capture_error"] = repr(capture_error)
+                        (diagnostic_dir / "before-assert.json").write_text(
+                            json.dumps(diagnostic, indent=2, default=str) + "\n",
+                            encoding="utf-8",
+                        )
+                    assert verified.structured_content["valid"] is True, (
+                        verified.structured_content
+                    )
                     report_path = archive_root / "runs" / run_id / "final" / "report.md"
                     retained = report_path.read_bytes()
                     report_path.write_bytes(retained + b"\npost-seal tamper\n")
                     tampered = await session.call_tool("verify_run", {"run_id": run_id})
+                    if diagnostic_dir is not None:
+                        (diagnostic_dir / "after-tamper.json").write_text(
+                            json.dumps(tampered.structured_content, indent=2) + "\n",
+                            encoding="utf-8",
+                        )
                     assert tampered.is_error is False
                     assert tampered.structured_content["valid"] is False
                     assert any(
