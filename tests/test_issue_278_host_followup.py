@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from research_swarm.controller import ResearchController
+from research_swarm.controller import EMPTY_LENS_ATTEMPT_CAP, ResearchController
 from research_swarm.provider import ScriptedProvider, _build_prompt
 from research_swarm.retention import RetentionStore
 from research_swarm.roster import build_roster
@@ -123,7 +123,9 @@ def test_operational_outcome_requires_actual_qualifying_packets_on_the_original_
             changed=mode == "changed", wrong_quote=mode == "wrong_quote",
             url="https://fxtwitter.com/argus/status/44" if mode == "mirror" else None,
             relation="contradicts" if mode == "refute" else "supports")
-    result, provider, _ = execute_host(tmp_path, response, count=1)
+    # An omitted target alongside one addressed target is a partial pass;
+    # a completely empty host turn exercises recovery in the tests below.
+    result, provider, _ = execute_host(tmp_path, response, count=2 if mode == "omit" else 1)
     assert len(provider.invocations) == 2
     host = provider.invocations[1]
     target = next(iter(host.target_claim_text_sha256))
@@ -143,3 +145,55 @@ def test_checkpoint_replay_does_not_rescan_or_dispatch_a_second_host_pass(tmp_pa
     assert len(provider.invocations) == 2
     assert restored.evidence == before
     assert restored.telemetry["web_followup"] == result.telemetry["web_followup"]
+
+
+@pytest.mark.parametrize("stop_reason", ["in_progress", "tooling", "completed"])
+def test_empty_host_turn_resumes_same_batch_before_it_can_be_completed(tmp_path, stop_reason):
+    """Replay the real zero-tool host shape; a plan is not a finished pass."""
+    seen = []
+
+    def response(bound):
+        seen.append(bound)
+        if len(seen) == 1:
+            return {"output": output(summary="Starting primary-web verification of the target claims.",
+                                     stop_reason=stop_reason),
+                    "tool_names": [], "num_turns": 1, "usage": {"total_tokens": 23}}
+        return web_response(bound)
+
+    result, provider, _ = execute_host(tmp_path, response)
+    hosts = [bound for bound in provider.invocations if bound.phase_purpose == "web_followup"]
+    assert len(hosts) == 2
+    first, resumed = hosts
+    assert first.target_claim_text_sha256 == resumed.target_claim_text_sha256
+    assert first.branch["branch_id"] == resumed.branch["branch_id"]
+    assert first.session_id == resumed.session_id and resumed.resume
+    assert resumed.contract_retry_code == "INITIAL_PHASE_EMPTY"
+    assert "WebSearch" in resumed.retry_instruction and "XSearch" not in resumed.retry_instruction
+    failed = next(a for a in result.attempts if a.attempt_id == first.attempt_id)
+    assert failed.status == "FAILED" and failed.outcome["code"] == "INITIAL_PHASE_EMPTY"
+    assert all(t["outcome"] == "supported_web"
+               for t in result.telemetry["web_followup"]["targets"].values())
+    assert len([bound for bound in provider.invocations if bound.phase_purpose == "discovery"]) == 1
+
+
+def test_exhausted_empty_host_batches_keep_their_targets_and_existing_retry_cap(tmp_path):
+    def empty(bound):
+        return {"output": output(summary="Starting primary-web verification.", stop_reason="tooling"),
+                "tool_names": [], "num_turns": 1, "usage": {"total_tokens": 23}}
+
+    result, provider, _ = execute_host(tmp_path, empty, members=("lens", "other"), count=1)
+    hosts = [bound for bound in provider.invocations if bound.phase_purpose == "web_followup"]
+    assert len(hosts) == 2 * EMPTY_LENS_ATTEMPT_CAP
+    batches = result.telemetry["web_followup"]["branches"]
+    for branch_id, batch in batches.items():
+        attempts = [bound for bound in hosts if bound.branch["branch_id"] == branch_id]
+        assert len(attempts) == EMPTY_LENS_ATTEMPT_CAP
+        assert all(set(bound.target_claim_text_sha256) == set(batch["claim_ids"]) for bound in attempts)
+        assert all(bound.member_id == batch["member_id"] for bound in attempts)
+        assert all(not str(bound.retry_instruction or "").startswith("Reassigned mission:") for bound in attempts)
+    host_ids = {bound.attempt_id for bound in hosts}
+    assert all(a.status == "FAILED" and a.outcome["code"] == "INITIAL_PHASE_EMPTY"
+               for a in result.attempts if a.attempt_id in host_ids)
+    assert not any(t["outcome"] == "supported_web"
+                   for t in result.telemetry["web_followup"]["targets"].values())
+    assert len([bound for bound in provider.invocations if bound.phase_purpose == "discovery"]) == 2

@@ -3089,14 +3089,15 @@ class ResearchController:
     ) -> bool:
         """True when this branch may retry an INITIAL_PHASE_EMPTY attempt.
 
-        CLIENT_SELECTED retries every roster member. LEGACY_DYNAMIC retries
+        Host follow-up retries the same finite target batch. CLIENT_SELECTED
+        retries every roster member. LEGACY_DYNAMIC retries
         the branches the controller grew itself: a branch born mid-run from a
         worker proposal (AUTO) is exactly as entitled to a second turn as a
         roster lens, and its first empty turn is a stumble, not a verdict.
         The principal keeps its fail-closed behaviour.
         """
 
-        if phase_purpose(branch.branch_id) != "discovery":
+        if phase_purpose(branch.branch_id) not in {"discovery", "web_followup"}:
             return False
         plan = (result.telemetry.get("search_plan") or {}).get("declared") or {}
         if plan.get("default") in {"x_first", "parallel"}:
@@ -3636,6 +3637,11 @@ class ResearchController:
         if reassigned_attempt:
             retry_step = instruction
             retryable = False
+        elif phase_purpose(branch.branch_id) == "web_followup":
+            # Retry the same frozen target batch with the existing empty-turn
+            # allowance; a different member cannot inherit these target IDs.
+            retry_step = self._empty_lens_strategy_step(result, branch, receipt)
+            retryable = self._empty_retry_applies(result, branch) and contract_misses < cap
         elif (
             contract_misses == cap - 1
             and not self._repeat_plan_needs_sibling(result, branch, attempt, receipt)
@@ -4001,7 +4007,7 @@ class ResearchController:
                     "attempted_calls": {name: sum(row["attempted_calls"][name] for row in rows)
                                         for name in ("XSearch", "WebSearch", "WebFetch")},
                 }
-        if phase_purpose(branch.branch_id) != "web_followup" and self._attempt_is_incomplete(
+        if self._attempt_is_incomplete(
             output, receipt, assigned_local_documents=assigned_local_documents
         ):
             self._fail_initial_phase_empty(
@@ -5057,6 +5063,12 @@ class ResearchController:
     def _plan_retry_tool(result: ControllerResult, branch: DynamicBranch) -> str | None:
         binding = result.roster_bindings.get(branch.branch_id) or {}
         member_id = str(binding.get("member_id") or "principal")
+        if phase_purpose(branch.branch_id) == "web_followup":
+            allowed = resolve_allowed_native_tools(
+                TOOL_CONTRACT_WEB, result.request.get("tool_policy"), member_id=member_id,
+            )
+            permitted = {"WebSearch", "WebFetch"} if allowed is None else set(allowed)
+            return next((tool for tool in ("WebSearch", "WebFetch") if tool in permitted), "none")
         resolved = ((result.telemetry.get("search_plan") or {}).get("resolved") or {}).get(member_id) or {}
         mode = resolved.get("effective")
         if mode == "web_first":

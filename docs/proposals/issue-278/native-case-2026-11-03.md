@@ -1,0 +1,110 @@
+# Native default-path case and empty-host regression
+
+Refs #278 and PR #301. The result below is negative evidence, retained without
+changing its acceptance criteria or replacing its inputs with another topic.
+
+## Execution and admission history
+
+The question concerns the official Grok Build/xAI capabilities and release
+evidence Argus can rely on for X-first discovery and primary-web follow-up.
+The real [release post](https://x.com/SpaceXSI/status/1991284813727474073), its
+[official release page](https://x.ai/news/grok-4-1-fast), the current primary
+documentation targets and exact per-member queries were frozen before dispatch.
+Official X oEmbed confirmed the original post ID, publisher, dated text and link.
+Two existing profiles were pinned: `source-first-primary` and
+`source-first-community`, both version `1.0.0`. The provider remained
+`grok-4.6`, with the same isolated native candidate and zero proposal budget.
+
+The initial service run, `rs_01M6H25T3TP4GSV7FQQY6SMCZ4`, omitted the required
+explicit token budget and consequently sealed the native default. This was an
+operator admission error. Native cancellation terminated both in-flight attempts;
+the original request and history remain unchanged. Its 47-file archive is valid,
+sealed and MATCHED, digest
+`f056e6b90bb1217d535716919b647d31c82aaa9acfbc245f51a36e5785bf5eea`.
+All nine indexed artifacts were fully read back and hash-matched. With no
+authoritative provider receipts, its consumption is unknown; the observed meter
+value is not evidence of zero cost. It establishes no functional verdict.
+
+One native continuation was authorized to correct that admission error:
+`rs_01M6H2RHFHGBBBBT07GBR5WAM6`, with the cancelled run as `continuation_of`.
+Its normalized request was checked before dispatch and read back afterwards:
+the explicit budget was the only changed request field. The roster, queries,
+lead, model, candidate and original frozen oracles were preserved. Native prior
+ingestion truthfully recorded a CANCELLED parent with no completed claims.
+
+## Result at the clean reference revision
+
+The detached worker used clean revision
+`f48957d7806cc2483706781629e402d4341ece88`. Both discovery members' first
+retained research calls were XSearch. The trace-derived call records contain
+19 XSearch, 15 WebSearch and 39 WebFetch calls. Before host follow-up, the
+ledger contained 47 claims: 13 `only_x`, 14 `only_web`, three `x_verified_web`
+and 17 unclassified. The three already verified claims are discovery results;
+they do not demonstrate successful host follow-up.
+
+The frozen host manifest selected all 13 X-only claims, in two per-member
+batches of seven and six. Every target ID and text hash in each actual prompt
+matched its manifest entry and objective table. Both commands allowed
+WebSearch/WebFetch and denied XSearch. Their system/prompt first instruction
+explicitly suspended discovery obligations and required WebSearch before JSON.
+The captured metadata does not establish why the model chose to stop.
+
+Both native stdout envelopes ended after one turn with zero tool calls, empty
+sources/claims/gaps/coverage, and worker stop reasons `tooling` or `in_progress`.
+Their summaries announced future searches. The controller accepted both attempts
+as COMPLETED and marked all 13 targets `target_omitted`. No target gained new web
+evidence. This is an accepted premature termination, rather than an observed loss
+of IDs during evidence merge. The case does not meet its original criteria.
+
+All four physical receipts were MCP_READY with clear native current-turn audits.
+The continuation recorded 2,163,742 tokens, including 47,274 in the empty host
+attempts. That is not a complete expected host-cost estimate, and the combined
+cost with its cancelled parent remains unknown. The admission estimate retained
+`projected_total=null`, `projection_complete=false` and
+`host_cost_unmeasured=true`; no campaign reservation or override was used.
+
+The continuation archive is valid, sealed and MATCHED, with 311 checked files:
+`d67af055e6c2eb7843bc329a426271e64698efbe73f62dbee6fe541da8c8f6ad`.
+All 126 indexed artifacts were fully paged and hash-matched against their index
+and local bytes. The original negative audit is preserved at SHA-256
+`499f974df2467225f281bf9069ed687a8e9375092f3e7add0b311b46bc8eede3`.
+
+## Trace reconciliation
+
+Two original auditor checks compared raw trace call dictionaries directly with
+receipts enriched later by the host. The differences were exactly
+`artifact_sha256`, `artifact_source_id`, `artifact_payload_kind` and
+`raw_http_response_verified`, added by the provider's existing retention path.
+All 73 ordered core call records match, including IDs, names, argument/result
+hashes, statuses and timing fields. All 35 added payload hashes match indexed
+files already read back in full. This checks the records and bytes, rather than
+inferring agreement from equal counters. The original audit is unchanged; the
+separate reconciled audit has SHA-256
+`65908f38786c70445f21d858c8dfe07fb0ebe227c8f1daac36413e5be1554d7e`.
+Its functional verdict remains negative.
+
+## Minimal correction and verification
+
+The controller explicitly excluded `web_followup` from the existing empty-output
+staging guard and empty-turn retry eligibility. The same classifier already
+recognizes both captured output shapes as unfinished. Reuse that classifier,
+the bounded retry allowance and execute-now/same-session recovery. Retry the
+same target batch, select its permitted web tool, and never reassign these target
+IDs to another member. The frozen manifest is not rescanned. This closes the
+code exemption without introducing another retry framework or changing prompts.
+The existing [mechanisms and alternatives](evidence-and-alternatives.md) remain
+the basis for that choice.
+
+Regression tests were written and observed failing before the controller change.
+They check recovery of zero-tool host turns, identical batch/claim identity and
+the first same-session resume, web-only retry instructions, bounded exhaustion
+without reassignment, and no repeated discovery pass. The pre-existing omission
+case now omits one target beside an addressed target, preserving its distinction
+from a completely empty batch. All 230 issue-specific tests pass. The complete
+`scripts/verify_gate.py` passed with 1,789 collected tests at
+`2026-11-03T16:42:44.573549Z` (gate receipt SHA-256
+`d6485c8ae5a07a823c0f13ce197048e5425ba5ae513733fd64fd0822e8edb3d7`).
+The existing classifier was also replayed directly against both captured native
+output/receipt pairs, with zero provider calls, and recognized both as unfinished.
+Any material real recheck is recorded separately; the negative native case is
+not overwritten by the correction.

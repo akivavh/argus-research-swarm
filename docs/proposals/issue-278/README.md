@@ -1,16 +1,13 @@
 # Issue #278: reviewable implementation proposal
 
-Status: slices 1–2 implemented and reviewed on 2026-11-03 against
-`origin/main` at `b672280dba314234397560758fb1db23faaf872d`, after approval of
-the initial proposal based on `8168df2`. The reviewed local integration at
-`344b6fcd8da21628916b804753eacab6f74dbacd` also includes the approved #275
-readiness/retention contract. Slice 3 now implements finite host follow-up,
-target history and published-subset metrics in a separate uncommitted offline
-cut. The separately reviewed capacity/defaults commit `d791f4f8` is now applied
-locally without committing, for combined verification. No real provider call,
-live canary/configuration, profile registry change or publication is part of
-this slice. [Issue #278](https://github.com/akivavh/argus-research-swarm/issues/278)
-was read with its comments; it had no comments at inspection time.
+Status, 2026-11-03: the integrated implementation at `f48957d` completed a
+real native service case. Discovery followed the default X-first plan, but
+both host batches returned unfinished empty outputs that the controller
+accepted as completed. The case therefore failed its original acceptance
+criteria. A correction reuses the existing bounded empty-turn recovery on
+the same frozen host batch. PR #301 remains draft pending complete validation
+and a justified real check of that correction. See the
+[native case and retained negative evidence](native-case-2026-11-03.md).
 
 **End condition for the future implementation:** a new run seals a search plan
 per run/member, follows it in discovery and bounded retries, follows eligible
@@ -46,6 +43,7 @@ A verifier verdict or an HTTP fetch alone is insufficient evidence.
 3. [Host web follow-up and accounting](host-followup.md).
 4. [Files and tests to change, red first](implementation-and-tests.md).
 5. [Future acceptance and comparable canaries](acceptance-and-canary.md).
+6. [Native case, empty-host regression and validation](native-case-2026-11-03.md).
 
 ## Scope and evidence limits
 
