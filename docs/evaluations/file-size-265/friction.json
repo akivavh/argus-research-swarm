@@ -1,0 +1,40 @@
+{
+  "schema": "argus-file-size-friction-observation.v1",
+  "native_output_observed_at": "2026-11-02T20:32:47.240Z",
+  "original_stdout_sha256": "ca2afdf0c785d8aa69f9ff41c3e8a650fd0980f81c667ecc2c5aeb0005e04136",
+  "projection": "Selected previously retained native count output; private session paths and contents omitted. Original sample is unchanged, not rerun.",
+  "selection_limits": "Convenience sample of available project subagent sessions from that date, including retrospective review packets; excludes older main-session file and earlier sessions. No causal attribution or complete failure detection.",
+  "observation": {
+    "date": "2026-11-02",
+    "project_session_files": 11,
+    "bytes_queried": 27784068,
+    "counts": {
+      "controller": {
+        "explicit_read_calls": 35,
+        "range_or_prefix_calls": 34,
+        "subsequent_read_calls_same_chat": 28,
+        "patch_calls": 8
+      },
+      "provider": {
+        "explicit_read_calls": 28,
+        "range_or_prefix_calls": 23,
+        "subsequent_read_calls_same_chat": 23,
+        "patch_calls": 7
+      },
+      "service": {
+        "explicit_read_calls": 33,
+        "range_or_prefix_calls": 32,
+        "subsequent_read_calls_same_chat": 26,
+        "patch_calls": 4
+      },
+      "catalog": {
+        "explicit_read_calls": 21,
+        "range_or_prefix_calls": 20,
+        "subsequent_read_calls_same_chat": 17,
+        "patch_calls": 2
+      },
+      "live_campaign": {}
+    },
+    "limits": "Conservative textual classification of literal source-read and patch calls only; searches, variable-held paths, other tools, chained-command attribution, absent earlier sessions and causal friction are not established. Repeated bounded reads are required by repository policy and are not themselves harm."
+  }
+}
