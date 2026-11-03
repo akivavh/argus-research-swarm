@@ -1,0 +1,22 @@
+import json,os,pathlib
+import research_swarm.client_catalog as module
+snapshot=pathlib.Path(os.environ['ORACLE_SNAPSHOT_ROOT']).resolve()
+state=pathlib.Path(os.environ['ORACLE_STATE_ROOT']).resolve()
+source=pathlib.Path(module.__file__).resolve()
+assert source.is_relative_to(snapshot),str(source)
+catalog=module.ClientCatalog(state/'catalog')
+question='Which public rules govern an AI agent in a ranked card-game match?'
+specs={'source-first-question':{'as_of':'2026-10-14','scope':'ranked matches'},'capability-audit':{'tool':'Tabletop Simulator','current_usage':'solo hotseat','as_of':'2026-10-14'},'option-comparison':{'options':'Dragon Shield and Ultimate Guard','purpose':'store a sleeved deck','as_of':'2026-10-14'}}
+markers=('MCP registry','modelcontextprotocol','PyPI','server.json','Grok Build','Grok CLI','grok mcp','uv tool','pipx','publishing flow','registry docs','Python MCP','installer')
+observations={}
+for preset,inputs in specs.items():
+    expanded=catalog.expand_preset(preset,question=question,owner_inputs=inputs,selecting_client={'client_kind':'CLI','client_name':'offline-oracle'})
+    queries=[str(q) for m in expanded['roster']['members'] for q in m['starter_queries']]
+    found=sorted({marker for marker in markers if any(marker.casefold() in q.casefold() for q in queries)})
+    observations[preset]={'off_topic_markers':found,'query_count':len(queries),'question_present':any('card-game' in q for q in queries)}
+domain=catalog.get_preset('everyday-decision')['preset']
+original_domain_queries=[q for m in domain['members'] for q in m['starter_queries']]
+explicit=catalog.expand_preset('everyday-decision',question='Choose a currently purchasable laptop with a stated budget.',per_case=True,selecting_client={'client_kind':'CLI','client_name':'offline-oracle'})
+after_domain_queries=[q for m in explicit['roster']['members'] for q in m['starter_queries']]
+controls={'specialized_preset_keeps_an_explicit_seed':any(q in after_domain_queries for q in original_domain_queries),'specialized_preset_snapshot_not_mutated':catalog.get_preset('everyday-decision')['preset']['content_sha256']==domain['content_sha256']}
+print(json.dumps({'source':str(source),'condition':'Expand all three general presets with an unrelated ranked card-game question','observed':observations,'primary_matches_expected':all(not v['off_topic_markers'] and v['question_present'] for v in observations.values()),'countercontrols':controls,'countercontrols_pass':all(controls.values())}))

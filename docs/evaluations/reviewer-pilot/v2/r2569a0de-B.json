@@ -1,0 +1,265 @@
+{
+  "original_final_text_sha256": "8aebee4d6f7ea51bb1e18f24b968d67de92e5ea575554b1adee1b90609dbd97e",
+  "normalization": "Only the case-root local prefix is replaced by ${CASE_ROOT}. No findings or audit entries removed. Native tool output bodies are indexed by original-byte receipts rather than republished source dumps.",
+  "reviewer_output": {
+    "case_id": "r2569a0de",
+    "arm": "B",
+    "status": "COMPLETE_STATIC_REVIEW",
+    "findings": [
+      {
+        "priority": "P2",
+        "file": "research_swarm/grok_isolation.py",
+        "changed_lines": [
+          1090,
+          1091
+        ],
+        "title": "El directorio predeterminado colisiona entre checkouts que usan el mismo intérprete",
+        "trigger": "Dos checkouts de Argus usan el mismo ejecutable Python y la misma raíz de datos, sin RESEARCH_SWARM_GROK_ISOLATION_ROOT explícito.",
+        "observable_incorrect_result": "El primer checkout sella config.toml. El segundo selecciona exactamente el mismo directorio, pero genera un PYTHONPATH diferente; _write_once rechaza la configuración y bloquea el proveedor con BLOCKED_PROVIDER_ISOLATION.",
+        "evidence": [
+          "Observación: interpreter_isolation_token, líneas 1056–1061, calcula la identidad únicamente desde la ruta del intérprete.",
+          "Observación: default_isolation_root, líneas 1089–1091, combina esa identidad con la raíz de datos; no incorpora el checkout.",
+          "Observación: _sterile_config_text, líneas 157–177, incorpora tanto sys.executable como la raíz de __file__ mediante PYTHONPATH.",
+          "Observación: _write_once, líneas 432–440, rechaza cualquier diferencia respecto del archivo sellado existente.",
+          "El mensaje existente de las líneas 425–428 exige directorios separados para cada intérprete y checkout."
+        ],
+        "refutation_check": "Una raíz explícita distinta o distintos intérpretes evitan la colisión. No existe en las líneas inspeccionadas una separación adicional por checkout para la ruta predeterminada.",
+        "viable_repair": "Incluir la identidad del checkout en la clave del directorio predeterminado, junto con la del intérprete, conservando intacta la comprobación del sello.",
+        "certainty": "Inferencia directa del flujo inspeccionado; no se ejecutó una reproducción."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/grok_isolation.py",
+        "changed_lines": [
+          1098,
+          1099
+        ],
+        "title": "La nueva validación de credenciales predeterminadas acepta enlaces simbólicos",
+        "trigger": "~/.grok/auth.json es un enlace simbólico o reparse point que resuelve a un archivo regular, y RESEARCH_SWARM_GROK_AUTH_PATH está ausente.",
+        "observable_incorrect_result": "credential_is_regular_file devuelve verdadero y tanto intake como doctor aceptan automáticamente la referencia, aunque el contrato de la función exige un archivo regular sin reparse point.",
+        "evidence": [
+          "Observación: la línea 1098 resuelve el enlace antes de inspeccionar sus metadatos.",
+          "Observación: lstat, is_symlink y st_file_attributes de las líneas 1099–1106 inspeccionan el destino resuelto; pierden la identidad del enlace original.",
+          "Observación: require_isolation_config, líneas 247–258, usa ese resultado para publicar la credencial predeterminada.",
+          "Observación: _diagnose_auth_reference, líneas 1166–1173, utiliza el mismo resultado para informar éxito.",
+          "La preparación posterior, líneas 515–519, también resuelve la referencia antes de _require_regular y no recupera esta comprobación."
+        ],
+        "refutation_check": "Un enlace roto se rechaza y un archivo regular funciona. La validación explícita anterior presenta el mismo patrón, pero eso no corrige la nueva aceptación automática cuando la variable estaba ausente.",
+        "viable_repair": "Inspeccionar con lstat la ruta expandida antes de resolve y rechazar su condición de enlace o reparse point; después comprobar que el destino permitido es un archivo regular.",
+        "certainty": "Inferencia directa de las operaciones de Path inspeccionadas; no se ejecutó una reproducción ni se presume exposición de credenciales."
+      }
+    ],
+    "preexisting_or_nits": [
+      {
+        "type": "preexisting",
+        "file": "research_swarm/grok_isolation.py",
+        "lines": [
+          1181,
+          1201
+        ],
+        "description": "La rama de credenciales explícitas ya resolvía enlaces antes de comprobar sus metadatos. Se distingue del hallazgo sobre la nueva ruta predeterminada."
+      }
+    ],
+    "insufficient_context": [],
+    "validation_limits": "Revisión estática de una sola pasada. No se ejecutaron aplicación, pruebas, proveedores ni reproducciones; no se usó una suite verde como evidencia.",
+    "commands_and_files": {
+      "terminal_workdir_for_every_command": "${CASE_ROOT}",
+      "login_for_every_terminal_command": false,
+      "commands_in_order": [
+        "Get-ChildItem -LiteralPath . -Force | Select-Object Name,Mode,Length | ConvertTo-Json -Compress",
+        "Get-Content -LiteralPath diff.patch -TotalCount 500",
+        "python -c \"import json; p=json.load(open('packet-manifest.json',encoding='utf-8')); print('keys=',list(p)); print('context_files=',json.dumps(p.get('context_files'),ensure_ascii=False)[:14000])\"",
+        "rg -n -C 4 'require_isolation_config|RESEARCH_SWARM_GROK_ISOLATION_ROOT|RESEARCH_SWARM_GROK_AUTH_PATH|default_isolation_root|credential_is_regular_file' snapshot/research_swarm/intake.py snapshot/research_swarm/grok_isolation.py snapshot/research_swarm/service.py snapshot/research_swarm/provider.py snapshot/research_swarm/cli.py snapshot/research_swarm/mcp_server.py",
+        "python -c \"import json; p=json.load(open('packet-manifest.json',encoding='utf-8')); print('context_policy=',p.get('context_policy')); fs=[x for x in p['context_files'] if any(s in x['path'].lower() for s in ['isolation','intake','doctor','readme','contract','handoff','roadmap','decision'])]; print(json.dumps(fs,ensure_ascii=False)[:18000])\"",
+        "rg -n -C 8 'def prepare_isolated_grok|auth_path|def _build_config|PYTHONPATH|sys.executable|seal|def _ensure' snapshot/research_swarm/grok_isolation.py | Select-Object -First 480",
+        "rg -n -C 5 'RESEARCH_SWARM_ROOT|XDG_DATA_HOME|LOCALAPPDATA|diagnose_operator_isolation|normalize_start|normalize_research' snapshot/research_swarm/service.py snapshot/research_swarm/cli.py snapshot/research_swarm/intake.py snapshot/research_swarm/mcp_server.py | Select-Object -First 300",
+        "python -c \"from pathlib import Path; p=Path('snapshot/research_swarm/provider.py'); lines=p.read_text(encoding='utf-8').splitlines(); a,b=1890,1990; print('\\n'.join(f'{i+1}: {lines[i]}' for i in range(a-1,min(b,len(lines)))))\"",
+        "python -c \"from pathlib import Path; p=Path('snapshot/research_swarm/grok_isolation.py'); ls=p.read_text(encoding='utf-8').splitlines(); ranges=[(1,48),(255,350),(458,525),(1045,1128)]; print('\\n'.join(f'{i+1}: {ls[i]}' for a,b in ranges for i in range(a-1,min(b,len(ls)))))\"",
+        "rg -n -C 5 'normalize_request|normalize_intake|require_isolation_config|normalize_research_request|prepare_isolated_grok|isolation_root' snapshot/research_swarm/service.py snapshot/research_swarm/live_campaign.py snapshot/research_swarm/live_execution.py snapshot/scripts | Select-Object -First 450",
+        "python -c \"from pathlib import Path; p=Path('snapshot/research_swarm/intake.py'); ls=p.read_text(encoding='utf-8').splitlines(); a,b=370,490; print('\\n'.join(f'{i+1}: {ls[i]}' for i in range(a-1,min(b,len(ls)))))\"",
+        "rg -n -C 6 'from .intake|IntakeError|parse_request|normalize_start_request|normalize_start|parse_start|build_intake' snapshot/research_swarm/service.py snapshot/research_swarm/mcp_server.py snapshot/research_swarm/cli.py | Select-Object -First 250",
+        "python -c \"from pathlib import Path; p=Path('snapshot/research_swarm/grok_isolation.py'); ls=p.read_text(encoding='utf-8').splitlines(); a,b=351,395; print('\\n'.join(f'{i+1}: {ls[i]}' for i in range(a-1,min(b,len(ls)))))\""
+      ],
+      "paths_relative_to_workdir": [
+        ".",
+        "diff.patch",
+        "packet-manifest.json",
+        "snapshot/research_swarm/grok_isolation.py",
+        "snapshot/research_swarm/intake.py",
+        "snapshot/research_swarm/provider.py",
+        "snapshot/research_swarm/service.py",
+        "snapshot/research_swarm/cli.py",
+        "snapshot/research_swarm/mcp_server.py",
+        "snapshot/research_swarm/live_campaign.py",
+        "snapshot/research_swarm/live_execution.py",
+        "snapshot/scripts"
+      ],
+      "metadata_only": "Se consultaron context_files y context_policy del manifiesto, sin abrir los restantes archivos enumerados.",
+      "clock_calls": [
+        {
+          "tool": "clock.curr_time",
+          "purpose": "inicio",
+          "result": "2026-11-02 21:30:48 UTC"
+        },
+        {
+          "tool": "clock.curr_time",
+          "purpose": "reanudación y cierre",
+          "result": "2026-11-02 22:38:35 UTC"
+        }
+      ]
+    },
+    "started_at_utc": "2026-11-02T21:30:48Z",
+    "pause_resume": {
+      "paused_at_utc": "2026-11-02T21:32:37.855Z",
+      "pause_source": "Pausa humana comunicada por el coordinador.",
+      "resumed_at_utc": "2026-11-02T22:38:35Z",
+      "resume_precision": "Hora del único reloj consultado tras recibir la orden de continuar; hora exacta de recepción N/D.",
+      "after_resume": "Solo se consultó el reloj y se redactó el informe utilizando el contexto ya leído."
+    },
+    "finished_at_utc": "2026-11-02T22:38:35Z",
+    "scope_deviations": [],
+    "model": "N/D",
+    "effort": "N/D",
+    "usage": "N/D"
+  },
+  "runtime_log_metadata": {
+    "model_effort": [
+      {
+        "model": "gpt-6.1-sol",
+        "effort": "xhigh"
+      }
+    ],
+    "thread_token_usage": {
+      "input_tokens": 392921,
+      "cached_input_tokens": 307072,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 5522,
+      "reasoning_output_tokens": 1423,
+      "total_tokens": 398443
+    },
+    "money": "N/D",
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-02T21:30:43.671Z",
+        "type": "task_started",
+        "started_at": 1793655043
+      },
+      {
+        "timestamp": "2026-11-02T21:32:37.855Z",
+        "type": "turn_aborted",
+        "started_at": 1793655043,
+        "completed_at": 1793655157,
+        "duration_ms": 114501
+      },
+      {
+        "timestamp": "2026-11-02T22:38:03.052Z",
+        "type": "task_started",
+        "started_at": 1793659083
+      },
+      {
+        "timestamp": "2026-11-02T22:40:00.759Z",
+        "type": "task_complete",
+        "started_at": 1793659083,
+        "completed_at": 1793659200,
+        "duration_ms": 117707,
+        "time_to_first_token_ms": 29631
+      }
+    ],
+    "queue_duration": "N/D; native task timestamps do not independently establish dispatch/queue latency"
+  },
+  "native_tool_invocations": [
+    {
+      "timestamp": "2026-11-02T21:30:48.402Z",
+      "type": "custom_tool_call",
+      "call_id": "call_0f593df97c8d45169e35168bbf3cd3c9",
+      "name": "exec",
+      "input": "const t = await tools.clock__curr_time({});\ntext(t);\nconst r = await tools.exec_command({cmd:\"Get-ChildItem -LiteralPath . -Force | Select-Object Name,Mode,Length | ConvertTo-Json -Compress\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:2000});\ntext(r.output);\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:31:15.819Z",
+      "type": "custom_tool_call",
+      "call_id": "call_f634cbff10b740f5ba2c1d29086b3e34",
+      "name": "exec",
+      "input": "const results = await Promise.all([\ntools.exec_command({cmd:\"Get-Content -LiteralPath diff.patch -TotalCount 500\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:11000}),\ntools.exec_command({cmd:\"python -c \\\"import json; p=json.load(open('packet-manifest.json',encoding='utf-8')); print('keys=',list(p)); print('context_files=',json.dumps(p.get('context_files'),ensure_ascii=False)[:14000])\\\"\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:5000})\n]); for (let i=0;i<results.length;i++){text({i,output:results[i].output});}\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:31:29.995Z",
+      "type": "custom_tool_call",
+      "call_id": "call_6f99bfea93ef4d9e809fc427ae6911ae",
+      "name": "exec",
+      "input": "const rs = await Promise.all([\ntools.exec_command({cmd:\"rg -n -C 4 'require_isolation_config|RESEARCH_SWARM_GROK_ISOLATION_ROOT|RESEARCH_SWARM_GROK_AUTH_PATH|default_isolation_root|credential_is_regular_file' snapshot/research_swarm/intake.py snapshot/research_swarm/grok_isolation.py snapshot/research_swarm/service.py snapshot/research_swarm/provider.py snapshot/research_swarm/cli.py snapshot/research_swarm/mcp_server.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:10000}),\ntools.exec_command({cmd:\"python -c \\\"import json; p=json.load(open('packet-manifest.json',encoding='utf-8')); print('context_policy=',p.get('context_policy')); fs=[x for x in p['context_files'] if any(s in x['path'].lower() for s in ['isolation','intake','doctor','readme','contract','handoff','roadmap','decision'])]; print(json.dumps(fs,ensure_ascii=False)[:18000])\\\"\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:6000})\n]); for(let i=0;i<rs.length;i++)text({i,output:rs[i].output});\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:31:53.625Z",
+      "type": "custom_tool_call",
+      "call_id": "call_c686e1f4ebb8460ab6b977249581882a",
+      "name": "exec",
+      "input": "const rs = await Promise.all([\ntools.exec_command({cmd:\"rg -n -C 8 'def prepare_isolated_grok|auth_path|def _build_config|PYTHONPATH|sys.executable|seal|def _ensure' snapshot/research_swarm/grok_isolation.py | Select-Object -First 480\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:12000}),\ntools.exec_command({cmd:\"rg -n -C 5 'RESEARCH_SWARM_ROOT|XDG_DATA_HOME|LOCALAPPDATA|diagnose_operator_isolation|normalize_start|normalize_research' snapshot/research_swarm/service.py snapshot/research_swarm/cli.py snapshot/research_swarm/intake.py snapshot/research_swarm/mcp_server.py | Select-Object -First 300\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:7000}),\ntools.exec_command({cmd:\"python -c \\\"from pathlib import Path; p=Path('snapshot/research_swarm/provider.py'); lines=p.read_text(encoding='utf-8').splitlines(); a,b=1890,1990; print('\\\\n'.join(f'{i+1}: {lines[i]}' for i in range(a-1,min(b,len(lines)))))\\\"\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:4000})\n]);for(let i=0;i<rs.length;i++)text({i,output:rs[i].output});\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:32:14.052Z",
+      "type": "custom_tool_call",
+      "call_id": "call_f3a5833b825c45ae874fc8c149adb74d",
+      "name": "exec",
+      "input": "const rs = await Promise.all([\ntools.exec_command({cmd:\"python -c \\\"from pathlib import Path; p=Path('snapshot/research_swarm/grok_isolation.py'); ls=p.read_text(encoding='utf-8').splitlines(); ranges=[(1,48),(255,350),(458,525),(1045,1128)]; print('\\\\n'.join(f'{i+1}: {ls[i]}' for a,b in ranges for i in range(a-1,min(b,len(ls)))))\\\"\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:9000}),\ntools.exec_command({cmd:\"rg -n -C 5 'normalize_request|normalize_intake|require_isolation_config|normalize_research_request|prepare_isolated_grok|isolation_root' snapshot/research_swarm/service.py snapshot/research_swarm/live_campaign.py snapshot/research_swarm/live_execution.py snapshot/scripts | Select-Object -First 450\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:10000})\n]);for(let i=0;i<rs.length;i++)text({i,output:rs[i].output});\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:32:25.219Z",
+      "type": "custom_tool_call",
+      "call_id": "call_1696fd0d158641cd9cb68c929fae983e",
+      "name": "exec",
+      "input": "const rs = await Promise.all([\ntools.exec_command({cmd:\"python -c \\\"from pathlib import Path; p=Path('snapshot/research_swarm/intake.py'); ls=p.read_text(encoding='utf-8').splitlines(); a,b=370,490; print('\\\\n'.join(f'{i+1}: {ls[i]}' for i in range(a-1,min(b,len(ls)))))\\\"\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:5000}),\ntools.exec_command({cmd:\"rg -n -C 6 'from .intake|IntakeError|parse_request|normalize_start_request|normalize_start|parse_start|build_intake' snapshot/research_swarm/service.py snapshot/research_swarm/mcp_server.py snapshot/research_swarm/cli.py | Select-Object -First 250\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:6000}),\ntools.exec_command({cmd:\"python -c \\\"from pathlib import Path; p=Path('snapshot/research_swarm/grok_isolation.py'); ls=p.read_text(encoding='utf-8').splitlines(); a,b=351,395; print('\\\\n'.join(f'{i+1}: {ls[i]}' for i in range(a-1,min(b,len(ls)))))\\\"\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:2000})\n]);for(let i=0;i<rs.length;i++)text({i,output:rs[i].output});\n"
+    },
+    {
+      "timestamp": "2026-11-02T22:38:35.974Z",
+      "type": "custom_tool_call",
+      "call_id": "call_c162a4652fea48b5893bdc7c70ba859d",
+      "name": "exec",
+      "input": "text(await tools.clock__curr_time({}));\n"
+    }
+  ],
+  "native_tool_output_receipts": [
+    {
+      "timestamp": "2026-11-02T21:30:49.540Z",
+      "call_id": "call_0f593df97c8d45169e35168bbf3cd3c9",
+      "original_output_sha256": "c6df6b4e65e2f529b9b6c0334a24cabe0ad468494664c066411510f8d5d8b21d",
+      "original_serialized_output_bytes": 391
+    },
+    {
+      "timestamp": "2026-11-02T21:31:16.802Z",
+      "call_id": "call_f634cbff10b740f5ba2c1d29086b3e34",
+      "original_output_sha256": "33f532d3ec9de962a5ecdc1e46df4e93b90ac59d23056f9feebf7dd0d8128247",
+      "original_serialized_output_bytes": 33705
+    },
+    {
+      "timestamp": "2026-11-02T21:31:30.556Z",
+      "call_id": "call_6f99bfea93ef4d9e809fc427ae6911ae",
+      "original_output_sha256": "12120943acaa8bbcb9b8598e4f1f0ff1a61baddb33fef1e8deab990b502cb2c6",
+      "original_serialized_output_bytes": 22564
+    },
+    {
+      "timestamp": "2026-11-02T21:31:54.542Z",
+      "call_id": "call_c686e1f4ebb8460ab6b977249581882a",
+      "original_output_sha256": "06496298e0e940bfa557260fbab297ce7effd30fe3d95fd72376bcedb1f20946",
+      "original_serialized_output_bytes": 34873
+    },
+    {
+      "timestamp": "2026-11-02T21:32:15.025Z",
+      "call_id": "call_f3a5833b825c45ae874fc8c149adb74d",
+      "original_output_sha256": "989e64def7e048857bdb46afe0ba086a0945f2c3e9963a7650f902827b3ade3a",
+      "original_serialized_output_bytes": 17386
+    },
+    {
+      "timestamp": "2026-11-02T21:32:26.236Z",
+      "call_id": "call_1696fd0d158641cd9cb68c929fae983e",
+      "original_output_sha256": "9a08d25fdb4d93232af9ff7636ff67311f31fb0a4d99f4972ea4432204c518d2",
+      "original_serialized_output_bytes": 15154
+    },
+    {
+      "timestamp": "2026-11-02T22:38:36.020Z",
+      "call_id": "call_c162a4652fea48b5893bdc7c70ba859d",
+      "original_output_sha256": "c4fbe45b0a0e44ef78e688a78fa265023dd7f3ee976ecd1c993dc3fad40c713d",
+      "original_serialized_output_bytes": 161
+    }
+  ]
+}

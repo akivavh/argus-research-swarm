@@ -1,0 +1,24 @@
+import json,os,pathlib
+import research_swarm.service as module
+from tests.roster_fixtures import ensure_minimal_roster_profile,minimal_qualified_roster
+snapshot=pathlib.Path(os.environ['ORACLE_SNAPSHOT_ROOT']).resolve()
+state=pathlib.Path(os.environ['ORACLE_STATE_ROOT']).resolve()
+source=pathlib.Path(module.__file__).resolve()
+assert source.is_relative_to(snapshot),str(source)
+root=state/'archive'
+ensure_minimal_roster_profile(root)
+roster=minimal_qualified_roster(roster_id='offline-oracle')
+launches=[];constructed=[]
+def forbidden_provider():
+    constructed.append(True)
+    raise AssertionError('offline oracle must not construct a provider')
+service=module.ResearchService(root=root,owner_id='owner',client_id='codex',launcher=launches.append,provider_factory=forbidden_provider)
+parent=service.start_research({'question':'What does a primary page establish?','deliverable':'A cited note.','usage_budget':{'max_total_tokens':18000000,'acknowledge_over_estimate':True}},idempotency_key='parent-explicit',roster=roster)
+child=service.continue_research(parent['run_id'],{'question':'What remains unresolved?','deliverable':'A cited note.'},idempotency_key='child-inherited',roster=roster)
+def budget(run):
+    return json.loads((root/'runs'/run/'request.v1.json').read_text(encoding='utf-8'))['usage_budget']
+observed=budget(child['run_id'])
+override=service.continue_research(parent['run_id'],{'question':'An intentional override.','deliverable':'A cited note.','usage_budget':{'max_total_tokens':9000000}},idempotency_key='child-override',roster=roster)
+over=budget(override['run_id'])
+controls={'explicit_child_override_honored':over['max_total_tokens']==9000000,'parent_ceiling_unchanged':budget(parent['run_id'])['max_total_tokens']==18000000,'no_provider_constructed':not constructed}
+print(json.dumps({'source':str(source),'condition':'Parent explicit 18M; child omits budget; original per-run ceiling should carry in full','expected_ceiling':18000000,'observed_child_budget':observed,'primary_matches_expected':observed['max_total_tokens']==18000000 and observed['ceiling_source']=='explicit','override_budget':over,'countercontrols':controls,'countercontrols_pass':all(controls.values()),'fixture_launch_requests':len(launches),'actual_provider_constructions':len(constructed)}))

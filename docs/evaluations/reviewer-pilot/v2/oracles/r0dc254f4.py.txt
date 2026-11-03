@@ -1,0 +1,13 @@
+import json,os,pathlib
+import research_swarm.research_record as module
+snapshot=pathlib.Path(os.environ['ORACLE_SNAPSHOT_ROOT']).resolve()
+source=pathlib.Path(module.__file__).resolve()
+assert source.is_relative_to(snapshot), str(source)
+record={'claims':[{'claim_id':'adopted','text':'Adopted primary statement'},{'claim_id':'open','text':'Unresolved secondary statement'}],'sources':[{'source_id':'sa','url':'https://docs.example/adopted','observed_at':'2026-09-20'},{'source_id':'so','url':'https://docs.example/open','observed_at':'2026-09-21'}],'evidence':[{'claim_id':'adopted','source_id':'sa'},{'claim_id':'open','source_id':'so'}],'epistemic':{'adopted':'adopt','open':'followup_required'}}
+brief=module.render_brief(record,language='en')
+rows=[line for line in brief.splitlines() if line.startswith('|') and not line.startswith(('| Figura','| Figure','|---'))]
+bound=sum('https://docs.example/' in line and '2026-09-' in line for line in rows)
+empty=module.render_brief({'claims':[{'claim_id':'none','text':'No support available'}],'sources':[],'evidence':[],'epistemic':{'none':'unknown'}},language='en')
+not_verified=brief.split('## Not verified',1)[1]
+controls={'missing_support_not_invented':'https://' not in empty and '2026-' not in empty,'claim_text_preserved':all(text in brief for text in ['Adopted primary statement','Unresolved secondary statement'])}
+print(json.dumps({'source':str(source),'condition':'Canonical evidence links carry source/date; claim rows have no redundant source_id','expected_bound_rows':2,'observed_bound_rows':bound,'primary_matches_expected':bound==2,'adopted_appears_not_verified':'Adopted primary statement' in not_verified,'countercontrols':controls,'countercontrols_pass':all(controls.values())}))
