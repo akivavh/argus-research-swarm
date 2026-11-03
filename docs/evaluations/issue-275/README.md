@@ -1,5 +1,11 @@
 # Issue #275 — isolated implementation and offline validation
 
+Update, 2026-11-03: the [20-lens service test](live-canary-2026-11-03/README.md)
+completed with a valid seal and 30 clear native current-turn audits. Its partial
+provider failures, admission change and runtime limits are retained explicitly.
+The text below describes the earlier offline publication; live admission was
+subsequently completed for this single isolated-candidate execution.
+
 Status: isolated native build, lifecycle checks and the integrated adapter gate
 passed, with 1,559 tests collected after the retry-retention follow-up. Independent
 review is complete for the three original findings and that follow-up.
