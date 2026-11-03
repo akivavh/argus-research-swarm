@@ -261,3 +261,47 @@ acceptance of original captured bytes or adherence to the new prompt. Both
 original payloads still fail strict validation; the original sealed run stays
 negative and unchanged. No qualifying replay, real improvement or accepted
 canary is claimed, and no automatic provider retry follows.
+
+## Native observation order recovered without another run
+
+The same fresh case's official export also retains `updates.jsonl`. Unlike a
+recursive trace traversal, each typed ACP tool notification carries a native
+`eventId`, prompt ID and tool-call ID. The inspected candidate source is clean
+at `c845c64290aaae607c4e2994ac6b82843a30acd8`; all five relevant source files are
+unchanged from official upstream `2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8`:
+
+- [Native event IDs](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell-base/src/util/event_id.rs#L14)
+  use a process-global, sequentially consistent atomic counter. The numeric
+  suffix orders notification creation; call-ID suffixes and generic timestamps
+  are not used as substitutes.
+- [Notification generation/persistence](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/acp_session_impl/updates.rs#L287)
+  stamps the current prompt ID and event ID, then preserves the ID when persisting
+  the typed ACP notification.
+- [Backend lifecycle handling](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/acp_session_impl/sampling_events.rs#L533)
+  emits `ToolCall` with `in_progress` and a typed backend variant, followed by a
+  correlated `ToolCallUpdate` on completion.
+- [Sampler event conversion](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-sampler/src/stream/responses.rs#L493)
+  obtains WebSearch starts from `ResponseWebSearchCallInProgress` and XSearch
+  starts from `ResponseCustomToolCallInputDone`. These are observed lifecycle
+  notifications, not physical dispatch timestamps from the backend.
+
+The existing native current-turn reader binds both exports to their prompts and
+sessions with clear audits. All 36 maintainer-trace and 33 release-primary
+history calls have unique, typed `ToolCall` notifications and correlated call
+IDs. Sorting their native event counters gives XSearch first in both sessions:
+maintainer-trace starts at 119 and completes at 121 before its first web action
+at 214; release-primary starts at 97 and completes at 99 before web at 180.
+First WebSearch notifications occur at 299 and 191 respectively. Counters from
+different sessions are not compared with one another. The proof retains each
+full event/prompt/call ID and every tool-action counter, with SHA-256
+`56dd4f3d9ba865eb84e8831e0cb860b87b1eb50bc3842d305b21f7c9eec7ce7a`.
+
+This establishes the first **native observed relevant action** from retained
+typed events, independently of archive/list order. It does not establish server
+dispatch chronology, change the failed host result, or rewrite the original
+`order_unobservable` receipts/audits. The current generic receipt extractor
+deliberately omits untrusted sequence fields and does not yet import this
+validated native notification counter. Any future normalized receipt change
+must preserve that trust boundary rather than trusting arbitrary nested fields.
+No provider, model/candidate change, or additional runtime correction was used
+for this offline proof.

@@ -4,8 +4,9 @@ Status, 2026-11-03: real native cases remain negative. The first host batches
 returned unfinished empty outputs; the correction reuses bounded recovery on
 the same frozen batch. A continuation selected no X-only targets. A subsequent
 fresh case selected ten targets, but both host outputs repeated canonical claim
-IDs across evidence rows and were rejected. Native discovery ordering remains
-unobservable. A further correction gives each evidence row a unique local ID
+IDs across evidence rows and were rejected. Native receipts leave discovery
+order unobservable; a separate offline audit recovers native observation order.
+A further correction gives each evidence row a unique local ID
 and binds its parent to the exact frozen target, preserving all citations and
 canonical lineage. Offline consumer tests do not establish that a model follows
 the corrected prompt. PR #301 remains draft pending real acceptance. See the
