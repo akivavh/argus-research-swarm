@@ -1,8 +1,12 @@
 # Issue #275 — proposed 20-lens service validation
 
 Status: proposal only. No live template/profile registration, operator manifest,
-run creation, launch or provider call has occurred for this plan. Supervising
-review, the final adapter gate and spending acceptance must precede execution.
+run creation, launch or provider call has occurred for this plan. Isolated
+application, compilation and tests were already authorized. The final adapter
+gate passed and independent re-review addressed all three findings. Live
+execution remains blocked by weekly-spending protection and outstanding real
+service acceptance; this publication does not request the isolated authorization
+again.
 
 The acceptance target is the behavior in [issue #275](https://github.com/akivavh/argus-research-swarm/issues/275):
 first and resumed prompts wait for their own session's MCP readiness; a bounded
@@ -83,11 +87,24 @@ money or weekly-credit percentage has been established.
 The latest supervising native billing observation was 49.0% of the WEEKLY
 period at 2026-11-03T01:40:55.062486Z, for the period from
 2026-10-28T20:37:48.286Z to 2026-11-04T20:37:48.286Z. It is dated evidence,
-not a current balance guarantee. Refresh the native billing API immediately
-before any spend. The independent ceiling is **80% of total weekly quota**;
-the supervisor must accept a guard and in-flight margin in that native unit.
-Without that acceptance, do not launch. No autonomous run loop or credit purchase
-is authorized by this plan.
+not a current balance guarantee. A fresh reading would still be only an
+observation. The reviewed native
+surface offers `creditUsagePercent` and `currentPeriod`, without an established
+reservation or maximum backend charge per call. **49% does not reserve 31
+percentage points** below the independent **80% total-weekly ceiling**.
+
+The 20M-token cutoff is checked after receipts while calls may already be active;
+local process cancellation does not bound charges on the backend. No token-to-
+credit conversion or arbitrary margin establishes admission. Live execution and
+calibration therefore remain blocked, rather than waiting on another quota
+reading or a repeat permission question. No new quota investigation, provider
+call or purchase is part of this publication.
+
+The pinned `handle_get_billing` deserializes a typed `BillingConfigResponse`
+without `flatten`
+([source](https://github.com/xai-org/grok-build/blob/c845c64290aaae607c4e2994ac6b82843a30acd8/crates/codegen/xai-grok-shell/src/extensions/billing.rs#L182)).
+We do not infer global absence of backend fields or controls; the required
+spending control has not been established on the reviewed surfaces.
 
 ## Execution boundary and evidence
 
@@ -122,8 +139,9 @@ Twenty clean lenses also cannot replace the separate injected ready/restart,
 spoofing and retry-budget controls already exercised offline.
 
 Stop further dispatch on unknown readiness/history, binding or binary drift,
-unknown usage, exhausted budget, missing failed-call evidence or the supervisor's
-weekly-credit guard. Retain evidence and use the existing lifecycle controls;
+unknown usage, exhausted budget or missing failed-call evidence. None of these
+local controls establishes the missing weekly backend-charge bound. Retain
+evidence and use the existing lifecycle controls;
 do not relaunch automatically. A current-query comparison is needed before
 claiming a change in empty-output rates; the old issue counts are not that control.
 

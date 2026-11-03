@@ -1,7 +1,9 @@
 # Issue #275 — isolated implementation and offline validation
 
 Status: isolated native build, lifecycle checks and the final integrated adapter
-suite passed; independent re-review and live acceptance remain pending. No candidate executable
+suite passed. Independent re-review is complete and all three findings are
+addressed. Live admission remains blocked by the weekly-spending boundary and
+outstanding real service acceptance. No candidate executable
 has been activated. No external inference provider was called; inference fixtures
 use local mock endpoints. The installed Grok executable, default pin,
 global PATH, credentials, configuration and historical sessions are unchanged.
@@ -160,6 +162,8 @@ The corrected Argus commit is `e7fdd21982aa49d2ad2e4d4f8c82ede28f24775a`
 on main `8168df2` (merged through `2ab6e8e`). The complete code diff is
 [argus-final-code.diff](argus-final-code.diff), SHA-256
 `a0bc556d556b32c749dc9c2ae85edb771915b9a8eecf8550d1916c283a72dd27`.
+Independent re-review confirmed the three corrections; none remains an open
+review finding.
 
 ## Frozen native artifact and Windows build boundary
 
@@ -204,16 +208,30 @@ Subsequent formatter calls use the real isolated executable and explicit homes.
 
 ## Pending acceptance work
 
-Independent re-review of the adapter corrections, operator acceptance and
-service-level live validation remain pending. Native
+Application, compilation and testing of the isolated copies were already
+authorized and have been performed. That authorization is not being requested
+again. Service-level live acceptance remains outstanding. Native
 tests use a loopback model catalog with explicit `grok-4.6` alias and
 `grok-4.6-build` backend; they do not verify the current external catalog or
 paid-service behavior. Config-only detached-worker tests are partial evidence,
 not the required live service result. No issue completion is claimed here.
 
-The required 20-lens real canary remains a separate acceptance check after the
-offline candidate passes, with a current quota observation and sealed spending
-cap approved by the supervising task. Twenty runs without a reminder do not
+The required 20-lens real canary remains blocked. The reviewed native billing
+surface exposes `creditUsagePercent` and `currentPeriod`, but no established
+reservation or maximum backend charge per call. A dated 49% reading does not
+reserve 31 percentage points below the 80% weekly ceiling. The 20M-token cutoff
+is checked after receipts, while other calls may already be active; local
+cancellation does not bound backend charges. No conversion or arbitrary margin
+establishes safe weekly admission here.
+
+The pinned source's `handle_get_billing` deserializes a typed
+`BillingConfigResponse` without `flatten`
+([source](https://github.com/xai-org/grok-build/blob/c845c64290aaae607c4e2994ac6b82843a30acd8/crates/codegen/xai-grok-shell/src/extensions/billing.rs#L100)).
+This limits the conclusion to the reviewed surfaces; it does not prove that
+unmodeled backend fields or controls do not exist globally. No quota refresh,
+calibration or provider call is part of this offline publication.
+
+Twenty runs without a reminder do not
 exercise the injected retry or spoofing controls and cannot substitute for them.
 The concrete request, 20-member roster, snapshots and native service consistency
 check are in [canary-plan.md](canary-plan.md). They are proposed artifacts only:
