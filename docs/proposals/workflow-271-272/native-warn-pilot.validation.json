@@ -1,13 +1,13 @@
 {
-  "status": "INERT_STATIC_VALIDATION_ONLY",
+  "status": "INERT_PROPOSAL_WITH_OFFLINE_CODE_VALIDATION",
   "reference_commit": "85a178aa1f900596fe10f6f42dd6cd390204f0bf",
-  "patch_sha256": "cb20eda0bcff1a09a37732fbce66e70ee714c557c83ffc857e4fa4e933cf1359",
+  "patch_sha256": "a274a0e111b44b99555519bc7409928940c1c25e522eda717a059769fb3e9110",
   "patch_lines": 729,
   "files": [
     {
       "path": "tests/test_workflow_warn_pilot.py",
       "lines": 243,
-      "sha256": "ad72d9bdd0db0a9458cd122778318ee51f60b239e8627069d7ae825cc40ea33e",
+      "sha256": "08dcd401921542ed7284f92f1f3d25345f65aa9dddb8cf450cda6f3858e764f3",
       "syntax": "PASS",
       "test_functions": 17,
       "pytest_summary_proposed_cases": 21
@@ -61,8 +61,8 @@
     "pyproject.toml": "99a120018ec308e879cc7dedc2cf8c8643da7ac5d9e7735b54c897c37bf253c5",
     "uv.lock": "8b96a0cae3dd83d7a82cf807836bba79715e188ef1cfd7560b7b80f721f31e6d"
   },
-  "candidate_executions": 0,
-  "candidate_test_executions": 0,
+  "candidate_executions": 2,
+  "candidate_test_executions": 2,
   "native_hook_dispatches": 0,
   "installs": 0,
   "trust_mutations": 0,
@@ -92,11 +92,11 @@
     "license_blob": "4606e72e042564097e8780d66c1d4dcb611869bd"
   },
   "limitations": [
-    "Syntax and applicability do not execute or validate candidate behavior.",
-    "Proposed offline tests are not executed and would not establish native dispatch.",
-    "No applied patch in any worktree; no active hooks, rules or configuration created.",
-    "The previous existing-code suite is historical, not candidate evidence.",
-    "No new full or focused unchanged-code suite, CI or provider run.",
+    "Static syntax/applicability checks are not native behavior validation; separate offline unit evidence is linked below.",
+    "First full candidate unit run: 41 passed and one failed. After a strict-order expectation correction, only the affected case reran and passed; no final whole-candidate-suite rerun is claimed.",
+    "Only the two Python files were extracted outside agent worktrees; neither full diff nor any governance/configuration was applied.",
+    "Previous existing-code suite output remains historical and is not candidate evidence.",
+    "No unchanged-code suite or manual CI rerun was performed. Automatic GitHub CI of the documentary package is separate from these isolated unit checks.",
     "Both issues remain incomplete; no startup-token or active protection claim."
   ],
   "package_readback": {
@@ -104,13 +104,14 @@
     "whitespace": "error-all",
     "missing_local_links": 0,
     "private_path_hits": 0,
-    "changed_scope": "Only docs/proposals/workflow-271-272; seven documentary proposal files",
+    "changed_scope": "Only docs/proposals/workflow-271-272; eight documentary proposal/evidence files",
     "active_controls_unchanged": true,
     "full_gate_receipt": "Absent before and after",
     "governance_diff_preserved": true,
-    "no_candidate_execution": true,
+    "no_candidate_execution": false,
     "no_native_dispatch": true,
-    "no_unchanged_code_suite_rerun": true
+    "no_unchanged_code_suite_rerun": true,
+    "candidate_execution_isolated_unit_only": true
   },
   "static_review_adjustment": {
     "prior_patch_sha256": "e780a0f009ac7c1458f6d1787498360d823008ece222e22593db4741b86723cb",
@@ -118,13 +119,14 @@
     "finding_method": "INSPECTION_ONLY; no executed reproduction",
     "proposed_change": "Require a recognizable terminal nonempty pytest summary with a positive passed count and no failed/error counts or duplicate categories.",
     "proposed_summary_cases": 21,
-    "candidate_executed": false,
-    "tests_executed": false,
-    "red_green_result": "NOT_CLAIMED",
+    "red_green_result": "NOT_CLAIMED_FOR_ORIGINAL_UNANCHORED_PARSER",
     "other_candidate_files_unchanged": [
       ".codex/hooks.json"
     ],
-    "governance_diff_unchanged": true
+    "governance_diff_unchanged": true,
+    "candidate_executed_at_inspection_time": false,
+    "tests_executed_at_inspection_time": false,
+    "later_offline_unit_evidence": "native-warn-pilot.offline.json"
   },
   "publication_whitespace_review": {
     "staged_git_diff_check_exit_code": 2,
@@ -133,5 +135,18 @@
     "normalization_performed": false,
     "candidate_patches_git_apply_check_with_error_all_exit_code": 0,
     "scope": "Outer documentation diff diagnostics are distinct from whitespace validity of the proposed patches."
+  },
+  "execution_kind": "Isolated pytest unit invocations only; no native hook command handler or client dispatch.",
+  "offline_unit_evidence": {
+    "path": "native-warn-pilot.offline.json",
+    "sha256": "4b8e6f773feae0807d44e400a2509f9151434664eb7b14d17ee938d66c9fd928",
+    "initial_exit_code": 1,
+    "initial_result": "41 passed, one failed; expected gap-order mismatch",
+    "affected_exit_code": 0,
+    "affected_result": "one passed after strict canonical-order expectation correction",
+    "adapter_bytes_unchanged": true,
+    "assertions_not_weakened": true,
+    "native_hook_dispatches": 0,
+    "active_controls_unchanged": true
   }
 }

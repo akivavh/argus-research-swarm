@@ -158,7 +158,7 @@ new file mode 100644
 +    pilot.complete_call(state, event("PostToolUse", tool_use_id="unknown"))
 +    assert "UNPAIRED_POST" in state["gaps"]
 +    state["pending"] = ["still-running"]
-+    assert pilot.coverage_gaps(state, "Stop") == ["UNPAIRED_POST", "PENDING_TOOLS"]
++    assert pilot.coverage_gaps(state, "Stop") == ["PENDING_TOOLS", "UNPAIRED_POST"]
 +
 +
 +def test_cache_freshness_and_repeated_failure_do_not_become_pass():

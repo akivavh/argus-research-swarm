@@ -1,0 +1,197 @@
+{
+  "status": "OFFLINE_UNIT_CHECKS_RECORDED_NATIVE_BEHAVIOR_UNVERIFIED",
+  "timestamp": "2026-11-03T11:17:05.384622+00:00",
+  "original_source_commit": "931bbc790debc650d7494a017a4a972d49a401fe",
+  "original_source_patch_sha256": "cb20eda0bcff1a09a37732fbce66e70ee714c557c83ffc857e4fa4e933cf1359",
+  "revised_source_patch_sha256": "a274a0e111b44b99555519bc7409928940c1c25e522eda717a059769fb3e9110",
+  "governance_diff_sha256": "7a8553b1c45ebf50b32c4bea0dd3fcc81c6478efaed0c8322a3727bc4f82ae16",
+  "original_extraction": [
+    {
+      "path": "scripts/workflow_warn_pilot.py",
+      "sha256": "90c26e221f8c4d53fce90ac80df9f8db2589b4f4c1914381c01e00c95e9e6dc5",
+      "bytes": 17037
+    },
+    {
+      "path": "tests/test_workflow_warn_pilot.py",
+      "sha256": "ad72d9bdd0db0a9458cd122778318ee51f60b239e8627069d7ae825cc40ea33e",
+      "bytes": 9905
+    }
+  ],
+  "revised_candidate_files": [
+    {
+      "path": "tests/test_workflow_warn_pilot.py",
+      "sha256": "08dcd401921542ed7284f92f1f3d25345f65aa9dddb8cf450cda6f3858e764f3",
+      "lines": 243
+    },
+    {
+      "path": "scripts/workflow_warn_pilot.py",
+      "sha256": "90c26e221f8c4d53fce90ac80df9f8db2589b4f4c1914381c01e00c95e9e6dc5",
+      "lines": 418
+    },
+    {
+      "path": ".codex/hooks.json",
+      "sha256": "15efc59d0259dee1bd10f4dd68510d3410b92a1951be717356426ba3bc3b32ba",
+      "lines": 53
+    }
+  ],
+  "interpreter_sha256": "f71ea8ce6bb5bc8a46c78f330e8ec968260cc852cae1e6c277fdb4fcd7a8a278",
+  "versions": {
+    "python": "3.14.7",
+    "pytest": "9.1.1"
+  },
+  "before_manifest_raw_sha256": "85a8c29c4d39304de7350fb879fda25c47d54f57a77ba09fdee880c208c1a486",
+  "active_controls_before": {
+    "AGENTS.md": "f38cd39b491fef0e14053f7237e34bd10b8573462047fe7caeacb6800df2b370",
+    "CLAUDE.md": null,
+    ".grok/config.toml": "a011735049956e5ca0f1b84ecc46f7eb1620d295d519c416de69396fa7b8f504",
+    ".grok/hooks/workflow.json": "d2e1c2950bc33ecce7c6a97ef4b40ed3f6e811a58befee0167bd35476c89a971",
+    ".codex/hooks.json": null,
+    ".codex/config.toml": null,
+    ".claude/settings.json": null,
+    ".claude/settings.local.json": null,
+    ".grok/gate-last.json": null,
+    "scripts/repo_root.py": "3568ac1262da23b2df075d29b2f1dfd772fd5488670b56ac307a6ac8ecd373eb",
+    "scripts/verify_gate.py": "6be660ea232dcc52d9913120394b5ebcd78728cf17c232abed8ad9824bdd0e12",
+    "pyproject.toml": "99a120018ec308e879cc7dedc2cf8c8643da7ac5d9e7735b54c897c37bf253c5",
+    "uv.lock": "8b96a0cae3dd83d7a82cf807836bba79715e188ef1cfd7560b7b80f721f31e6d"
+  },
+  "active_controls_after": {
+    "AGENTS.md": "f38cd39b491fef0e14053f7237e34bd10b8573462047fe7caeacb6800df2b370",
+    "CLAUDE.md": null,
+    ".grok/config.toml": "a011735049956e5ca0f1b84ecc46f7eb1620d295d519c416de69396fa7b8f504",
+    ".grok/hooks/workflow.json": "d2e1c2950bc33ecce7c6a97ef4b40ed3f6e811a58befee0167bd35476c89a971",
+    ".codex/hooks.json": null,
+    ".codex/config.toml": null,
+    ".claude/settings.json": null,
+    ".claude/settings.local.json": null,
+    ".grok/gate-last.json": null,
+    "scripts/repo_root.py": "3568ac1262da23b2df075d29b2f1dfd772fd5488670b56ac307a6ac8ecd373eb",
+    "scripts/verify_gate.py": "6be660ea232dcc52d9913120394b5ebcd78728cf17c232abed8ad9824bdd0e12",
+    "pyproject.toml": "99a120018ec308e879cc7dedc2cf8c8643da7ac5d9e7735b54c897c37bf253c5",
+    "uv.lock": "8b96a0cae3dd83d7a82cf807836bba79715e188ef1cfd7560b7b80f721f31e6d"
+  },
+  "active_controls_unchanged": true,
+  "configuration_extracted": false,
+  "full_diff_applied": false,
+  "active_candidate_files_created": false,
+  "isolated_source_files_match_revised_patch": true,
+  "installs": 0,
+  "provider_calls": 0,
+  "native_hook_dispatches": 0,
+  "types": "UNCONFIGURED",
+  "attempts": [
+    {
+      "attempt": 1,
+      "started_at": "2026-11-03T11:12:31.517033+00:00",
+      "ended_at": "2026-11-03T11:12:32.255819+00:00",
+      "wall_seconds": 0.741,
+      "exit_code": 1,
+      "command": [
+        "<existing-venv>/Scripts/python.exe",
+        "-B",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "--rootdir",
+        "<isolated>",
+        "--confcutdir",
+        "<isolated>",
+        "--basetemp",
+        "<isolated>\\pytest-temp",
+        "tests/test_workflow_warn_pilot.py"
+      ],
+      "stdout_sha256": "279872cb5dcc0e7274e3bf1012dd6a57de590ff97461c9ed7f7834d05aae2c9a",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "active_controls_unchanged": true,
+      "extracted_files_unchanged": true,
+      "files_after": [
+        {
+          "path": "scripts/workflow_warn_pilot.py",
+          "sha256": "90c26e221f8c4d53fce90ac80df9f8db2589b4f4c1914381c01e00c95e9e6dc5"
+        },
+        {
+          "path": "tests/test_workflow_warn_pilot.py",
+          "sha256": "ad72d9bdd0db0a9458cd122778318ee51f60b239e8627069d7ae825cc40ea33e"
+        }
+      ],
+      "native_hook_dispatches": 0,
+      "environment_overrides": {
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "NO_COLOR": "1",
+        "removed": [
+          "PYTHONPATH",
+          "PYTEST_ADDOPTS"
+        ]
+      },
+      "stdout_normalized_lf": "...................................F......                               [100%]\n================================== FAILURES ===================================\n_________ test_missing_pre_event_and_unfinished_calls_stay_unverified _________\n\n    def test_missing_pre_event_and_unfinished_calls_stay_unverified():\n        state = pilot.fresh(event(\"UserPromptSubmit\"), {})\n        pilot.complete_call(state, event(\"PostToolUse\", tool_use_id=\"unknown\"))\n        assert \"UNPAIRED_POST\" in state[\"gaps\"]\n        state[\"pending\"] = [\"still-running\"]\n>       assert pilot.coverage_gaps(state, \"Stop\") == [\"UNPAIRED_POST\", \"PENDING_TOOLS\"]\nE       AssertionError: assert ['PENDING_TOO...NPAIRED_POST'] == ['UNPAIRED_PO...ENDING_TOOLS']\nE         \nE         At index 0 diff: 'PENDING_TOOLS' != 'UNPAIRED_POST'\nE         Use -v to get more diff\n\ntests\\test_workflow_warn_pilot.py:156: AssertionError\n=========================== short test summary info ===========================\nFAILED tests/test_workflow_warn_pilot.py::test_missing_pre_event_and_unfinished_calls_stay_unverified\n1 failed, 41 passed in 0.24s\n",
+      "stdout_normalized_lf_sha256": "a5f82aaad5f9b03a50c0b1a374bec05a83df15d25c7967fcec0956b80e8d3366",
+      "stderr_normalized_lf": "",
+      "stderr_normalized_lf_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "private_raw_result_sha256": "1c75188129141e13f4fa55e15d14acd573347ad88191a04eef3216401d537188"
+    },
+    {
+      "attempt": 2,
+      "started_at": "2026-11-03T11:13:44.300081+00:00",
+      "ended_at": "2026-11-03T11:13:44.874202+00:00",
+      "wall_seconds": 0.576,
+      "exit_code": 0,
+      "command": [
+        "<existing-venv>/Scripts/python.exe",
+        "-B",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "--rootdir",
+        "<isolated>",
+        "--confcutdir",
+        "<isolated>",
+        "--basetemp",
+        "<isolated>\\pytest-temp-affected",
+        "tests/test_workflow_warn_pilot.py::test_missing_pre_event_and_unfinished_calls_stay_unverified"
+      ],
+      "stdout_sha256": "a23e4e23ff133452cbbea2116bde11299e8cd6492bc70e3d90b69afbfa735e28",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "active_controls_unchanged": true,
+      "source_patch_sha256": "a274a0e111b44b99555519bc7409928940c1c25e522eda717a059769fb3e9110",
+      "original_tests_sha256": "ad72d9bdd0db0a9458cd122778318ee51f60b239e8627069d7ae825cc40ea33e",
+      "revised_tests_sha256": "08dcd401921542ed7284f92f1f3d25345f65aa9dddb8cf450cda6f3858e764f3",
+      "adapter_sha256": "90c26e221f8c4d53fce90ac80df9f8db2589b4f4c1914381c01e00c95e9e6dc5",
+      "change": "Strict expected gap order now matches the existing canonical sorted order; both required gaps and equality assertion retained.",
+      "native_hook_dispatches": 0,
+      "stdout_normalized_lf": ".                                                                        [100%]\n1 passed in 0.04s\n",
+      "stdout_normalized_lf_sha256": "f4c77b58e2280613a49ba18da1c4a02d440e862c49a6c8fe5daaf277333ff99d",
+      "stderr_normalized_lf": "",
+      "stderr_normalized_lf_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "private_raw_result_sha256": "6b97c9d4a8329d161e4aac0b3868a8052a7cfa6fedc18c446ea5bb9c3673fc0f"
+    }
+  ],
+  "correction": {
+    "scope": "One expected list order in one proposed test; adapter bytes unchanged.",
+    "retained": "Strict equality and both required gaps; no skip, xfail or deleted assertion.",
+    "original_expected": [
+      "UNPAIRED_POST",
+      "PENDING_TOOLS"
+    ],
+    "canonical_expected": [
+      "PENDING_TOOLS",
+      "UNPAIRED_POST"
+    ]
+  },
+  "interpretation": {
+    "first_run": "42 cases: 41 passed, one failed due to expected noncanonical gap order.",
+    "affected_run": "Only the affected case rerun after the strict-order correction: one passed.",
+    "final_whole_candidate_suite_rerun": false,
+    "pytest_summary_cases": "All 21 current-terminal-summary cases passed in the first run.",
+    "native_claims": "Unit fixtures and mocked command/timeout tests do not prove hook dispatch, warning visibility, real descendant cleanup, startup tokens or active protection."
+  },
+  "publication_normalization": {
+    "commands": "Only existing-interpreter and isolated-directory absolute paths replaced with placeholders; source Python bytes were not rewritten for fixtures.",
+    "logs": "Complete stdout/stderr retained below with CRLF/CR normalized to LF; original raw stream hashes retained.",
+    "raw_private_evidence_retained": true
+  }
+}

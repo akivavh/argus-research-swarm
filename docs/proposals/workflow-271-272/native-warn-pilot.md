@@ -6,8 +6,10 @@ Refs [#271](https://github.com/akivavh/argus-research-swarm/issues/271) and
 [#272](https://github.com/akivavh/argus-research-swarm/issues/272).
 
 Acceptance for this delivery: an exact patch, its limited target surface, failure
-behavior, static checks and future runtime exercises are reviewable. No candidate
-code is applied or executed, including in another worktree.
+behavior, static checks, isolated unit results and future runtime exercises are
+reviewable. Neither full diff nor governance is applied. Subsequent offline
+validation extracts only the two Python files outside agent worktrees; no native
+hook configuration is extracted or dispatched.
 
 ## Exact scope
 
@@ -16,7 +18,7 @@ code is applied or executed, including in another worktree.
 
 | Candidate target | Purpose |
 |---|---|
-| `tests/test_workflow_warn_pilot.py` | Proposed offline tests first; 17 test functions, with parametrized cases. Not executed. |
+| `tests/test_workflow_warn_pilot.py` | 17 test functions, with parametrized cases; isolated unit results below, native dispatch untested. |
 | `scripts/workflow_warn_pilot.py` | Thin event adapter; content snapshots, ordered reports and explicit test mapping. |
 | `.codex/hooks.json` | One native command handler for each of UserPromptSubmit, PreToolUse, PostToolUse and Stop. |
 
@@ -177,8 +179,10 @@ UNSUPPORTED and use the explicit commands. Silence is never success.
 
 ## Future validation, after explicit approval
 
-The patch is not to be applied merely to complete this document. These commands
-are for the later approved candidate, not reported executions:
+The patch is not to be applied merely to complete this document. The standalone
+Python unit check has now been exercised in isolation, as recorded below. These
+commands remain examples for a later approved checkout, not the exact isolated
+commands already recorded in the evidence:
 
 ```powershell
 # Offline candidate tests; fixture/manual calls are not native dispatch.
@@ -221,7 +225,8 @@ not establish any of those native-dispatch claims.
 [native-warn-pilot.validation.json](native-warn-pilot.validation.json) binds the
 exact patch/candidate hashes and static validation. Both proposed patches pass
 `git apply --check`; candidate Python parses, candidate JSON parses and the
-Windows inner command has zero PowerShell parser errors. None was executed.
+Windows inner command has zero PowerShell parser errors. These are static
+checks, separate from the subsequent two-Python-file unit execution below.
 Active instruction/config/gate/dependency hashes are unchanged; missing files
 and the missing local gate receipt remain missing.
 
@@ -230,14 +235,42 @@ the byte-preserved governance diff. These are retained, not normalized. The
 combined proposed patches still pass git apply --check --whitespace=error-all;
 that check evaluates their target changes rather than their literal storage.
 
-No unchanged-code suite or CI was rerun. The earlier 14 focused tests and
+No unchanged-code suite or manual CI rerun was performed. Automatic GitHub CI of
+the documentary package is separate from the isolated candidate tests. The earlier 14 focused tests and
 1,458-pass full suite belong to the pre-existing proposal observations; they
 do not validate this candidate. No native dispatch, startup-token count,
 effective protection, activation, merge or issue closure is claimed.
 
 Static review found that the earlier candidate searched for a passed count
 anywhere in output. The proposed parser and its proposed cases now require the
-terminal summary described above. This was an inspection finding, not an
-executed reproduction; no red/green result is claimed. The additional cases
+terminal summary described above. That finding was by inspection; the original
+unanchored parser was not executed for a red/green reproduction. The added cases
 cover normal plain/framed summaries, embedded/historical text, a later skipped
 or zero-test result, missing/unreadable summaries and contradictory counts.
+
+## Subsequent isolated Python verification
+
+[native-warn-pilot.offline.json](native-warn-pilot.offline.json) retains the
+frozen inputs, both complete normalized outputs, original raw-output hashes,
+commands, times and before/after controls. Only scripts/workflow_warn_pilot.py
+and tests/test_workflow_warn_pilot.py were extracted. No AGENTS, client hooks,
+configuration or full diff was applied, and the project copies remain absent.
+The existing interpreter was Python 3.14.7 with pytest 9.1.1; dependencies were
+not installed or synchronized. Plugin autoload and inherited pytest/Python
+overrides were disabled; the isolated root/temp directories are explicit.
+
+The first native pytest process returned 1: **41 passed, 1 failed**. The sole
+failure was the expected order of the two coverage gaps: the adapter already
+returns canonical sorted gaps, while one test expected the inverse order.
+Only that test expectation changed. Both required gaps and strict list equality
+remain; no assertion was removed or weakened, and no skip/xfail was added.
+The adapter bytes did not change. Only the affected node was rerun: native
+pytest returned 0, **1 passed**. No final whole-candidate-suite rerun is claimed.
+All 21 terminal-summary cases passed in the original full unit run.
+
+Both extraction versions are identified separately. Source Python bytes match
+their respective frozen diff; no fixture/path variant was substituted. Public
+command paths use placeholders and logs normalize CRLF/CR to LF, with original
+raw hashes retained. Thirteen active control hashes are identical before/after.
+Types remain UNCONFIGURED. Mocked unit paths and timeout cleanup do not establish
+native dispatch, visible warnings, real descendant termination or protection.

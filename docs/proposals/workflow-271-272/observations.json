@@ -158,12 +158,14 @@
     "existing_gate_changed": false
   },
   "native_warn_pilot_candidate": {
-    "status": "INERT_STATIC_VALIDATION_ONLY",
+    "status": "INERT_PROPOSAL_WITH_OFFLINE_CODE_VALIDATION",
     "patch": "native-warn-pilot.proposed.diff",
     "design_and_future_validation": "native-warn-pilot.md",
     "validation": "native-warn-pilot.validation.json",
     "surface": "Windows Codex local CLI 0.160.0",
-    "candidate_applied_or_executed": false,
+    "candidate_governance_applied": false,
+    "candidate_python_unit_invocations": 2,
+    "offline_evidence": "native-warn-pilot.offline.json",
     "native_event_dispatch_proved": false,
     "unchanged_code_suite_rerun": false,
     "historical_tests_above_validate_this_candidate": false,

@@ -32,6 +32,9 @@ The separate [native warn-only pilot](native-warn-pilot.md) now includes an
 [exact implementation diff](native-warn-pilot.proposed.diff), proposed tests
 and [static validation](native-warn-pilot.validation.json). It targets only
 Windows Codex CLI 0.160.0; it has not been applied or executed in any worktree.
+Only its two Python files were subsequently extracted outside agent worktrees
+for [isolated unit validation](native-warn-pilot.offline.json); no governance
+or client configuration was extracted or activated.
 Its application and native runtime/trust exercises require separate confirmation.
 Neither issue is complete: native event exercises and comparable startup-token
 measurements have not been performed.
@@ -272,7 +275,11 @@ existing focused command above passed **14 tests in 0.92 s** (6.084 s measured
 wall time including launcher overhead), using this worktree's locked environment.
 The generated full-suite result and environment are recorded in observations.json.
 Those historical tests verify the original proposal package and existing
-scripts, not the new inert candidate. Its current static-only evidence is in
+scripts, not the new inert candidate. Its static evidence is in
 [native-warn-pilot.validation.json](native-warn-pilot.validation.json); no
-unchanged-code suite was rerun. Neither record establishes hook dispatch,
-cross-client loading, candidate behavior or issue completion.
+unchanged-code suite was rerun. The separate
+[isolated unit evidence](native-warn-pilot.offline.json) retains the initial
+41-pass/1-failure result and the affected case's subsequent pass after correcting
+its strict expected order. No final whole-candidate-suite rerun is claimed.
+None of these records establishes native hook dispatch, cross-client loading,
+active protection or issue completion.
