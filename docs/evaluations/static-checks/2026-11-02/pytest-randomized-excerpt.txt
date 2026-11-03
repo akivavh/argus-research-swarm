@@ -1,0 +1,45 @@
+{'python': '${EVALUATION_ROOT}/tool-cache\\builds-v0\\.tmpqIr0zJ\\Scripts\\python.exe', 'module': '${SOURCE_ROOT}\\research_swarm\\service.py'}
+============================= test session starts =============================
+platform win32 -- Python 3.14.7, pytest-9.1.1, pluggy-1.6.0 -- ${EVALUATION_ROOT}/tool-cache\builds-v0\.tmpqIr0zJ\Scripts\python.exe
+cachedir: .pytest_cache
+Using --randomly-seed=267
+rootdir: ${SOURCE_ROOT}
+configfile: pyproject.toml
+testpaths: tests
+plugins: flakefinder-1.1.0, randomly-5.0.0, rerunfailures-16.7, timeout-2.4.0, anyio-4.14.2
+collecting ... collected 1394 items
+
+tests/test_guard_issue_create.py::test_labeled_bug_with_answers_is_allowed PASSED [  0%]
+tests/test_guard_issue_create.py::test_feature_body_on_bug_label_is_denied PASSED [  0%]
+tests/test_guard_issue_create.py::test_issue_new_alias_is_also_checked PASSED [  0%]
+tests/test_guard_issue_create.py::test_unfilled_bug_template_is_denied PASSED [  0%]
+tests/test_guard_issue_create.py::test_labeled_feature_with_answers_is_allowed PASSED [  0%]
+tests/test_guard_issue_create.py::test_mcp_issue_write_create_without_type_is_denied PASSED [  0%]
+tests/test_guard_issue_create.py::test_bare_create_like_issue_37_is_denied PASSED [  0%]
+
+[Middle of native output omitted; full original file is indexed, not published here.]
+
+3.06s call     tests/test_issue_118_verified_reads.py::test_continue_receipt_and_ingest_carry_parent_seal
+2.94s call     tests/test_issue_189_mcp_layers.py::test_measure_script_prints_the_default_surface
+2.86s call     tests/test_issue_111_prior_record_projection.py::test_continue_receipt_records_prior_record_and_worker_is_told_to_cite_ids
+2.83s call     tests/test_research_record.py::test_continue_ingests_prior_research_record_into_the_next_run
+2.69s call     tests/test_local_sources.py::test_real_undeclared_local_locator_still_fails_closed[\\\\server\\share\\audit.json]
+2.57s call     tests/test_issue_243_cancel_stops_workers.py::test_in_flight_cancel_seals_cancelled_attempt_and_usage
+2.45s call     tests/test_continue_attempt_ids.py::test_catalog_source_parent_miss_after_retrieval_does_not_empty_the_seal
+2.23s call     tests/test_checkpoint_recovery.py::test_service_recovers_postretrieval_torn_checkpoint_without_provider_replay
+2.23s call     tests/test_issue_249_roster_templates.py::test_save_and_start_match_mix_budgets_and_receipt
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_dynamic_runtime_store.py:1000: symlink creation is not available
+SKIPPED [1] tests\test_bounded_absence.py:159: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:111: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:65: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:96: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:38: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:77: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:130: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_bounded_absence.py:198: bounded-absence fixture is not in the public tree
+SKIPPED [1] tests\test_local_sources.py:317: POSIX paths are case-sensitive
+SKIPPED [1] tests\test_specialist_profiles.py:669: symlink creation is not available
+SKIPPED [1] tests\test_specialist_profiles.py:540: symlink creation is not available
+FAILED tests/test_cli_mcp.py::test_mcp_stdio_survives_disconnect_and_reconnects_cross_client - AssertionError("assert True is False\n +  where True = CallToolResult(meta=None, content=[TextContent(type='text', text='Error executing tool start_research: SUPERVISOR_LAUNCH_FAILED: [WinError 206] The filename or extension is too long', annotations=None, meta=None)], structured_content=None, is_error=True, result_type='complete').is_error") [single exception in ExceptionGroup]
+=========== 1 failed, 1381 passed, 12 skipped in 318.61s (0:05:18) ============

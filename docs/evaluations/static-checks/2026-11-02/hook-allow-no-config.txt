@@ -1,0 +1,3 @@
+Evaluation sentinel intentionally fails..................................Failed
+- hook id: evaluation-sentinel
+- exit code: 1

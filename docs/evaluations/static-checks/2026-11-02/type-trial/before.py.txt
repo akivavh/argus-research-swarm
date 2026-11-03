@@ -1,0 +1,1 @@
+baseline_value: int = "Existing fixture type debt"

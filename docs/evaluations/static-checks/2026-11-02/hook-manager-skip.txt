@@ -1,0 +1,2 @@
+Evaluation sentinel intentionally fails.................................Skipped
+[main 1db7795] Trial manager skip

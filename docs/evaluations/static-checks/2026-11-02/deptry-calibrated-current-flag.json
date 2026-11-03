@@ -1,0 +1,14 @@
+[
+  {
+    "error": {
+      "code": "DEP002",
+      "message": "'pydantic-settings' defined as a dependency but not used in the codebase"
+    },
+    "module": "pydantic-settings",
+    "location": {
+      "file": "pyproject.toml",
+      "line": null,
+      "column": null
+    }
+  }
+]
