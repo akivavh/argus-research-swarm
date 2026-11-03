@@ -1,16 +1,15 @@
 # Issue #278: reviewable implementation proposal
 
-Status, 2026-11-03: real native cases remain negative. The first host batches
-returned unfinished empty outputs; the correction reuses bounded recovery on
-the same frozen batch. A continuation selected no X-only targets. A subsequent
-fresh case selected ten targets, but both host outputs repeated canonical claim
-IDs across evidence rows and were rejected. Native receipts leave discovery
-order unobservable; a separate offline audit recovers native observation order.
-A further correction gives each evidence row a unique local ID
-and binds its parent to the exact frozen target, preserving all citations and
-canonical lineage. Offline consumer tests do not establish that a model follows
-the corrected prompt. PR #301 remains draft pending real acceptance. See the
-[native case and retained negative evidence](native-case-2026-11-03.md).
+Status, 2026-11-03: the latest native revalidation demonstrates real host recovery
+and the corrected evidence-row contract. Both host batches completed over ten
+targets, preserving 31 valid native evidence rows and publishing two newly
+web-supported targets with unchanged canonical identity. Three access failures
+remain, so the stronger frozen auxiliary canary stays false. The six literal
+issue criteria are assessed separately: the missing per-member class field is
+repaired using the existing publication projection and checked against the real
+sealed outputs without another provider. PR #301 remains draft for maintainer
+review. See [native revalidation and literal scope](native-revalidation-and-scope-2026-11-03.md)
+and the unchanged [earlier negative evidence](native-case-2026-11-03.md).
 
 **End condition for the future implementation:** a new run seals a search plan
 per run/member, follows it in discovery and bounded retries, follows eligible
@@ -84,7 +83,10 @@ partial-publication contract exactly. Preserve evidence, cause, and the state
 that existing control code assigns, plus `skipped_budget` by claim/member.
 The feature must not invent `COMPLETED` or a new terminal state, raise a ceiling,
 or add another owner question where the existing contract already settles it.
-Partial coverage cannot satisfy #278's complete default-path canary acceptance.
+Partial coverage leaves this auxiliary complete-coverage canary false. The
+literal issue's Done when items require a web pass and reported verified count,
+not successful resolution of every target. The two assessments remain separate;
+the frozen canary result and its original checks are never rewritten.
 
 The approved slices stop before this host phase. If its later implementation
 reveals an actual incompatibility with the existing halt contract, name the

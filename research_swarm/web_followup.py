@@ -315,6 +315,14 @@ def receipt_block(result: Mapping[str, Any], contract: Mapping[str, Any] | None,
                 "observed_tokens": sum(known), "total_tokens": sum(known) if len(known) == len(attempts) else None,
                 "usage_unobserved_attempts": len(attempts) - len(known)}
 
+    packet_dispositions = {e["evidence_id"]: e.get("disposition") for e in result.get("evidence", [])}
+    published_evidence = [{**e, "disposition": packet_dispositions.get(e["evidence_id"])}
+                          for e in (contract or {}).get("evidence_packets", [])]
+    published_class_by_id = {cid: verification_class_from_profile(claim_evidence_profile(cid,
+        evidence=published_evidence,
+        sources=result.get("sources", []))) or "unclassified" for cid in published}
+    published_classes = list(published_class_by_id.values())
+
     for mid, member in members.items():
         member["target_claims"] = sum(row["member_id"] == mid for row in block["targets"].values())
         member["phases"] = {phase: counters(data["attempts"]) for phase, data in member["phases"].items()}
@@ -327,12 +335,8 @@ def receipt_block(result: Mapping[str, Any], contract: Mapping[str, Any] | None,
         owned = {c["claim_id"] for c in result.get("claims", []) if
                  (bindings.get(c.get("owner_branch_id")) or {}).get("member_id", "principal") == mid}
         member["published_unique_propositions"] = len({final[cid] for cid in published & owned if final.get(cid)}) if final_claims is not None else None
-    packet_dispositions = {e["evidence_id"]: e.get("disposition") for e in result.get("evidence", [])}
-    published_evidence = [{**e, "disposition": packet_dispositions.get(e["evidence_id"])}
-                          for e in (contract or {}).get("evidence_packets", [])]
-    published_classes = [verification_class_from_profile(claim_evidence_profile(cid,
-        evidence=published_evidence,
-        sources=result.get("sources", []))) or "unclassified" for cid in published]
+        member_classes = [published_class_by_id[cid] for cid in published & owned]
+        member["published_claim_classes"] = {name: member_classes.count(name) for name in sorted(set(member_classes))} if contract is not None else None
     block["metrics"] = {"members": members, "run": {**counters(run_attempts),
         "phases": {purpose: counters(attempts) for purpose, attempts in run_phases.items()},
         "target_claims": len(block["targets"]), "published_targets": len(published & set(block["targets"])),
