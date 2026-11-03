@@ -1,0 +1,42 @@
+   Compiling anyhow v1.0.104
+   Compiling syn v2.0.117
+   Compiling unicode-ident v1.0.24
+   Compiling proc-macro2 v1.0.106
+   Compiling prost-derive v0.14.3
+   Compiling bytes v1.11.1
+   Compiling quote v1.0.45
+   Compiling prost v0.14.3
+   Compiling either v1.15.0
+   Compiling prost-types v0.14.3
+   Compiling hashbrown v0.17.1
+   Compiling bitflags v2.13.0
+   Compiling regex-syntax v0.8.11
+   Compiling pulldown-cmark v0.13.0
+   Compiling indexmap v2.14.0
+   Compiling regex-automata v0.4.13
+   Compiling prettyplease v0.2.37
+   Compiling fixedbitset v0.5.7
+   Compiling petgraph v0.7.1
+   Compiling regex v1.12.4
+   Compiling pulldown-cmark-to-cmark v21.1.0
+   Compiling itertools v0.11.0
+   Compiling heck v0.4.1
+   Compiling log v0.4.32
+   Compiling multimap v0.10.1
+   Compiling tonic-build v0.14.3
+   Compiling prost-build v0.14.1
+   Compiling itertools v0.14.0
+   Compiling heck v0.5.0
+   Compiling tonic-prost-build v0.14.3
+   Compiling pbjson-build v0.9.0
+   Compiling prost-reflect v0.16.4
+   Compiling xai-proto-build v0.0.0 (<baseline-source>\crates\build\xai-proto-build)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 20.61s
+     Running unittests src\lib.rs (<baseline-target>\debug\deps\xai_proto_build-a01b0493ceeecd14.exe)
+
+running 2 tests
+test debug_redact::tests::first_marked_field_finds_annotations_and_ignores_comments ... ok
+test debug_redact::tests::classifies_marked_fields_by_oneof_membership ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+

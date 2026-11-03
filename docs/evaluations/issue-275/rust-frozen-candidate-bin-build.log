@@ -1,0 +1,102 @@
+warning: unused import: `AsRawHandle`
+    --> crates\codegen\xai-tty-utils\src\lib.rs:1136:36
+     |
+1136 |         use std::os::windows::io::{AsRawHandle, FromRawHandle};
+     |                                    ^^^^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `xai-tty-utils` (lib) generated 1 warning (run `cargo fix --lib -p xai-tty-utils` to apply 1 suggestion)
+warning: field `directory` is never read
+   --> crates\codegen\xai-grok-config\src\managed_text\source.rs:131:5
+    |
+128 | pub(super) struct ParentAnchor {
+    |                   ------------ field in this struct
+...
+131 |     directory: fs::File,
+    |     ^^^^^^^^^
+    |
+    = note: `ParentAnchor` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `xai-grok-config` (lib) generated 1 warning
+warning: unused variable: `task_ids`
+    --> crates\codegen\xai-grok-tools\src\computer\local\terminal.rs:1611:51
+     |
+1611 |     async fn collect_shell_state_dumps(&mut self, task_ids: &[String]) {
+     |                                                   ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_task_ids`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> crates\codegen\xai-grok-tools\src\computer\local\terminal.rs:3378:9
+     |
+3378 |     let mut build_cmd = |with_breakaway: bool| -> std::io::Result<tokio::process::Command> {
+     |         ----^^^^^^^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `login_shell_capture` is never read
+   --> crates\codegen\xai-grok-tools\src\computer\local\terminal.rs:591:5
+    |
+548 | struct LocalTerminalActor {
+    |        ------------------ field in this struct
+...
+591 |     login_shell_capture: bool,
+    |     ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `xai-grok-tools` (lib) generated 3 warnings (run `cargo fix --lib -p xai-grok-tools` to apply 2 suggestions)
+warning: unused imports: `Command` and `Stdio`
+    --> crates\codegen\xai-grok-shared\src\clipboard.rs:1024:24
+     |
+1024 |     use std::process::{Command, Stdio};
+     |                        ^^^^^^^  ^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `arboard_error` is never read
+    --> crates\codegen\xai-grok-shared\src\clipboard.rs:1801:33
+     |
+1801 |         let mut arboard_error = None;
+     |                                 ^^^^
+     |
+     = help: maybe it is overwritten before being read?
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `arboard_error` is never read
+    --> crates\codegen\xai-grok-shared\src\clipboard.rs:1907:33
+     |
+1907 |         let mut arboard_error = None;
+     |                                 ^^^^
+     |
+     = help: maybe it is overwritten before being read?
+
+warning: `xai-grok-shared` (lib) generated 3 warnings (run `cargo fix --lib -p xai-grok-shared` to apply 1 suggestion)
+warning: function `default_shell_path` is never used
+  --> crates\codegen\xai-grok-shell-terminal\src\lib.rs:45:15
+   |
+45 | pub(crate) fn default_shell_path() -> &'static str {
+   |               ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `xai-grok-shell-terminal` (lib) generated 1 warning
+   Compiling xai-grok-shell v1.0.45 (<candidate-source>\crates\codegen\xai-grok-shell)
+warning: unused import: `std::time::Duration`
+ --> crates\codegen\xai-grok-pager-render\src\terminal\probe.rs:9:5
+  |
+9 | use std::time::Duration;
+  |     ^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `xai-grok-pager-render` (lib) generated 1 warning (run `cargo fix --lib -p xai-grok-pager-render` to apply 1 suggestion)
+   Compiling xai-grok-pager-bin v1.0.45 (<candidate-source>\crates\codegen\xai-grok-pager-bin)
+   Compiling xai-grok-update v0.1.220-alpha.4 (<candidate-source>\crates\codegen\xai-grok-update)
+   Compiling xai-grok-pager v1.0.45 (<candidate-source>\crates\codegen\xai-grok-pager)
+   Compiling xai-grok-pager-minimal v0.1.0 (<candidate-source>\crates\codegen\xai-grok-pager-minimal)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 51s

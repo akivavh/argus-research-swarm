@@ -1,0 +1,10 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+___ test_unrecoverable_schema_failure_keeps_first_call_receipt_and_no_retry ___
+tests\test_issue_275_mcp_retry.py:128: in test_unrecoverable_schema_failure_keeps_first_call_receipt_and_no_retry
+    assert attempt.receipt["total_tokens"] == 41
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: 'NoneType' object is not subscriptable
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_mcp_retry.py::test_unrecoverable_schema_failure_keeps_first_call_receipt_and_no_retry
+1 failed, 10 deselected in 0.48s

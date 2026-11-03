@@ -1,0 +1,28 @@
+............F.............F                                              [100%]
+================================== FAILURES ===================================
+______ test_pre_prompt_timeout_requires_error_envelope_and_no_prompt_id _______
+
+    def test_pre_prompt_timeout_requires_error_envelope_and_no_prompt_id():
+        value = readiness("MCP_READY_TIMEOUT")
+        envelope = {"type": "error", "message": "MCP_READY_TIMEOUT", "mcpReadiness": value}
+>       assert validate(envelope, require_error=True) == value
+E       AssertionError: assert None == {'schemaVersion': 'mcp-readiness.v1', 'sessionId': '00000000-0000-0000-0000-000000000275', 'code': 'MCP_READY_TIMEOUT', 'phase': 'before_prompt', ...}
+E        +  where None = validate({'type': 'error', 'message': 'MCP_READY_TIMEOUT', 'mcpReadiness': {'schemaVersion': 'mcp-readiness.v1', 'sessionId': '00000000-0000-0000-0000-000000000275', 'code': 'MCP_READY_TIMEOUT', 'phase': 'before_prompt', ...}}, require_error=True)
+
+tests\test_issue_275_mcp_readiness.py:72: AssertionError
+____________ test_strict_command_is_opt_in_for_every_tool_contract ____________
+
+tmp_path = WindowsPath('<task-temp>/argus-275-pytest-parser/test_strict_command_is_opt_in_0')
+
+    def test_strict_command_is_opt_in_for_every_tool_contract(tmp_path):
+        bound = invocation(tmp_path)
+        assert "--require-mcp-ready" not in GrokCLIProvider().build_command(bound, tmp_path / "prompt.md")
+>       provider = GrokCLIProvider(require_mcp_ready=True)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: GrokCLIProvider.__init__() got an unexpected keyword argument 'require_mcp_ready'
+
+tests\test_issue_275_mcp_readiness.py:183: TypeError
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_mcp_readiness.py::test_pre_prompt_timeout_requires_error_envelope_and_no_prompt_id
+FAILED tests/test_issue_275_mcp_readiness.py::test_strict_command_is_opt_in_for_every_tool_contract
+2 failed, 25 passed in 1.10s

@@ -1,0 +1,108 @@
+{
+  "schema_version": "issue-275-mcp-retry-retention-evidence.v1",
+  "prepared_at": "2026-11-03T04:49:42.259450Z",
+  "status": "offline_validated_supervising_review_accepted",
+  "base_revision": "62dfdee1ce089e3bd47869c09194e95a0f17dc54",
+  "prior_production_revision": "e7fdd21982aa49d2ad2e4d4f8c82ede28f24775a",
+  "prior_code_diff_sha256": "a0bc556d556b32c749dc9c2ae85edb771915b9a8eecf8550d1916c283a72dd27",
+  "delta_diff_sha256": "d63f4200fb7c27b2dc8dc66bb025a6682f34e85029546109f662f23d368ace9f",
+  "delta_basis": "Git patch against the published base revision; production adds one telemetry preservation key",
+  "source_digest_basis": "canonical LF repository blob bytes",
+  "source_files": [
+    {
+      "path": "research_swarm/controller.py",
+      "sha256": "fa1d913ee0eb34a8c0b265067cd0d62bf79192181f1766262cb7780fed3e12a6",
+      "git_blob_sha1": "b634b85d24f5dbb6c2b8c97f78c528f83c990eb0"
+    },
+    {
+      "path": "tests/test_issue_275_mcp_retry_retention.py",
+      "sha256": "a05d7cad4615cc57a7964b5d60cc86e1b980fb92c76f4b96c38111c81f15a216",
+      "git_blob_sha1": "db7001b4f80014bf7250dff880783315dc31f747"
+    }
+  ],
+  "source_fingerprint_sha256": "072c23222670bb4f720104cc60f42a46f98a4dde5afc506b0f76def1a29da188",
+  "patch_checks": {
+    "forward_against_base_git_index": true,
+    "reverse_against_working_tree": true
+  },
+  "evidence": [
+    {
+      "file": "regression-red.log",
+      "original_sha256": "f24968ca9031ad05d6cb41c0d2da4b3d5d001101b1e8a8f1448f82c4e52ab346",
+      "published_sha256": "942f02f894e2952a2b3a0cfb42745170fbad1ce3b55f16e6b920caffdf3c2dda",
+      "normalization": "local task paths replaced; UTF-8 LF; trailing whitespace removed"
+    },
+    {
+      "file": "focused-green.log",
+      "original_sha256": "de0cb7fee16bdcf0fa56ef49a018ba4d1bfaa633918c3a496b7217f1ec1a945d",
+      "published_sha256": "e8acebb980273857721c02115727b34e6e855e015972dc7f43eba5d8ba857dcb",
+      "normalization": "local task paths replaced; UTF-8 LF"
+    },
+    {
+      "file": "gate.log",
+      "original_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "published_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "normalization": "local task paths replaced; UTF-8 LF"
+    },
+    {
+      "file": "gate-receipt.json",
+      "original_sha256": "dc42220205ae9c1daec2f8d2886e99f5b211af06c9ebc64e4cf999031a81b2b3",
+      "published_sha256": "f653b867424d08e0ef68c36ece6cb6a0eb68889166424b1fed19318d15490132",
+      "normalization": "local task paths replaced; UTF-8 LF"
+    }
+  ],
+  "editorial_note": {
+    "file": "change.md",
+    "sha256": "b6951a212fb9735f6a74c791bfe56914996049216b299ce8826289eb6bb7f5ab"
+  },
+  "previous_evidence": {
+    "index_sha256": "ece2e88a2f48e3ef644c9156d4a37314c83ce984649546ed6ac5846ea43c7628",
+    "indexed_files_verified_against_base_git_blobs": 167,
+    "original_index_and_evidence_modified": false
+  },
+  "validation": {
+    "red": "1 failed at the missing retained map, after completed service/receipt/seal assertions",
+    "focused": "89 passed",
+    "gate": {
+      "passed": true,
+      "at": "2026-11-03T04:45:01.769169Z",
+      "collected": 1559
+    },
+    "external_provider_calls": 0,
+    "native_executable_controls": 0,
+    "native_builds": 0
+  },
+  "prior_native_binary_sha256": "f1a1d9273cb0cec2a4397f62917325e8718554dedf467906e6b1fbb8cee5e278",
+  "native_binary_or_contract_changed": false,
+  "source_review_required_before_push": false,
+  "supervising_review": {
+    "status": "accepted",
+    "recorded_at": "2026-11-03T04:56:10.175674Z",
+    "source_fingerprint_sha256": "072c23222670bb4f720104cc60f42a46f98a4dde5afc506b0f76def1a29da188",
+    "reviewed_items": [
+      "production key and complete 92-line regression",
+      "reverse patch check",
+      "gate receipt:1559 collected"
+    ],
+    "independent_regression": {
+      "passed": 1,
+      "duration_seconds": 2.82,
+      "environment": "separate Python environment explicitly importing this checkout",
+      "reported_by": "supervising review",
+      "raw_log_retained_here": false
+    },
+    "publication_authorized": true
+  },
+  "local_readme_and_canary_plan_aligned": true,
+  "public_pr_and_issue_alignment": "authorized after the publication commit",
+  "publication_editorial_files": [
+    {
+      "file": "docs/evaluations/issue-275/README.md",
+      "sha256": "248aa26708ee21b8435ffc3f91a8965cc9fd82e23d95ea66d1dc5cc2d3ac7df6"
+    },
+    {
+      "file": "docs/evaluations/issue-275/canary-plan.md",
+      "sha256": "7cdacf56f5fb42401770652fe54fefc2d895dfd5f5f9daf4ee9114a3a554c968"
+    }
+  ]
+}

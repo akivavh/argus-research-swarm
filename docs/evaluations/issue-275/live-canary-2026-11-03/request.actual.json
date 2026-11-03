@@ -1,0 +1,34 @@
+{
+  "schema_version": "research-request.v1.2",
+  "question": "For Argus issue #275, which maintained native ACP/MCP mechanisms support waiting for same-session MCP readiness before the first prompt and resume, and safely attributing/recovering an empty turn after a reconnect? Retain primary evidence and explicit counterexamples.",
+  "deliverable": "A bounded evidence matrix for the 20 MCP-readiness topics, with primary-page support, counterexamples and explicit gaps. Runtime acceptance is audited separately from this report.",
+  "constraints": [
+    "Each lens retrieves one or two directly relevant primary pages, records a supported finding or an explicit gap, then stops.",
+    "Do not expand to unrelated architecture, legal or design-law research."
+  ],
+  "social_scope": [],
+  "time_window": null,
+  "seed_urls": [],
+  "retrieval": "web",
+  "owner_context": [],
+  "mode": "PANEL",
+  "visibility": "shared",
+  "context_budget": {
+    "warn_threshold": 0.25
+  },
+  "branch_budget": {
+    "max_per_lens": 0,
+    "max_total": 0,
+    "max_waves": 0
+  },
+  "usage_budget": {
+    "max_total_tokens": 20000000,
+    "acknowledge_over_estimate": true,
+    "ceiling_source": "explicit"
+  },
+  "template": {
+    "template_id": "rt-rs_01M57SQZCF9KSF532SGSKE6Q6M",
+    "version": "1",
+    "content_sha256": "aacc2ae15095867e003a753005ca3c357a5d5c7d8237e2ed91880f255fbd3714"
+  }
+}

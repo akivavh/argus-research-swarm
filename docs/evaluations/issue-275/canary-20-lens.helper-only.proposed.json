@@ -1,0 +1,1850 @@
+{
+  "status": "PROPOSAL_ONLY_NOT_REGISTERED_OR_DISPATCHED",
+  "request": {
+    "schema_version": "research-request.v1.2",
+    "question": "For Argus issue #275, which maintained native ACP/MCP mechanisms support waiting for same-session MCP readiness before the first prompt and resume, and safely attributing/recovering an empty turn after a reconnect? Retain primary evidence and explicit counterexamples.",
+    "deliverable": "A bounded evidence matrix for the 20 MCP-readiness topics, with primary-page support, counterexamples and explicit gaps. Runtime acceptance is audited separately from this report.",
+    "constraints": [
+      "Each lens retrieves one or two directly relevant primary pages, records a supported finding or an explicit gap, then stops.",
+      "Do not expand to unrelated architecture, legal or design-law research."
+    ],
+    "social_scope": [],
+    "time_window": null,
+    "seed_urls": [],
+    "retrieval": "web",
+    "owner_context": [],
+    "mode": "PANEL",
+    "visibility": "shared",
+    "context_budget": {
+      "warn_threshold": 0.25
+    },
+    "branch_budget": {
+      "max_per_lens": 0,
+      "max_total": 0,
+      "max_waves": 0
+    },
+    "usage_budget": {
+      "max_total_tokens": 20000000,
+      "acknowledge_over_estimate": false,
+      "ceiling_source": "explicit"
+    },
+    "template": {
+      "template_id": "rt-rs_01M57SQZCF9KSF532SGSKE6Q6M",
+      "version": "1",
+      "content_sha256": "aacc2ae15095867e003a753005ca3c357a5d5c7d8237e2ed91880f255fbd3714"
+    }
+  },
+  "roster": {
+    "members": [
+      {
+        "focus": "Session/new: same-session startup readiness before any model prompt.",
+        "lens_origin": "registry",
+        "member_id": "lens-01",
+        "mission": "Apply DISCOVERY to this topic: Session/new: same-session startup readiness before any model prompt.",
+        "profile_content_sha256": "31d4e46e43eb1a9d3ddfc985a9323e3056dd29f56ed9a2f5a8488ce8621c07f2",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-01-94914a7660c1",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Session/new: same-session startup readiness before any model prompt. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Session/load: same UUID and readiness on resume without migrating history.",
+        "lens_origin": "registry",
+        "member_id": "lens-02",
+        "mission": "Apply DISCOVERY to this topic: Session/load: same UUID and readiness on resume without migrating history.",
+        "profile_content_sha256": "1201949cf2a055aa5cc9545962cf8a7549285eb3e73ee64af55e211c68ec35aa",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-02-39f87e363eb9",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Session/load: same UUID and readiness on resume without migrating history. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Resolved initialization versus configured, disabled and unclaimed server states.",
+        "lens_origin": "registry",
+        "member_id": "lens-03",
+        "mission": "Apply DISCOVERY to this topic: Resolved initialization versus configured, disabled and unclaimed server states.",
+        "profile_content_sha256": "a3bd0690bb2d441ad1476cfef4ac287426ad7cdb8df49266e968a808b59d0ed0",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-03-19c3468d7ed8",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Resolved initialization versus configured, disabled and unclaimed server states. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Finite absolute startup deadline and a distinct pre-prompt timeout outcome.",
+        "lens_origin": "registry",
+        "member_id": "lens-04",
+        "mission": "Apply DISCOVERY to this topic: Finite absolute startup deadline and a distinct pre-prompt timeout outcome.",
+        "profile_content_sha256": "f32475e3725618394db0036537d4ea114b0a69bf6939a09f22936de7234c899a",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-04-ad2340b366e8",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Finite absolute startup deadline and a distinct pre-prompt timeout outcome. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Authentication-required and unavailable MCP servers must fail closed.",
+        "lens_origin": "registry",
+        "member_id": "lens-05",
+        "mission": "Apply DISCOVERY to this topic: Authentication-required and unavailable MCP servers must fail closed.",
+        "profile_content_sha256": "1a054a965681861f5156c86bc94f81e3cecb069e6633f25b85399ef91da26c43",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-05-5f8f02c7c328",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Authentication-required and unavailable MCP servers must fail closed. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Malformed MCP status payloads and unknown readiness must fail closed.",
+        "lens_origin": "registry",
+        "member_id": "lens-06",
+        "mission": "Apply DISCOVERY to this topic: Malformed MCP status payloads and unknown readiness must fail closed.",
+        "profile_content_sha256": "2b2be133fec2f55d4e832d71df6e2fbb14274b19e067de393c719705dd01f2bd",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-06-ef9fd95e90c1",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Malformed MCP status payloads and unknown readiness must fail closed. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Cached native MCP list RPCs, RPC deadlines and observer/session identity.",
+        "lens_origin": "registry",
+        "member_id": "lens-07",
+        "mission": "Apply DISCOVERY to this topic: Cached native MCP list RPCs, RPC deadlines and observer/session identity.",
+        "profile_content_sha256": "92f7df4a5fe9eb0038eb0e77705802923039cf2cbe6334193d9b94a2eb7d9545",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-07-d51f79c4a172",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Cached native MCP list RPCs, RPC deadlines and observer/session identity. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Native prompt UUID binding, turn coordinates and typed UTC timestamps.",
+        "lens_origin": "registry",
+        "member_id": "lens-08",
+        "mission": "Apply DISCOVERY to this topic: Native prompt UUID binding, turn coordinates and typed UTC timestamps.",
+        "profile_content_sha256": "bc413d83380dc603903186dd9210538748d7977cea714fb827ad89738f48a5db",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-08-f0fce5fbe2d2",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Native prompt UUID binding, turn coordinates and typed UTC timestamps. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Post-ready disconnect/restart and a native currently-connecting reminder.",
+        "lens_origin": "registry",
+        "member_id": "lens-09",
+        "mission": "Apply DISCOVERY to this topic: Post-ready disconnect/restart and a native currently-connecting reminder.",
+        "profile_content_sha256": "53440b6cb23740e513e97d4cb960f8935f747eb541bbb0a1f4b37d618b2e24a0",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-09-5d10ebe56b7f",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Post-ready disconnect/restart and a native currently-connecting reminder. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Native reminder role and event/hash proof versus model/tool/web quotations.",
+        "lens_origin": "registry",
+        "member_id": "lens-10",
+        "mission": "Apply DISCOVERY to this topic: Native reminder role and event/hash proof versus model/tool/web quotations.",
+        "profile_content_sha256": "d13b6ae220b83e707f32cb6eea450b4dd8ee4393f1348492a2224b7a3a85170d",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-10-eb30723ac5d8",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Native reminder role and event/hash proof versus model/tool/web quotations. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Physical attempt receipt, zero-tool classification and diagnostic retention.",
+        "lens_origin": "registry",
+        "member_id": "lens-11",
+        "mission": "Apply DISCOVERY to this topic: Physical attempt receipt, zero-tool classification and diagnostic retention.",
+        "profile_content_sha256": "3c68c57f5a8ff7b3580f79b6354c095adfe0259949da17a7e0b99f20cca74115",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-11-8dcfeb4cf729",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Physical attempt receipt, zero-tool classification and diagnostic retention. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "One shared infrastructure retry versus the ordinary empty-output ladder.",
+        "lens_origin": "registry",
+        "member_id": "lens-12",
+        "mission": "Apply DISCOVERY to this topic: One shared infrastructure retry versus the ordinary empty-output ladder.",
+        "profile_content_sha256": "d6ea5091ab46f90750ad0019d4cd37307fbebc479a61da3ae59fa3665f4da200",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-12-e14bfbee011f",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "One shared infrastructure retry versus the ordinary empty-output ladder. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Checkpoint recovery, full-task same-UUID resume and immutable policy home.",
+        "lens_origin": "registry",
+        "member_id": "lens-13",
+        "mission": "Apply DISCOVERY to this topic: Checkpoint recovery, full-task same-UUID resume and immutable policy home.",
+        "profile_content_sha256": "e5f97b13a21e2f37d4bc44dd146376a4e8a87f23c7a8ba4b59a56bb84b8502df",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-13-281c0fc2bf75",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Checkpoint recovery, full-task same-UUID resume and immutable policy home. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Actual token usage, unknown usage and stopping further dispatch at budget.",
+        "lens_origin": "registry",
+        "member_id": "lens-14",
+        "mission": "Apply DISCOVERY to this topic: Actual token usage, unknown usage and stopping further dispatch at budget.",
+        "profile_content_sha256": "14b14fedd4b479f826237443c13703b45fa337f365027c560f74b21604e8a143",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-14-e85274592a53",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Actual token usage, unknown usage and stopping further dispatch at budget. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "WEB allow/deny tool fencing while requiring MCP readiness.",
+        "lens_origin": "registry",
+        "member_id": "lens-15",
+        "mission": "Apply DISCOVERY to this topic: WEB allow/deny tool fencing while requiring MCP readiness.",
+        "profile_content_sha256": "085196b66801ed8e1d70a7c3d9e33ce39c20a4b2cd83f9379ef2aa5a9a5000c6",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-15-f59f6e93bfd2",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "WEB allow/deny tool fencing while requiring MCP readiness. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "ASSIGNED source/domain fencing while requiring MCP readiness.",
+        "lens_origin": "registry",
+        "member_id": "lens-16",
+        "mission": "Apply DISCOVERY to this topic: ASSIGNED source/domain fencing while requiring MCP readiness.",
+        "profile_content_sha256": "29dc2d8296750e21f012ec4241f317efa7260e6a19ecaa92a50252c44747c59b",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-16-d5bdafde206b",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "ASSIGNED source/domain fencing while requiring MCP readiness. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "NONE tool policy while requiring MCP readiness.",
+        "lens_origin": "registry",
+        "member_id": "lens-17",
+        "mission": "Apply DISCOVERY to this topic: NONE tool policy while requiring MCP readiness.",
+        "profile_content_sha256": "96c13a6291403ee654391d4c65d90c45361c29f49f2ce7217f6696f6399d40da",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-17-de1dcf882060",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "NONE tool policy while requiring MCP readiness. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Detached Windows/POSIX executable, operator manifest and binary pin identity.",
+        "lens_origin": "registry",
+        "member_id": "lens-18",
+        "mission": "Apply DISCOVERY to this topic: Detached Windows/POSIX executable, operator manifest and binary pin identity.",
+        "profile_content_sha256": "8c843e1c6c3cc2a3a49df5f0c54b8badd3373e078000c41189f8309c90cb06a7",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-18-9196946e6e9c",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Detached Windows/POSIX executable, operator manifest and binary pin identity. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "CLI JSON/schema contract and exact grok-4.6 to grok-4.6-build mapping.",
+        "lens_origin": "registry",
+        "member_id": "lens-19",
+        "mission": "Apply SOURCE_TRACE to this topic: CLI JSON/schema contract and exact grok-4.6 to grok-4.6-build mapping.",
+        "profile_content_sha256": "02cb7ab36d389ddfad9d3cb5404b1952da95ce473c837f95f5bf288b596e863c",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-35-05773ebc7752",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "CLI JSON/schema contract and exact grok-4.6 to grok-4.6-build mapping. official ACP MCP documentation"
+        ]
+      },
+      {
+        "focus": "Cleanup, crash reconciliation and complete trusted native history spans.",
+        "lens_origin": "registry",
+        "member_id": "lens-20",
+        "mission": "Apply SOURCE_TRACE to this topic: Cleanup, crash reconciliation and complete trusted native history spans.",
+        "profile_content_sha256": "6e0d6c377f6f7c847f9d7b649a8b9c2f29b024f150e14b47ca89c593a5b9895a",
+        "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-36-e38e8f5e7bc4",
+        "profile_version": "1.0.0",
+        "sharpened": true,
+        "starter_queries": [
+          "Cleanup, crash reconciliation and complete trusted native history spans. official ACP MCP documentation"
+        ]
+      }
+    ],
+    "panel_non_substitutability_reason": "Each capability covers a different part of the question.",
+    "roster_id": "template-rt-rs_01M57SQZCF9KSF532SGSKE6Q6M-1-20",
+    "roster_sha256": "77726e74972dfaa5e7392c2d183ad7ba99f5233f31fc841cc27755dedba7ce03",
+    "schema_version": "roster.v2",
+    "selecting_client": {
+      "client_kind": "CLI",
+      "client_name": "issue-275-operator"
+    },
+    "selection_mode": "CLIENT_SELECTED",
+    "selection_reason": "Expanded from roster template rt-rs_01M57SQZCF9KSF532SGSKE6Q6M@1.",
+    "topology": "PANEL"
+  },
+  "profile_snapshots": [
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-01-94914a7660c1",
+      "version": "1.0.0",
+      "content_sha256": "31d4e46e43eb1a9d3ddfc985a9323e3056dd29f56ed9a2f5a8488ce8621c07f2",
+      "domain": "Session/new: same-session startup readiness before any model prompt.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Session/new: same-session startup readiness before any model prompt.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Session/new: same-session startup readiness before any model prompt."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Session/new: same-session startup readiness before any model prompt."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-02-39f87e363eb9",
+      "version": "1.0.0",
+      "content_sha256": "1201949cf2a055aa5cc9545962cf8a7549285eb3e73ee64af55e211c68ec35aa",
+      "domain": "Session/load: same UUID and readiness on resume without migrating history.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Session/load: same UUID and readiness on resume without migrating history.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Session/load: same UUID and readiness on resume without migrating history."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Session/load: same UUID and readiness on resume without migrating history."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-03-19c3468d7ed8",
+      "version": "1.0.0",
+      "content_sha256": "a3bd0690bb2d441ad1476cfef4ac287426ad7cdb8df49266e968a808b59d0ed0",
+      "domain": "Resolved initialization versus configured, disabled and unclaimed server states.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Resolved initialization versus configured, disabled and unclaimed server states.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Resolved initialization versus configured, disabled and unclaimed server states."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Resolved initialization versus configured, disabled and unclaimed server states."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-04-ad2340b366e8",
+      "version": "1.0.0",
+      "content_sha256": "f32475e3725618394db0036537d4ea114b0a69bf6939a09f22936de7234c899a",
+      "domain": "Finite absolute startup deadline and a distinct pre-prompt timeout outcome.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Finite absolute startup deadline and a distinct pre-prompt timeout outcome.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Finite absolute startup deadline and a distinct pre-prompt timeout outcome."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Finite absolute startup deadline and a distinct pre-prompt timeout outcome."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-05-5f8f02c7c328",
+      "version": "1.0.0",
+      "content_sha256": "1a054a965681861f5156c86bc94f81e3cecb069e6633f25b85399ef91da26c43",
+      "domain": "Authentication-required and unavailable MCP servers must fail closed.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Authentication-required and unavailable MCP servers must fail closed.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Authentication-required and unavailable MCP servers must fail closed."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Authentication-required and unavailable MCP servers must fail closed."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-06-ef9fd95e90c1",
+      "version": "1.0.0",
+      "content_sha256": "2b2be133fec2f55d4e832d71df6e2fbb14274b19e067de393c719705dd01f2bd",
+      "domain": "Malformed MCP status payloads and unknown readiness must fail closed.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Malformed MCP status payloads and unknown readiness must fail closed.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Malformed MCP status payloads and unknown readiness must fail closed."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Malformed MCP status payloads and unknown readiness must fail closed."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-07-d51f79c4a172",
+      "version": "1.0.0",
+      "content_sha256": "92f7df4a5fe9eb0038eb0e77705802923039cf2cbe6334193d9b94a2eb7d9545",
+      "domain": "Cached native MCP list RPCs, RPC deadlines and observer/session identity.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Cached native MCP list RPCs, RPC deadlines and observer/session identity.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Cached native MCP list RPCs, RPC deadlines and observer/session identity."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Cached native MCP list RPCs, RPC deadlines and observer/session identity."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-08-f0fce5fbe2d2",
+      "version": "1.0.0",
+      "content_sha256": "bc413d83380dc603903186dd9210538748d7977cea714fb827ad89738f48a5db",
+      "domain": "Native prompt UUID binding, turn coordinates and typed UTC timestamps.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Native prompt UUID binding, turn coordinates and typed UTC timestamps.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Native prompt UUID binding, turn coordinates and typed UTC timestamps."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Native prompt UUID binding, turn coordinates and typed UTC timestamps."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-09-5d10ebe56b7f",
+      "version": "1.0.0",
+      "content_sha256": "53440b6cb23740e513e97d4cb960f8935f747eb541bbb0a1f4b37d618b2e24a0",
+      "domain": "Post-ready disconnect/restart and a native currently-connecting reminder.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Post-ready disconnect/restart and a native currently-connecting reminder.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Post-ready disconnect/restart and a native currently-connecting reminder."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Post-ready disconnect/restart and a native currently-connecting reminder."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-10-eb30723ac5d8",
+      "version": "1.0.0",
+      "content_sha256": "d13b6ae220b83e707f32cb6eea450b4dd8ee4393f1348492a2224b7a3a85170d",
+      "domain": "Native reminder role and event/hash proof versus model/tool/web quotations.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Native reminder role and event/hash proof versus model/tool/web quotations.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Native reminder role and event/hash proof versus model/tool/web quotations."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Native reminder role and event/hash proof versus model/tool/web quotations."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-11-8dcfeb4cf729",
+      "version": "1.0.0",
+      "content_sha256": "3c68c57f5a8ff7b3580f79b6354c095adfe0259949da17a7e0b99f20cca74115",
+      "domain": "Physical attempt receipt, zero-tool classification and diagnostic retention.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Physical attempt receipt, zero-tool classification and diagnostic retention.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Physical attempt receipt, zero-tool classification and diagnostic retention."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Physical attempt receipt, zero-tool classification and diagnostic retention."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-12-e14bfbee011f",
+      "version": "1.0.0",
+      "content_sha256": "d6ea5091ab46f90750ad0019d4cd37307fbebc479a61da3ae59fa3665f4da200",
+      "domain": "One shared infrastructure retry versus the ordinary empty-output ladder.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: One shared infrastructure retry versus the ordinary empty-output ladder.",
+      "verifiable_deliverables": [
+        "Sourced findings on: One shared infrastructure retry versus the ordinary empty-output ladder."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "One shared infrastructure retry versus the ordinary empty-output ladder."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-13-281c0fc2bf75",
+      "version": "1.0.0",
+      "content_sha256": "e5f97b13a21e2f37d4bc44dd146376a4e8a87f23c7a8ba4b59a56bb84b8502df",
+      "domain": "Checkpoint recovery, full-task same-UUID resume and immutable policy home.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Checkpoint recovery, full-task same-UUID resume and immutable policy home.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Checkpoint recovery, full-task same-UUID resume and immutable policy home."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Checkpoint recovery, full-task same-UUID resume and immutable policy home."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-14-e85274592a53",
+      "version": "1.0.0",
+      "content_sha256": "14b14fedd4b479f826237443c13703b45fa337f365027c560f74b21604e8a143",
+      "domain": "Actual token usage, unknown usage and stopping further dispatch at budget.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Actual token usage, unknown usage and stopping further dispatch at budget.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Actual token usage, unknown usage and stopping further dispatch at budget."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Actual token usage, unknown usage and stopping further dispatch at budget."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-15-f59f6e93bfd2",
+      "version": "1.0.0",
+      "content_sha256": "085196b66801ed8e1d70a7c3d9e33ce39c20a4b2cd83f9379ef2aa5a9a5000c6",
+      "domain": "WEB allow/deny tool fencing while requiring MCP readiness.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: WEB allow/deny tool fencing while requiring MCP readiness.",
+      "verifiable_deliverables": [
+        "Sourced findings on: WEB allow/deny tool fencing while requiring MCP readiness."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "WEB allow/deny tool fencing while requiring MCP readiness."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-16-d5bdafde206b",
+      "version": "1.0.0",
+      "content_sha256": "29dc2d8296750e21f012ec4241f317efa7260e6a19ecaa92a50252c44747c59b",
+      "domain": "ASSIGNED source/domain fencing while requiring MCP readiness.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: ASSIGNED source/domain fencing while requiring MCP readiness.",
+      "verifiable_deliverables": [
+        "Sourced findings on: ASSIGNED source/domain fencing while requiring MCP readiness."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "ASSIGNED source/domain fencing while requiring MCP readiness."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-17-de1dcf882060",
+      "version": "1.0.0",
+      "content_sha256": "96c13a6291403ee654391d4c65d90c45361c29f49f2ce7217f6696f6399d40da",
+      "domain": "NONE tool policy while requiring MCP readiness.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: NONE tool policy while requiring MCP readiness.",
+      "verifiable_deliverables": [
+        "Sourced findings on: NONE tool policy while requiring MCP readiness."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "NONE tool policy while requiring MCP readiness."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-18-9196946e6e9c",
+      "version": "1.0.0",
+      "content_sha256": "8c843e1c6c3cc2a3a49df5f0c54b8badd3373e078000c41189f8309c90cb06a7",
+      "domain": "Detached Windows/POSIX executable, operator manifest and binary pin identity.",
+      "capability": "DISCOVERY",
+      "mission": "Apply DISCOVERY to this topic: Detached Windows/POSIX executable, operator manifest and binary pin identity.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Detached Windows/POSIX executable, operator manifest and binary pin identity."
+      ],
+      "method_checklist": [
+        "Search for sources that can settle the topic.",
+        "Keep a lead only when it names a page to open.",
+        "Stop when further search repeats the same pages."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Detached Windows/POSIX executable, operator manifest and binary pin identity."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-35-05773ebc7752",
+      "version": "1.0.0",
+      "content_sha256": "02cb7ab36d389ddfad9d3cb5404b1952da95ce473c837f95f5bf288b596e863c",
+      "domain": "CLI JSON/schema contract and exact grok-4.6 to grok-4.6-build mapping.",
+      "capability": "SOURCE_TRACE",
+      "mission": "Apply SOURCE_TRACE to this topic: CLI JSON/schema contract and exact grok-4.6 to grok-4.6-build mapping.",
+      "verifiable_deliverables": [
+        "Sourced findings on: CLI JSON/schema contract and exact grok-4.6 to grok-4.6-build mapping."
+      ],
+      "method_checklist": [
+        "Open the primary page for the topic.",
+        "Record what that page states and what it does not.",
+        "Separate a lead from a page that was retrieved."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "CLI JSON/schema contract and exact grok-4.6 to grok-4.6-build mapping."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    },
+    {
+      "schema_version": "specialist-profile-snapshot.v1",
+      "profile_id": "tpl-rt-rs-01M57SQZCF9KSF532SGSKE6Q6M-slot-36-e38e8f5e7bc4",
+      "version": "1.0.0",
+      "content_sha256": "6e0d6c377f6f7c847f9d7b649a8b9c2f29b024f150e14b47ca89c593a5b9895a",
+      "domain": "Cleanup, crash reconciliation and complete trusted native history spans.",
+      "capability": "SOURCE_TRACE",
+      "mission": "Apply SOURCE_TRACE to this topic: Cleanup, crash reconciliation and complete trusted native history spans.",
+      "verifiable_deliverables": [
+        "Sourced findings on: Cleanup, crash reconciliation and complete trusted native history spans."
+      ],
+      "method_checklist": [
+        "Open the primary page for the topic.",
+        "Record what that page states and what it does not.",
+        "Separate a lead from a page that was retrieved."
+      ],
+      "source_hierarchy": [
+        "Retrieved primary page",
+        "Named lead"
+      ],
+      "limits": [
+        "Do not treat an unopened lead as proof."
+      ],
+      "contraindications": [
+        "The topic is outside this capability."
+      ],
+      "stop_rules": [
+        "No new primary page remains to open."
+      ],
+      "required_tools": [
+        "WebFetch",
+        "XSearch"
+      ],
+      "required_inputs": [
+        "Cleanup, crash reconciliation and complete trusted native history spans."
+      ],
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "findings"
+        ]
+      },
+      "provenance": {
+        "origin": "clean-room local profile",
+        "license": "internal",
+        "upstream_commit": null,
+        "upstream_path": null,
+        "upstream_sha256": null
+      },
+      "qualification": {
+        "workload_ids": [],
+        "run_ids": [],
+        "metrics": {},
+        "known_failures": [],
+        "decision_reason": "Generated from a roster template capability and the caller topic.",
+        "qualification_binding": null,
+        "head_to_head_refs": []
+      }
+    }
+  ],
+  "source_template": {
+    "schema_version": "roster-template.v1",
+    "template_id": "rt-rs_01M57SQZCF9KSF532SGSKE6Q6M",
+    "version": "1",
+    "source": {
+      "run_id": "rs_01M57SQZCF9KSF532SGSKE6Q6M",
+      "seal_sha256": "5f430881b17219b6a320bc144452092f295b2efcb5d71cedd1429319c639149e",
+      "state": "COMPLETED",
+      "declared": 40,
+      "merged": 40,
+      "tokens_ceiling": 150000000,
+      "tokens_actual": 36573446,
+      "tokens_estimate": 41968256
+    },
+    "default_width": 40,
+    "width_basis": "full_roster_primary_page_claims_flat",
+    "topology": "PANEL",
+    "usage_budget": {
+      "max_total_tokens": 150000000,
+      "acknowledge_over_estimate": false,
+      "ceiling_source": "explicit"
+    },
+    "branch_budget": {
+      "max_per_lens": 0,
+      "max_total": 0,
+      "max_waves": 0
+    },
+    "context_budget": {
+      "warn_threshold": 0.25
+    },
+    "slots": [
+      {
+        "slot_id": "slot-01",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-02",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-03",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-04",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-05",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-06",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-07",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-08",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-09",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-10",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-11",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-12",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-13",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-14",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-15",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-16",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-17",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-18",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-19",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-20",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-21",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-22",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-23",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-24",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-25",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-26",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-27",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-28",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-29",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-30",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-31",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-32",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-33",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-34",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-35",
+        "capability": "SOURCE_TRACE",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-36",
+        "capability": "SOURCE_TRACE",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-37",
+        "capability": "SOURCE_TRACE",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-38",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-39",
+        "capability": "DISCOVERY",
+        "required_tools": [
+          "WebFetch",
+          "XSearch"
+        ]
+      },
+      {
+        "slot_id": "slot-40",
+        "capability": "ADVERSARIAL_CHECK",
+        "required_tools": [
+          "WebSearch",
+          "WebFetch",
+          "XSearch"
+        ]
+      }
+    ],
+    "content_sha256": "aacc2ae15095867e003a753005ca3c357a5d5c7d8237e2ed91880f255fbd3714"
+  },
+  "acceptance_note": "Runtime evidence, not the generated research report, decides #275 acceptance."
+}

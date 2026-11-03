@@ -1,0 +1,10 @@
+
+running 5 tests
+test leader::transport::windows_impl::tests::pipe_name_is_deterministic ... ok
+test leader::transport::windows_impl::tests::different_paths_produce_different_names ... ok
+test leader::transport::windows_impl::tests::pipe_name_is_bounded ... ok
+test leader::transport::windows_impl::tests::pipe_name_has_correct_prefix ... ok
+test leader::transport::windows_impl::tests::listener_is_ready_tracks_pipe_lifecycle ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 6930 filtered out; finished in 0.01s
+

@@ -1366,6 +1366,7 @@ class Catalog:
         run_id: str | None = None,
         roster: Mapping[str, Any] | None = None,
         local_source_bundle: FrozenLocalSourceBundle | None = None,
+        provider_configuration: Mapping[str, Any] | None = None,
     ) -> RunRecord:
         normalized = validate_research_request(request)
         expected_local_paths = tuple(normalized.local_sources)
@@ -1394,7 +1395,11 @@ class Catalog:
         if local_source_bundle is not None:
             manifest["local_source_count"] = len(local_source_bundle.sources)
             manifest["local_source_set_sha256"] = local_source_bundle.source_set_sha256
+        if provider_configuration is not None:
+            manifest["provider_configuration_sha256"] = sha256_bytes(canonical_json(provider_configuration))
         archive.create(normalized, manifest)
+        if provider_configuration is not None:
+            archive.write_once("provider-configuration.v1.json", canonical_json(provider_configuration))
         write_engine_identity(archive, capture_engine_identity())
         write_local_source_bundle(archive, local_source_bundle)
         if roster is not None:
@@ -1446,6 +1451,7 @@ class Catalog:
         operation: str = "start_research",
         roster: Mapping[str, Any] | None = None,
         local_source_loader: Callable[[], FrozenLocalSourceBundle | None] | None = None,
+        provider_configuration: Mapping[str, Any] | None = None,
     ) -> RunRecord:
         normalized = validate_research_request(request)
         if bool(normalized.local_sources) != bool(local_source_loader):
@@ -1469,6 +1475,8 @@ class Catalog:
             "continuation_of": continuation_of,
             "roster_sha256": None if roster is None else str(roster["roster_sha256"]),
         }
+        if provider_configuration is not None:
+            payload["provider_configuration"] = dict(provider_configuration)
         payload_hash = sha256_bytes(canonical_json(payload))
         now = utc_now()
         with self._transaction() as connection:
@@ -1549,7 +1557,12 @@ class Catalog:
                             run_id,
                             roster=roster,
                             local_source_bundle=local_source_bundle,
+                            provider_configuration=provider_configuration,
                         )
+        if provider_configuration is not None:
+            bound = self.archive(run_id).path / "provider-configuration.v1.json"
+            if not bound.is_file() or bound.read_bytes() != canonical_json(provider_configuration):
+                raise CatalogError("operator provider configuration differs from the original run")
         with self._transaction() as connection:
             connection.execute(
                 "UPDATE mutations SET status='COMPLETE',token=NULL,error_text=NULL,updated_at=? "
@@ -1572,6 +1585,7 @@ class Catalog:
         continuation_of: str,
         roster: Mapping[str, Any] | None = None,
         local_source_loader: Callable[[], FrozenLocalSourceBundle | None] | None = None,
+        provider_configuration: Mapping[str, Any] | None = None,
     ) -> RunRecord:
         return self.start_run(
             request,
@@ -1582,6 +1596,7 @@ class Catalog:
             operation="continue_research",
             roster=roster,
             local_source_loader=local_source_loader,
+            provider_configuration=provider_configuration,
         )
 
     def _adopt_orphaned_archive(

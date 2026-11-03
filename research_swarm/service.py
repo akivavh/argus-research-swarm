@@ -31,6 +31,11 @@ from .roster import (
 from .roster_delivery import derive_roster_delivery, required_tool_notice, roster_partial_notice
 from .usage_ledger import UsageLedgerComputer, attach_list_summaries
 from .research_record import DETERMINISTIC_OUTPUT_CONTRACT
+from .grok_candidate import (
+    CANDIDATE_PATH_ENV, CANDIDATE_SHA_ENV, CONFIGURATION_RELATIVE_PATH,
+    load_grok_candidate,
+)
+from .grok_isolation import GrokIsolationError, _require_regular
 
 TERMINAL_STATES = frozenset(
     {"COMPLETED", "BLOCKED", "FAILED", "CANCELLED", "STALE_EXTERNAL_ARCHIVE"}
@@ -1048,6 +1053,14 @@ class ResearchService:
         provider_factory: Callable[[], Any] | None = None,
     ) -> None:
         self.root = root.expanduser().resolve()
+        # Freeze the operator references now; archived reads do not require the
+        # old executable to remain installed. Validate only an execution path.
+        self._candidate_environment = {
+            key: os.environ[key] for key in (CANDIDATE_PATH_ENV, CANDIDATE_SHA_ENV)
+            if key in os.environ
+        }
+        self._operator_candidate = None
+        self._candidate_loaded = False
         self.owner_id = owner_id
         self.client_id = client_id
         if catalog is None:
@@ -1836,6 +1849,7 @@ class ResearchService:
         width: int | None = None,
         template_version: str | None = None,
     ) -> dict[str, Any]:
+        candidate_configuration = self._candidate_snapshot()
         exclusive = [name for name, present in (
             ("template", template),
             ("preset", preset),
@@ -1908,6 +1922,8 @@ class ResearchService:
                 idempotency_key=idempotency_key,
                 roster=validated_roster,
                 local_source_loader=local_source_loader,
+                **({"provider_configuration": candidate_configuration}
+                   if candidate_configuration is not None else {}),
             )
         except Exception as exc:
             if parsed.campaign:
@@ -2180,6 +2196,8 @@ class ResearchService:
                     "TERMINAL_RUN_IMMUTABLE",
                     "resume_research only accepts a PAUSED run; use continue_research",
                 )
+        else:
+            self._assert_run_candidate_binding(run_id)
         try:
             record, launch = self.catalog.prepare_resume(
                 run_id,
@@ -2205,6 +2223,7 @@ class ResearchService:
         roster: Mapping[str, Any] | None = None,
         roster_sha256: str | None = None,
     ) -> dict[str, Any]:
+        candidate_configuration = self._candidate_snapshot()
         prior_run = self._get(run_id)
         prior_request = (
             prior_run.request
@@ -2257,6 +2276,8 @@ class ResearchService:
                 continuation_of=run_id,
                 roster=validated_roster,
                 local_source_loader=local_source_loader,
+                **({"provider_configuration": candidate_configuration}
+                   if candidate_configuration is not None else {}),
             )
         except Exception as exc:
             if parsed.campaign:
@@ -3771,6 +3792,7 @@ class ResearchService:
 
         run_root = self.root / "runs" / run_id
         archive = self.catalog.archive(run_id)
+        self._assert_run_candidate_binding(run_id)
         renewal_lock = threading.Lock()
 
         def heartbeat() -> None:
@@ -3905,6 +3927,8 @@ class ResearchService:
                     timeout_seconds=None,
                     artifact_fetcher=HostSourceFetcher(),
                     cancel_requested=cancel_requested,
+                    **({"operator_candidate": self._operator_candidate}
+                       if self._operator_candidate is not None else {}),
                 )
 
         from .profiles import ProfileRegistry
@@ -5312,6 +5336,45 @@ class ResearchService:
             "status": "CONFIGURED_NOT_YET_TRACE_VERIFIED",
         }
 
+    def _candidate_snapshot(self) -> dict[str, Any] | None:
+        if not self._candidate_loaded:
+            try:
+                self._operator_candidate = load_grok_candidate(self._candidate_environment)
+            except GrokIsolationError as exc:
+                raise ServiceError(exc.code, exc.message) from exc
+            self._candidate_loaded = True
+        candidate = self._operator_candidate
+        if candidate is None:
+            return None
+        try:
+            candidate.assert_unchanged()
+        except GrokIsolationError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+        return candidate.snapshot()
+
+    def _assert_run_candidate_binding(self, run_id: str) -> None:
+        """A resume cannot silently change the operator's runtime selection."""
+        from .archive import canonical_json, sha256_bytes
+        run_root = self.catalog.archive(run_id).path
+        path = run_root / CONFIGURATION_RELATIVE_PATH
+        expected = self._candidate_snapshot()
+        try:
+            manifest_path = run_root / "manifest.v1.json"
+            _require_regular(manifest_path, "run manifest")
+            manifest = json.loads(manifest_path.read_bytes())
+            marker = manifest.get("provider_configuration_sha256")
+            if marker is None and expected is None and not path.exists() and not path.is_symlink():
+                return  # Existing default-binary runs keep their original behavior.
+            _require_regular(path, "operator provider configuration binding")
+            if expected is None or path.stat().st_size > 64 * 1024:
+                raise ValueError("configuration binding differs")
+            raw = path.read_bytes()
+            if raw != canonical_json(expected) or marker != sha256_bytes(raw):
+                raise ValueError("configuration binding differs")
+        except (OSError, ValueError, AttributeError, GrokIsolationError):
+            raise ServiceError("BLOCKED_PROVIDER_CANDIDATE_DRIFT",
+                               "Operator Grok candidate configuration differs from the run binding") from None
+
     @staticmethod
     def _load_test_provider_barrier() -> tuple[Path, float] | None:
         """Validate the opt-in file barrier used only by detached wire tests."""
@@ -5426,6 +5489,7 @@ class ResearchService:
             self.catalog.complete_mutation(_plain(reservation).get("token"), dict(result))
 
     def _launch_detached(self, run_id: str) -> None:
+        self._assert_run_candidate_binding(run_id)
         command = [
             sys.executable,
             "-m",
@@ -5444,6 +5508,12 @@ class ResearchService:
             "RESEARCH_SWARM_CLIENT_ID": self.client_id,
             "RESEARCH_SWARM_SUPERVISOR_LOG": str(log_path),
         }
+        if self._operator_candidate is not None:
+            child_env.update(self._operator_candidate.child_environment())
+        else:
+            # Ambient mutation after service construction cannot opt a worker in.
+            child_env.pop(CANDIDATE_PATH_ENV, None)
+            child_env.pop(CANDIDATE_SHA_ENV, None)
         working_directory = os.getcwd()
         if os.name == "nt":
             # MCP clients commonly terminate the entire stdio process tree. A
@@ -5587,6 +5657,8 @@ class ResearchService:
             "RESEARCH_SWARM_REQUIRE_LIVE_TOKEN",
             "RESEARCH_SWARM_GROK_ISOLATION_ROOT",
             "RESEARCH_SWARM_GROK_AUTH_PATH",
+            CANDIDATE_PATH_ENV,
+            CANDIDATE_SHA_ENV,
             "RESEARCH_SWARM_ACTIVE_ALIGNMENT_PATH",
             "RESEARCH_SWARM_TEST_MODE",
             "RESEARCH_SWARM_TEST_PROVIDER_FIXTURE",
