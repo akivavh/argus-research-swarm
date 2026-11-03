@@ -1,0 +1,463 @@
+{
+  "method": "Native Cosmic Ray operators on the frozen git blob; compile only, never execute the module. Compare function instruction fields, constants, names, argument layout and exception tables.",
+  "compared_code_fields": [
+    "co_argcount",
+    "co_posonlyargcount",
+    "co_kwonlyargcount",
+    "co_nlocals",
+    "co_stacksize",
+    "co_flags",
+    "co_code",
+    "co_consts",
+    "co_names",
+    "co_varnames",
+    "co_freevars",
+    "co_cellvars",
+    "co_exceptiontable"
+  ],
+  "equivalence_domain": "Validator/permission-call results and exceptions; excludes annotation introspection and source/debug-position metadata. Local annotation changes can alter only debug column positions.",
+  "revision": "c672f3039c14a65860e88d61c71f34e886a48b79",
+  "equivalent_count": 88,
+  "mutants": [
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_RShift:6",
+      "line": 162,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_RShift:5",
+      "line": 161,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_FloorDiv:4",
+      "line": 159,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_FloorDiv:5",
+      "line": 161,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Mod:6",
+      "line": 162,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Sub:5",
+      "line": 161,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Div:4",
+      "line": 159,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_LShift:5",
+      "line": 161,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_BitXor:6",
+      "line": 162,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_BitXor:1",
+      "line": 101,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_FloorDiv:1",
+      "line": 101,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_BitXor:5",
+      "line": 161,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Pow:6",
+      "line": 162,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Add:4",
+      "line": 159,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Sub:6",
+      "line": 162,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Mod:1",
+      "line": 101,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Mod:4",
+      "line": 159,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_BitAnd:4",
+      "line": 159,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Pow:1",
+      "line": 101,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_BitAnd:1",
+      "line": 101,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Div:6",
+      "line": 162,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Mul:4",
+      "line": 159,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_LShift:6",
+      "line": 162,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_BitXor:4",
+      "line": 159,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_LShift:4",
+      "line": 159,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Mod:5",
+      "line": 161,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Mul:6",
+      "line": 162,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Add:6",
+      "line": 162,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Sub:4",
+      "line": 159,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Div:5",
+      "line": 161,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Mul:5",
+      "line": 161,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_LShift:1",
+      "line": 101,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Sub:1",
+      "line": 101,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_RShift:1",
+      "line": 101,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Pow:5",
+      "line": 161,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_BitAnd:5",
+      "line": 161,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_BitAnd:6",
+      "line": 162,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Mul:1",
+      "line": 101,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_FloorDiv:6",
+      "line": 162,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_RShift:4",
+      "line": 159,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Add:5",
+      "line": 161,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Add:1",
+      "line": 101,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Div:1",
+      "line": 101,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "tool_policy:core/ReplaceBinaryOperator_BitOr_Pow:4",
+      "line": 159,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Mod:6",
+      "line": 308,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Pow:3",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_LShift:5",
+      "line": 293,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Sub:4",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_FloorDiv:4",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_BitAnd:3",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_FloorDiv:6",
+      "line": 308,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_BitXor:3",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_BitXor:6",
+      "line": 308,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_BitAnd:5",
+      "line": 293,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Sub:3",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Div:6",
+      "line": 308,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Mod:4",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Add:6",
+      "line": 308,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Mul:6",
+      "line": 308,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_FloorDiv:5",
+      "line": 293,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_RShift:6",
+      "line": 308,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_FloorDiv:3",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Add:5",
+      "line": 293,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Div:3",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Pow:5",
+      "line": 293,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_LShift:3",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_RShift:3",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_LShift:6",
+      "line": 308,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Mul:3",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Add:3",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Mod:3",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_BitXor:4",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_RShift:4",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_LShift:4",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Div:5",
+      "line": 293,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_BitAnd:4",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_BitAnd:6",
+      "line": 308,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Pow:6",
+      "line": 308,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_RShift:5",
+      "line": 293,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Mod:5",
+      "line": 293,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Pow:4",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Mul:4",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Add:4",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Div:4",
+      "line": 276,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Sub:5",
+      "line": 293,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Sub:6",
+      "line": 308,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_Mul:5",
+      "line": 293,
+      "function_instruction_fields_identical": true
+    },
+    {
+      "key": "intake:core/ReplaceBinaryOperator_BitOr_BitXor:5",
+      "line": 293,
+      "function_instruction_fields_identical": true
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+[cosmic-ray]
+module-path = "research_swarm/tool_policy.py"
+timeout = 30.0
+excluded-modules = []
+test-command = ".venv/Scripts/python.exe -B -X pycache_prefix=.pytest_tmp/issue-274/no-bytecode-cache -m pytest -q --tb=short tests/test_tool_policy_source_origin.py::test_intake_accepts_deny_xsearch_and_seals_it tests/test_tool_policy_source_origin.py::test_intake_rejects_unknown_tool_name tests/test_tool_policy_source_origin.py::test_intake_rejects_empty_tool_policy_object tests/test_tool_policy_source_origin.py::test_resolve_deny_xsearch_keeps_web_tools tests/test_issue_101_branch_budget.py::test_intake_defaults_and_rejects_invalid_branch_budget tests/test_issue_120_budget_and_authorization.py::test_intake_keeps_zero_at_zero_and_spells_unbounded_as_null tests/test_issue_230_continue_preset_path.py::test_every_unsupported_fields_error_lists_accepted_fields"
+
+[cosmic-ray.distributor]
+name = "local"
+
+[cosmic-ray.filters.line-filter.lines]
+"tool_policy.py" = ["101-128", "157-178"]
