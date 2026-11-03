@@ -1,0 +1,69 @@
+{
+  "initialize": {
+    "ok": true,
+    "protocolVersion": 1,
+    "agentInfo": null,
+    "agentCapabilities": {
+      "loadSession": true,
+      "promptCapabilities": {
+        "image": false,
+        "audio": false,
+        "embeddedContext": true
+      },
+      "mcpCapabilities": {
+        "http": true,
+        "sse": true
+      },
+      "sessionCapabilities": {
+        "list": {},
+        "resume": {},
+        "close": {}
+      },
+      "auth": {},
+      "_meta": {
+        "x.ai/fs_notify": true,
+        "x.ai/hooks": {
+          "blockingEvents": [
+            "pre_tool_use",
+            "stop",
+            "subagent_stop"
+          ],
+          "decisions": [
+            "deny",
+            "block"
+          ],
+          "stopSignals": [
+            "continue",
+            "stopReason",
+            "additionalContext"
+          ]
+        },
+        "x.ai/capabilities": {
+          "toolOverrides": {
+            "x_keyword_search": true,
+            "x_semantic_search": true,
+            "x_user_search": false,
+            "x_thread_fetch": false
+          }
+        }
+      }
+    },
+    "auth_method_ids": [
+      "grok.com"
+    ],
+    "error_code": null
+  },
+  "session_new": {
+    "ok": false,
+    "session_created": false,
+    "result_keys": [],
+    "error_code": -32000
+  },
+  "notices": [],
+  "process": {
+    "exit_code": 0,
+    "stderr_line_count": 4,
+    "session_prompt_sent": false,
+    "authenticate_sent": false
+  }
+}
