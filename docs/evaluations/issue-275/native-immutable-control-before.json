@@ -1,0 +1,8 @@
+{
+  "binary_path": "<isolated-validation>/candidate-c845-f1a1d927/xai-grok-pager.exe",
+  "started_at": "2026-11-03T01:57:37.5804442+00:00",
+  "source_commit": "c845c64290aaae607c4e2994ac6b82843a30acd8",
+  "test_executable_sha256": "f8c790e32cfed0a1bf0e15fb502f3aa90fe1643e56e3afbe831ab3c5818678fb",
+  "binary_sha256_before": "f1a1d9273cb0cec2a4397f62917325e8718554dedf467906e6b1fbb8cee5e278",
+  "readonly": true
+}

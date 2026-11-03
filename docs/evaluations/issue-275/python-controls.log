@@ -1,0 +1,11 @@
+.............................................F...                        [100%]
+================================== FAILURES ===================================
+______ test_nonempty_work_keeps_native_diagnostic_without_forcing_retry _______
+tests\test_issue_275_mcp_retry.py:108: in test_nonempty_work_keeps_native_diagnostic_without_forcing_retry
+    assert len(_red_team_invocations(provider)) == 1
+E   AssertionError: assert 2 == 1
+E    +  where 2 = len([ProviderInvocation(run_id='run-client-selected-mcp275', attempt_id='attempt:branch:roster:red-team:1', session_id='72...y_instruction=None, prior_research_record=None, seeded_source_urls=(), empty_end_turn_resume=False, known_evidence=())])
+E    +    where [ProviderInvocation(run_id='run-client-selected-mcp275', attempt_id='attempt:branch:roster:red-team:1', session_id='72...y_instruction=None, prior_research_record=None, seeded_source_urls=(), empty_end_turn_resume=False, known_evidence=())] = _red_team_invocations(<research_swarm.provider.ScriptedProvider object at 0x0000018CCD9D7CE0>)
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_mcp_retry.py::test_nonempty_work_keeps_native_diagnostic_without_forcing_retry
+1 failed, 48 passed in 0.89s

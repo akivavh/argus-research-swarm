@@ -1,0 +1,2 @@
+does-not-exist.proto: File not found.
+missing.proto:1:20: Import "does-not-exist.proto" was not found or had errors.

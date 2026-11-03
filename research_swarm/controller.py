@@ -96,6 +96,8 @@ from .tool_policy import (
     unknown_tool_policy_members,
 )
 from .retention import RetainedArtifact, RetentionError, RetentionStore
+from .mcp_readiness import MCP_FAILURE_CODES, MCP_INFRA_RETRY_CODES, validate_mcp_readiness
+from .grok_isolation import PAPER_SEARCH_MCP_SERVER_NAME
 from .models import (
     CatalogError,
     EvidenceBranch,
@@ -1982,6 +1984,14 @@ class ResearchController:
         attempt: DynamicAttempt,
     ) -> ProviderInvocation:
         payload = result.request
+        infrastructure_retry = bool(
+            attempt.retry_of_attempt_id
+            and (result.telemetry.get("mcp_infrastructure_retries") or {}).get(branch.branch_id)
+            == attempt.retry_of_attempt_id
+            and any(previous.attempt_id == attempt.retry_of_attempt_id
+                    and (previous.outcome or {}).get("code") in MCP_INFRA_RETRY_CODES
+                    for previous in result.attempts)
+        )
         profile_selection = self._profile_selection_for_attempt(result, attempt)
         assigned_docs = self._active_local_source_documents
         assigned_urls: tuple[str, ...] = ()
@@ -2147,12 +2157,12 @@ class ResearchController:
                 and previous.attempt_id != attempt.attempt_id
                 for previous in result.attempts
             ),
-            incomplete_retry=bool(attempt.retry_of_attempt_id),
-            contract_retry_code=self._contract_retry_code_for(result, attempt),
-            retry_instruction=retry_instruction,
+            incomplete_retry=bool(attempt.retry_of_attempt_id) and not infrastructure_retry,
+            contract_retry_code=None if infrastructure_retry else self._contract_retry_code_for(result, attempt),
+            retry_instruction=None if infrastructure_retry else retry_instruction,
             prior_research_record=result.prior_research_record,
             seeded_source_urls=seeded_source_urls,
-            empty_end_turn_resume=self._prior_attempt_is_empty_end_turn(
+            empty_end_turn_resume=not infrastructure_retry and self._prior_attempt_is_empty_end_turn(
                 result, attempt
             ),
         )
@@ -2174,6 +2184,10 @@ class ResearchController:
         workers only call `provider.invoke` and do not touch `result`.
         """
 
+        if isinstance(outcome, ProviderError) and outcome.code in MCP_FAILURE_CODES:
+            return self._maybe_plan_mcp_retry(
+                result, branch, completed, outcome, invocation, in_flight=in_flight,
+            )
         if isinstance(outcome, ProviderError):
             if outcome.code != "WORKER_OUTPUT_MISSING":
                 return None
@@ -2233,6 +2247,7 @@ class ResearchController:
         contract_failures = self._contract_retry_miss_count(result, branch.branch_id)
         shown_attempts = sum(
             1 for item in result.attempts if item.branch_id == branch.branch_id
+            and (item.outcome or {}).get("code") not in MCP_INFRA_RETRY_CODES
         )
         # Recorded misses lag this wave: the attempt that just returned is
         # not staged yet. Count attempts already opened so the fifth slot
@@ -2267,6 +2282,100 @@ class ResearchController:
         attempt.started_at = _utc_now()
         self._emit("attempt_started", attempt.to_dict())
         return (branch, attempt, retry_invocation)
+
+    def _mcp_outcome(
+        self, outcome: ProviderResult | ProviderError, invocation: ProviderInvocation,
+    ) -> ProviderResult | ProviderError:
+        """Apply the existing empty predicate only after the native audit."""
+        if isinstance(outcome, ProviderError):
+            return outcome
+        receipt = outcome.receipt
+        if receipt.mcp_readiness is None or _tool_receipt_rows(receipt):
+            return outcome
+        if initial_phase_empty_retry_step(
+            outcome.output.to_dict(), receipt,
+            assigned_local_documents=bool(invocation.local_source_documents),
+        ) is None:
+            return outcome
+        audit = receipt.mcp_history_audit or {}
+        state = audit.get("state")
+        if state == "clear":
+            return outcome
+        code = "MCP_CONNECTING_DURING_ATTEMPT" if state == "connecting" else "MCP_HISTORY_UNVERIFIED"
+        return ProviderError(
+            code, "Empty attempt has a native MCP connecting reminder" if state == "connecting"
+            else "Empty attempt has no auditable native MCP history; cause is unknown",
+            details={"mcp_readiness": receipt.mcp_readiness, "mcp_history_audit": audit,
+                     "receipt": receipt.to_dict(), "total_tokens": receipt.total_tokens,
+                     "usage_missing_reason": receipt.usage_missing_reason},
+        )
+
+    def _maybe_plan_mcp_retry(
+        self, result: ControllerResult, branch: DynamicBranch, completed: DynamicAttempt,
+        outcome: ProviderError, invocation: ProviderInvocation, *, in_flight: int,
+    ) -> tuple[DynamicBranch, DynamicAttempt, ProviderInvocation] | None:
+        """A single shared infrastructure allowance, outside the empty ladder."""
+        details = outcome.details or {}
+        code = outcome.code
+        if code not in MCP_INFRA_RETRY_CODES or outcome.ambiguous:
+            return None
+        report = details.get("mcp_readiness")
+        before_prompt = code == "MCP_READY_TIMEOUT"
+        envelope = ({"type": "error", "message": code, "mcpReadiness": report}
+                    if before_prompt else {"sessionId": invocation.session_id,
+                        "stopReason": "end_turn", "mcpReadiness": report})
+        if validate_mcp_readiness(
+            [envelope], session_id=invocation.session_id,
+            expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,), require_error=before_prompt,
+        ) is None:
+            return None
+        if not before_prompt:
+            audit = details.get("mcp_history_audit")
+            if (not isinstance(audit, Mapping) or audit.get("schema_version") != "mcp-history-audit.v1"
+                or audit.get("state") != "connecting" or audit.get("session_id") != invocation.session_id
+                or audit.get("prompt_id") != report.get("promptId")
+                or not audit.get("history_lines") or not audit.get("event_lines")):
+                return None
+        used = result.telemetry.setdefault("mcp_infrastructure_retries", {})
+        if branch.branch_id in used or self._budget_halt_reason(result):
+            return None
+        if (result.selection_mode != "CLIENT_SELECTED" and in_flight >= self.max_concurrent_workers):
+            return None
+        if any(item.retry_of_attempt_id == completed.attempt_id or (
+            item.branch_id == branch.branch_id and item.attempt_id != completed.attempt_id
+            and item.status in {"PLANNED", "RUNNING"}
+        ) for item in result.attempts):
+            return None
+        # Seal the failure and its actual usage before persisting a new plan.
+        completed.status = "FAILED"
+        completed.finished_at = _utc_now()
+        completed.outcome = {"code": code, "message": outcome.message, "ambiguous": False,
+                             "details": deepcopy(details)}
+        if isinstance(details.get("receipt"), Mapping):
+            completed.receipt = deepcopy(dict(details["receipt"]))
+        used[branch.branch_id] = completed.attempt_id
+        branch.next_possible_step = None
+        branch.stop_reason = None
+        attempt = self._new_attempt(result, branch, retry_of_attempt_id=completed.attempt_id,
+                                    resume_prior_session=True)
+        # Even a pre-prompt failure may already have created this native session.
+        attempt.session_id = invocation.session_id
+        self._consume_branch_inputs(result, branch, attempt)
+        rebound = self._build_provider_invocation(result, branch, attempt)
+        retry = replace(
+            invocation, attempt_id=attempt.attempt_id, research_inputs=rebound.research_inputs,
+            resume=True, incomplete_retry=False, contract_retry_code=None,
+            retry_instruction=None, empty_end_turn_resume=False,
+        )
+        self._emit("attempt_planned", attempt.to_dict())
+        self._checkpoint(result)
+        self._fault("after_attempt_planned_before_invoke", {"attempt_ids": [attempt.attempt_id]})
+        branch.status = "RUNNING"
+        branch.updated_at = _utc_now()
+        attempt.status = "RUNNING"
+        attempt.started_at = _utc_now()
+        self._emit("attempt_started", attempt.to_dict())
+        return branch, attempt, retry
 
     def _usage_ceiling(self, result: ControllerResult) -> int | None:
         budget = result.request.get("usage_budget")
@@ -2427,6 +2536,10 @@ class ResearchController:
                         outcomes[attempt_id] = ProviderError(
                             "PROVIDER_INVOCATION_FAILED", str(exc), ambiguous=True
                         )
+                    branch, attempt, invocation = item_by_attempt[attempt_id]
+                    outcomes[attempt_id] = self._mcp_outcome(outcomes[attempt_id], invocation)
+                    if isinstance(outcomes[attempt_id], ProviderError):
+                        self._retain_provider_failure_receipt(result, attempt, outcomes[attempt_id])
                     self._note_retrieved_usage(
                         result, outcomes[attempt_id], attempt_id=attempt_id
                     )
@@ -2670,6 +2783,7 @@ class ResearchController:
 
         attempt_count = sum(
             1 for item in result.attempts if item.branch_id == branch.branch_id
+            and (item.outcome or {}).get("code") not in MCP_INFRA_RETRY_CODES
         )
         if sources_kept < 1 or not self._empty_retry_applies(result, branch):
             return False
@@ -2701,6 +2815,22 @@ class ResearchController:
         self._checkpoint(result)
         return True
 
+    def _retain_provider_failure_receipt(
+        self,
+        result: ControllerResult,
+        attempt: DynamicAttempt,
+        exc: ProviderError,
+    ) -> None:
+        """Keep physical-call evidence before any retry or wave refill."""
+        details = exc.details if isinstance(exc.details, Mapping) else {}
+        retained_receipt = details.get("receipt")
+        if (isinstance(retained_receipt, Mapping)
+            and retained_receipt.get("session_id") == attempt.session_id
+            and retained_receipt.get("attempt_id") == attempt.attempt_id):
+            attempt.receipt = deepcopy(dict(retained_receipt))
+            if not any(row.get("attempt_id") == attempt.attempt_id for row in result.provider_receipts):
+                result.provider_receipts.append(deepcopy(attempt.receipt))
+
     def _block_provider_failure(
         self,
         result: ControllerResult,
@@ -2709,6 +2839,15 @@ class ResearchController:
         exc: ProviderError,
     ) -> bool:
         details = exc.details if isinstance(exc.details, Mapping) else {}
+        self._retain_provider_failure_receipt(result, attempt, exc)
+        if exc.code in MCP_FAILURE_CODES and not exc.ambiguous:
+            attempt.status = "FAILED"
+            attempt.finished_at = attempt.finished_at or _utc_now()
+            attempt.outcome = {"code": exc.code, "message": exc.message,
+                               "ambiguous": False, "details": deepcopy(dict(details))}
+            if any(item.retry_of_attempt_id == attempt.attempt_id for item in result.attempts):
+                self._checkpoint(result)
+                return False
         if details.get("retried"):
             self._emit(
                 "attempt_retried",
@@ -3528,6 +3667,7 @@ class ResearchController:
         )
         shown_attempts = sum(
             1 for item in result.attempts if item.branch_id == branch.branch_id
+            and (item.outcome or {}).get("code") not in MCP_INFRA_RETRY_CODES
         )
         if self._park_exhausted_roster_member(
             result,
@@ -4841,6 +4981,7 @@ class ResearchController:
             item
             for item in result.attempts
             if item.branch_id == branch.branch_id
+            and (item.outcome or {}).get("code") not in MCP_INFRA_RETRY_CODES
         ]
         queries = self._starter_queries(result, branch)
         binding = result.roster_bindings.get(branch.branch_id) or {}
@@ -6405,6 +6546,7 @@ class ResearchController:
                 "seeded_source_counts",
                 "lost_member_reassigned_to",
                 "required_tools_by_branch",
+                "mcp_infrastructure_retries",
                 "search_plan",
             )
             if isinstance(result.telemetry, Mapping) and key in result.telemetry

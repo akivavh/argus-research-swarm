@@ -1,0 +1,10 @@
+........F                                                                [100%]
+================================== FAILURES ===================================
+__ test_checkpoint_rebuild_of_infrastructure_retry_also_has_full_task_flags ___
+tests\test_issue_275_mcp_retry.py:129: in test_checkpoint_rebuild_of_infrastructure_retry_also_has_full_task_flags
+    assert rebuilt and all(bound.resume and not bound.incomplete_retry
+E   AssertionError: assert ([ProviderInvocation(run_id='run-client-selected-mcp275', attempt_id='attempt:branch:roster:librarian:1', session_id='c...y_instruction=None, prior_research_record=None, seeded_source_urls=(), empty_end_turn_resume=False, known_evidence=())] and False)
+E    +  where False = all(<generator object test_checkpoint_rebuild_of_infrastructure_retry_also_has_full_task_flags.<locals>.<genexpr> at 0x0000026527E69F20>)
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_mcp_retry.py::test_checkpoint_rebuild_of_infrastructure_retry_also_has_full_task_flags
+1 failed, 8 passed in 0.63s

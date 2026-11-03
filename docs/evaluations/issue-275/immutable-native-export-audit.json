@@ -1,0 +1,102 @@
+[
+  {
+    "label": "first",
+    "readiness": {
+      "schemaVersion": "mcp-readiness.v1",
+      "sessionId": "00000000-0000-4000-8000-000000000275",
+      "code": "MCP_READY",
+      "phase": "before_prompt",
+      "promptSubmitted": false,
+      "checkedAt": "2026-11-03T01:57:44.055414400+00:00",
+      "waitMs": 4066,
+      "timeoutMs": 12000,
+      "requiredServers": [
+        "strict-loopback"
+      ],
+      "sessionMcpResolved": true,
+      "servers": [
+        {
+          "name": "strict-loopback",
+          "status": "connected"
+        }
+      ],
+      "promptId": "a1a08fda-5c0b-42f1-82f5-078aefbed794"
+    },
+    "audit": {
+      "schema_version": "mcp-history-audit.v1",
+      "state": "clear",
+      "session_id": "00000000-0000-4000-8000-000000000275",
+      "prompt_id": "a1a08fda-5c0b-42f1-82f5-078aefbed794",
+      "trace_sha256": "538e678828fa891911aa512b7eed702b8cf86d7beff7a50ab8ae91e2b71f514a",
+      "members": {
+        "history": {
+          "name": "00000000-0000-4000-8000-000000000275/chat_history.jsonl",
+          "sha256": "018ee45c1a92ba54d58a2c228f1594354afe2f6b559ffb1154197b3f3ba52363"
+        },
+        "events": {
+          "name": "00000000-0000-4000-8000-000000000275/events.jsonl",
+          "sha256": "55dc06e0b9394f137a677eda4d36fb5403672c4b7a5a4f740cb222256b46e9c4"
+        },
+        "metadata": {
+          "name": "00000000-0000-4000-8000-000000000275/export_metadata.json",
+          "sha256": "e412abf2c865f1f750acac0c6a92d0f02fd28596f0d27cb222f783373ee44606"
+        }
+      },
+      "prompt_index": 0,
+      "history_lines": [],
+      "event_lines": []
+    },
+    "wrong_prompt_id_state": "unverified",
+    "stdout_sha256": "aa8002d624ae8f1722a2f11efaaa389777347f63b9feeb72204a9a24cd174767"
+  },
+  {
+    "label": "resume",
+    "readiness": {
+      "schemaVersion": "mcp-readiness.v1",
+      "sessionId": "00000000-0000-4000-8000-000000000275",
+      "code": "MCP_READY",
+      "phase": "before_prompt",
+      "promptSubmitted": false,
+      "checkedAt": "2026-11-03T01:57:49.042154+00:00",
+      "waitMs": 4071,
+      "timeoutMs": 12000,
+      "requiredServers": [
+        "strict-loopback"
+      ],
+      "sessionMcpResolved": true,
+      "servers": [
+        {
+          "name": "strict-loopback",
+          "status": "connected"
+        }
+      ],
+      "promptId": "bcb16d45-0a67-4dd9-a678-76c215bd0386"
+    },
+    "audit": {
+      "schema_version": "mcp-history-audit.v1",
+      "state": "clear",
+      "session_id": "00000000-0000-4000-8000-000000000275",
+      "prompt_id": "bcb16d45-0a67-4dd9-a678-76c215bd0386",
+      "trace_sha256": "f1bdd0a6bf5cbb7c6d90f293babac05e3e0ef1dc1e8da8abbea8982199f1b2e4",
+      "members": {
+        "history": {
+          "name": "00000000-0000-4000-8000-000000000275/chat_history.jsonl",
+          "sha256": "3918650ac8319c95b020aa780f1c773fb54e78aaa45797f392ea8d31bb174295"
+        },
+        "events": {
+          "name": "00000000-0000-4000-8000-000000000275/events.jsonl",
+          "sha256": "0b5d7aa55b52c7f752ac0c19edeb877a3e13d5e7669d69c450cc9f4ea3512cb8"
+        },
+        "metadata": {
+          "name": "00000000-0000-4000-8000-000000000275/export_metadata.json",
+          "sha256": "8f069b6b788ef91456f231817e2ab7ba4e9415a331489ff46fbbc69cc6f27094"
+        }
+      },
+      "prompt_index": 1,
+      "history_lines": [],
+      "event_lines": []
+    },
+    "wrong_prompt_id_state": "unverified",
+    "stdout_sha256": "f3273e87013d598cc3fee6304d3b615fe0f803a059d7aa83fe998d2a67d43c4a"
+  }
+]

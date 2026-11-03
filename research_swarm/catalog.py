@@ -1366,6 +1366,7 @@ class Catalog:
         run_id: str | None = None,
         roster: Mapping[str, Any] | None = None,
         local_source_bundle: FrozenLocalSourceBundle | None = None,
+        provider_configuration: Mapping[str, Any] | None = None,
     ) -> RunRecord:
         normalized = validate_research_request(request)
         from .search_plan import resolve_search_plan
@@ -1396,8 +1397,12 @@ class Catalog:
         if local_source_bundle is not None:
             manifest["local_source_count"] = len(local_source_bundle.sources)
             manifest["local_source_set_sha256"] = local_source_bundle.source_set_sha256
+        if provider_configuration is not None:
+            manifest["provider_configuration_sha256"] = sha256_bytes(canonical_json(provider_configuration))
         archive.create(normalized, manifest)
         archive.write_atomic("runtime/search-plan.v1.json", search_plan)
+        if provider_configuration is not None:
+            archive.write_once("provider-configuration.v1.json", canonical_json(provider_configuration))
         write_engine_identity(archive, capture_engine_identity())
         write_local_source_bundle(archive, local_source_bundle)
         if roster is not None:
@@ -1449,10 +1454,12 @@ class Catalog:
         operation: str = "start_research",
         roster: Mapping[str, Any] | None = None,
         local_source_loader: Callable[[], FrozenLocalSourceBundle | None] | None = None,
+        provider_configuration: Mapping[str, Any] | None = None,
     ) -> RunRecord:
         replay = self.legacy_start_replay(request, owner_id, client_id, idempotency_key,
                                           roster=roster, operation=operation,
-                                          continuation_of=continuation_of)
+                                          continuation_of=continuation_of,
+                                          provider_configuration=provider_configuration)
         if replay is not None:
             return replay
         normalized = validate_research_request(request)
@@ -1477,6 +1484,8 @@ class Catalog:
             "continuation_of": continuation_of,
             "roster_sha256": None if roster is None else str(roster["roster_sha256"]),
         }
+        if provider_configuration is not None:
+            payload["provider_configuration"] = dict(provider_configuration)
         payload_hash = sha256_bytes(canonical_json(payload))
         now = utc_now()
         with self._transaction() as connection:
@@ -1557,7 +1566,12 @@ class Catalog:
                             run_id,
                             roster=roster,
                             local_source_bundle=local_source_bundle,
+                            provider_configuration=provider_configuration,
                         )
+        if provider_configuration is not None:
+            bound = self.archive(run_id).path / "provider-configuration.v1.json"
+            if not bound.is_file() or bound.read_bytes() != canonical_json(provider_configuration):
+                raise CatalogError("operator provider configuration differs from the original run")
         with self._transaction() as connection:
             connection.execute(
                 "UPDATE mutations SET status='COMPLETE',token=NULL,error_text=NULL,updated_at=? "
@@ -1575,6 +1589,7 @@ class Catalog:
         self, request: Mapping[str, Any], owner_id: str, client_id: str,
         idempotency_key: str, *, roster: Mapping[str, Any] | None = None,
         operation: str = "start_research", continuation_of: str | None = None,
+        provider_configuration: Mapping[str, Any] | None = None,
     ) -> RunRecord | None:
         """Match an old mutation without upgrading its request or its hash.
 
@@ -1602,9 +1617,12 @@ class Catalog:
         candidate = validate_research_request(request).to_dict()
         candidate.pop("search_plan", None)
         candidate["schema_version"] = old.get("schema_version", "research-request.v1.1")
-        digest = sha256_bytes(canonical_json({"request": candidate,
+        payload = {"request": candidate,
             "continuation_of": continuation_of,
-            "roster_sha256": None if roster is None else str(roster["roster_sha256"])}))
+            "roster_sha256": None if roster is None else str(roster["roster_sha256"])}
+        if provider_configuration is not None:
+            payload["provider_configuration"] = dict(provider_configuration)
+        digest = sha256_bytes(canonical_json(payload))
         if digest != reservation.payload_hash:
             raise IdempotencyConflict("the idempotency key was already used with a different payload")
         return record
@@ -1618,6 +1636,7 @@ class Catalog:
         continuation_of: str,
         roster: Mapping[str, Any] | None = None,
         local_source_loader: Callable[[], FrozenLocalSourceBundle | None] | None = None,
+        provider_configuration: Mapping[str, Any] | None = None,
     ) -> RunRecord:
         return self.start_run(
             request,
@@ -1628,6 +1647,7 @@ class Catalog:
             operation="continue_research",
             roster=roster,
             local_source_loader=local_source_loader,
+            provider_configuration=provider_configuration,
         )
 
     def _adopt_orphaned_archive(

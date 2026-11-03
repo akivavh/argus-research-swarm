@@ -1,0 +1,49 @@
+FF                                                                       [100%]
+================================== FAILURES ===================================
+___________ test_opt_in_missing_capability_blocks_before_invocation ___________
+
+tmp_path = WindowsPath('<task-temp>/argus-275-pytest-capability-red/test_opt_in_missing_capability0')
+
+    def test_opt_in_missing_capability_blocks_before_invocation(tmp_path):
+        calls = []
+        def runner(command, **kwargs):
+            calls.append(command)
+            raise AssertionError("inference must be blocked")
+        provider = fixture_provider(runner, strict_help=False)
+        with pytest.raises(ProviderError, match="MCP") as captured:
+>           provider.invoke(invocation(tmp_path))
+
+tests\test_issue_275_mcp_readiness.py:224: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+research_swarm\provider.py:2971: in invoke
+    completed = self._run_command(command, env=env, honor_cancel=True)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+research_swarm\provider.py:2446: in _run_command
+    return runner(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ['grok', '--no-auto-update', '--model', 'grok-4.6', '--no-memory', '--no-subagents', ...]
+[redacted injected-runner environment]
+
+    def runner(command, **kwargs):
+        calls.append(command)
+>       raise AssertionError("inference must be blocked")
+E       AssertionError: inference must be blocked
+
+tests\test_issue_275_mcp_readiness.py:221: AssertionError
+__________ test_strict_preflight_retains_and_revalidates_capability ___________
+
+tmp_path = WindowsPath('<task-temp>/argus-275-pytest-capability-red/test_strict_preflight_retains_0')
+
+    def test_strict_preflight_retains_and_revalidates_capability(tmp_path):
+        provider = fixture_provider(lambda *a, **k: None)
+        receipt = provider.preflight()
+>       assert receipt["mcp_readiness_capability"]["timeout_ms"] == 120000
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'mcp_readiness_capability'
+
+tests\test_issue_275_mcp_readiness.py:232: KeyError
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_mcp_readiness.py::test_opt_in_missing_capability_blocks_before_invocation
+FAILED tests/test_issue_275_mcp_readiness.py::test_strict_preflight_retains_and_revalidates_capability
+2 failed, 31 deselected in 0.54s

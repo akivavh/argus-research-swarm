@@ -11,15 +11,19 @@ from tests.roster_fixtures import minimal_qualified_roster
 from tests.test_issue_278_search_plan import payload
 
 
-def legacy_fixture(service, raw, roster, schema_version="research-request.v1.1"):
+def legacy_fixture(service, raw, roster, schema_version="research-request.v1.1", provider_configuration=None):
     # Synthetic pre-v1.3 archive, before sealing; production archives are never edited.
     record = service.catalog.start_run({**raw, "search_plan": {"default": "web_first"}},
-                                      "owner", "client", "legacy-key", roster=roster)
+                                      "owner", "client", "legacy-key", roster=roster,
+                                      provider_configuration=provider_configuration)
     old = validate_research_request(raw).to_dict()
     old.pop("search_plan", None)
     old["schema_version"] = schema_version
-    digest = sha256_bytes(canonical_json({"request": old, "continuation_of": None,
-                                        "roster_sha256": roster["roster_sha256"]}))
+    mutation_payload = {"request": old, "continuation_of": None,
+                        "roster_sha256": roster["roster_sha256"]}
+    if provider_configuration is not None:
+        mutation_payload["provider_configuration"] = provider_configuration
+    digest = sha256_bytes(canonical_json(mutation_payload))
     service.catalog.archive(record.run_id).write_atomic("request.v1.json", old)
     service.catalog.archive(record.run_id).path.joinpath("runtime/search-plan.v1.json").unlink(missing_ok=True)
     with service.catalog._transaction() as connection:

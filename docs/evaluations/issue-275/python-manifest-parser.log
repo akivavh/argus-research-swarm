@@ -1,0 +1,26 @@
+.............FFF.                                                        [100%]
+================================== FAILURES ===================================
+__________ test_windows_cim_inherits_only_candidate_path_and_digest ___________
+tests\test_issue_275_grok_candidate.py:104: in test_windows_cim_inherits_only_candidate_path_and_digest
+    assert exported == env
+E   AssertionError: assert {} == {'RESEARCH_SW...0b2b58f92c63'}
+E     
+E     Right contains 2 more items:
+E     {'RESEARCH_SWARM_GROK_CANDIDATE_MANIFEST': '<task-temp>\\argus-275-pytest-manifest-parser\\test_windows_cim_inherits_only0\\candidate.json',
+E      'RESEARCH_SWARM_GROK_CANDIDATE_SHA256': '0a91467118836061d9b88e2edfae762130421e57565706ad7ace0b2b58f92c63'}
+E     Use -v to get more diff
+_ test_default_service_provider_remains_live_and_receives_operator_candidate __
+tests\test_issue_275_grok_candidate.py:121: in test_default_service_provider_remains_live_and_receives_operator_candidate
+    candidate = captured["operator_candidate"]
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'operator_candidate'
+_____ test_run_binding_blocks_candidate_removal_or_replacement_on_resume ______
+tests\test_issue_275_grok_candidate.py:137: in test_run_binding_blocks_candidate_removal_or_replacement_on_resume
+    with pytest.raises(ServiceError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceError
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_grok_candidate.py::test_windows_cim_inherits_only_candidate_path_and_digest
+FAILED tests/test_issue_275_grok_candidate.py::test_default_service_provider_remains_live_and_receives_operator_candidate
+FAILED tests/test_issue_275_grok_candidate.py::test_run_binding_blocks_candidate_removal_or_replacement_on_resume
+3 failed, 14 passed in 1.61s

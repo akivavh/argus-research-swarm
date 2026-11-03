@@ -160,6 +160,63 @@ LF-normalized blobs. This documentation-only review record does not change the
 tested code or require another suite run. A local commit is authorized; #275
 integration still requires its own interaction tests, gate and review.
 
+## Local #275 contract integration
+
+The reviewed slices were committed locally as `df1073f19b83f05ea78dc07778c064a83475bc7e`.
+A follow-up local commit, `6b13744df853536d93203ee13f960d1974ec0350`, normalizes only
+the new request schema's Git-blob line endings. Its parsed JSON is identical;
+canonical semantic SHA-256 is
+`e8d9b8ef8bb1c6bb546c08028c885cdd046d86b8c5cf13f625693c523acf4fdf`.
+No production behavior changed and no suite was repeated for the review paragraph.
+
+Local integration of published #275 cut `62dfdee1ce089e3bd47869c09194e95a0f17dc54`
+keeps search-plan and operator-configuration archive writes, both interfaces'
+imports, strict native readiness/PromptIdentityBound checks, usage retained
+before proof errors, terminal archive reads without a runtime, and all eleven
+captured failure artifacts. It activates no operator manifest or executable.
+The existing source/candidate contract stays opt-in. No new search-order auditor
+is added: generic coordinates remain untrusted, and parallel/dispatch order
+remains unknown without a proven native contract.
+
+The combined related Python group passed **169 tests**, including nine new
+interaction cases. Mixed plan/empty/MCP failures retain five genuine attempts
+and one shared infrastructure slot, original useful evidence/receipt/usage,
+exact plan/grant/method identity across the infrastructure resume, and the first
+plan miss. The existing last-slot `REASSIGNMENT_EMPTY` remains terminal; it is
+the fifth genuine attempt, not a sixth retryable-miss code. Explicit fixture
+token values are synthetic observations, not live MCP cost estimates.
+
+Two integration gaps were reproduced before their corrections: completed-run
+aggregation dropped `mcp_infrastructure_retries` (instrumented before/after the
+boundary), and pre-v1.3 replay omitted the original operator configuration from
+its digest (service and catalog both failed). Aggregation now retains that same
+ledger key; the replay reconstruction includes only the actual operator-supplied
+configuration, preserving old request/binding bytes and rejecting changed or
+omitted bindings. No budget layer, cap, native proof rule or binary selection
+mechanism is replaced. The #275 ledger correction is coordinated with its
+own reviewed commit before final integration verification.
+
+The canonical #275 retention correction is approved commit
+`913617fbccc6dc862de3017e0e25c53e21a92e0d`. Its exact production key and retained
+evidence are included locally. Its new web-evidence regression first failed in
+this combined tree with three calls instead of two because the new X-first
+default added discovery repair. Only this integration fixture now explicitly
+selects `web_first`; every MCP/UUID/usage/checkpoint/seal assertion is preserved.
+This fixture interaction is not a demonstrated production failure of X-first.
+
+Forty inherited evidence files trigger Git whitespace diagnostics. Every one
+has the identical blob as published cut `62dfdee1`; retained patch/log bytes
+are not normalized. Source, tests, schema, templates and owned documentation
+pass their separate whitespace check. The single final integrated gate exited
+0 with no block output: `passed: true`, `collected: 1628`,
+`at: 2026-11-03T05:07:39.785512Z`. The frozen physical code/test checksum is
+`e46816e14480a726b104506784ffae7b0f39b191d7bacf2085b824bd046476bb` across 287
+tracked source/test/schema/script files. The canonical regression's one-line
+fixture adaptation passed separately, and no general focused group was repeated
+while waiting for the approved #275 commit. Local merge genealogy is completed
+only after this verification; publication and host/capacity work require the
+next review.
+
 Deferred: host target manifest/batches/evidence merge, follow-up budget estimate,
 capacity/X preflight proof and complete phase/published-subset metrics. No
 provider call, host phase, calibration, canary, registry/configuration change or
