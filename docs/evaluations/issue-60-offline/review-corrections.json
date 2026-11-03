@@ -1,0 +1,68 @@
+{
+  "schema_version": "issue-60-review-corrections.v1",
+  "review_scope": [
+    "direct public legacy projection entrypoint",
+    "coverage board producer-format validation and observed usage"
+  ],
+  "pre_correction_tests": {
+    "failed": 14,
+    "passed": 4,
+    "deselected": 12,
+    "basis": "Captured pytest red run before production edits; fourteen failing assertions concern two review findings, not fourteen independent defects."
+  },
+  "post_correction_focused_tests": {
+    "passed": 61,
+    "failed": 0
+  },
+  "legacy_projection_controls": [
+    "1.0.0",
+    "1.1.0",
+    "1.2.0"
+  ],
+  "service_invalid_board_after_correction": {
+    "contract_emitted": false,
+    "team_board": {
+      "error": "TEAM_BOARD_INVALID"
+    },
+    "team_topology": {
+      "available": true,
+      "designed": true,
+      "used": false
+    },
+    "ledger_observations_preserved": 2,
+    "invalid_bytes_preserved": true,
+    "invalid_input_sha256": "bf5f9e7bb08f6bf2a0b5c7ced6c8671afe3fc1232571362c1e7b2a18d5f05900",
+    "verify_run": {
+      "run_id": "rs_01M6FTT7220VQ227A0NC851778",
+      "valid": true,
+      "sealed": true,
+      "errors": [],
+      "checked_files": 33,
+      "seal_sha256": "ee10f884e2b8064dccd849743152520b6ff41725d8e733c0f5b6609a4e1ae45d",
+      "seal_digest_state": "MATCHED"
+    },
+    "external_provider_calls": 0
+  },
+  "native_positive_replay": {
+    "input_sha256": "bba52792339d82a18edf87201702af9f707b193012d7d540f4a59739a9eb6b87",
+    "contract_kind": "full",
+    "published_observations": 193,
+    "valid_historical_board_accepted": true,
+    "json_paths_changed": [],
+    "physical_bytes_equal_same_write_convention": true,
+    "old_physical_sha256": "2710ed3d46e8678d66b55832e703bbd3a9150a5c4922d2ae72c571afbf70bcdb",
+    "new_physical_sha256": "2710ed3d46e8678d66b55832e703bbd3a9150a5c4922d2ae72c571afbf70bcdb",
+    "old_crlf_count": 1,
+    "new_crlf_count": 1,
+    "comparison_note": "Earlier in-memory LF vs Windows write_text CRLF assertion was not a behavioral regression."
+  },
+  "full_gate": {
+    "passed": true,
+    "at": "2026-11-03T04:37:01.206430Z",
+    "collected": 1128,
+    "shell_exit_code": 0,
+    "gate_output_bytes": 0
+  },
+  "code_fingerprint_sha256": "38b96821fe20f7da9f0caaaad60c4b309f3981e7ca0c0ad1e284621af08e5309",
+  "code_hashes_unchanged_through_gate": true
+}

@@ -1,0 +1,24 @@
+{
+  "schema_version": "issue-60-independent-readback.v1",
+  "recorded_at": "2026-11-03T04:52:32.897597+00:00",
+  "reviewed_manifest_sha256": "59ebde04f987b10c6f81048ec8bb47d5cfe73fdf952f35290bcc636cfa3f11f1",
+  "reviewed_manifest_files": 19,
+  "code_fingerprint_sha256": "38b96821fe20f7da9f0caaaad60c4b309f3981e7ca0c0ad1e284621af08e5309",
+  "code_files": 10,
+  "review_method": "Independent parent agent read-back of physical and Git blob hashes, source corrections and focused behavioral checks",
+  "focused_checks": {
+    "passed": 18,
+    "deselected": 12,
+    "exit_code": 0,
+    "source_hashes_unchanged": true
+  },
+  "reviewed_gate": {
+    "passed": true,
+    "collected": 1128,
+    "at": "2026-11-03T04:37:01.206430Z"
+  },
+  "remaining_blockers_for_two_findings": [],
+  "historical_schemas_unchanged": true,
+  "corpus_dependency_git_blob": "26a8921325f22cde2e3bbeef750bf79950642aff",
+  "scope": "Offline repair reviewed; current-main integration and live TEAM/PANEL acceptance are separate."
+}

@@ -2735,6 +2735,14 @@ class ResearchService:
         )
         mode_resolution = _load_mode_resolution(archive)
         result_dict = dict(result)
+        observed_board = None
+        if str(result_dict.get("executed_topology") or result_dict.get("route_mode") or "").upper() == "TEAM":
+            from .capability_usage import CapabilityAuditError, team_board_snapshot
+
+            try:
+                observed_board = team_board_snapshot(archive) or {"error": "TEAM_BOARD_MISSING"}
+            except CapabilityAuditError as exc:
+                observed_board = {"error": exc.code}
         from .proposition_identity import apply_proposition_identity
 
         apply_proposition_identity(result_dict)
@@ -2834,6 +2842,8 @@ class ResearchService:
                         )
                     warning += omission_blob
                     warnings.append(warning)
+        if observed_board is not None:
+            result_dict["team_board"] = observed_board
         failed_rows = _failed_branch_rows(result_dict)
         failure_notice = _failed_branch_notice(failed_rows)
         inaccessible_audit_sources = _inaccessible_audit_source_rows(result_dict)
@@ -3113,6 +3123,7 @@ class ResearchService:
             ),
             "proposals": _receipt_proposals(result_dict),
             "capability_usage": capability_usage,
+            **({"team_board": result_dict["team_board"]} if "team_board" in result_dict else {}),
             "context_budget": context_budget,
             "propositions": _receipt_propositions(result_dict),
             **(

@@ -1,0 +1,6 @@
+{
+  "passed": false,
+  "at": "2026-11-03T03:57:27.822852Z",
+  "reason": "La suite no esta verde tras 1 corrida(s). No puedes terminar todavia.\n\ntests/test_corpus_map.py::test_real_corpus_surfaces_over_ceiling_units_without_splitting_them  (falla en 1 de 1 corridas)",
+  "collected": 1110
+}

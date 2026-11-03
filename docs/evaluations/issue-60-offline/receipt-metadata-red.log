@@ -1,0 +1,43 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+______ test_team_receipt_reports_observed_posts_without_asserting_reads _______
+
+tmp_path = WindowsPath('<temporary-root>/pytest-user/pytest-2848/test_team_receipt_reports_obse0')
+
+    def test_team_receipt_reports_observed_posts_without_asserting_reads(tmp_path: Path) -> None:
+        result = _team_result(tmp_path / "fixture")
+        # These synthetic selection refs are deliberately not real provider captures.
+        # This test exercises receipt finalization, not successful source publication.
+        result.retained_artifacts.clear()
+        catalog = Catalog(tmp_path / "catalog")
+        run = catalog.create_run(result.request, owner_id="owner", client_id="client")
+        lease = catalog.acquire_lease(run.run_id, "offline-test")
+        catalog.update_run(
+            run.run_id,
+            state="RUNNING",
+            owner_id="owner",
+            client_id="client",
+            fencing_token=lease.fencing_token,
+        )
+        archive = catalog.archive(run.run_id)
+        board = _post(archive.path)
+        payload = result.to_dict()
+        payload["run_id"] = run.run_id
+        service = ResearchService(
+            root=catalog.root,
+            owner_id="owner",
+            client_id="client",
+            catalog=catalog,
+            launcher=lambda _: None,
+        )
+        service._finalize(run.run_id, "COMPLETED", payload, lease.fencing_token)
+        receipt = json.loads((archive.path / "final/run-receipt.v1.json").read_text(encoding="utf-8"))
+>       snapshot = receipt["team_board"]
+                   ^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'team_board'
+
+tests\test_issue_60_contract_publication.py:147: KeyError
+=========================== short test summary info ===========================
+FAILED tests/test_issue_60_contract_publication.py::test_team_receipt_reports_observed_posts_without_asserting_reads
+1 failed in 2.08s
+

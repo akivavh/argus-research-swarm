@@ -25,11 +25,13 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTRACT_V1_0_0 = "shared-research-contract.v1.0.0"
 CONTRACT_V1_1_0 = "shared-research-contract.v1.1.0"
 CONTRACT_V1_2_0 = "shared-research-contract.v1.2.0"
+CONTRACT_V1_3_0 = "shared-research-contract.v1.3.0"
 CONTRACT_VERSION = CONTRACT_V1_2_0
 SUPPORTED_CONTRACT_SCHEMAS = {
     CONTRACT_V1_0_0: ROOT / "schemas" / "shared-research-contract.v1.0.0.schema.json",
     CONTRACT_V1_1_0: ROOT / "schemas" / "shared-research-contract.v1.1.0.schema.json",
     CONTRACT_V1_2_0: ROOT / "schemas" / "shared-research-contract.v1.2.0.schema.json",
+    CONTRACT_V1_3_0: ROOT / "schemas" / "shared-research-contract.v1.3.0.schema.json",
 }
 SCHEMA_PATH = SUPPORTED_CONTRACT_SCHEMAS[CONTRACT_VERSION]
 
@@ -51,6 +53,7 @@ ADAPTER_VERSIONS = {
     ("dynamic-controller-result.v1", CONTRACT_V1_0_0): "dynamic-compiler-v1",
     ("dynamic-controller-result.v1", CONTRACT_V1_1_0): "dynamic-compiler-v1",
     ("dynamic-controller-result.v1", CONTRACT_V1_2_0): "dynamic-compiler-v1",
+    ("dynamic-controller-result.v1", CONTRACT_V1_3_0): "dynamic-compiler-v1",
     ("evidence-packet.v0", CONTRACT_V1_0_0): "evidence-v0-to-shared-v1",
     ("evidence-packet.v0", CONTRACT_V1_1_0): "evidence-v0-to-shared-v1",
     ("evidence-packet.v0", CONTRACT_V1_2_0): "evidence-v0-to-shared-v1",
@@ -1215,6 +1218,15 @@ def project_research_result_v0(
     *,
     artifact_root: Path = ROOT,
 ) -> dict[str, Any]:
+    source_schema = document.get("schema_version")
+    schema_path_for_version(source_schema)
+    pair = (source_schema, "research-result.v0")
+    if pair not in ADAPTER_REGISTRY:
+        raise ContractValidationError(
+            "unregistered_adapter",
+            f"no adapter registered for {pair}",
+            path="$.adapter",
+        )
     validate_contract(document, artifact_root=artifact_root)
     if (
         not document["synthesis"]["implementation_actions"]

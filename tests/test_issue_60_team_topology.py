@@ -10,6 +10,7 @@ import pytest
 
 from research_swarm.archive import RunArchive
 from research_swarm.capability_usage import derive_capability_usage
+from research_swarm.contracts.compiler import compile_shared_contract
 from research_swarm.controller import ResearchController
 from research_swarm.intake import validate_research_request
 from research_swarm.models import IntakeError, RouteValidationError
@@ -214,6 +215,18 @@ def test_client_selected_team_stamps_host_member_identity(tmp_path: Path) -> Non
         "available": True,
         "used": True,
     }
+    # A completed TEAM controller result must also cross the publication boundary.
+    post_coverage(
+        tmp_path / TEAM_BOARD_RELATIVE_PATH,
+        host_member_id="librarian",
+        url="https://example.com/policy",
+        finding="Policy was retrieved.",
+        next_direction="counter evidence",
+    )
+    contract = compile_shared_contract(
+        result, artifact_root=tmp_path, verify_artifacts=False
+    )
+    assert contract.document["router_decision"]["mode"] == "COORDINATED_TEAM"
 
 
 def test_panel_capability_usage_stays_unavailable() -> None:

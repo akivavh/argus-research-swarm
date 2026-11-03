@@ -1,0 +1,140 @@
+{
+  "schema_version": "issue-60-offline-observations.v1",
+  "measured_at": "2026-11-03T03:52:30.221335+00:00",
+  "baseline_commit": "b610809ee22916f4891e04f124627f97d0b7e0c1",
+  "external_provider_calls": 0,
+  "native_replay": {
+    "source_run_id": "rs_01M27W4GYTMVR1ZBJ3PCFNQBKZ",
+    "source_seal_sha256": "2938cb4efbbbd4dc3ef5502f540d0a888bdc5f358ba8088f9c37d0bf99228ef5",
+    "verified_copy_files": 740,
+    "input_sha256": "bba52792339d82a18edf87201702af9f707b193012d7d540f4a59739a9eb6b87",
+    "ledger_claims": 193,
+    "contract_kind": "full",
+    "synthesis_claims": 193,
+    "schema_version": "shared-research-contract.v1.3.0",
+    "full_compile_error": null,
+    "subset_compile_error": null,
+    "omitted_claims": 0,
+    "copied_source_still_valid": true,
+    "derived_document_location": "outside the verified original copy",
+    "source_seal_covers": "immutable historical inputs, not the derived version 1.3 contract"
+  },
+  "service_fixture": {
+    "state": "COMPLETED",
+    "seal_sha256": "27fbe04abfdb92908826760beda7f29fc6af3557931fb5273be947bf350eb443",
+    "readback_via": "ResearchService.read_artifact",
+    "validation": "SharedResearchContract.validate verify_artifacts=True and ResearchService.verify_run valid=True",
+    "schema_version": "shared-research-contract.v1.3.0",
+    "published_observations": 2,
+    "contract_emitted": true,
+    "team_board": {
+      "entry_count": 1,
+      "path": "runtime/team-board.v1.jsonl",
+      "posting_member_count": 1,
+      "sha256": "a3f66b1a48ff1d12dd15b855c37e4f19441da6e1c716b0266400985efcc5e4fd"
+    },
+    "team_topology": {
+      "available": true,
+      "designed": true,
+      "used": true
+    },
+    "scripted_fixture_invocations": 2,
+    "external_provider_calls": 0
+  },
+  "legacy_byte_controls": [
+    {
+      "mode": "SINGLE",
+      "input_sha256": "88d4e394854c9f8f2307799f94f5f7ea2207c189fb082e099061e0603be39819",
+      "contract_sha256": "1ca44f398b5504bbfba5d031c07c93c2e68cf2c3b2ef7ea34b14ff392f8b7fc5",
+      "contract_bytes": 12995,
+      "after_patch_bytes_identical": true
+    },
+    {
+      "mode": "BATCHES",
+      "input_sha256": "de4d31ddf048448f7704bedb9eb8e27b054321c8e1ae1b42d7f0ef1d03ff2302",
+      "contract_sha256": "5cd5b72a637180493365646ca7911cf224d556be07141e7e257c85e7df75d355",
+      "contract_bytes": 13047,
+      "after_patch_bytes_identical": true
+    },
+    {
+      "mode": "PANEL",
+      "input_sha256": "bc9ec9ea01f744b0ecbab0632da21c083085a9712dd94c93a3212ab39c5437c7",
+      "contract_sha256": "1dc345a84b07dae59c1f1162998b3319de4c1820d9cb6ce06d87e63aae2f4af4",
+      "contract_bytes": 13055,
+      "after_patch_bytes_identical": true
+    }
+  ],
+  "immutable_schema_sha256": {
+    "1.0.0": "d1f45ac48ef1c8b4e7129de1e5ec6f78a3f8fddd9972ed52f4277e8bd11fc773",
+    "1.1.0": "5a9138d668219b44c17065a7bb05ca94b996dc9afd14322ed4f5a7ae79c7b0f9",
+    "1.2.0": "169f45f01b826fe62d170f131fc073b2055434b001dd8dcb21df861421d39902"
+  },
+  "retained_failure_causes": [
+    "KeyError TEAM in full/subset historical publication",
+    "QUEUED_TO_COMPLETED fixture setup, not behavior reproduction",
+    "TEAM_BOARD_MISSING misclassified by lstat before absence check",
+    "team_board inserted before from_checkpoint rejects extra metadata",
+    "ArchiveError initially escaped the publication error translation",
+    "MISSING_ISOLATION_CONFIG before temporary run creation; unrelated test-mode flag did not satisfy it",
+    "PROVIDER_ARTIFACT_OUTSIDE_ARCHIVE on historical service-copy attempt; capture paths and exact receipt comparison preserved"
+  ],
+  "suite": {
+    "targeted_checks": 42,
+    "targeted_passed": 42,
+    "later_service_boundary_checks": 1,
+    "later_service_boundary_passed": 1,
+    "first_full_gate": {
+      "passed": false,
+      "collected": 1110,
+      "at": "2026-11-03T03:57:27.822852Z",
+      "shell_exit_code": 0,
+      "decision": "block",
+      "failed_nodeid": "tests/test_corpus_map.py::test_real_corpus_surfaces_over_ceiling_units_without_splitting_them",
+      "isolated_failure_reproduced": true,
+      "integrated_main_repair": "PR 290 / issue 279; not applied to this old branch"
+    },
+    "full_gate": {
+      "passed": true,
+      "at": "2026-11-03T04:37:01.206430Z",
+      "collected": 1128,
+      "shell_exit_code": 0,
+      "gate_output_bytes": 0
+    },
+    "pre_review_green_gate": {
+      "passed": true,
+      "collected": 1110,
+      "at": "2026-11-03T04:06:54.281549Z",
+      "shell_exit_code": 0,
+      "gate_output_bytes": 0
+    }
+  },
+  "historical_publication_errors": {
+    "full_compile": {
+      "code": "KeyError",
+      "message": "'TEAM'"
+    },
+    "subset_compile": {
+      "code": "KeyError",
+      "message": "'TEAM'"
+    }
+  },
+  "original_controller_test_red": {
+    "nodeid": "tests/test_issue_60_team_topology.py::test_client_selected_team_stamps_host_member_identity",
+    "observed_before_production_changes": true,
+    "failure": "KeyError TEAM in _frozen_mode"
+  },
+  "integrated_dependency_port": {
+    "source_commit": "539baf800a88594e5c628d24d93b82ed5ec9fd61",
+    "pull_request": 290,
+    "issue": 279,
+    "only_file": "tests/test_corpus_map.py",
+    "git_blob_oid": "26a8921325f22cde2e3bbeef750bf79950642aff",
+    "git_blob_sha256": "cffa59002298dc9de5bc9a5cc6977545305374bbe7b57ec790de7b7f7e7793d6",
+    "git_blob_match": true,
+    "physical_worktree_uses_crlf": true,
+    "isolated_case_passed": true
+  },
+  "finalized_at": "2026-11-03T04:38:36.605386+00:00",
+  "independent_review_corrections": "review-corrections.json",
+  "current_code_fingerprint": "code-review-fingerprint.v2.json"
+}

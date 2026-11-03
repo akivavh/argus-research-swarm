@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from .archive import RunArchive
+from .archive import ArchiveError, RunArchive, sha256_bytes
 from .source_origin import ORIGIN_CLASSES, NATIVE_TOOL_CALL_ORDER, tool_call_counts
 from .tool_policy import (
     NATIVE_RESEARCH_TOOLS,
@@ -392,6 +392,29 @@ def _merge_controller_result(archive: RunArchive, result: dict[str, Any]) -> Non
             result[key] = loaded[key]
 
 
+def team_board_snapshot(archive: RunArchive) -> dict[str, Any] | None:
+    """Bind observed board posts to their bytes; this does not prove reads."""
+
+    from .team_board_mcp_server import TEAM_BOARD_RELATIVE_PATH, parse_coverage_entries
+
+    try:
+        path = archive._safe_relative(TEAM_BOARD_RELATIVE_PATH)
+        if not path.is_file():
+            return None
+        if any(archive._is_link_or_reparse(item) for item in (path.parent, path)):
+            raise ValueError("board path is a link or reparse point")
+        content = path.read_bytes()
+        rows = parse_coverage_entries(content)
+    except (ArchiveError, OSError, ValueError) as exc:
+        raise CapabilityAuditError("TEAM_BOARD_INVALID", "coverage board cannot be read safely") from exc
+    return {
+        "path": TEAM_BOARD_RELATIVE_PATH,
+        "sha256": sha256_bytes(content),
+        "entry_count": len(rows),
+        "posting_member_count": len({row["member_id"] for row in rows}),
+    }
+
+
 def capability_usage_for_archive(archive: RunArchive) -> dict[str, Any]:
     """Return the sealed block, or derive it from events and mark the fallback."""
 
@@ -412,15 +435,8 @@ def capability_usage_for_archive(archive: RunArchive) -> dict[str, Any]:
         "journal_events": iter_archive_events(archive),
     }
     _merge_controller_result(archive, result)
-    from .team_board_mcp_server import TEAM_BOARD_RELATIVE_PATH
-
-    board_path = archive.path / TEAM_BOARD_RELATIVE_PATH
-    if board_path.is_file() and "team_board" not in result:
-        count = sum(1 for line in board_path.read_text(encoding="utf-8").splitlines() if line.strip())
-        result["team_board"] = {
-            "path": TEAM_BOARD_RELATIVE_PATH,
-            "entry_count": count,
-        }
+    if "team_board" not in result and (board := team_board_snapshot(archive)) is not None:
+        result["team_board"] = board
     if result.get("journal_events"):
         # Event journal is the fallback source of truth for old runs.
         pass

@@ -1,0 +1,48 @@
+{
+  "schema_version": "issue-60-code-review-fingerprint.v2",
+  "algorithm": "SHA256 of sorted compact JSON files list with path and working_tree_sha256; hashes cover physical working-file bytes including line endings",
+  "baseline_commit": "b610809ee22916f4891e04f124627f97d0b7e0c1",
+  "fingerprint_sha256": "38b96821fe20f7da9f0caaaad60c4b309f3981e7ca0c0ad1e284621af08e5309",
+  "files": [
+    {
+      "path": "research_swarm/capability_usage.py",
+      "working_tree_sha256": "019076d11c404731bc180f9e2bd79094771d02c55739fe9421690edfe3ccdd31"
+    },
+    {
+      "path": "research_swarm/contracts/compiler.py",
+      "working_tree_sha256": "3a194a436a073be4e991cbcb961a9dcf7487aa3883aed3d8f1c7d631677a092f"
+    },
+    {
+      "path": "research_swarm/contracts/shared_v1.py",
+      "working_tree_sha256": "e4544fa6d17c5330dfff5bcb715e2aaa082f6d6ae5b2d065aa17aa68213550cf"
+    },
+    {
+      "path": "research_swarm/service.py",
+      "working_tree_sha256": "2b321104975b14613711abc962eacb20c514a1a0bd933c270324292543724395"
+    },
+    {
+      "path": "research_swarm/team_board_mcp_server.py",
+      "working_tree_sha256": "b15cf5db7ff93694899414afcdc4d02c77c4cf4f504f5c8a5d39174e211dd2d7"
+    },
+    {
+      "path": "schemas/shared-research-contract.v1.3.0.schema.json",
+      "working_tree_sha256": "274b1b311ac48ad942aeda59580496089d315daf2862980932af7a8ee474803b"
+    },
+    {
+      "path": "scripts/shared_research_contract.py",
+      "working_tree_sha256": "27b8ab5d8329c13680409e4d47ba60af6c849a944b8d5e0bddd251eb642afe9a"
+    },
+    {
+      "path": "tests/test_corpus_map.py",
+      "working_tree_sha256": "119b02d8d1d0f735f52b0498260fcee25a2b6baca18f319ebc9f7d62fd26ff06"
+    },
+    {
+      "path": "tests/test_issue_60_contract_publication.py",
+      "working_tree_sha256": "4bcfd3727c5d563f701e3bb561f353b0d97ddbfafb49137869d76844e9fb2656"
+    },
+    {
+      "path": "tests/test_issue_60_team_topology.py",
+      "working_tree_sha256": "aa9d740dbae2d1c17a6734e27b1ebcdaf89d14c0609153c7b937178859fe58a2"
+    }
+  ]
+}

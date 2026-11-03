@@ -105,6 +105,49 @@ def _reject_forbidden(payload: Mapping[str, Any]) -> None:
         raise TeamBoardError("board entries cannot carry " + ", ".join(sorted(unknown)))
 
 
+def validate_coverage_entry(payload: Any) -> dict[str, Any]:
+    """Validate the stored shape produced by post_coverage without coercion."""
+
+    if not isinstance(payload, Mapping):
+        raise TeamBoardError("board entry must be an object")
+    _reject_forbidden(payload)
+    text_fields = ("member_id", "finding", "next_direction")
+    if any(not isinstance(payload.get(key), str) for key in (*text_fields, "ts")):
+        raise TeamBoardError("board entry requires text member_id, finding, next_direction and ts")
+    if any(key in payload and not isinstance(payload[key], str) for key in ("url", "source_id")):
+        raise TeamBoardError("board locator must be text")
+    expected = {
+        **_require_locator(url=payload.get("url"), source_id=payload.get("source_id")),
+        **{key: _one_line(payload[key], label=key) for key in text_fields},
+        "ts": payload["ts"],
+    }
+    if dict(payload) != expected:
+        raise TeamBoardError("board entry does not match the stored producer format")
+    try:
+        timestamp = datetime.fromisoformat(payload["ts"])
+    except ValueError as exc:
+        raise TeamBoardError("board timestamp must be an ISO timestamp with a timezone") from exc
+    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+        raise TeamBoardError("board timestamp must include a timezone")
+    return expected
+
+
+def parse_coverage_entries(content: bytes) -> list[dict[str, Any]]:
+    """Read complete JSONL using the producer's existing field and entry caps."""
+
+    entries: list[dict[str, Any]] = []
+    try:
+        for line in content.decode("utf-8").splitlines():
+            if not line.strip():
+                continue
+            entries.append(validate_coverage_entry(json.loads(line)))
+            if len(entries) > MAX_ENTRIES:
+                raise TeamBoardError(f"board exceeds entry cap ({MAX_ENTRIES})")
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise TeamBoardError("board contains invalid UTF-8 JSONL") from exc
+    return entries
+
+
 @contextmanager
 def _locked(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -147,14 +190,7 @@ def _locked(path: Path) -> Iterator[None]:
 def _load_entries(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
-    entries: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        row = json.loads(line)
-        if isinstance(row, dict):
-            entries.append(row)
-    return entries
+    return parse_coverage_entries(path.read_bytes())
 
 
 def post_coverage(
@@ -183,6 +219,7 @@ def post_coverage(
         _reject_forbidden(merged)
     else:
         _reject_forbidden(entry)
+    entry = validate_coverage_entry(entry)
     board = Path(path)
     with _locked(board):
         existing = _load_entries(board)
