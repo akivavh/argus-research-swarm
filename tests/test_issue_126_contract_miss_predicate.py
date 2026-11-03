@@ -542,6 +542,7 @@ def _execute_archived_panel(
         payload["request"],
         run_id or f"run-issue-126-archived-{suffix}",
         roster=roster,
+        sealed_request=True,
     )
     return result, provider, payload
 
@@ -634,7 +635,8 @@ def test_archived_payload_issue_packet_names_challenge(tmp_path: Path) -> None:
         catalog=catalog,
         launcher=lambda _: None,
     )
-    run = catalog.create_run(payload["request"], owner_id="owner", client_id="codex")
+    run = catalog.create_run({**payload["request"], "search_plan": {"default": "web_first"}},
+                             owner_id="owner", client_id="codex")
     result, _provider, _payload = _execute_archived_panel(
         tmp_path,
         suffix="archived-packet",

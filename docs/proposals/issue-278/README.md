@@ -1,0 +1,104 @@
+# Issue #278: reviewable implementation proposal
+
+Status: slices 1–2 implemented for offline review on 2026-11-03 against
+`origin/main` at `b672280dba314234397560758fb1db23faaf872d`, after approval of
+the initial proposal based on `8168df2`. The uncommitted cut adds sealed
+request intent, permission resolution and discovery prompt/trace/retry metadata.
+Host web follow-up, capacity migration and complete metrics remain future work.
+No provider call, live canary/configuration, profile registry, commit, push or PR
+is part of this work. [Issue #278](https://github.com/akivavh/argus-research-swarm/issues/278)
+was read with its comments; it had no comments at inspection time.
+
+**End condition for the future implementation:** a new run seals a search plan
+per run/member, follows it in discovery and bounded retries, follows eligible
+X-only claims on the web before synthesis, and reports the original attempts,
+retained evidence, outcomes, and costs truthfully at member and run level.
+
+Recommend extending the existing request, provider invocation, and controller
+phases. Reuse the native batched verification phase pattern, grouped per member,
+to attach second evidence packets to the same claims; do not introduce another
+orchestrator or replace the provider adapter.
+Keep `x_first` as the established requested default. This work includes no
+search-order experiment or new calibration. Historical figures in #278 do not
+establish controlled improvement.
+
+The counterargument remains material: #278 reports that web-only retained more
+claims on one #90 question, and X-led work often stopped without web support.
+Those reports support testing the complete follow-up path and its cost; they
+do not establish that an X-led default is universally better. `web_first`
+remains an explicit choice for questions without a public trail.
+
+The existing batch scheduler/checkpoint path can be reused. Its actual gap is
+the merge contract: verifier verdicts do not append exact packets, and ordinary
+multi-claim output is reidentified per attempt. Add a narrow host-whitelisted
+target binding for the existing claim/evidence output, preserving all target
+instances. Prefer one batch per member, split only at an actual prompt/closure
+limit. One call per claim is a fallback alternative, not the selected route.
+A verifier verdict or an HTTP fetch alone is insufficient evidence.
+
+## Read in this order
+
+1. [Current mechanisms and external alternatives](evidence-and-alternatives.md).
+2. [API, inheritance, permissions, and provider behavior](search-plan-contract.md).
+3. [Host web follow-up and accounting](host-followup.md).
+4. [Files and tests to change, red first](implementation-and-tests.md).
+5. [Future acceptance and comparable canaries](acceptance-and-canary.md).
+
+## Scope and evidence limits
+
+- #268, #269, #270, #277 are integrated dependencies according to the parent
+  task; their current code and tests were inspected. They are reused, not
+  re-opened here. #266 supplies canonical evidence/ancestry prompt closure.
+- #275 is a separate candidate awaiting integration/review. Nothing in that
+  worktree was activated, edited or adopted. Reuse current budget, cancellation
+  and dispatcher controls and later integrate #275's infra-retry ledger fixes.
+  Do not create another generic admission or budget layer. Host-phase code waits
+  for its integrated contract and explicit authorization.
+- The repository indexes are `docs/operating-model.md` and
+  `docs/TROUBLESHOOTING.md`. No ADR index or ADR-0028 file was found in the
+  inspected tracked Markdown inventory. An obsolete code comment is not a
+  decision record.
+- Source and validator findings here are direct static observations. External
+  documentation and maintained repositories are orientation, not retained swarm
+  evidence under repository R5. The proposal does not assert improved research
+  quality or that a new native capability has been proven.
+- Existing sealed runs, qualification bindings, hashes, and historical counters
+  are immutable. The 92 `x_verified_web`, 811 `only_x`, and 1,228 claims in #278
+  describe historical material/configuration, not a controlled improvement bar.
+- Design-law material stays paused. No new research run, paid purchase,
+  autonomous campaign loop, GUI, or new provider/model is proposed for this task.
+
+## Bounds for the future host phase
+
+The host pass is enabled by an applicable X-led plan even when `branch_budget`
+is `0/0/0`; that field controls worker-proposed branches, not the host phase.
+No value is raised silently. Every target enters the pass. Only a real sealed
+budget, current dispatcher controls, cancellation, or irreducible prompt limit can prevent
+execution; an arbitrary claim prefix is not a substitute for the complete pass.
+
+When a real sealed budget stops the pass, reuse the current budget-halt and
+partial-publication contract exactly. Preserve evidence, cause, and the state
+that existing control code assigns, plus `skipped_budget` by claim/member.
+The feature must not invent `COMPLETED` or a new terminal state, raise a ceiling,
+or add another owner question where the existing contract already settles it.
+Partial coverage cannot satisfy #278's complete default-path canary acceptance.
+
+The approved slices stop before this host phase. If its later implementation
+reveals an actual incompatibility with the existing halt contract, name the
+exact code/schema conflict before choosing another behavior.
+
+## Review acceptance for this proposal
+
+- Every requested behavior has a named current integration point and a planned
+  failing test; every new mechanism has a concrete current gap.
+- Offline/lot exclusions are visible and never become missing-X failures;
+  contradictory WEB plans/policies are rejected before provider execution.
+- Follow-up preserves X and web packets and the canonical claim identity.
+- Raw attempts and first-attempt counters survive successful retries.
+- Live work has a frozen comparison, explicit marginal benefit/cost and fresh
+  native billing `creditUsagePercent` plus period, with an 80% usage ceiling.
+  Token reservations have separate units and cannot establish credit headroom.
+  No implied permission to launch.
+
+Validation of the proposal and partial cut is recorded in
+[implementation-and-tests.md](implementation-and-tests.md#proposal-validation).

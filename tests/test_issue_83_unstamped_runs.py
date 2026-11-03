@@ -97,7 +97,7 @@ def test_unstamped_run_supervisor_adopts_identity_and_completes(
         provider_factory=lambda: provider,
     )
     created = service.start_research(
-        {"question": "q", "deliverable": "d"},
+        {"question": "q", "deliverable": "d", "search_plan": {"default": "web_first"}},
         idempotency_key="issue-83-adopt",
         roster=minimal_qualified_roster(),
     )

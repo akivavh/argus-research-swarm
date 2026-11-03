@@ -654,6 +654,7 @@ class ResearchRequest:
     mode: ResearchMode = ResearchMode.AUTO
     visibility: Visibility = Visibility.SHARED
     schema_version: str = "research-request.v1.1"
+    search_plan: Mapping[str, Any] | None = None
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "ResearchRequest":
@@ -689,6 +690,9 @@ class ResearchRequest:
                     for member_id, layer in members.items()
                     if isinstance(layer, Mapping)
                 }
+        if self.search_plan is not None:
+            from .search_plan import normalize_search_plan
+            value["search_plan"] = normalize_search_plan(self.search_plan)
         budget = dict(self.context_budget) if self.context_budget else {}
         threshold = budget.get("warn_threshold", 0.25)
         value["context_budget"] = {"warn_threshold": threshold}

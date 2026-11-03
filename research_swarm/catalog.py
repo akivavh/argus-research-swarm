@@ -1368,6 +1368,8 @@ class Catalog:
         local_source_bundle: FrozenLocalSourceBundle | None = None,
     ) -> RunRecord:
         normalized = validate_research_request(request)
+        from .search_plan import resolve_search_plan
+        search_plan = resolve_search_plan(normalized.to_dict(), roster)
         expected_local_paths = tuple(normalized.local_sources)
         actual_local_paths = tuple(
             item.request_path for item in (local_source_bundle.sources if local_source_bundle else ())
@@ -1395,6 +1397,7 @@ class Catalog:
             manifest["local_source_count"] = len(local_source_bundle.sources)
             manifest["local_source_set_sha256"] = local_source_bundle.source_set_sha256
         archive.create(normalized, manifest)
+        archive.write_atomic("runtime/search-plan.v1.json", search_plan)
         write_engine_identity(archive, capture_engine_identity())
         write_local_source_bundle(archive, local_source_bundle)
         if roster is not None:
@@ -1447,6 +1450,11 @@ class Catalog:
         roster: Mapping[str, Any] | None = None,
         local_source_loader: Callable[[], FrozenLocalSourceBundle | None] | None = None,
     ) -> RunRecord:
+        replay = self.legacy_start_replay(request, owner_id, client_id, idempotency_key,
+                                          roster=roster, operation=operation,
+                                          continuation_of=continuation_of)
+        if replay is not None:
+            return replay
         normalized = validate_research_request(request)
         if bool(normalized.local_sources) != bool(local_source_loader):
             raise CatalogError(
@@ -1562,6 +1570,44 @@ class Catalog:
             # A private run stays bound to the client that won the first durable
             # reservation even when another client replays the same key.
             raise
+
+    def legacy_start_replay(
+        self, request: Mapping[str, Any], owner_id: str, client_id: str,
+        idempotency_key: str, *, roster: Mapping[str, Any] | None = None,
+        operation: str = "start_research", continuation_of: str | None = None,
+    ) -> RunRecord | None:
+        """Match an old mutation without upgrading its request or its hash.
+
+        The candidate is normalized with today's non-plan defaults, then checked
+        against the original mutation digest with its original schema. No old
+        archive/catalog bytes are rewritten. Explicit plans cannot replay it.
+        """
+        reservation = self.get_mutation(owner_id, operation, idempotency_key)
+        if reservation is None or not isinstance(reservation.result, Mapping):
+            return None
+        run_id = reservation.result.get("run_id")
+        if not run_id:
+            return None
+        try:
+            record = self.get_run(str(run_id), owner_id, client_id)
+        except RunNotFoundError:
+            return None
+        old = record.request
+        if "search_plan" in old or old.get("schema_version") == "research-request.v1.3":
+            return None
+        if reservation.status != "COMPLETE":
+            raise CatalogError("legacy run creation is unfinished; reconcile the original reservation before upgrading")
+        if "search_plan" in request or request.get("schema_version") == "research-request.v1.3":
+            raise IdempotencyConflict("the legacy idempotency key cannot change its search plan")
+        candidate = validate_research_request(request).to_dict()
+        candidate.pop("search_plan", None)
+        candidate["schema_version"] = old.get("schema_version", "research-request.v1.1")
+        digest = sha256_bytes(canonical_json({"request": candidate,
+            "continuation_of": continuation_of,
+            "roster_sha256": None if roster is None else str(roster["roster_sha256"])}))
+        if digest != reservation.payload_hash:
+            raise IdempotencyConflict("the idempotency key was already used with a different payload")
+        return record
 
     def continue_run(
         self,

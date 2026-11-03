@@ -125,7 +125,7 @@ _ATTEMPT_TERMINAL_STATUSES = frozenset(
 ROSTER_ROOT_BRANCH_ID = "branch:roster-root"
 INITIAL_PHASE_EMPTY_STOP_REASONS = frozenset({"in_progress", "tooling"})
 CONTRACT_RETRY_CODES = frozenset(
-    {"INITIAL_PHASE_EMPTY", "SOURCE_PARENT_MISSING", "WORKER_OUTPUT_MISSING"}
+    {"INITIAL_PHASE_EMPTY", "SOURCE_PARENT_MISSING", "WORKER_OUTPUT_MISSING", "SEARCH_PLAN_NOT_FOLLOWED"}
 )
 EMPTY_LENS_RETRY_CODES = frozenset({"INITIAL_PHASE_EMPTY", "WORKER_OUTPUT_MISSING"})
 # Sealed cap of empty-lens attempts (first miss + in-session resumes).
@@ -443,7 +443,7 @@ def _serialise(value: Any) -> Any:
     return value
 
 
-def _request_mapping(request: Any) -> dict[str, Any]:
+def _request_mapping(request: Any, *, legacy: bool = False) -> dict[str, Any]:
     if hasattr(request, "to_dict"):
         payload = request.to_dict()
     elif is_dataclass(request):
@@ -453,6 +453,13 @@ def _request_mapping(request: Any) -> dict[str, Any]:
     else:
         raise ControllerError("INVALID_RESEARCH_REQUEST", "request must be a mapping")
     validate_request_mapping(payload)
+    from .search_plan import normalize_search_plan
+    if "search_plan" in payload:
+        payload["search_plan"] = normalize_search_plan(payload["search_plan"])
+    elif not legacy:
+        payload["search_plan"] = normalize_search_plan()
+    if not legacy:
+        payload["schema_version"] = "research-request.v1.3"
     payload["mode"] = str(payload.get("mode", "AUTO")).upper()
     payload["visibility"] = str(payload.get("visibility", "shared")).casefold()
     payload.setdefault("constraints", [])
@@ -1194,8 +1201,11 @@ class ResearchController:
         roster: Mapping[str, Any] | None = None,
         local_source_bundle: Mapping[str, Any] | None = None,
         prior_research_record: Mapping[str, Any] | None = None,
+        sealed_request: bool = False,
     ) -> ControllerResult:
-        payload = _request_mapping(request)
+        legacy = ((checkpoint is not None and "search_plan" not in (checkpoint.get("request") or {}))
+                  or (sealed_request and isinstance(request, Mapping) and "search_plan" not in request))
+        payload = _request_mapping(request, legacy=legacy)
         policy = payload.get("tool_policy")
         if isinstance(policy, Mapping) and policy.get("members"):
             roster_members = (
@@ -1255,6 +1265,13 @@ class ResearchController:
             )
         )
         result.request.setdefault("local_sources", [])
+        from .search_plan import resolve_search_plan
+        try:
+            resolution = resolve_search_plan(payload, roster)
+        except IntakeError as exc:
+            raise ControllerError(exc.code, str(exc)) from exc
+        if not legacy:
+            result.telemetry.setdefault("search_plan", resolution)
         if result.run_id != run_id or result.request != payload:
             raise ControllerError("CHECKPOINT_IDENTITY_MISMATCH", run_id)
         if result.local_source_bundle_sha256 != local_source_bundle_sha256:
@@ -2029,10 +2046,19 @@ class ResearchController:
         resolved_contract = (
             tool_contract if tool_contract is not None else TOOL_CONTRACT_WEB
         )
+        if member_id is None and branch.parent_branch_id:
+            inherited = result.roster_bindings.get(branch.parent_branch_id) or {}
+            member_id = str(inherited.get("member_id") or "") or None
         policy = payload.get("tool_policy") if isinstance(payload.get("tool_policy"), Mapping) else None
         allowed = resolve_allowed_native_tools(
             resolved_contract, policy, member_id=member_id
         )
+        from .search_plan import member_plan
+        # Proposal children retain the bound roster member; phase-only workers
+        # never acquire a discovery obligation from the run default.
+        plan = member_plan(payload, member_id=member_id, tool_contract=resolved_contract,
+            allowed=sorted(allowed) if allowed is not None else None,
+            phase="verification" if verification_branch_id(branch.branch_id) else "discovery")
         retry_instruction = (
             branch.next_possible_step if attempt.retry_of_attempt_id else None
         )
@@ -2087,6 +2113,8 @@ class ResearchController:
             known_sources=known_sources,
             known_claims=known_claims,
             known_evidence=tuple(result.evidence),
+            resolved_search_plan=plan,
+            member_id=member_id,
             current_dispositions=current_dispositions,
             research_inputs=tuple(
                 binding.to_dict()
@@ -2901,6 +2929,9 @@ class ResearchController:
 
         if verification_branch_id(branch.branch_id):
             return False
+        plan = (result.telemetry.get("search_plan") or {}).get("declared") or {}
+        if plan.get("default") in {"x_first", "parallel"}:
+            return True
         if result.selection_mode == "CLIENT_SELECTED":
             return True
         return branch.parent_branch_id is not None
@@ -2960,6 +2991,30 @@ class ResearchController:
         # catalog freezes the staged=False terminal outcome.
         attempt.outcome = {**(attempt.outcome or {}), "required_tool_outcome": notice}
         self._emit("required_tool_not_used", notice)
+
+    def _record_search_plan_outcome(
+        self, result: ControllerResult, branch: DynamicBranch, attempt: DynamicAttempt,
+    ) -> None:
+        observation = (attempt.outcome or {}).get("search_plan")
+        if not isinstance(observation, Mapping):
+            return
+        if observation.get("effective") not in {"x_first", "parallel"}:
+            return
+        if observation["compliance"] == "order_unobservable":
+            attempt.outcome["search_plan_notice"] = "SEARCH_PLAN_ORDER_UNOBSERVABLE"
+            return
+        if observation["compliance"] not in {"missing_tools", "wrong_first_action", "wrong_first_turn"}:
+            return
+        attempt.outcome["code"] = "SEARCH_PLAN_NOT_FOLLOWED"
+        self._emit("search_plan_not_followed", {"attempt_id": attempt.attempt_id,
+            "branch_id": branch.branch_id, **deepcopy(dict(observation))})
+        if self._contract_retry_miss_count(result, branch.branch_id) < self._empty_lens_cap(result, branch.branch_id):
+            tool = "parallel" if observation["effective"] == "parallel" else "XSearch"
+            branch.next_possible_step = concrete_tool_retry_instruction(self._starter_queries(result, branch), tool)
+            branch.stop_reason = None
+            # The useful output is already merged. Keep the logical lane open
+            # for its bounded repair rather than laundering it into empty output.
+            branch.status = "RUNNING"
 
     def _block_empty_roster_delivery(self, result: ControllerResult) -> bool:
         """BLOCK when a client roster merged nobody.
@@ -3394,6 +3449,9 @@ class ResearchController:
             "stop_reason": stop_reason,
             "code": outcome_code,
             "message": message,
+            **({"search_plan": deepcopy(plan_observation)} if (
+                plan_observation := ((result.telemetry.get("search_plan") or {}).get("attempts") or {}).get(attempt.attempt_id)
+            ) is not None else {}),
         }
         contract_misses = self._contract_retry_miss_count(result, branch.branch_id)
         cap = self._empty_lens_cap(result, branch.branch_id)
@@ -3527,6 +3585,7 @@ class ResearchController:
         ):
             # Retrieval already sealed COMPLETED. Catalog forbids COMPLETED→FAILED.
             attempt.outcome = {
+                **prior,
                 "staged": False,
                 "summary": prior.get("summary"),
                 "stop_reason": prior.get("stop_reason"),
@@ -3552,6 +3611,7 @@ class ResearchController:
         )
         branch.updated_at = _utc_now()
         attempt.outcome = {
+            **prior,
             "staged": False,
             "summary": prior.get("summary"),
             "stop_reason": prior.get("stop_reason"),
@@ -3737,6 +3797,31 @@ class ResearchController:
         assigned_local_documents = bool(
             invocation.local_source_documents if invocation is not None else ()
         )
+        observation = None
+        if invocation is not None and invocation.resolved_search_plan is not None:
+            from .search_plan import observe_plan_calls
+            plan = invocation.resolved_search_plan
+            observation = observe_plan_calls(plan.get("effective"), receipt.tool_receipts,
+                                            plan.get("plan_required_tools"))
+            observation.update(requested=plan.get("requested"), effective=plan.get("effective"),
+                               reason=plan.get("reason"), branch_id=branch.branch_id)
+            block = result.telemetry.setdefault("search_plan", {})
+            block.setdefault("attempts", {})[attempt.attempt_id] = deepcopy(observation)
+            binding = result.roster_bindings.get(branch.branch_id) or {}
+            member_id = str(binding.get("member_id") or "principal")
+            if branch.branch_id in {"branch:principal", _safe_id("branch", f"roster:{member_id}")}:
+                # Count every result, including empty repairs, before any
+                # terminal checkpoint. Proposal children cannot replace their
+                # declaring member's primary summary.
+                rows = [row for row in block["attempts"].values()
+                        if row.get("branch_id") == branch.branch_id]
+                block.setdefault("members", {})[member_id] = {
+                    "first_attempt": deepcopy(rows[0]),
+                    "final_compliance": observation["compliance"],
+                    "attempt_count": len(rows),
+                    "attempted_calls": {name: sum(row["attempted_calls"][name] for row in rows)
+                                        for name in ("XSearch", "WebSearch", "WebFetch")},
+                }
         if self._attempt_is_incomplete(
             output, receipt, assigned_local_documents=assigned_local_documents
         ):
@@ -3774,6 +3859,7 @@ class ResearchController:
             "staged": True,
             "summary": output["summary"],
             "stop_reason": output["stop_reason"],
+            **({"search_plan": observation} if observation is not None else {}),
         }
         self._emit(
             "attempt_retrieved",
@@ -4104,12 +4190,14 @@ class ResearchController:
                 )
                 branch.updated_at = _utc_now()
                 attempt.outcome = {
+                    **(attempt.outcome or {}),
                     "staged": False,
                     "summary": output["summary"],
                     "stop_reason": output["stop_reason"],
                     "branch_status": branch.status,
                 }
                 self._record_required_tool_outcome(result, branch, attempt)
+                self._record_search_plan_outcome(result, branch, attempt)
                 result.staged_results.pop(attempt.attempt_id, None)
                 self._emit(
                     "branch_merged",
@@ -4738,6 +4826,12 @@ class ResearchController:
             off_lot = self._assigned_off_lot_retry_step(result, branch, receipt)
             if off_lot is not None:
                 return off_lot
+            plan_tool = self._plan_retry_tool(result, branch)
+            called = {row.get("tool_name") for row in _tool_receipt_rows(receipt)}
+            if (plan_tool == "XSearch" and "XSearch" not in called) or (
+                plan_tool == "parallel" and not {"XSearch", "WebSearch"} <= called
+            ):
+                return seeded_retry_instruction(self._starter_queries(result, branch), plan_tool)
             self._remember_seed_urls(
                 result, branch.branch_id, _result_urls_from_receipt(receipt)
             )
@@ -4756,12 +4850,22 @@ class ResearchController:
             policy if isinstance(policy, Mapping) else None,
             member_id=str(binding["member_id"]) if binding.get("member_id") else None,
         )
-        tool = retry_search_tool(allowed, self._member_mission(result, branch), queries)
+        tool = self._plan_retry_tool(result, branch) or retry_search_tool(allowed, self._member_mission(result, branch), queries)
         if len(opened) >= 2 and all(
             _receipt_tool_count(item.receipt) == 0 for item in opened
         ):
             return fresh_session_tool_instruction(queries, tool)
         return seeded_retry_instruction(queries, tool)
+
+    @staticmethod
+    def _plan_retry_tool(result: ControllerResult, branch: DynamicBranch) -> str | None:
+        binding = result.roster_bindings.get(branch.branch_id) or {}
+        member_id = str(binding.get("member_id") or "principal")
+        resolved = ((result.telemetry.get("search_plan") or {}).get("resolved") or {}).get(member_id) or {}
+        mode = resolved.get("effective")
+        if mode == "web_first":
+            return next(iter(resolved.get("plan_required_tools") or []), "none")
+        return "XSearch" if mode == "x_first" else "parallel" if mode == "parallel" else None
 
     def _new_attempt(
         self,
@@ -4821,6 +4925,7 @@ class ResearchController:
             and (
                 resume_prior_session
                 or (last_on_branch.outcome or {}).get("code") in EMPTY_LENS_RETRY_CODES
+                or (last_on_branch.outcome or {}).get("code") == "SEARCH_PLAN_NOT_FOLLOWED"
             )
         )
         branch_session = None
@@ -6300,6 +6405,7 @@ class ResearchController:
                 "seeded_source_counts",
                 "lost_member_reassigned_to",
                 "required_tools_by_branch",
+                "search_plan",
             )
             if isinstance(result.telemetry, Mapping) and key in result.telemetry
         }

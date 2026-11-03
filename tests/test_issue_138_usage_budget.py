@@ -20,6 +20,7 @@ from research_swarm.usage_budget import (
     EXPLICIT_128_MIN_TOKENS,
     REQUEST_SCHEMA_V1,
     REQUEST_SCHEMA_V1_1,
+    REQUEST_SCHEMA_V1_3,
     USAGE_BUDGET_EXCEEDED,
     estimate_usage,
     recommended_width,
@@ -66,14 +67,14 @@ def test_usage_budget_explicit_roundtrip_keeps_explicit_source() -> None:
 
 def test_usage_budget_omitted_materializes_50m_and_seals_v1_1() -> None:
     sealed = validate_research_request(_base_request())
-    assert sealed.schema_version == REQUEST_SCHEMA_V1_1
+    assert sealed.schema_version == REQUEST_SCHEMA_V1_3
     assert sealed.usage_budget == {
         "max_total_tokens": DEFAULT_USAGE_CEILING_TOKENS,
         "acknowledge_over_estimate": False,
         "ceiling_source": "default",
     }
     payload = sealed.to_dict()
-    assert payload["schema_version"] == REQUEST_SCHEMA_V1_1
+    assert payload["schema_version"] == REQUEST_SCHEMA_V1_3
     assert payload["usage_budget"]["max_total_tokens"] == DEFAULT_USAGE_CEILING_TOKENS
     assert payload["usage_budget"]["ceiling_source"] == "default"
 
@@ -82,7 +83,7 @@ def test_legacy_v1_input_is_accepted_and_upgraded() -> None:
     sealed = validate_research_request(
         _base_request(schema_version=REQUEST_SCHEMA_V1)
     )
-    assert sealed.schema_version == REQUEST_SCHEMA_V1_1
+    assert sealed.schema_version == REQUEST_SCHEMA_V1_3
 
 
 def test_usage_budget_rejects_non_int() -> None:

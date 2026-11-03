@@ -340,6 +340,14 @@ def build_template_document(
     remapped = _remap_tool_policy(policy, member_to_slot)
     if remapped is not None:
         document["tool_policy"] = remapped
+    if "search_plan" in request:
+        from .search_plan import normalize_search_plan
+        plan = normalize_search_plan(request["search_plan"])
+        unknown = set(plan["members"]) - set(member_to_slot)
+        if unknown:
+            raise TemplateError("TEMPLATE_SEARCH_PLAN", f"unknown source member IDs: {sorted(unknown)}")
+        document["search_plan"] = {"default": plan["default"], "members": {
+            member_to_slot[member_id]: mode for member_id, mode in plan["members"].items()}}
     document["content_sha256"] = template_content_sha256(document)
     return document
 
@@ -697,6 +705,7 @@ def plan_template_start(
     branch_budget: Mapping[str, Any] | None,
     context_budget: Mapping[str, Any] | None,
     tool_policy: Mapping[str, Any] | None,
+    search_plan: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Choose seats and topic text for a start. The caller stores the profiles."""
 
@@ -800,6 +809,15 @@ def plan_template_start(
                 "context_budget does not match the template",
             )
     slot_ids = [str(slot["slot_id"]) for slot in chosen]
+    from .search_plan import normalize_search_plan
+    applied_search_plan = (normalize_search_plan(document["search_plan"])
+                           if "search_plan" in document else normalize_search_plan())
+    unknown_plan_slots = set(applied_search_plan["members"]) - {str(slot["slot_id"]) for slot in slots}
+    if unknown_plan_slots:
+        raise TemplateError("TEMPLATE_SEARCH_PLAN", f"unknown search-plan slot IDs: {sorted(unknown_plan_slots)}")
+    applied_search_plan["members"] = {slot: mode for slot, mode in applied_search_plan["members"].items() if slot in slot_ids}
+    if search_plan is not None and normalize_search_plan(search_plan) != applied_search_plan:
+        raise TemplateError("TEMPLATE_SEARCH_PLAN", "search_plan does not match the selected template slots")
     applied_policy = _applied_tool_policy(document, set(slot_ids))
     if tool_policy is not None and (
         not isinstance(tool_policy, Mapping) or not _same_policy(tool_policy, applied_policy)
@@ -838,6 +856,7 @@ def plan_template_start(
         },
         "context_budget": {"warn_threshold": template_context["warn_threshold"]},
         "tool_policy": applied_policy,
+        "search_plan": applied_search_plan,
         "template": {
             "template_id": template_id,
             "version": version,

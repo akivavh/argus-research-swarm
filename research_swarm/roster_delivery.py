@@ -1,14 +1,16 @@
 """First-class roster delivery on sealed receipts (issue #169).
 
-Counts MERGED member branches against the sealed roster. Completed attempts
-are not the delivery criterion: a lens can finish three FAILED attempts and
-still be absent from the panel.
+Counts MERGED member branches against the sealed roster, retaining a sealed
+useful merge when its later plan repair fails. Completed attempts alone are
+not the criterion: an unmerged result is still absent from the panel.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+
+from .prefixed_ids import safe_id
 
 ROSTER_DELIVERY_SCHEMA = "roster-delivery.v1"
 _ROSTER_ROOT_BRANCH_ID = "branch:roster-root"
@@ -51,8 +53,9 @@ def _branch_id_for(
     profile_id = str(member.get("profile_id") or "").strip()
     # Proposal branches inherit the member's binding, and the sealed JSON sorts
     # "branch:proposal:..." before "branch:roster:...". The member's own branch wins.
-    if member_id and isinstance(bindings.get(f"branch:roster:{member_id}"), Mapping):
-        return f"branch:roster:{member_id}"
+    primary_branch_id = safe_id("branch", f"roster:{member_id}") if member_id else ""
+    if primary_branch_id and isinstance(bindings.get(primary_branch_id), Mapping):
+        return primary_branch_id
     profile_match: str | None = None
     profile_ambiguous = False
     for branch_id, binding in bindings.items():
@@ -70,7 +73,7 @@ def _branch_id_for(
     if profile_match is not None and not profile_ambiguous:
         return profile_match
     if member_id:
-        return f"branch:roster:{member_id}"
+        return primary_branch_id
     return profile_match or ""
 
 
@@ -79,7 +82,7 @@ def derive_roster_delivery(
     *,
     sealed_roster: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compare sealed roster members to MERGED branches."""
+    """Compare sealed roster members to current or retained useful merges."""
 
     payload = result if isinstance(result, Mapping) else {}
     members = _declared_members(payload, sealed_roster)
@@ -110,6 +113,13 @@ def derive_roster_delivery(
         code = str(outcome.get("code") or "")
         if code:
             last_attempt_code[branch_id] = code
+        # A bounded plan repair may fail after this branch already delivered
+        # useful evidence. The immutable merged attempt still proves delivery;
+        # the later failures remain visible and cannot establish completeness.
+        if (row.get("status") == "COMPLETED" and outcome.get("staged") is False
+                and outcome.get("branch_status") == "MERGED"
+                and code == "SEARCH_PLAN_NOT_FOLLOWED"):
+            merged_ids.add(branch_id)
 
     tools_called: dict[str, set[str]] = {}
     for row in _rows(payload.get("attempts")):
@@ -122,9 +132,15 @@ def derive_roster_delivery(
     required_by_branch = telemetry.get("required_tools_by_branch")
     if not isinstance(required_by_branch, Mapping):
         required_by_branch = {}
+    plan = telemetry.get("search_plan")
+    plan = plan if isinstance(plan, Mapping) else {}
+    plan_members = plan.get("members") or {}
+    plan_resolved = plan.get("resolved") or {}
 
     lost_members: list[dict[str, Any]] = []
     required_tool_misses: list[dict[str, Any]] = []
+    search_plan_misses: list[dict[str, Any]] = []
+    incomplete_branches: set[str] = set()
     merged = 0
     for member in members:
         branch_id = _branch_id_for(member, bindings)
@@ -138,6 +154,7 @@ def derive_roster_delivery(
             called = tools_called.get(branch_id, set())
             missing = [str(name) for name in required if str(name) not in called]
             if missing:
+                incomplete_branches.add(branch_id)
                 required_tool_misses.append(
                     {
                         "branch_id": branch_id,
@@ -147,6 +164,20 @@ def derive_roster_delivery(
                         "attempts": int(attempts_by_branch.get(branch_id, 0)),
                     }
                 )
+            member_plan = plan_resolved.get(role) or {}
+            observation = plan_members.get(role) or {}
+            compliance = observation.get("final_compliance")
+            if member_plan.get("effective") in {"x_first", "parallel"} and compliance != "satisfied":
+                incomplete_branches.add(branch_id)
+                search_plan_misses.append({
+                    "member_id": role,
+                    "branch_id": branch_id,
+                    "role": role or focus or str(member.get("profile_id") or "member"),
+                    "code": "SEARCH_PLAN_NOT_FOLLOWED" if compliance != "order_unobservable"
+                            else "SEARCH_PLAN_ORDER_UNOBSERVABLE",
+                    "compliance": compliance or "not_observed",
+                    "attempts": int(attempts_by_branch.get(branch_id, 0)),
+                })
             continue
         code = (
             failed_code.get(branch_id)
@@ -167,9 +198,10 @@ def derive_roster_delivery(
         "schema_version": ROSTER_DELIVERY_SCHEMA,
         "declared": len(members),
         "merged": merged,
-        "complete": merged - len(required_tool_misses),
+        "complete": merged - len(incomplete_branches),
         "lost_members": lost_members,
         "required_tool_misses": required_tool_misses,
+        **({"search_plan_misses": search_plan_misses} if search_plan_misses else {}),
     }
 
 
@@ -178,7 +210,14 @@ def roster_partial_notice(delivery: Mapping[str, Any] | None) -> str:
 
     if not isinstance(delivery, Mapping):
         return ""
-    return _lost_notice(delivery)
+    plan_misses = _rows(delivery.get("search_plan_misses"))
+    plan_notice = ""
+    if plan_misses:
+        plan_notice = "SEARCH PLAN INCOMPLETE: " + ", ".join(
+            f"{row.get('role') or row.get('branch_id')} ({row.get('compliance')})"
+            for row in plan_misses
+        )
+    return "\n".join(part for part in (_lost_notice(delivery), plan_notice) if part)
 
 
 def required_tool_notice(delivery: Mapping[str, Any] | None) -> str:
