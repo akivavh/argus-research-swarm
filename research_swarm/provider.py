@@ -2133,6 +2133,19 @@ class ScriptedProvider:
         return self.receipts.get(session_id)
 
 
+def _attempt_artifact_paths(provider_dir: Path, prompt_path: Path, trace_path: Path) -> dict[str, str]:
+    """The same captured-input contract applies to completed and failed calls."""
+    return {
+        "prompt": str(prompt_path), "schema": str(provider_dir / "schema.json"),
+        "command": str(provider_dir / "command.json"), "preflight": str(provider_dir / "preflight.json"),
+        "authorization": str(provider_dir / "authorization.json"),
+        "session_binding": str(provider_dir / "session-binding.json"),
+        "stdout": str(provider_dir / "stdout.json"), "stderr": str(provider_dir / "stderr.txt"),
+        "terminal": str(provider_dir / "terminal.json"), "trace": str(trace_path),
+        "receipt": str(provider_dir / "receipt.json"),
+    }
+
+
 class GrokCLIProvider:
     """Exact-model, trace-required Grok CLI provider.
 
@@ -3059,6 +3072,11 @@ class GrokCLIProvider:
             stderr_bytes = (completed.stderr or "").encode("utf-8")
             if completed.returncode != 0:
                 fail_nonzero()
+            envelope = _cli_envelope_from_stdout(completed.stdout or "")
+            stop = _cli_stop_reason(envelope)
+            if stop:
+                cli_stop_reasons.append(stop)
+            invocation_usages.append(_usage_from_terminal_output(completed.stdout or ""))
             if self.require_mcp_ready:
                 mcp_readiness = validate_mcp_readiness(
                     _iter_json_values(completed.stdout or ""),
@@ -3067,15 +3085,19 @@ class GrokCLIProvider:
                 )
                 if mcp_readiness is None:
                     persist_identity()
+                    usage = _combine_invocation_usages(invocation_usages)
+                    _write_once(provider_dir / "terminal.json", _canonical_bytes({
+                        "state": "mcp_readiness_unverified", "code": "MCP_READY_UNVERIFIED",
+                        "usage": usage, "finished_at": _utc_now(),
+                        "stdout_sha256": _sha256_bytes(stdout_bytes),
+                        "stderr_sha256": _sha256_bytes(stderr_bytes),
+                    }))
                     raise ProviderError(
                         "MCP_READY_UNVERIFIED", "Native pre-prompt readiness proof is absent or invalid",
                         ambiguous=True,
+                        details={"usage": usage, "total_tokens": usage["total_tokens"],
+                                 "usage_missing_reason": usage["missing_reason"]},
                     )
-            envelope = _cli_envelope_from_stdout(completed.stdout or "")
-            stop = _cli_stop_reason(envelope)
-            if stop:
-                cli_stop_reasons.append(stop)
-            invocation_usages.append(_usage_from_terminal_output(completed.stdout or ""))
             if (_envelope_is_retryable_cancellation(envelope) and call_index == 1
                 and not self.require_mcp_ready):
                 self._persist_invocation_artifacts(
@@ -3299,11 +3321,9 @@ class GrokCLIProvider:
                 provider_call_count=max(1, len(invocation_usages)),
                 stdout_sha256=_sha256_bytes(stdout_bytes), stderr_sha256=_sha256_bytes(stderr_bytes),
                 terminal_sha256=_sha256_bytes(terminal_bytes), trace_path=str(trace_path),
-                physical_attempt_slug=attempt_slug, provider_artifact_paths={
-                    "prompt": str(prompt_path), "stdout": str(provider_dir / "stdout.json"),
-                    "terminal": str(provider_dir / "terminal.json"), "trace": str(trace_path),
-                    "receipt": str(provider_dir / "receipt.json"),
-                }, mcp_readiness=mcp_readiness, mcp_history_audit=mcp_history_audit,
+                physical_attempt_slug=attempt_slug,
+                provider_artifact_paths=_attempt_artifact_paths(provider_dir, prompt_path, trace_path),
+                mcp_readiness=mcp_readiness, mcp_history_audit=mcp_history_audit,
                 operator_candidate_sha256=(self._operator_candidate.manifest_sha256
                                            if self._operator_candidate is not None else None),
             )
@@ -3515,19 +3535,7 @@ class GrokCLIProvider:
             terminal_sha256=_sha256_bytes(terminal_bytes),
             trace_path=str(trace_path),
             physical_attempt_slug=attempt_slug,
-            provider_artifact_paths={
-                "prompt": str(prompt_path),
-                "schema": str(provider_dir / "schema.json"),
-                "command": str(provider_dir / "command.json"),
-                "preflight": str(provider_dir / "preflight.json"),
-                "authorization": str(provider_dir / "authorization.json"),
-                "session_binding": str(provider_dir / "session-binding.json"),
-                "stdout": str(provider_dir / "stdout.json"),
-                "stderr": str(provider_dir / "stderr.txt"),
-                "terminal": str(provider_dir / "terminal.json"),
-                "trace": str(trace_path),
-                "receipt": str(provider_dir / "receipt.json"),
-            },
+            provider_artifact_paths=_attempt_artifact_paths(provider_dir, prompt_path, trace_path),
             num_turns=num_turns,
             capability_probe_retried=self._capability_probe_retried,
             attempt_retried=attempt_retried,

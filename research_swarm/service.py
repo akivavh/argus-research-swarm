@@ -1053,10 +1053,14 @@ class ResearchService:
         provider_factory: Callable[[], Any] | None = None,
     ) -> None:
         self.root = root.expanduser().resolve()
-        try:
-            self._operator_candidate = load_grok_candidate(os.environ)
-        except GrokIsolationError as exc:
-            raise ServiceError(exc.code, exc.message) from exc
+        # Freeze the operator references now; archived reads do not require the
+        # old executable to remain installed. Validate only an execution path.
+        self._candidate_environment = {
+            key: os.environ[key] for key in (CANDIDATE_PATH_ENV, CANDIDATE_SHA_ENV)
+            if key in os.environ
+        }
+        self._operator_candidate = None
+        self._candidate_loaded = False
         self.owner_id = owner_id
         self.client_id = client_id
         if catalog is None:
@@ -1845,6 +1849,7 @@ class ResearchService:
         width: int | None = None,
         template_version: str | None = None,
     ) -> dict[str, Any]:
+        candidate_configuration = self._candidate_snapshot()
         exclusive = [name for name, present in (
             ("template", template),
             ("preset", preset),
@@ -1917,8 +1922,8 @@ class ResearchService:
                 idempotency_key=idempotency_key,
                 roster=validated_roster,
                 local_source_loader=local_source_loader,
-                **({"provider_configuration": self._candidate_snapshot()}
-                   if self._operator_candidate is not None else {}),
+                **({"provider_configuration": candidate_configuration}
+                   if candidate_configuration is not None else {}),
             )
         except Exception as exc:
             if parsed.campaign:
@@ -2191,6 +2196,8 @@ class ResearchService:
                     "TERMINAL_RUN_IMMUTABLE",
                     "resume_research only accepts a PAUSED run; use continue_research",
                 )
+        else:
+            self._assert_run_candidate_binding(run_id)
         try:
             record, launch = self.catalog.prepare_resume(
                 run_id,
@@ -2216,6 +2223,7 @@ class ResearchService:
         roster: Mapping[str, Any] | None = None,
         roster_sha256: str | None = None,
     ) -> dict[str, Any]:
+        candidate_configuration = self._candidate_snapshot()
         prior_run = self._get(run_id)
         prior_request = (
             prior_run.request
@@ -2268,8 +2276,8 @@ class ResearchService:
                 continuation_of=run_id,
                 roster=validated_roster,
                 local_source_loader=local_source_loader,
-                **({"provider_configuration": self._candidate_snapshot()}
-                   if self._operator_candidate is not None else {}),
+                **({"provider_configuration": candidate_configuration}
+                   if candidate_configuration is not None else {}),
             )
         except Exception as exc:
             if parsed.campaign:
@@ -5329,6 +5337,12 @@ class ResearchService:
         }
 
     def _candidate_snapshot(self) -> dict[str, Any] | None:
+        if not self._candidate_loaded:
+            try:
+                self._operator_candidate = load_grok_candidate(self._candidate_environment)
+            except GrokIsolationError as exc:
+                raise ServiceError(exc.code, exc.message) from exc
+            self._candidate_loaded = True
         candidate = self._operator_candidate
         if candidate is None:
             return None
@@ -5341,7 +5355,7 @@ class ResearchService:
     def _assert_run_candidate_binding(self, run_id: str) -> None:
         """A resume cannot silently change the operator's runtime selection."""
         from .archive import canonical_json, sha256_bytes
-        run_root = self.root / "runs" / run_id
+        run_root = self.catalog.archive(run_id).path
         path = run_root / CONFIGURATION_RELATIVE_PATH
         expected = self._candidate_snapshot()
         try:

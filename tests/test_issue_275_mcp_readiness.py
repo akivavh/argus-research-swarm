@@ -103,11 +103,11 @@ def native_rows(connecting=True):
     return history, events
 
 
-def native_archive(history, events, *, extras=(), metadata_sid=SID):
+def native_archive(history, events, *, extras=(), metadata_sid=None, session_id=SID):
     files = [
-        (f"{SID}/export_metadata.json", json.dumps({"session_id": metadata_sid, "exported_at": "2026-11-02T20:00:01Z"}).encode()),
-        (f"{SID}/chat_history.jsonl", ("\n".join(map(json.dumps, history)) + "\n").encode()),
-        (f"{SID}/events.jsonl", ("\n".join(map(json.dumps, events)) + "\n").encode()),
+        (f"{session_id}/export_metadata.json", json.dumps({"session_id": metadata_sid or session_id, "exported_at": "2026-11-02T20:00:01Z"}).encode()),
+        (f"{session_id}/chat_history.jsonl", ("\n".join(map(json.dumps, history)) + "\n").encode()),
+        (f"{session_id}/events.jsonl", ("\n".join(map(json.dumps, events)) + "\n").encode()),
         *extras,
     ]
     buffer = io.BytesIO()
@@ -264,17 +264,23 @@ def test_pre_prompt_failure_is_retained_once_without_reconciliation(tmp_path, co
     assert not (directory / "reconciliation.json").exists()
 
 
-def _native_provider_invocation(tmp_path, *, structured=True, cancelled=False, salvage_text=False):
-    bound = replace(invocation(tmp_path), session_id=SID)
-    history, events = native_rows()
+def _native_provider_invocation(tmp_path, *, structured=True, cancelled=False, salvage_text=False,
+                                connecting=True, bound=None):
+    bound = bound or replace(invocation(tmp_path), session_id=SID)
+    history, events = native_rows(connecting)
+    for row in events:
+        if "session_id" in row:
+            row["session_id"] = bound.session_id
+    ready = readiness()
+    ready["sessionId"] = bound.session_id
     history[0]["content"][0]["text"] = _build_prompt(bound).strip()
     history[-1]["model_id"] = "grok-4.6-build"
-    raw = native_archive(history, events)
+    raw = native_archive(history, events, session_id=bound.session_id)
     def runner(command, **kwargs):
         if len(command) > 1 and command[1] == "trace":
             Path(command[command.index("--output") + 1]).write_bytes(raw)
             return subprocess.CompletedProcess(command, 0, "{}", "")
-        envelope = {"sessionId": SID, "stopReason": "end_turn", "mcpReadiness": readiness(),
+        envelope = {"sessionId": bound.session_id, "stopReason": "end_turn", "mcpReadiness": ready,
                     "usage": {"input_tokens": 38, "output_tokens": 3, "total_tokens": 41},
                     "text": "The MCP servers are still connecting."}
         if structured:
@@ -354,3 +360,30 @@ def test_real_operator_cancel_stays_cancelled_without_infrastructure_recovery(tm
     assert len(calls) == 1
     terminal = json.loads((tmp_path / physical_attempt_slug(bound.attempt_id) / "terminal.json").read_text())
     assert terminal["state"] == "cancelled"
+
+
+def _invalid_ready_provider_invocation(tmp_path, *, metered, bound=None):
+    bound = bound or replace(invocation(tmp_path), session_id=SID)
+    report = readiness()
+    report.update(sessionId=bound.session_id, promptId="invalid-native-prompt-id")
+    def runner(command, **kwargs):
+        assert command[1] != "trace", "an invalid readiness envelope must retain usage before exit"
+        envelope = {"sessionId": bound.session_id, "stopReason": "end_turn",
+                    "mcpReadiness": report, "structured_output": empty_output()}
+        if metered:
+            envelope["usage"] = {"input_tokens": 38, "output_tokens": 3, "total_tokens": 41}
+        return subprocess.CompletedProcess(command, 0, json.dumps(envelope), "")
+    return fixture_provider(runner), bound
+
+
+@pytest.mark.parametrize("metered", [True, False])
+def test_invalid_ready_retains_native_usage_or_explicit_unknown_before_exit(tmp_path, metered):
+    provider, bound = _invalid_ready_provider_invocation(tmp_path, metered=metered)
+    with pytest.raises(ProviderError) as captured:
+        provider.invoke(bound)
+    error = captured.value
+    assert error.code == "MCP_READY_UNVERIFIED"
+    assert error.details["total_tokens"] == (41 if metered else None)
+    assert bool(error.details["usage_missing_reason"]) is not metered
+    terminal = json.loads((tmp_path / physical_attempt_slug(bound.attempt_id) / "terminal.json").read_text())
+    assert terminal["usage"]["total_tokens"] == (41 if metered else None)

@@ -297,3 +297,44 @@ def test_real_detached_worker_reads_same_candidate_and_constructs_live_provider(
         if child is not None:
             if child.poll() is None: child.terminate()
             child.wait(timeout=5)
+
+
+@pytest.mark.parametrize("damage", ["binary_missing", "manifest_missing", "binary_drift", "manifest_drift"])
+def test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable(tmp_path, monkeypatch, damage):
+    from tests.test_issue_213_finalize_idempotent import _running_result
+    manifest, executable, body, env = candidate_files(tmp_path)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    root = tmp_path / "archive"
+    catalog = Catalog(root)
+    service = ResearchService(root=root, owner_id="owner", client_id="codex",
+                              catalog=catalog, launcher=lambda _: None)
+    candidate = load_grok_candidate(env)
+    create = catalog.create_run
+    monkeypatch.setattr(catalog, "create_run", lambda *a, **kw: create(
+        *a, **kw, provider_configuration=candidate.snapshot(),
+    ))
+    run, result, token = _running_result(catalog, service)
+    service._finalize(run.run_id, "COMPLETED", result, token)
+    active = create(request(), owner_id="owner", client_id="codex",
+                    provider_configuration=candidate.snapshot())
+    lease = catalog.acquire_lease(active.run_id, "fixture")
+    catalog.update_run(active.run_id, state="RUNNING", owner_id="owner", client_id="codex",
+                       fencing_token=lease.fencing_token)
+    catalog.update_run(active.run_id, state="PAUSED", owner_id="owner", client_id="codex",
+                       fencing_token=lease.fencing_token)
+    target = executable if damage.startswith("binary") else manifest
+    target.unlink() if damage.endswith("missing") else target.write_bytes(b"changed")
+    reader = ResearchService(root=root, owner_id="owner", client_id="codex",
+                             catalog=catalog, launcher=lambda _: None)
+    assert reader.get_research(run.run_id)["state"] == "COMPLETED"
+    assert any(row["run_id"] == run.run_id for row in reader.list_runs()["runs"])
+    assert reader.read_artifact(run.run_id, "research-record-v1")["data_base64"]
+    assert reader.verify_run(run.run_id)["valid"] is True
+    with pytest.raises(ServiceError):
+        reader.start_research(request(), idempotency_key="unavailable-start",
+                              allow_controller_owned_topology=True)
+    with pytest.raises(ServiceError):
+        reader.resume_research(active.run_id, idempotency_key="unavailable-resume")
+    with pytest.raises(ServiceError):
+        reader._make_controller(active.run_id, supervisor_id="s", lease_token="l", fencing_token=1)

@@ -2510,6 +2510,8 @@ class ResearchController:
                         )
                     branch, attempt, invocation = item_by_attempt[attempt_id]
                     outcomes[attempt_id] = self._mcp_outcome(outcomes[attempt_id], invocation)
+                    if isinstance(outcomes[attempt_id], ProviderError):
+                        self._retain_provider_failure_receipt(result, attempt, outcomes[attempt_id])
                     self._note_retrieved_usage(
                         result, outcomes[attempt_id], attempt_id=attempt_id
                     )
@@ -2785,13 +2787,13 @@ class ResearchController:
         self._checkpoint(result)
         return True
 
-    def _block_provider_failure(
+    def _retain_provider_failure_receipt(
         self,
         result: ControllerResult,
-        branch: DynamicBranch,
         attempt: DynamicAttempt,
         exc: ProviderError,
-    ) -> bool:
+    ) -> None:
+        """Keep physical-call evidence before any retry or wave refill."""
         details = exc.details if isinstance(exc.details, Mapping) else {}
         retained_receipt = details.get("receipt")
         if (isinstance(retained_receipt, Mapping)
@@ -2800,6 +2802,16 @@ class ResearchController:
             attempt.receipt = deepcopy(dict(retained_receipt))
             if not any(row.get("attempt_id") == attempt.attempt_id for row in result.provider_receipts):
                 result.provider_receipts.append(deepcopy(attempt.receipt))
+
+    def _block_provider_failure(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+        exc: ProviderError,
+    ) -> bool:
+        details = exc.details if isinstance(exc.details, Mapping) else {}
+        self._retain_provider_failure_receipt(result, attempt, exc)
         if exc.code in MCP_FAILURE_CODES and not exc.ambiguous:
             attempt.status = "FAILED"
             attempt.finished_at = attempt.finished_at or _utc_now()

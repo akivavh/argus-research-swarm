@@ -26,6 +26,18 @@ def _panel(tmp_path, monkeypatch, states, *, max_tokens=None):
         ordinal += 1
         if state == "done":
             return result
+        if state.startswith("invalid_ready"):
+            from tests.test_issue_275_mcp_readiness import _invalid_ready_provider_invocation
+            native, bound = _invalid_ready_provider_invocation(
+                tmp_path, metered=state == "invalid_ready_metered", bound=bound,
+            )
+            return native.invoke(bound)
+        if state == "clear_missing_output":
+            from tests.test_issue_275_mcp_readiness import _native_provider_invocation
+            native, bound = _native_provider_invocation(
+                tmp_path, structured=False, connecting=False, bound=bound,
+            )
+            return native.invoke(bound)
         ready = readiness("MCP_READY_TIMEOUT" if state == "timeout" else "MCP_READY")
         ready["sessionId"] = bound.session_id
         if state == "timeout":
@@ -155,3 +167,30 @@ def test_checkpoint_rebuild_of_infrastructure_retry_also_has_full_task_flags(tmp
     _panel(tmp_path, monkeypatch, ["connecting", "done"])
     assert rebuilt and all(bound.resume and not bound.incomplete_retry
                            and bound.retry_instruction is None for bound in rebuilt)
+
+
+@pytest.mark.parametrize("metered", [True, False])
+def test_invalid_ready_usage_stops_dispatch_and_survives_checkpoint_once(tmp_path, monkeypatch, metered):
+    state = "invalid_ready_metered" if metered else "invalid_ready_unknown"
+    result, provider = _panel(tmp_path, monkeypatch, [state, "done"], max_tokens=41)
+    assert len(_red_team_invocations(provider)) == 1
+    assert result.telemetry["budget_stop_reason"] == (
+        "USAGE_BUDGET_EXHAUSTED" if metered else "USAGE_UNOBSERVED"
+    )
+    before = result.telemetry["budget_observed_tokens"]
+    controller = ResearchController(provider)
+    controller._restore_observed_budget(result)
+    controller._restore_observed_budget(result)
+    assert result.telemetry["budget_observed_tokens"] == before == (41 if metered else 0)
+    assert result.telemetry.get("mcp_infrastructure_retries", {}) == {}
+
+
+def test_clear_native_missing_output_keeps_the_failed_physical_receipt_before_retry(tmp_path, monkeypatch):
+    result, provider = _panel(tmp_path, monkeypatch, ["clear_missing_output", "done"])
+    first = _red_team_attempts(result)[0]
+    assert first.outcome["code"] == "WORKER_OUTPUT_MISSING"
+    assert first.receipt["total_tokens"] == 41
+    assert first.receipt["mcp_history_audit"]["state"] == "clear"
+    rows = [row for row in result.provider_receipts if row.get("attempt_id") == first.attempt_id]
+    assert len(rows) == 1 and rows[0] == first.receipt
+    assert result.telemetry["budget_observed_tokens"] == 41
