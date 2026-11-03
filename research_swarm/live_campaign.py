@@ -584,8 +584,6 @@ def _refuse_over_budget_prepare_cells(campaign: Mapping[str, Any]) -> None:
     """Refuse prepare when a stage cell estimate exceeds remaining campaign tokens."""
 
     remaining = campaign.get("max_total_tokens")
-    if remaining is None:
-        return
     from .intake import validate_research_request
     from .usage_budget import estimate_usage, refuse_cells_exceeding_remaining_tokens
 
@@ -607,17 +605,25 @@ def _refuse_over_budget_prepare_cells(campaign: Mapping[str, Any]) -> None:
             if width is None and isinstance(minimum, int) and minimum > 0:
                 width = minimum
             if width is None:
+                if remaining is None:
+                    from .search_plan import normalize_search_plan
+                    plan = normalize_search_plan(sealed["search_plan"])
+                    if (sealed.get("retrieval") != "none" and sealed.get("mode") not in {"BATCH", "BATCHES"}
+                        and any(mode in {"x_first", "parallel"} for mode in (plan["default"], *plan["members"].values()))):
+                        raise LiveCampaignError("HOST_COST_UNMEASURED",
+                            f"{name} has potential host follow-up with no measured token projection")
+                    continue
                 raise LiveCampaignError(
                     "CAMPAIGN_CELL_WIDTH_REQUIRED",
                     f"{name} needs maximum_provider_sessions to estimate the cell; "
                     "width is not guessed as 8 or 16",
                 )
             roster = {"members": [{}] * width}
-            projected = estimate_usage(request=sealed, roster=roster)["projected_total"]
-            estimates.append({"stage_id": name, "projected_total": projected})
+            projection = estimate_usage(request=sealed, roster=roster)
+            estimates.append({"stage_id": name, **projection})
     try:
         refuse_cells_exceeding_remaining_tokens(
-            remaining=int(remaining), estimates=estimates
+            remaining=int(remaining) if remaining is not None else None, estimates=estimates
         )
     except Exception as exc:
         code = getattr(exc, "code", "CAMPAIGN_TOKEN_CEILING_EXCEEDED")

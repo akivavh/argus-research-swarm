@@ -161,6 +161,7 @@ def test_continue_sealed_panel_keeps_round_two_claims_and_distinct_attempt_ids(
     started = service.start_research(
         {
             "question": "What does the source say?",
+            "search_plan": {"default": "web_first"},
             "deliverable": "A source-bound brief",
             "mode": "PANEL",
         },
@@ -268,6 +269,7 @@ def test_continue_merges_child_source_linked_to_parent_source(tmp_path: Path) ->
     started = service.start_research(
         {
             "question": "What does the source say?",
+            "search_plan": {"default": "web_first"},
             "deliverable": "A source-bound brief",
             "mode": "PANEL",
         },
@@ -393,6 +395,7 @@ def test_continue_still_rejects_parent_source_absent_from_prior_and_run(
     started = service.start_research(
         {
             "question": "What does the source say?",
+            "search_plan": {"default": "web_first"},
             "deliverable": "A source-bound brief",
             "mode": "PANEL",
         },
@@ -500,6 +503,7 @@ def test_supervisor_death_after_workers_seals_staged_outputs(
     started = service.start_research(
         {
             "question": "What does the source say?",
+            "search_plan": {"default": "web_first"},
             "deliverable": "A source-bound brief",
             "mode": "PANEL",
         },
@@ -578,6 +582,7 @@ def test_catalog_source_parent_miss_after_retrieval_does_not_empty_the_seal(
     started = service.start_research(
         {
             "question": "What does the source say?",
+            "search_plan": {"default": "web_first"},
             "deliverable": "A source-bound brief",
             "mode": "PANEL",
         },

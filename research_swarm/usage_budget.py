@@ -1,8 +1,7 @@
 """Sealed per-run usage budget: defaults, estimate, and width rules.
 
-research-request.v1 remains accepted input. Intake seals research-request.v1.1
-because usage_budget is always materialized, or v1.2 when a team preset identity
-is present. The shared-research-contract stays v1.2.0.
+Older research-request versions remain accepted input. New intake seals v1.3
+with a search plan and usage budget. The shared-research-contract stays v1.2.0.
 """
 
 from __future__ import annotations
@@ -16,8 +15,9 @@ from .models import IntakeError, unsupported_fields_message
 REQUEST_SCHEMA_V1 = "research-request.v1"
 REQUEST_SCHEMA_V1_1 = "research-request.v1.1"
 REQUEST_SCHEMA_V1_2 = "research-request.v1.2"
+REQUEST_SCHEMA_V1_3 = "research-request.v1.3"
 ACCEPTED_REQUEST_SCHEMAS = frozenset(
-    {REQUEST_SCHEMA_V1, REQUEST_SCHEMA_V1_1, REQUEST_SCHEMA_V1_2}
+    {REQUEST_SCHEMA_V1, REQUEST_SCHEMA_V1_1, REQUEST_SCHEMA_V1_2, REQUEST_SCHEMA_V1_3}
 )
 
 DEFAULT_USAGE_CEILING_TOKENS = 50_000_000
@@ -41,6 +41,7 @@ USAGE_BUDGET_EXCEEDED = "USAGE_BUDGET_EXCEEDED"
 USAGE_BUDGET_EXHAUSTED = "USAGE_BUDGET_EXHAUSTED"
 USAGE_UNOBSERVED = "USAGE_UNOBSERVED"
 USAGE_ESTIMATE_ROSTER_REQUIRED = "USAGE_ESTIMATE_ROSTER_REQUIRED"
+HOST_COST_UNMEASURED = "HOST_COST_UNMEASURED"
 
 
 def weekly_pool_tokens(env: Mapping[str, str] | None = None) -> int:
@@ -330,6 +331,25 @@ def estimate_usage(
         width = nearest_sizing_width(member_count)
     retry_allowance = int(per_lens["median"])
     projected_total = int(per_lens["median"]) * max(member_count, 1) + retry_allowance
+    potential_ids: list[str] = []
+    potential_count: int | None = 0
+    if "search_plan" in request:
+        from .search_plan import normalize_search_plan, resolve_search_plan
+        declared = normalize_search_plan(request["search_plan"])
+        members = list(roster.get("members") or [])
+        if members and all(row.get("member_id") for row in members):
+            resolved = resolve_search_plan(request, roster)["resolved"]
+            potential_ids = sorted(mid for mid, row in resolved.items()
+                                   if row.get("effective") in {"x_first", "parallel"})
+            potential_count = len(potential_ids)
+        elif request.get("retrieval") != "none" and str(roster.get("topology") or mode) not in {"BATCH", "BATCHES"}:
+            # Width-only estimates do not fabricate the absent public member IDs.
+            if declared["members"] and any(value in {"x_first", "parallel"}
+                    for value in (declared["default"], *declared["members"].values())):
+                potential_count = None
+            else:
+                potential_count = max(member_count, 1) if declared["default"] in {"x_first", "parallel"} else 0
+    incomplete = potential_count is None or potential_count > 0
     ceiling = int(budget["max_total_tokens"])
     exceeds = projected_total > ceiling
     return {
@@ -337,11 +357,20 @@ def estimate_usage(
         "member_count": member_count,
         "nearest_width": width,
         "per_lens": per_lens,
-        "projected_total": projected_total,
+        "projected_total": None if incomplete else projected_total,
+        "known_projection_tokens": projected_total,
+        "projection_scope": "discovery_plus_shared_retry_allowance",
+        "projection_complete": not incomplete,
+        "host_cost_unmeasured": incomplete,
+        "host_estimated_tokens": None if incomplete else 0,
+        "budget_sufficiency": "unknown" if incomplete else "insufficient" if exceeds else "within_known_projection",
+        "host_followup": {"potential_member_ids": potential_ids, "target_count": None, "chunk_count": None},
+        "potential_host_member_count": potential_count,
         "retry_allowance": retry_allowance,
         "ceiling": ceiling,
         "weekly_pool": pool,
-        "weekly_share": projected_total / pool if pool else 0.0,
+        "weekly_share": None if incomplete else projected_total / pool if pool else 0.0,
+        "known_projection_weekly_share": projected_total / pool if pool else 0.0,
         "recommended_width": recommended_width(ceiling),
         "acknowledge_over_estimate": bool(budget.get("acknowledge_over_estimate")),
         "exceeds_ceiling": exceeds,
@@ -399,6 +428,14 @@ def collect_sealed_usage_samples(catalog: Any, owner_id: str, client_id: str) ->
             request_doc = record.request if isinstance(record.request, Mapping) else {}
             mode = request_doc.get("mode") if isinstance(request_doc, Mapping) else None
         rows = receipt.get("provider_receipts") or []
+        followup = receipt.get("web_followup")
+        if isinstance(followup, Mapping):
+            discovery = ((followup.get("metrics") or {}).get("run") or {}).get("phases", {}).get("discovery") or {}
+            tokens = discovery.get("total_tokens")
+            if not isinstance(tokens, int) or isinstance(tokens, bool):
+                continue
+            # A full-run host total is never silently relabeled discovery history.
+            rows = [{"total_tokens": tokens}]
         known: list[int] = []
         missing = False
         if isinstance(rows, list) and rows:
@@ -434,7 +471,7 @@ def collect_sealed_usage_samples(catalog: Any, owner_id: str, client_id: str) ->
 
 def refuse_cells_exceeding_remaining_tokens(
     *,
-    remaining: int,
+    remaining: int | None,
     estimates: Sequence[Mapping[str, Any]],
 ) -> None:
     from .campaign_policy import (
@@ -442,10 +479,15 @@ def refuse_cells_exceeding_remaining_tokens(
         CampaignReservationError,
     )
 
-    left = int(remaining)
+    left = int(remaining) if remaining is not None else None
     for row in estimates:
         name = str(row.get("cell_slot") or row.get("stage_id") or "cell")
+        if row.get("projection_complete") is False or row.get("host_cost_unmeasured") is True or row.get("projected_total") is None:
+            raise CampaignReservationError(HOST_COST_UNMEASURED,
+                f"{name} has no complete token projection: host follow-up cost is unmeasured; no reservation was made")
         projected = int(row.get("projected_total") or 0)
+        if left is None:
+            continue
         if projected > left:
             raise CampaignReservationError(
                 CAMPAIGN_TOKEN_CEILING_EXCEEDED,

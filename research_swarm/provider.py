@@ -53,7 +53,7 @@ from .local_sources import (
 )
 from .prefixed_ids import strip_repeated_prefix
 from .tool_policy import require_native_tool_policy
-from .models import validate_research_input_binding
+from .models import IntakeError, validate_research_input_binding
 from .mcp_readiness import (
     MCP_HELP_MARKERS,
     read_native_mcp_audit,
@@ -61,6 +61,7 @@ from .mcp_readiness import (
 )
 from .grok_isolation import PAPER_SEARCH_MCP_SERVER_NAME
 from .grok_candidate import GrokCandidate
+from .web_followup import phase_purpose as branch_phase_purpose, text_sha256
 
 
 REQUESTED_MODEL = "grok-4.6"
@@ -147,8 +148,12 @@ EMPTY_END_TURN_EXECUTE_NOW_ASSIGNED = (
 CONCRETE_TOOL_RETRY_PREFIX = "Your first action is a WebSearch tool call"
 # Covers both the WebSearch and the XSearch first call (issue #269).
 FRESH_SESSION_TOOL_PREFIX = "Open a new session. Your first action is a"
+FRESH_SESSION_PARALLEL_PREFIX = "Open a new session. Your first research turn must call both"
+FRESH_SESSION_FETCH_PREFIX = "Open a new session. Use WebFetch"
+FRESH_SESSION_TOOL_PREFIXES = (FRESH_SESSION_TOOL_PREFIX, FRESH_SESSION_PARALLEL_PREFIX, FRESH_SESSION_FETCH_PREFIX)
 X_TOOL_RETRY_PREFIX = "Your first action is an XSearch tool call"
-CONCRETE_TOOL_RETRY_PREFIXES = (CONCRETE_TOOL_RETRY_PREFIX, X_TOOL_RETRY_PREFIX)
+PARALLEL_TOOL_RETRY_PREFIX = "Your first research turn must call both XSearch and WebSearch"
+CONCRETE_TOOL_RETRY_PREFIXES = (CONCRETE_TOOL_RETRY_PREFIX, X_TOOL_RETRY_PREFIX, PARALLEL_TOOL_RETRY_PREFIX)
 CONCRETE_TOOL_RETRY_SYSTEM = (
     "This turn's first action is the tool call named in the user message. "
     "Do that call before any plan or JSON. "
@@ -164,7 +169,21 @@ def concrete_tool_retry_instruction(queries: Sequence[str], tool: str = "WebSear
     """
 
     listed = [item for item in queries if item]
+    if tool == "none":
+        return ("No native discovery tool is permitted. Use only already permitted material "
+                "or permitted paper-search, and emit an explicit gap if it cannot settle the mission.")
+    if tool == "WebFetch":
+        urls = [item for item in listed if item.startswith(("https://", "http://"))]
+        return ("Use WebFetch only on assigned or already known URLs. "
+                + ("Fetch these URLs: " + ", ".join(urls) + ". " if urls else "")
+                + "If no permitted URL is available, emit an explicit gap; do not invent one. "
+                "Then continue the mission and emit claims or a gap.")
     first = listed[0] if listed else "the member starter queries"
+    if tool == "parallel":
+        return (PARALLEL_TOOL_RETRY_PREFIX + ", before text, plans, or JSON. "
+                f"Call each channel with this query: {first}. "
+                "Do not end the turn before both tools return. Then continue the mission, "
+                "fetch primary pages and emit claims or an explicit gap.")
     rest = ", ".join(f'"{item}"' for item in listed[1:])
     return (
         (X_TOOL_RETRY_PREFIX if tool == X_SEARCH_TOOL else CONCRETE_TOOL_RETRY_PREFIX)
@@ -240,12 +259,19 @@ def _system_prompt_body(invocation: "ProviderInvocation") -> str:
             return BATCHES_NONE_SYSTEM_PROMPT
         return ASSIGNED_SYSTEM_PROMPT
     if allowed is None or WEB_TOOLS <= frozenset(allowed):
-        return PROVIDER_SYSTEM_PROMPT
+        body = PROVIDER_SYSTEM_PROMPT
+        instruction = _plan_first_action(invocation)
+        if instruction:
+            if _invocation_search_plan(invocation).get("effective") in {"x_first", "parallel"}:
+                body = body.replace("Tools: WebSearch, WebFetch, XSearch", "Tools: XSearch, WebSearch, WebFetch")
+            body = instruction + " " + body
+        return body
     names = [name for name in WEB_TOOL_ACCOUNTING_ORDER if name in allowed]
     named = ", ".join(names) if names else "none"
     extra = "paper-search-mcp (legal OA only; never Sci-Hub)"
     tools = f"Tools: {named}, {extra}. " if names else f"Tools: {extra}. "
-    return (
+    plan_instruction = _plan_first_action(invocation)
+    return (plan_instruction + " " if plan_instruction else "") + (
         "You are one worker inside a host-controlled source-first research run. "
         + tools
         + "Use tools before answering; empty search after tools is valid. "
@@ -262,7 +288,7 @@ def _system_prompt_for(invocation: "ProviderInvocation") -> str:
     instruction = str(invocation.retry_instruction or "")
     if invocation.incomplete_retry and (
         instruction.startswith(CONCRETE_TOOL_RETRY_PREFIXES)
-        or instruction.startswith(FRESH_SESSION_TOOL_PREFIX)
+        or instruction.startswith(FRESH_SESSION_TOOL_PREFIXES)
     ):
         return text + " " + CONCRETE_TOOL_RETRY_SYSTEM
     return text
@@ -1633,8 +1659,38 @@ class ProviderInvocation:
     # Canonical claims do not carry source_id; evidence retains that binding
     # after source deduplication across lenses. Host-side prompt projection uses it.
     known_evidence: tuple[Mapping[str, Any], ...] = ()
+    resolved_search_plan: Mapping[str, Any] | None = None
+    member_id: str | None = None
+    phase_purpose: str = "discovery"
+    target_claim_text_sha256: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
+        inferred_phase = branch_phase_purpose(str(self.branch.get("branch_id") or ""))
+        if self.phase_purpose == "discovery" and inferred_phase != "discovery":
+            object.__setattr__(self, "phase_purpose", inferred_phase)
+        if self.phase_purpose not in {"discovery", "web_followup", "adversarial", "synthesis"}:
+            raise ProviderError("PHASE_PURPOSE_INVALID", "Unknown host phase purpose")
+        if self.target_claim_text_sha256 and self.phase_purpose != "web_followup":
+            raise ProviderError("HOST_TARGET_SCOPE_INVALID", "Only host web follow-up may bind target IDs")
+        if self.phase_purpose == "web_followup":
+            permitted = set(self.allowed_native_tools if self.allowed_native_tools is not None else WEB_TOOLS)
+            object.__setattr__(self, "allowed_native_tools", tuple(sorted(permitted & {"WebSearch", "WebFetch"})))
+            claims = {c["claim_id"]: c for c in self.known_claims}
+            if any(cid not in claims or text_sha256(str(claims[cid].get("text") or "")) != sha
+                   for cid, sha in (self.target_claim_text_sha256 or {}).items()):
+                raise ProviderError("HOST_TARGET_SCOPE_INVALID", "Target ID/text differs from host binding")
+        if isinstance(self.request.get("tool_policy"), Mapping):
+            from .tool_policy import resolve_allowed_native_tools
+            member = self.member_id or str(self.branch.get("branch_id") or "").removeprefix("branch:roster:")
+            permitted = resolve_allowed_native_tools(self.tool_contract, self.request["tool_policy"], member_id=member)
+            if permitted is not None:
+                if self.allowed_native_tools is not None:
+                    permitted = permitted.intersection(self.allowed_native_tools)
+                object.__setattr__(self, "allowed_native_tools", tuple(sorted(permitted)))
+        try:
+            _invocation_search_plan(self)
+        except IntakeError as exc:
+            raise ProviderError(exc.code, str(exc)) from exc
         try:
             uuid.UUID(self.session_id)
         except (ValueError, AttributeError) as exc:
@@ -4837,7 +4893,9 @@ def _empty_end_turn_execute_now_prompt(invocation: ProviderInvocation) -> str | 
     if instruction.startswith(CONCRETE_TOOL_RETRY_PREFIXES):
         return instruction if instruction.endswith("\n") else instruction + "\n"
     if invocation.tool_contract == TOOL_CONTRACT_WEB:
-        return EMPTY_END_TURN_EXECUTE_NOW_WEB
+        instruction = _plan_first_action(invocation)
+        return (instruction + " Execute now in this session, then continue the mission and emit JSON.\n"
+                if instruction else EMPTY_END_TURN_EXECUTE_NOW_WEB)
     if invocation.tool_contract == TOOL_CONTRACT_ASSIGNED:
         return EMPTY_END_TURN_EXECUTE_NOW_ASSIGNED
     return None
@@ -5089,6 +5147,7 @@ def _fit_incomplete_retry_prompt(
                     candidate[name] = []
                 branch = payload["branch"]
                 claim_ids = {row["claim_id"] for row in candidate["known_claims"]}
+                claim_ids.update(invocation.target_claim_text_sha256 or {})
                 if branch.get("root_claim_id"):
                     claim_ids.add(branch["root_claim_id"])
                 source_ids = {row["source_id"] for row in candidate["known_sources"]}
@@ -5185,6 +5244,8 @@ def _close_prompt_ledger(
     sources = [row for row in sources if row.get("source_id") in source_ids]
     payload["known_sources"] = sources
     payload["known_claims"] = claims
+    if "known_evidence" in payload:
+        payload["known_evidence"] = [dict(row) for row in evidence if row.get("claim_id") in claim_ids]
     payload["current_dispositions"] = [
         row for row in payload["current_dispositions"] if row.get("claim_id") in claim_ids
     ]
@@ -5198,7 +5259,8 @@ def _scope_lens_prompt_ledger(
     branch = invocation.branch
     proposal = bool(branch.get("proposed_by"))
     repair = invocation.incomplete_retry and invocation.contract_retry_code == "SOURCE_PARENT_MISSING"
-    if not proposal and not repair:
+    host = invocation.phase_purpose == "web_followup"
+    if not proposal and not repair and not host:
         return
     branch_id = str(branch.get("branch_id") or "")
     lens_id = str(branch.get("parent_branch_id") or branch_id) if proposal else branch_id
@@ -5208,6 +5270,8 @@ def _scope_lens_prompt_ledger(
         row["claim_id"] for row in payload["known_claims"]
         if row.get("claim_id") and row.get("owner_branch_id") in owners
     }
+    if host:
+        claim_ids = set(invocation.target_claim_text_sha256 or {})
     if branch.get("root_claim_id"):
         claim_ids.add(branch["root_claim_id"])
     source_ids = {
@@ -5222,7 +5286,7 @@ def _scope_lens_prompt_ledger(
     payload["request"] = _prompt_request(invocation.request, sources)
     payload["prompt_scope"] = {
         "lens_branch_id": lens_id,
-        "reason": "branch_proposal" if proposal else "source_parent_repair",
+        "reason": "web_followup" if host else "branch_proposal" if proposal else "source_parent_repair",
         "before_counts": before,
         "after_counts": _carried_counts(payload),
     }
@@ -5260,7 +5324,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
     if execute_now is not None:
         return execute_now
     fresh = str(invocation.retry_instruction or "")
-    fresh_session = invocation.incomplete_retry and fresh.startswith(FRESH_SESSION_TOOL_PREFIX)
+    fresh_session = invocation.incomplete_retry and fresh.startswith(FRESH_SESSION_TOOL_PREFIXES)
     payload = {
         "request": _prompt_request(invocation.request, invocation.known_sources),
         "branch": _prompt_branch(invocation.branch),
@@ -5278,6 +5342,10 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             for binding in invocation.research_inputs
         ],
     }
+    if invocation.phase_purpose == "web_followup":
+        payload["phase_purpose"] = "web_followup"
+        payload["target_claim_text_sha256"] = dict(invocation.target_claim_text_sha256 or {})
+        payload["known_evidence"] = [deepcopy(dict(row)) for row in invocation.known_evidence]
     if fresh_session and invocation.specialist_method is not None:
         # The failed method remains bypassed (#184). A copied mission that
         # explicitly declares PLAN ONLY must not restore that failed strategy;
@@ -5310,7 +5378,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
         # immutable profile hash.  Provenance, qualification metrics, persona,
         # and tool instructions stay outside the model prompt. WEB overlays the
         # sealed "WebSearch and WebFetch only" limit so Grok is not told to
-        # skip X after ADR-0028 opened it.
+        # skip native X discovery (issue #268).
         method = deepcopy(dict(invocation.specialist_method))
         if invocation.tool_contract == TOOL_CONTRACT_WEB:
             allowed = invocation.allowed_native_tools
@@ -5318,6 +5386,10 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
                 method = _web_v2_method_overlay(method)
             else:
                 method = _web_without_x_overlay(method)
+            plan_instruction = _plan_first_action(invocation)
+            if plan_instruction:
+                method["limits"] = [item for item in method.get("limits", []) if item != _WEB_V2_TOOL_LIMIT] + [plan_instruction]
+                method["method_checklist"] = [plan_instruction, *method.get("method_checklist", [])]
         payload["specialist_method"] = {
             "profile_content_sha256": invocation.specialist_method_sha256,
             "method": method,
@@ -5420,7 +5492,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
     changed_empty_retry = (invocation.retry_instruction or "").startswith(
         (
             *CONCRETE_TOOL_RETRY_PREFIXES,
-            FRESH_SESSION_TOOL_PREFIX,
+            *FRESH_SESSION_TOOL_PREFIXES,
             "Engine seed for this retry:",
             EMIT_FROM_RETRIEVED_PROMPT_PREFIX,
             "Reassigned mission:",
@@ -5486,7 +5558,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
         invocation.retry_instruction or ""
     ).startswith(EMIT_FROM_RETRIEVED_PROMPT_PREFIX):
         return _fit_emit_from_retrieved_prompt(prefix_lines, payload, tail)
-    if invocation.incomplete_retry or invocation.branch.get("proposed_by"):
+    if invocation.incomplete_retry or invocation.branch.get("proposed_by") or invocation.phase_purpose == "web_followup":
         return _fit_incomplete_retry_prompt(prefix_lines, payload, tail, invocation=invocation)
     return _render_worker_prompt(prefix_lines, payload, tail)
 
@@ -5497,6 +5569,9 @@ _WEB_ONLY_TOOL_LIMIT = (
 
 
 def _first_action_instruction(invocation: "ProviderInvocation") -> str:
+    instruction = _plan_first_action(invocation)
+    if instruction:
+        return instruction
     if invocation.allowed_native_tools is None:
         return (
             "Your first action must be a WebSearch, WebFetch, XSearch, or paper-search-mcp call."
@@ -5515,6 +5590,33 @@ def _first_action_instruction(invocation: "ProviderInvocation") -> str:
     else:
         listed = ", ".join(names[:-1]) + f", or {names[-1]}"
     return f"Your first action must be a {listed} call."
+
+
+def _invocation_search_plan(invocation: "ProviderInvocation") -> Mapping[str, Any]:
+    from .search_plan import member_plan
+    member_id = invocation.member_id or str(invocation.branch.get("branch_id") or "").removeprefix("branch:roster:")
+    resolved = member_plan(invocation.request, member_id=member_id,
+        tool_contract=invocation.tool_contract, allowed=invocation.allowed_native_tools,
+        phase=invocation.phase_purpose)
+    if invocation.frozen_corpus is not None:
+        resolved["reason"] = "frozen_corpus"
+    if invocation.resolved_search_plan is not None and dict(invocation.resolved_search_plan) != resolved:
+        raise IntakeError("provider invocation differs from the sealed search plan", code="SEARCH_PLAN_RESOLUTION_MISMATCH")
+    return resolved
+
+
+def _plan_first_action(invocation: "ProviderInvocation") -> str | None:
+    from .search_plan import first_action
+    if invocation.phase_purpose == "web_followup":
+        tool = "WebSearch" if "WebSearch" in (invocation.allowed_native_tools or ()) else "WebFetch"
+        return ("Host web-follow-up phase: verify every whitelisted claim on primary web material. "
+                "Discovery/X obligations do not apply. Use a unique claim_id per evidence row, "
+                "set parent_claim_id to the exact target ID, repeat the exact target text, "
+                "and cite one exact retained quote supporting or contradicting it. "
+                "Keep every distinct quote/relation in its own row, or return an explicit gap for each target. "
+                "Do not propose branches or use XSearch. "
+                + first_action({"effective": "web_first", "plan_required_tools": [tool]}))
+    return first_action(_invocation_search_plan(invocation))
 
 
 def _web_without_x_overlay(method: Mapping[str, Any]) -> dict[str, Any]:
@@ -7064,6 +7166,10 @@ def _tool_receipts_from_trace(
                 )
             if tool_name:
                 current["tool_name"] = tool_name
+            # This recursive walk also visits untrusted tool results. Generic
+            # sequence/turn fields, even on a matching call ID, are not native
+            # assistant coordinates. No inspected CLI format proves them yet;
+            # retain raw traces but leave normalized order unobservable.
             if arguments not in ({}, None):
                 digest = _sha256_bytes(_canonical_bytes(arguments))
                 if current["arguments_sha256"] not in {None, digest}:

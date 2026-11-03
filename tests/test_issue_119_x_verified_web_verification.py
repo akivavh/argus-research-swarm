@@ -387,6 +387,7 @@ def test_receipt_claim_counters_are_stamped_after_publication(
     started = service.start_research(
         {
             "question": "What does the current official policy establish?",
+            "search_plan": {"default": "web_first"},
             "deliverable": "An evidence-grounded answer.",
         },
         idempotency_key="issue119-published-metrics",

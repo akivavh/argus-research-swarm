@@ -150,6 +150,45 @@ def _canonical_reminder(servers: Sequence[str]) -> str:
     return f"<system-reminder>\n{text.replace('</system-reminder>', '<\\/system-reminder>')}\n</system-reminder>"
 
 
+def read_native_export_members(
+    raw: bytes, names: Mapping[str, str], envelope: Any,
+    member_report: dict[str, Any] | None = None,
+) -> dict[str, bytes]:
+    """Read bounded exact members without extracting or accepting payload aliases."""
+    if len(raw) > envelope.max_trace_compressed_bytes:
+        raise ValueError("compressed_limit")
+    retained = {}
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
+        seen: set[str] = set()
+        total = 0
+        for count, member in enumerate(archive, 1):
+            path = PurePosixPath(member.name)
+            if (count > envelope.max_trace_members or member.name in seen
+                or path.is_absolute() or ".." in path.parts or "\\" in member.name
+                or any(":" in part for part in path.parts)
+                or path.as_posix() != member.name.rstrip("/")
+                or member.issym() or member.islnk()):
+                raise ValueError("unsafe_or_duplicate_member")
+            seen.add(member.name)
+            total += member.size
+            if (member.size > envelope.max_trace_member_bytes
+                or total > envelope.max_trace_uncompressed_bytes):
+                raise ValueError("uncompressed_limit")
+            for key, name in names.items():
+                if member.name == name:
+                    if not member.isfile():
+                        raise ValueError("native_member_type")
+                    stream = archive.extractfile(member)
+                    if stream is None:
+                        raise ValueError("native_member_missing")
+                    retained[key] = stream.read(envelope.max_trace_member_bytes + 1)
+                    if member_report is not None:
+                        member_report[key] = {"name": name, "sha256": _sha(retained[key])}
+    if set(retained) != set(names):
+        raise ValueError("native_member_missing")
+    return retained
+
+
 def read_native_mcp_audit(
     raw: bytes, *, session_id: str, readiness: Mapping[str, Any], prompt: str,
     expected_servers: Sequence[str], envelope: Any,
@@ -161,39 +200,10 @@ def read_native_mcp_audit(
         "trace_sha256": _sha(raw), "members": {},
     }
     try:
-        if len(raw) > envelope.max_trace_compressed_bytes:
-            raise ValueError("compressed_limit")
         names = {"metadata": f"{session_id}/export_metadata.json",
                  "history": f"{session_id}/chat_history.jsonl",
                  "events": f"{session_id}/events.jsonl"}
-        retained = {}
-        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
-            seen: set[str] = set()
-            total = 0
-            for count, member in enumerate(archive, 1):
-                path = PurePosixPath(member.name)
-                if (count > envelope.max_trace_members or member.name in seen
-                    or path.is_absolute() or ".." in path.parts or "\\" in member.name
-                    or any(":" in part for part in path.parts)
-                    or path.as_posix() != member.name.rstrip("/")
-                    or member.issym() or member.islnk()):
-                    raise ValueError("unsafe_or_duplicate_member")
-                seen.add(member.name)
-                total += member.size
-                if (member.size > envelope.max_trace_member_bytes
-                    or total > envelope.max_trace_uncompressed_bytes):
-                    raise ValueError("uncompressed_limit")
-                for key, name in names.items():
-                    if member.name == name:
-                        if not member.isfile():
-                            raise ValueError("native_member_type")
-                        stream = archive.extractfile(member)
-                        if stream is None:
-                            raise ValueError("native_member_missing")
-                        retained[key] = stream.read(envelope.max_trace_member_bytes + 1)
-                        report["members"][key] = {"name": name, "sha256": _sha(retained[key])}
-        if set(retained) != set(names):
-            raise ValueError("native_member_missing")
+        retained = read_native_export_members(raw, names, envelope, report["members"])
         metadata = _json(retained["metadata"])
         if not isinstance(metadata, dict) or metadata.get("session_id") != session_id:
             raise ValueError("export_identity")

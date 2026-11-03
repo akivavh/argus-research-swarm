@@ -41,6 +41,7 @@ def test_useful_completion_retains_mcp_retry_through_checkpoint_and_seal(tmp_pat
     )
     started = service.start_research(
         {"question": "Does issue 275 retain the infrastructure retry after useful output?",
+         "search_plan": {"default": "web_first"},  # Preserve this web-only MCP fixture's original objective.
          "deliverable": "Retain the useful evidence and consumed allowance."},
         roster=minimal_qualified_roster(), idempotency_key="mcp-retry-retention",
     )

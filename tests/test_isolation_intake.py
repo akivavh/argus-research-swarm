@@ -29,6 +29,7 @@ from tests.roster_fixtures import minimal_qualified_roster
 def _request() -> dict[str, str]:
     return {
         "question": "What is the primary source for X?",
+        "search_plan": {"default": "web_first"},
         "deliverable": "A source-bound brief",
     }
 

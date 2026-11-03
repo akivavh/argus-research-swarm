@@ -607,8 +607,32 @@ How to declare the policy, and what the receipt echoes, is in
 [operating-model.md](operating-model.md#tool-policy). A run without
 `tool_policy` cannot emit this code.
 
-Typical web-only control: `"tool_policy": {"deny": ["XSearch"]}`. Inspect
+Typical web-only control: `"search_plan": {"default": "web_first"}` plus
+`"tool_policy": {"deny": ["XSearch"]}`. Inspect
 `request.v1.json` and `final/run-receipt.v1.json` → `tool_policy`.
+
+### `SEARCH_PLAN_TOOL_POLICY_CONFLICT` / `SEARCH_PLAN_NOT_FOLLOWED`
+
+New requests default to X-first. A WEB plan that needs denied XSearch/WebFetch
+(or denied WebSearch for `parallel`) is rejected before a run dispatch. Select
+`web_first` explicitly or supply a compatible policy; no permission is expanded.
+Unknown member IDs produce `SEARCH_PLAN_UNKNOWN_MEMBER`.
+
+For accepted runs, inspect `runtime/search-plan.v1.json` and receipt
+`search_plan`: declared intent, per-member applicability and attempt observations.
+`SEARCH_PLAN_NOT_FOLLOWED` retains useful output and uses the existing shared
+bounded retry allowance. The original miss and all receipts remain visible.
+`SEARCH_PLAN_ORDER_UNOBSERVABLE` means the trace lacks trustworthy first-action
+or first-turn order; it does not mean success and does not start a futile retry
+loop. `roster_delivery.search_plan_misses` distinguishes delivered output from
+complete X-led compliance. A failed executed X call is attempted, not missing.
+After a useful merge followed by exhausted empty repairs, `merged` still counts
+that delivery and `complete` remains zero. The failed repair branch/attempts
+remain recorded; this does not turn them into successful attempts. A fresh
+WebFetch-only recovery bypasses the failed profile method while preserving the
+mission and the same restricted tool grant.
+Old sealed runs without this block retain their historical absence. The host
+web-follow-up phase remains unavailable in this partial cut.
 
 ### `proposals`
 

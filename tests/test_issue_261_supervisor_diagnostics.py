@@ -29,6 +29,7 @@ def _start_panel(service: ResearchService) -> str:
             "question": "Which retained tables support the policy?",
             "deliverable": "A source-bound brief",
             "mode": "PANEL",
+            "search_plan": {"default": "web_first"},
             "branch_budget": {"max_per_lens": None, "max_total": None, "max_waves": None},
         },
         idempotency_key="issue261-unbounded", roster=roster,

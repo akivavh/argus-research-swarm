@@ -918,6 +918,8 @@ class ClientCatalog:
             merged["time_window"] = incoming["time_window"]
         if incoming.get("retrieval"):
             merged["retrieval"] = incoming["retrieval"]
+        if "search_plan" in incoming:
+            merged["search_plan"] = incoming["search_plan"]
         merged["preset"] = {
             "preset_id": preset["preset_id"],
             "version": preset["version"],
