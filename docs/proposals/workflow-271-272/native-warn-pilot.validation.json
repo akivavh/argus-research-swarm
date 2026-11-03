@@ -104,7 +104,7 @@
     "whitespace": "error-all",
     "missing_local_links": 0,
     "private_path_hits": 0,
-    "changed_scope": "Only docs/proposals/workflow-271-272; eight documentary proposal/evidence files",
+    "changed_scope": "Only docs/proposals/workflow-271-272; nine documentary proposal/evidence files",
     "active_controls_unchanged": true,
     "full_gate_receipt": "Absent before and after",
     "governance_diff_preserved": true,
@@ -148,5 +148,14 @@
     "assertions_not_weakened": true,
     "native_hook_dispatches": 0,
     "active_controls_unchanged": true
+  },
+  "entry_compatibility": {
+    "path": "native-warn-pilot.compatibility.json",
+    "sha256": "bac515211360958499832c7492f5b29220dbc4d9f145d228a8f364f8ec430dda",
+    "decision": "Reuse explicitly pinned available npm-native 0.160.0; no candidate retarget or code/test changes.",
+    "preferred_binary_sha256": "fdda5fa3cf3fb3d000b876720742857676293e4315e4b045fae6f8bd7e866d1d",
+    "official_release_asset_matches": true,
+    "history_replay": "UNEXECUTED",
+    "native_dispatch": "UNEXECUTED"
   }
 }

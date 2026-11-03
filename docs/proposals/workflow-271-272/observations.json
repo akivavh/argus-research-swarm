@@ -171,6 +171,8 @@
     "historical_tests_above_validate_this_candidate": false,
     "governance_diff_changed": false,
     "types": "UNCONFIGURED",
-    "issues_complete": false
+    "issues_complete": false,
+    "entry_compatibility": "native-warn-pilot.compatibility.json",
+    "selected_entry": "Existing npm-native Windows x64 0.160.0, absolute executable path and release hash pinned; app alpha not selected."
   }
 }

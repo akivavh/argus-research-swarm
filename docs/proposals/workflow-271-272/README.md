@@ -39,6 +39,12 @@ Its application and native runtime/trust exercises require separate confirmation
 Neither issue is complete: native event exercises and comparable startup-token
 measurements have not been performed.
 
+The [entry/history compatibility review](native-warn-pilot.compatibility.json)
+pins the existing npm-native 0.160.0 executable and keeps that route preferred.
+It corrects the overbroad attribution of generic alpha-version observations
+to both local entries. The candidate bytes are unchanged; current-history
+replay and native dispatch remain untested.
+
 ## Existing material and alternatives
 
 The repository has root `AGENTS.md` (141 lines, 16,489 bytes),

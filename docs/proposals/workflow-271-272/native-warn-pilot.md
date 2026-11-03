@@ -29,6 +29,9 @@ proposal, SHA-256
 `7a8553b1c45ebf50b32c4bea0dd3fcc81c6478efaed0c8322a3727bc4f82ae16`.
 
 The selected candidate surface is **Windows + Codex local CLI 0.160.0**.
+The concrete client is the already available npm-native x64 executable, invoked
+by absolute path and pinned to the official release hash; see the
+[entry/history compatibility review](native-warn-pilot.compatibility.json).
 Desktop, cloud, hosted tools, other platforms, Claude and Grok are not qualified
 by this patch. No instruction file is moved and no startup-token saving is claimed.
 
@@ -274,3 +277,37 @@ command paths use placeholders and logs normalize CRLF/CR to LF, with original
 raw hashes retained. Thirteen active control hashes are identical before/after.
 Types remain UNCONFIGURED. Mocked unit paths and timeout cleanup do not establish
 native dispatch, visible warnings, real descendant termination or protection.
+
+## Entry-specific native route, without activation
+
+The earlier attribution that both npm and app entries were the alpha was too
+broad: generic invocations had not pinned the executable. Direct resolution
+finds npm package/platform binary 0.160.0 and a separate app-bundled
+0.166.0-alpha.5.1. No cause or change date is established. No client changed.
+The existing npm-native binary matches the official 0.160.0 standalone artifact:
+`fdda5fa3cf3fb3d000b876720742857676293e4315e4b045fae6f8bd7e866d1d`.
+
+Reuse that fixed 0.160.0 route and the unchanged candidate. The app binary has
+a valid OpenAI signature but differs from its standalone release asset; the
+reason is unknown and no app/source byte equivalence is claimed. Six selected
+hook schemas and the output-parser source agree across the official source
+pins; discovery/command-runner sources differ, so overall equivalence is not
+inferred.
+
+The live state database has 62 applied migrations versus 58 embedded in
+0.160.0. That alone does not invalidate the route: its runtime migrator
+explicitly ignores newer applied versions, still validating known checksums.
+The current history header is paginated and identity-matched; 0.160.0 includes
+a paginated-history path. Complete decoding/replay and checksum validation
+were not executed, so compatibility is a conditional route, not a passed test.
+
+For a valid explicit UUID, 0.160.0 routes to thread/resume and propagates its
+error; the None branch can create a thread. Future use must therefore specify
+this exact current UUID, never a name/last/empty lookup, and explicitly preserve
+its recorded cwd/model/effort. The app must be idle with no competing execution.
+No native resume, hook/trust activation, migration, new chat or model turn was
+performed. After separate material approval, the first native proof must retain
+the same UUID/settings/history mode, then exercise the bounded edit/warning
+case. Any replay failure or mismatch ends the attempt without repair/fork.
+The compatibility record retains the positive/negative criteria. The existing
+AGENTS proposal remains independently pending.
