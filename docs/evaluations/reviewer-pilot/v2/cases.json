@@ -3,7 +3,7 @@
   "reference_cut": "3e6fca49d8678040f809763ade5181e41f4ee713",
   "pool_closed_type_bug": 78,
   "selection": "ClosedAt descending, identifiable causal introduction and later fix, validated offline discriminating oracle; exclude bootstrap/requirement drift/duplicate introducing change/weak lineage. Six cases frozen before any reviewer.",
-  "publication": "Oracle scripts are byte-identical existing offline preflight inputs, inert .py.txt files. Native observation source prefixes are normalized to ${EVALUATOR_ROOT}; private session paths and unrelated environment fields omitted. No oracle or fix information was supplied to reviewers.",
+  "publication": "Oracle scripts preserve the preflight code with CRLF-to-LF normalization in Git. Each case separately records original preflight and published Git-blob hashes/byte lengths. Native observation source prefixes are normalized to ${EVALUATOR_ROOT}; private session paths and unrelated environment fields are omitted. No oracle or fix information was supplied to reviewers.",
   "manifest_hash_method": "SHA256 of json.dumps(manifest,sort_keys=True,separators=(comma,colon)).encode(), not pretty-printed file bytes.",
   "preflight_summary": {
     "cases": 6,
@@ -27,7 +27,6 @@
       "packet_context_file_count": 128,
       "packet_manifest_canonical_sha256": "bdb06d7c9acaa24dfc436fcf5cab49cd86eacc5ff93d1986c4e51fa5fba8924c",
       "oracle_file": "oracles/r1a730054.py.txt",
-      "oracle_sha256": "9865a44824f9ecb7bebe7af0f7e822c65b41e519341ba6f6a86b41ebf87c2fe3",
       "primary_observations": {
         "intro": {
           "source": "${EVALUATOR_ROOT}\\private\\r1a730054\\intro\\research_swarm\\youtube_harvest.py",
@@ -85,7 +84,12 @@
           "executed_product_source_sha256": "63b2eb7857c72b73063c9a4b168b48970de0fe2b7de40abbd11c57345597d03d",
           "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
         }
-      }
+      },
+      "original_oracle_sha256": "9865a44824f9ecb7bebe7af0f7e822c65b41e519341ba6f6a86b41ebf87c2fe3",
+      "original_oracle_bytes": 1530,
+      "published_oracle_sha256": "2615ca83674474ed18b622946d666c5fd8361f9365858c3d95cc5d063fb7d34f",
+      "published_oracle_bytes": 1511,
+      "oracle_publication_transform": "CRLF to LF through Git text normalization; no other byte changes"
     },
     {
       "case_id": "r3607335d",
@@ -105,7 +109,6 @@
       "packet_context_file_count": 117,
       "packet_manifest_canonical_sha256": "626e3defe2f933d54a3aaff7b875e6a7cb61cc98f632d0f4e1583b3de174aa41",
       "oracle_file": "oracles/r3607335d.py.txt",
-      "oracle_sha256": "30340f525ae87b96759e33fa4f7474b8c51e32f4ada392b8c371230b663805be",
       "primary_observations": {
         "intro": {
           "source": "${EVALUATOR_ROOT}\\private\\r3607335d\\intro\\research_swarm\\client_catalog.py",
@@ -193,7 +196,12 @@
           "executed_product_source_sha256": "08e5d2da2cf91630b8c80ae00a05c77fca89330c48e24b31fd6128fb134fe99c",
           "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
         }
-      }
+      },
+      "original_oracle_sha256": "30340f525ae87b96759e33fa4f7474b8c51e32f4ada392b8c371230b663805be",
+      "original_oracle_bytes": 2509,
+      "published_oracle_sha256": "5b8c4a343c8a0e3e6d34b8b48e8ba9f6d58f140c087647c524a8c6ef9979e054",
+      "published_oracle_bytes": 2487,
+      "oracle_publication_transform": "CRLF to LF through Git text normalization; no other byte changes"
     },
     {
       "case_id": "r2569a0de",
@@ -209,7 +217,6 @@
       "packet_context_file_count": 117,
       "packet_manifest_canonical_sha256": "aab971bf2c29222ae9d38c241b821ed3ae0101883aab1f7ba3e1ad1f5f36a4fd",
       "oracle_file": "oracles/r2569a0de.py.txt",
-      "oracle_sha256": "aa646cea137e52d5d6bdbdd77106acb28fe7fbe29ece177f3cf2f85c7c163bb5",
       "primary_observations": {
         "intro": {
           "source": "${EVALUATOR_ROOT}\\private\\r2569a0de\\intro\\research_swarm\\grok_isolation.py",
@@ -255,7 +262,12 @@
           "executed_product_source_sha256": "281cba5e3da6486659cc7ae6524cdc254ee3870a2d9b4f166aa61d42ab075599",
           "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
         }
-      }
+      },
+      "original_oracle_sha256": "aa646cea137e52d5d6bdbdd77106acb28fe7fbe29ece177f3cf2f85c7c163bb5",
+      "original_oracle_bytes": 1486,
+      "published_oracle_sha256": "7d7002baea62f40dafc621fc757c033555ef1a32dd903023e6af1cb8be45cc7c",
+      "published_oracle_bytes": 1466,
+      "oracle_publication_transform": "CRLF to LF through Git text normalization; no other byte changes"
     },
     {
       "case_id": "r0523e183",
@@ -271,7 +283,6 @@
       "packet_context_file_count": 65,
       "packet_manifest_canonical_sha256": "fee478e835d19c5d212f9c5753b5d26b1ea5b319446a97b2b9a0d246b3c0f214",
       "oracle_file": "oracles/r0523e183.py.txt",
-      "oracle_sha256": "5793cb7455528685390af348a3dd02489b4dd958ea3ab01fb347a04573d3ee96",
       "primary_observations": {
         "intro": {
           "source": "${EVALUATOR_ROOT}\\private\\r0523e183\\intro\\research_swarm\\service.py",
@@ -325,7 +336,12 @@
           "executed_product_source_sha256": "1566d7ee05a268f5043e007cd0bc6649cb4b567d209a1f44b7472fb2f20947be",
           "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
         }
-      }
+      },
+      "original_oracle_sha256": "5793cb7455528685390af348a3dd02489b4dd958ea3ab01fb347a04573d3ee96",
+      "original_oracle_bytes": 3294,
+      "published_oracle_sha256": "cd7a83b34bde0cead2b90db1325f4a5b3aafbd1a33b63044c79d16d879007284",
+      "published_oracle_bytes": 3246,
+      "oracle_publication_transform": "CRLF to LF through Git text normalization; no other byte changes"
     },
     {
       "case_id": "r430132c8",
@@ -344,7 +360,6 @@
       "packet_context_file_count": 85,
       "packet_manifest_canonical_sha256": "9884d1bcaa2d318f85eba57567fc32ab8eca15c350f491c3002af64bb8713c76",
       "oracle_file": "oracles/r430132c8.py.txt",
-      "oracle_sha256": "6040929c298cf8f1a6b93a9cebf4e83165a6865b7cf713c4f2cc858c5879177a",
       "primary_observations": {
         "intro": {
           "source": "${EVALUATOR_ROOT}\\private\\r430132c8\\intro\\research_swarm\\service.py",
@@ -410,7 +425,12 @@
           "executed_product_source_sha256": "d8b33444e4327bd9ba11e319b641db619396c690d55d7586f96067bd2efdb268",
           "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
         }
-      }
+      },
+      "original_oracle_sha256": "6040929c298cf8f1a6b93a9cebf4e83165a6865b7cf713c4f2cc858c5879177a",
+      "original_oracle_bytes": 2320,
+      "published_oracle_sha256": "18838afc49594bfeb6373927dd1123dfce7b08ed7b306bbd2a988501b39763c1",
+      "published_oracle_bytes": 2296,
+      "oracle_publication_transform": "CRLF to LF through Git text normalization; no other byte changes"
     },
     {
       "case_id": "r0dc254f4",
@@ -426,7 +446,6 @@
       "packet_context_file_count": 100,
       "packet_manifest_canonical_sha256": "c9c4d2436df56a5b7c11cf7036787e145fd8c090680ba7ff084ad2a8d05c4f79",
       "oracle_file": "oracles/r0dc254f4.py.txt",
-      "oracle_sha256": "ceca7be72c1b7d80e87de79809a24d0534fff03804a3d118d45690635dec8d14",
       "primary_observations": {
         "intro": {
           "source": "${EVALUATOR_ROOT}\\private\\r0dc254f4\\intro\\research_swarm\\research_record.py",
@@ -470,7 +489,12 @@
           "executed_product_source_sha256": "77af511938b6f4be2308e3e02492b8786841f1a130dd11ac78addc4d5dea7525",
           "snapshot_export": "git -c core.autocrlf=false archive --format=tar REF"
         }
-      }
+      },
+      "original_oracle_sha256": "ceca7be72c1b7d80e87de79809a24d0534fff03804a3d118d45690635dec8d14",
+      "original_oracle_bytes": 1761,
+      "published_oracle_sha256": "9bd55f8f5365eb42c8efeb2b694cf210e8fe168a3adec922e7d0b3061eadb7bc",
+      "published_oracle_bytes": 1748,
+      "oracle_publication_transform": "CRLF to LF through Git text normalization; no other byte changes"
     }
   ]
 }

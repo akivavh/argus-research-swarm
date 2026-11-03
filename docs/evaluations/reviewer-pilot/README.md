@@ -39,8 +39,10 @@ This is a small purposive retrospective, not a representative bug population.
 [cases.json](v2/cases.json) retains full introduction/parent/fix hashes, diff and
 packet fingerprints, all twelve native preflight execution summaries and their
 observations. Each introducing version fails its primary oracle; each later
-fix passes it, and all countercontrols pass. The original 13–48-line oracle
-inputs are retained byte-for-byte as inert [oracle artifacts](v2/oracles/).
+fix passes it, and all countercontrols pass. The 13–48-line oracle inputs are
+retained as inert [oracle artifacts](v2/oracles/), with Git's CRLF-to-LF text
+normalization. Each case records the original preflight hash/length separately
+from the published Git-blob hash/length; the code has no other byte changes.
 No provider was constructed by those controls. The separate adopted-under-
 not-verified concern in the final case was not validated as a primary oracle.
 
@@ -66,10 +68,15 @@ Its first pair loaded a shell profile outside the packet, so those observations
 are unblinded and the original verdict is INCONCLUSIVE. The completed second
 pair stayed within its packet; its literal read-bound deviations remain noted.
 
-The [repair protocol](v2/protocol.json), SHA-256
+The [repair protocol](v2/protocol.json), original frozen-byte SHA-256
 `ca22010a532b0959dbdcdb3d6188923774abb5750ae919fd48ddeda9edf38f22`,
 was frozen before new dispatches and preregistered in
 [the issue](https://github.com/akivavh/argus-research-swarm/issues/276#issuecomment-6588326897).
+Git normalizes that file from CRLF to LF: its published-blob SHA-256 is
+`c92592d9215143756cfebae229abd9c3aac6bc44eb77d55c9a946ae34cbb0f1d`.
+The JSON value and frozen contract are unchanged. Both byte lengths and hashes,
+including the unchanged v1 protocol, are recorded in
+[publication-provenance.json](v2/publication-provenance.json).
 It allowed exactly ten new executions: repair only the two invalid first-case
 arms, reuse the completed second pair, then review the four unrun cases once.
 All used fresh contexts, alternating A/B launch order. A received the common
@@ -180,7 +187,10 @@ observation prefixes are `${EVALUATOR_ROOT}`. Original final-text hashes are
 retained separately. Invocation outputs are indexed by original serialized-byte
 digests rather than republishing source dumps; these receipts alone do not
 replay omitted output bodies. The reused pair's original hashes/text match v1.
-Private paths, unrelated environment fields and hidden reasoning are omitted.
+Protocol and oracle publication hashes were checked against `git show`, not inferred from
+Windows working-copy bytes. UTF-8/LF publication formatting is separate from
+the original preflight-byte provenance. Private paths, unrelated environment
+fields and hidden reasoning are omitted.
 
 Further reviews would constitute a new evaluation requiring a new justified
 question and preregistration. The bounded repair is not extended to obtain a

@@ -8,7 +8,9 @@
     "v2_sha256": "ca22010a532b0959dbdcdb3d6188923774abb5750ae919fd48ddeda9edf38f22",
     "v1_verdict": "INCONCLUSIVE; original first-pair profile violation remains invalid; repaired outputs do not retroactively rehabilitate v1.",
     "v2_threshold": "All twelve valid and complete, plus at least two distinct actionable primary defects in one arm and no confirmed material false positives. Partial is not caught; invalid is neither missed nor an efficacy hit.",
-    "unchanged": true
+    "unchanged": true,
+    "hash_scope": "v1_sha256 and v2_sha256 identify original frozen protocol bytes. Publisher added Git publication metadata after adjudication; no findings, grades, thresholds or execution validity changed.",
+    "v2_published_git_sha256": "c92592d9215143756cfebae229abd9c3aac6bc44eb77d55c9a946ae34cbb0f1d"
   },
   "conclusion": {
     "verdict": "INCONCLUSIVE",
@@ -52,7 +54,8 @@
     "frozen_packets": "For all six cases, every context file's bytes/hash match the manifest; diff bytes match the manifest/provenance SHA-256. packet_inventory_sha256 matches SHA-256 of the compact, sorted-key, ensure_ascii=false canonical manifest JSON, not the pretty manifest-file bytes. Oracle-command text hashes match provenance.",
     "controls": "The twelve retained intro/fix executions have exit_code=0 and countercontrols_pass=true. Each retained intro fails its frozen primary; each retained fix satisfies it. These records were inspected, not rerun.",
     "model_and_cost": "All retained reviewer records expose gpt-6.1-sol / xhigh. No model or effort override was used in this adjudication. Native token/cost aggregation belongs to execution-index.json; money and independently measured queue duration remain N/D.",
-    "completeness_limit": "The retained artifacts prove the execution set and commands they contain; hash receipts alone are not a replay of omitted output bodies. Static confirmation of a mechanism is not a fresh behavioral reproduction or a guarantee about all unreviewed behavior."
+    "completeness_limit": "The retained artifacts prove the execution set and commands they contain; hash receipts alone are not a replay of omitted output bodies. Static confirmation of a mechanism is not a fresh behavioral reproduction or a guarantee about all unreviewed behavior.",
+    "oracle_publication": "The original evaluator oracle hashes match preflight provenance. Published Git oracle files normalize CRLF to LF; original and published byte lengths/digests are separate in cases.json and publication-provenance.json. No oracle was rerun."
   },
   "reviews": [
     {

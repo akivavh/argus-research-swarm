@@ -439,5 +439,9 @@
       "native_tool_invocation_count": 11,
       "reported_findings": 4
     }
-  ]
+  ],
+  "protocol_hash_scope": "protocol_sha256 identifies original frozen/preregistered CRLF bytes, not the LF Git blob; frozen contract unchanged",
+  "published_protocol_sha256": "c92592d9215143756cfebae229abd9c3aac6bc44eb77d55c9a946ae34cbb0f1d",
+  "original_protocol_bytes": 7883,
+  "published_protocol_bytes": 7774
 }

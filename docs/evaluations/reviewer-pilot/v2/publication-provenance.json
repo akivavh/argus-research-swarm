@@ -1,0 +1,73 @@
+{
+  "schema": "argus-reviewer-pilot-publication-provenance.v1",
+  "reference_git_commit": "f97d2144dd6d1b546b33dacfee52bffff2016909",
+  "scope": "Separate original frozen/preflight bytes from published Git blobs. Listed protocol and oracle blobs are unchanged by the metadata correction. No refreeze, new execution or grading change.",
+  "verification": "Each published hash was computed from git show, not Windows working-copy bytes; each normalized original is equal to that blob. Twelve normalized reviewer-output hashes also match Git blobs.",
+  "other_hash_scopes": "original_final_text_sha256 hashes the native final message, not its JSON wrapper file; normalized_output_sha256 and adjudication source_artifact_sha256 hash the published reviewer JSON blobs. Native source hashes identify imported historical exported source. Canonical packet hashes identify compact sorted-key manifest JSON.",
+  "files": [
+    {
+      "path": "v1/protocol.json",
+      "original_frozen_sha256": "812aeb18df68f495ed51faba8c606a4bc7584822d3a6c01de9e05ab65e3c4953",
+      "original_frozen_bytes": 4958,
+      "published_git_sha256": "812aeb18df68f495ed51faba8c606a4bc7584822d3a6c01de9e05ab65e3c4953",
+      "published_git_bytes": 4958,
+      "transformation": "none"
+    },
+    {
+      "path": "v2/protocol.json",
+      "original_frozen_sha256": "ca22010a532b0959dbdcdb3d6188923774abb5750ae919fd48ddeda9edf38f22",
+      "original_frozen_bytes": 7883,
+      "published_git_sha256": "c92592d9215143756cfebae229abd9c3aac6bc44eb77d55c9a946ae34cbb0f1d",
+      "published_git_bytes": 7774,
+      "transformation": "CRLF to LF only; JSON value and frozen contract unchanged"
+    },
+    {
+      "path": "v2/oracles/r1a730054.py.txt",
+      "original_frozen_sha256": "9865a44824f9ecb7bebe7af0f7e822c65b41e519341ba6f6a86b41ebf87c2fe3",
+      "original_frozen_bytes": 1530,
+      "published_git_sha256": "2615ca83674474ed18b622946d666c5fd8361f9365858c3d95cc5d063fb7d34f",
+      "published_git_bytes": 1511,
+      "transformation": "CRLF to LF only; no code changes"
+    },
+    {
+      "path": "v2/oracles/r3607335d.py.txt",
+      "original_frozen_sha256": "30340f525ae87b96759e33fa4f7474b8c51e32f4ada392b8c371230b663805be",
+      "original_frozen_bytes": 2509,
+      "published_git_sha256": "5b8c4a343c8a0e3e6d34b8b48e8ba9f6d58f140c087647c524a8c6ef9979e054",
+      "published_git_bytes": 2487,
+      "transformation": "CRLF to LF only; no code changes"
+    },
+    {
+      "path": "v2/oracles/r2569a0de.py.txt",
+      "original_frozen_sha256": "aa646cea137e52d5d6bdbdd77106acb28fe7fbe29ece177f3cf2f85c7c163bb5",
+      "original_frozen_bytes": 1486,
+      "published_git_sha256": "7d7002baea62f40dafc621fc757c033555ef1a32dd903023e6af1cb8be45cc7c",
+      "published_git_bytes": 1466,
+      "transformation": "CRLF to LF only; no code changes"
+    },
+    {
+      "path": "v2/oracles/r0523e183.py.txt",
+      "original_frozen_sha256": "5793cb7455528685390af348a3dd02489b4dd958ea3ab01fb347a04573d3ee96",
+      "original_frozen_bytes": 3294,
+      "published_git_sha256": "cd7a83b34bde0cead2b90db1325f4a5b3aafbd1a33b63044c79d16d879007284",
+      "published_git_bytes": 3246,
+      "transformation": "CRLF to LF only; no code changes"
+    },
+    {
+      "path": "v2/oracles/r430132c8.py.txt",
+      "original_frozen_sha256": "6040929c298cf8f1a6b93a9cebf4e83165a6865b7cf713c4f2cc858c5879177a",
+      "original_frozen_bytes": 2320,
+      "published_git_sha256": "18838afc49594bfeb6373927dd1123dfce7b08ed7b306bbd2a988501b39763c1",
+      "published_git_bytes": 2296,
+      "transformation": "CRLF to LF only; no code changes"
+    },
+    {
+      "path": "v2/oracles/r0dc254f4.py.txt",
+      "original_frozen_sha256": "ceca7be72c1b7d80e87de79809a24d0534fff03804a3d118d45690635dec8d14",
+      "original_frozen_bytes": 1761,
+      "published_git_sha256": "9bd55f8f5365eb42c8efeb2b694cf210e8fe168a3adec922e7d0b3061eadb7bc",
+      "published_git_bytes": 1748,
+      "transformation": "CRLF to LF only; no code changes"
+    }
+  ]
+}
