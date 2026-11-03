@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import parse_qsl, urlsplit
 
@@ -38,6 +38,7 @@ from .contracts.policy import (
     validate_branch_proposal,
 )
 from .grok_isolation import (
+    GrokBinaryPin,
     GrokIsolationContext,
     GrokIsolationError,
     isolation_env_probe,
@@ -53,6 +54,13 @@ from .local_sources import (
 from .prefixed_ids import strip_repeated_prefix
 from .tool_policy import require_native_tool_policy
 from .models import validate_research_input_binding
+from .mcp_readiness import (
+    MCP_HELP_MARKERS,
+    read_native_mcp_audit,
+    validate_mcp_readiness,
+)
+from .grok_isolation import PAPER_SEARCH_MCP_SERVER_NAME
+from .grok_candidate import GrokCandidate
 
 
 REQUESTED_MODEL = "grok-4.6"
@@ -1770,6 +1778,9 @@ class ProviderReceipt:
     cli_stop_reasons: tuple[str, ...] = ()
     output_salvage: dict[str, Any] | None = None
     assigned_fetch_audit: dict[str, Any] | None = None
+    mcp_readiness: dict[str, Any] | None = None
+    mcp_history_audit: dict[str, Any] | None = None
+    operator_candidate_sha256: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         value = asdict(self)
@@ -1777,6 +1788,9 @@ class ProviderReceipt:
         value["tool_receipts"] = deepcopy(list(self.tool_receipts))
         value["provider_artifact_paths"] = deepcopy(self.provider_artifact_paths)
         value["cli_stop_reasons"] = list(self.cli_stop_reasons)
+        for optional in ("mcp_readiness", "mcp_history_audit", "operator_candidate_sha256"):
+            if value.get(optional) is None:
+                value.pop(optional, None)
         if value.get("assigned_fetch_audit") is None:
             value.pop("assigned_fetch_audit", None)
         else:
@@ -2142,12 +2156,17 @@ class GrokCLIProvider:
         allow_unisolated_test_provider: bool = False,
         invocation_authorizer: Callable[[ProviderInvocation], Mapping[str, Any]] | None = None,
         cancel_requested: Callable[[], bool] | None = None,
+        require_mcp_ready: bool = False,
+        operator_candidate: GrokCandidate | None = None,
     ) -> None:
         if requested_model != REQUESTED_MODEL:
             raise ProviderError(
                 "REQUESTED_MODEL_UNSUPPORTED", f"V1 requires exactly {REQUESTED_MODEL}"
             )
         self.executable = executable
+        self._operator_candidate = operator_candidate
+        if operator_candidate is not None:
+            self.executable = str(operator_candidate.executable)
         self.requested_model = requested_model
         self.cwd = cwd
         if timeout_seconds is not None and timeout_seconds <= 0:
@@ -2172,6 +2191,9 @@ class GrokCLIProvider:
         self._allow_unisolated_test_provider = allow_unisolated_test_provider
         self._invocation_authorizer = invocation_authorizer
         self._cancel_requested = cancel_requested
+        # Opt-in only: old sealed binary pins and historical receipts retain
+        # their contract. A candidate still must pass exact-byte isolation.
+        self.require_mcp_ready = require_mcp_ready or operator_candidate is not None
         if allow_unisolated_test_provider and (
             runner is subprocess.run or (catalog_runner is None or catalog_runner is subprocess.run)
         ):
@@ -2312,6 +2334,7 @@ class GrokCLIProvider:
         self, tool_contract: str = TOOL_CONTRACT_WEB
     ) -> GrokIsolationContext | None:
         with self._isolation_gate:
+            self._assert_operator_candidate()
             if self._isolation_context is not None:
                 prepared_env = self._isolation_context.child_env()
                 prepared_env.update(self._provider_env_controls(tool_contract))
@@ -2336,6 +2359,8 @@ class GrokCLIProvider:
                     cwd=self.cwd,
                     executable=self.executable,
                     auth_path=Path(auth_value),
+                    **({"binary_pin": self._operator_candidate.binary_pin}
+                       if self._operator_candidate is not None else {}),
                 )
             except GrokIsolationError as exc:
                 raise _provider_error_from_isolation(exc) from exc
@@ -2348,6 +2373,21 @@ class GrokCLIProvider:
             self.executable = str(self._isolation_context.executable)
             self.cwd = self._isolation_context.cwd
             return self._isolation_context
+
+    def _assert_operator_candidate(self) -> None:
+        candidate = self._operator_candidate
+        if candidate is None:
+            return
+        try:
+            candidate.assert_unchanged()
+        except GrokIsolationError as exc:
+            raise _provider_error_from_isolation(exc) from exc
+        context = self._isolation_context
+        if context is not None and (
+            context.executable != candidate.executable or context.binary_pin != candidate.binary_pin
+        ):
+            raise ProviderError("BLOCKED_PROVIDER_CANDIDATE_DRIFT",
+                                "The sealed Grok context differs from the operator candidate")
 
     @staticmethod
     def _provider_env_controls(
@@ -2415,6 +2455,8 @@ class GrokCLIProvider:
         catalog: bool = False,
         honor_cancel: bool = False,
     ) -> subprocess.CompletedProcess[str]:
+        if honor_cancel:
+            self._assert_operator_candidate()
         runner = self._catalog_runner if catalog else self._runner
         effective_timeout = timeout or self.timeout_seconds
         should_cancel = self._cancel_requested if honor_cancel else None
@@ -2548,6 +2590,8 @@ class GrokCLIProvider:
             # exactly as given (grok --help, 2026-08-27).
             "--verbatim",
         ]
+        if self.require_mcp_ready:
+            command.extend(["--require-mcp-ready", "--mcp-ready-timeout-secs", "120"])
         if invocation.tool_contract == TOOL_CONTRACT_NONE:
             # Grok documents --tools as the allow-list of built-ins. The frozen
             # corpus contract is defined by having no tools at all, so naming an
@@ -2735,6 +2779,7 @@ class GrokCLIProvider:
         # or mismatched stage token therefore blocks before even local Grok
         # preflight subprocesses, and necessarily before provider inference.
         authorization = self._authorize_invocation(invocation)
+        self._assert_operator_candidate()
         trace_parent = invocation.trace_dir
         temporary: tempfile.TemporaryDirectory[str] | None = None
         if trace_parent is None:
@@ -2864,6 +2909,7 @@ class GrokCLIProvider:
         stdout_bytes = b""
         stderr_bytes = b""
         envelope: Mapping[str, Any] | None = None
+        mcp_readiness: dict[str, Any] | None = None
 
         def persist_identity() -> None:
             self._persist_invocation_artifacts(
@@ -2914,6 +2960,22 @@ class GrokCLIProvider:
                 "stderr_sha256": _sha256_bytes(stderr_bytes),
                 "finished_at": _utc_now(),
             }
+            if self.require_mcp_ready:
+                readiness = validate_mcp_readiness(
+                    _iter_json_values(completed.stdout or ""),
+                    session_id=invocation.session_id,
+                    expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,),
+                    require_error=True,
+                )
+                if readiness is not None:
+                    terminal.update(state="mcp_not_ready", mcp_readiness=readiness)
+                    _write_once(provider_dir / "terminal.json", _canonical_bytes(terminal))
+                    raise ProviderError(
+                        readiness["code"],
+                        "Configured MCP infrastructure was not ready before the model prompt",
+                        ambiguous=False,
+                        details={"mcp_readiness": readiness},
+                    )
             _write_once(provider_dir / "terminal.json", _canonical_bytes(terminal))
             too_large = _provider_prompt_too_large_error(
                 completed.stderr or completed.stdout or ""
@@ -2997,12 +3059,25 @@ class GrokCLIProvider:
             stderr_bytes = (completed.stderr or "").encode("utf-8")
             if completed.returncode != 0:
                 fail_nonzero()
+            if self.require_mcp_ready:
+                mcp_readiness = validate_mcp_readiness(
+                    _iter_json_values(completed.stdout or ""),
+                    session_id=invocation.session_id,
+                    expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,),
+                )
+                if mcp_readiness is None:
+                    persist_identity()
+                    raise ProviderError(
+                        "MCP_READY_UNVERIFIED", "Native pre-prompt readiness proof is absent or invalid",
+                        ambiguous=True,
+                    )
             envelope = _cli_envelope_from_stdout(completed.stdout or "")
             stop = _cli_stop_reason(envelope)
             if stop:
                 cli_stop_reasons.append(stop)
             invocation_usages.append(_usage_from_terminal_output(completed.stdout or ""))
-            if _envelope_is_retryable_cancellation(envelope) and call_index == 1:
+            if (_envelope_is_retryable_cancellation(envelope) and call_index == 1
+                and not self.require_mcp_ready):
                 self._persist_invocation_artifacts(
                     provider_dir,
                     invocation=invocation,
@@ -3133,6 +3208,13 @@ class GrokCLIProvider:
         trace_bytes = trace_path.read_bytes()
         trace_documents = _read_trace_documents(trace_bytes, envelope=self.resource_envelope)
         _require_session_binding(trace_documents, invocation.session_id)
+        mcp_history_audit = (
+            read_native_mcp_audit(
+                trace_bytes, session_id=invocation.session_id, readiness=mcp_readiness,
+                prompt=prompt_path.read_text(encoding="utf-8"),
+                expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,), envelope=self.resource_envelope,
+            ) if mcp_readiness is not None else None
+        )
         observed_backend_model = _resolved_model_from_trace(trace_documents)
         _require_model_mapping(
             self.requested_model,
@@ -3180,23 +3262,95 @@ class GrokCLIProvider:
                 "TRACE_TOOL_POLICY_VIOLATION",
                 "NONE trace must contain no tool receipts",
             )
+        def retain_mcp_failure(exc: ProviderError, code: str, state: str) -> ProviderError:
+            """Seal a completed physical call, including actual usage, before recovery."""
+            usage = _combine_invocation_usages(invocation_usages)
+            if not usage["observed"] and len(invocation_usages) == 1:
+                trace_usage = _usage_from_trace(trace_documents)
+                if trace_usage["observed"]:
+                    usage = trace_usage
+            terminal = {
+                "state": state, "code": code,
+                "mcp_readiness": mcp_readiness, "mcp_history_audit": mcp_history_audit,
+                "usage": usage, "finished_at": _utc_now(),
+            }
+            terminal_bytes = _canonical_bytes(terminal)
+            _write_once(provider_dir / "terminal.json", terminal_bytes)
+            retained_prompt = prompt_path.read_bytes()
+            receipt = ProviderReceipt(
+                provider="grok-cli", requested_model=self.requested_model,
+                expected_backend_model=self.expected_backend_model, resolved_model=self.requested_model,
+                observed_backend_model=observed_backend_model, session_id=invocation.session_id,
+                attempt_id=invocation.attempt_id, started_at=started, finished_at=terminal["finished_at"],
+                exit_code=completed.returncode, prompt_sha256=_sha256_bytes(retained_prompt),
+                prompt_bytes=len(retained_prompt), schema_sha256=_sha256_bytes(_canonical_bytes(WORKER_OUTPUT_SCHEMA)),
+                command_sha256=_sha256_bytes(_canonical_bytes(_redacted_command(command))),
+                tool_names=tool_names, tool_receipts=tool_receipts,
+                trace_sha256=_sha256_bytes(trace_bytes), preflight_sha256=str(preflight["sha256"]),
+                tool_contract=invocation.tool_contract, frozen_corpus_sha256=invocation.frozen_corpus_sha256,
+                frozen_corpus_payload_sha256=invocation.frozen_corpus_payload_sha256,
+                campaign_id=authorization.get("campaign_id"), authorization_sha256=authorization.get("authorization_sha256"),
+                campaign_stage_id=authorization.get("stage_id"),
+                authorization_grant_sha256=authorization.get("authorization_grant_sha256"),
+                duration_ms=max(0, (time.monotonic_ns() - monotonic_started) // 1_000_000),
+                input_tokens=usage["input_tokens"], output_tokens=usage["output_tokens"],
+                total_tokens=usage["total_tokens"], cost=usage["cost"], usage_missing_reason=usage["missing_reason"],
+                watchdog_timeout_seconds=self.timeout_seconds, termination_reason=state,
+                provider_call_count=max(1, len(invocation_usages)),
+                stdout_sha256=_sha256_bytes(stdout_bytes), stderr_sha256=_sha256_bytes(stderr_bytes),
+                terminal_sha256=_sha256_bytes(terminal_bytes), trace_path=str(trace_path),
+                physical_attempt_slug=attempt_slug, provider_artifact_paths={
+                    "prompt": str(prompt_path), "stdout": str(provider_dir / "stdout.json"),
+                    "terminal": str(provider_dir / "terminal.json"), "trace": str(trace_path),
+                    "receipt": str(provider_dir / "receipt.json"),
+                }, mcp_readiness=mcp_readiness, mcp_history_audit=mcp_history_audit,
+                operator_candidate_sha256=(self._operator_candidate.manifest_sha256
+                                           if self._operator_candidate is not None else None),
+            )
+            _write_once(provider_dir / "receipt.json", _canonical_bytes(receipt.to_dict()))
+            details = {**dict(exc.details or {}), "mcp_readiness": mcp_readiness,
+                       "mcp_history_audit": mcp_history_audit, "total_tokens": usage["total_tokens"],
+                       "usage_missing_reason": usage["missing_reason"], "usage": usage,
+                       "receipt": receipt.to_dict()}
+            return ProviderError(code, exc.message, ambiguous=False, details=details)
+
+        salvage_notes: list[dict[str, Any]] = []
+        salvaged_output = None
         if _envelope_is_retryable_cancellation(envelope):
             structured_error = _cli_structured_output_error(envelope)
-            raise _worker_cancelled_error(
-                envelope,
-                retried=attempt_retried,
-                usage=_combine_invocation_usages(invocation_usages),
-                code=(
-                    "STRUCTURED_OUTPUT_ERROR"
-                    if structured_error
-                    else "WORKER_CANCELLED"
-                ),
-                tool_receipts=tool_receipts if structured_error else None,
+            # The strict mode never repeats a provider command before the native
+            # history audit. A recoverable schema payload still uses the existing
+            # parser/salvage rules and keeps its exact bytes and diagnostic.
+            if self.require_mcp_ready and structured_error:
+                try:
+                    salvaged_output = WorkerOutput.from_mapping(
+                        _parse_worker_output(completed.stdout, salvage_notes=salvage_notes)
+                    )
+                except ProviderError:
+                    pass
+            if salvaged_output is None:
+                error = _worker_cancelled_error(
+                    envelope, retried=attempt_retried,
+                    usage=_combine_invocation_usages(invocation_usages),
+                    code="STRUCTURED_OUTPUT_ERROR" if structured_error else "WORKER_CANCELLED",
+                    tool_receipts=tool_receipts if structured_error else None,
+                )
+                if self.require_mcp_ready:
+                    raise retain_mcp_failure(error, error.code, "provider_cancelled")
+                raise error
+        try:
+            output = salvaged_output or WorkerOutput.from_mapping(
+                _parse_worker_output(completed.stdout, salvage_notes=salvage_notes)
             )
-        salvage_notes: list[dict[str, Any]] = []
-        output = WorkerOutput.from_mapping(
-            _parse_worker_output(completed.stdout, salvage_notes=salvage_notes)
-        )
+        except ProviderError as exc:
+            if exc.code != "WORKER_OUTPUT_MISSING" or mcp_history_audit is None or tool_receipts:
+                raise
+            code = (
+                "MCP_CONNECTING_DURING_ATTEMPT" if mcp_history_audit["state"] == "connecting"
+                else "MCP_HISTORY_UNVERIFIED" if mcp_history_audit["state"] == "unverified"
+                else exc.code
+            )
+            raise retain_mcp_failure(exc, code, "worker_output_missing") from exc
         trace_artifacts = tuple(
             _artifacts_from_trace(
                 trace_documents,
@@ -3312,6 +3466,8 @@ class GrokCLIProvider:
             "trace_sha256": _sha256_bytes(trace_bytes),
             "finished_at": finished,
         }
+        if mcp_readiness is not None:
+            terminal_document.update(mcp_readiness=mcp_readiness, mcp_history_audit=mcp_history_audit)
         terminal_bytes = _canonical_bytes(terminal_document)
         _write_once(provider_dir / "terminal.json", terminal_bytes)
         num_turns = _num_turns_from_documents(
@@ -3379,6 +3535,11 @@ class GrokCLIProvider:
             cli_stop_reasons=tuple(cli_stop_reasons),
             output_salvage=salvage_notes[-1] if salvage_notes else None,
             assigned_fetch_audit=assigned_fetch_audit,
+            mcp_readiness=mcp_readiness,
+            mcp_history_audit=mcp_history_audit,
+            provider_call_count=(max(1, len(invocation_usages)) if self.require_mcp_ready else 1),
+            operator_candidate_sha256=(self._operator_candidate.manifest_sha256
+                                       if self._operator_candidate is not None else None),
         )
         _write_once(provider_dir / "receipt.json", _canonical_bytes(receipt.to_dict()))
         # A caller-supplied trace directory preserves the export.  Temporary
@@ -3474,6 +3635,20 @@ class GrokCLIProvider:
             expected=self.expected_backend_model,
         )
         provider_dir = trace_path.parent
+        retained_candidate_sha256 = None
+        retained_preflight_path = provider_dir / "preflight.json"
+        if retained_preflight_path.is_file():
+            try:
+                retained_preflight = json.loads(retained_preflight_path.read_text(encoding="utf-8"))
+                verify_grok_provider_preflight_receipt(retained_preflight)
+            except (OSError, ValueError, TypeError, ProviderError) as exc:
+                raise ProviderError("PROVIDER_ARCHIVE_INVALID", "retained provider preflight is invalid") from exc
+            retained_candidate = retained_preflight.get("operator_candidate")
+            if retained_candidate is not None:
+                if self._operator_candidate is not None and retained_candidate != self._operator_candidate.snapshot():
+                    raise ProviderError("BLOCKED_PROVIDER_CANDIDATE_DRIFT", "retained candidate differs from the selected runtime")
+                retained_candidate_sha256 = retained_candidate["manifest_sha256"]
+            preflight = retained_preflight
         binding = binding_by_dir.get(provider_dir, {})
         tool_contract = str(binding.get("tool_contract", TOOL_CONTRACT_WEB))
         if tool_contract not in TOOL_CONTRACTS:
@@ -3584,6 +3759,20 @@ class GrokCLIProvider:
                     terminal = parsed_terminal
             except (OSError, json.JSONDecodeError):
                 terminal = {}
+        retained_mcp_readiness = None
+        retained_mcp_audit = None
+        if self.require_mcp_ready and stdout_path.is_file():
+            retained_mcp_readiness = validate_mcp_readiness(
+                _iter_json_values(stdout_path.read_text(encoding="utf-8")), session_id=session_id,
+                expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,),
+            )
+            prompt_path = provider_dir / "prompt.md"
+            if retained_mcp_readiness is not None and prompt_path.is_file():
+                retained_mcp_audit = read_native_mcp_audit(
+                    raw_trace, session_id=session_id, readiness=retained_mcp_readiness,
+                    prompt=prompt_path.read_text(encoding="utf-8"),
+                    expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,), envelope=self.resource_envelope,
+                )
         trace_usage = _usage_from_trace(documents)
         terminal_usage = terminal.get("usage")
         usage = (
@@ -3602,6 +3791,7 @@ class GrokCLIProvider:
             ("reconciliation", provider_dir / "reconciliation.json"),
             ("authorization", authorization_path),
             ("session_binding", provider_dir / "session-binding.json"),
+            ("preflight", retained_preflight_path),
         ):
             if path.is_file():
                 paths[name] = str(path)
@@ -3664,6 +3854,9 @@ class GrokCLIProvider:
                     terminal,
                 ]
             ),
+            mcp_readiness=retained_mcp_readiness,
+            mcp_history_audit=retained_mcp_audit,
+            operator_candidate_sha256=retained_candidate_sha256,
         )
 
     def _preflight_grok_home(self) -> str | None:
@@ -3762,6 +3955,7 @@ class GrokCLIProvider:
     def preflight(self) -> dict[str, Any]:
         """Verify model and native web capability before paid/live invocation."""
 
+        self._assert_operator_candidate()
         if self._preflight is not None:
             return deepcopy(self._preflight)
         with self._isolation_gate:
@@ -3870,6 +4064,16 @@ class GrokCLIProvider:
                 exc.code, exc.message, captures, details=exc.details, cause=exc
             )
             raise
+        if self.require_mcp_ready:
+            help_text, _ = _strip_ansi_csi(_joined_help_output(
+                capability_completed.stdout or "", capability_completed.stderr or "",
+            ))
+            if any(help_text.count(literal) != 1 for literal in MCP_HELP_MARKERS):
+                self._raise_with_preflight_evidence(
+                    "BLOCKED_MCP_READINESS_CAPABILITY",
+                    "Pinned Grok lacks the required native MCP readiness flags",
+                    captures,
+                )
         if context is not None:
             # ``models`` and ``--help`` also pass through Grok's process init.
             # Re-run the complete local isolation inventory after both probes
@@ -3927,6 +4131,14 @@ class GrokCLIProvider:
                 "sealed_grok_isolation.v1" if isolation is not None else "injected_test_runner"
             ),
         }
+        if self.require_mcp_ready:
+            document["mcp_readiness_capability"] = {
+                "schema_version": "mcp-readiness-capability.v1", "timeout_ms": 120000,
+                "required_servers": [PAPER_SEARCH_MCP_SERVER_NAME],
+                "help_markers": list(MCP_HELP_MARKERS),
+            }
+        if self._operator_candidate is not None:
+            document["operator_candidate"] = self._operator_candidate.snapshot()
         document["sha256"] = _sha256_bytes(_canonical_bytes(document))
         verify_grok_provider_preflight_receipt(document)
         self._preflight = document
@@ -4302,6 +4514,10 @@ def verify_grok_provider_preflight_receipt(value: Mapping[str, Any]) -> None:
         "isolation_sha256",
         "execution_environment",
     }
+    if "mcp_readiness_capability" in document:
+        required.add("mcp_readiness_capability")
+    if "operator_candidate" in document:
+        required.add("operator_candidate")
     if (
         set(document) != required
         or document.get("schema_version") != "grok-provider-preflight.v2"
@@ -4359,6 +4575,43 @@ def verify_grok_provider_preflight_receipt(value: Mapping[str, Any]) -> None:
         document.get("capability_probe", {}),
         expected_binary_sha256=expected_binary_sha256,
     )
+    if "mcp_readiness_capability" in document:
+        expected = {
+            "schema_version": "mcp-readiness-capability.v1", "timeout_ms": 120000,
+            "required_servers": [PAPER_SEARCH_MCP_SERVER_NAME], "help_markers": list(MCP_HELP_MARKERS),
+        }
+        probe = document["capability_probe"]
+        text, _ = _strip_ansi_csi(_joined_help_output(probe["stdout"], probe["stderr"]))
+        if document["mcp_readiness_capability"] != expected or any(
+            text.count(literal) != 1 for literal in MCP_HELP_MARKERS
+        ):
+            raise ProviderError("BLOCKED_MCP_READINESS_CAPABILITY", "MCP readiness capability seal is invalid")
+    if "operator_candidate" in document:
+        candidate = document["operator_candidate"]
+        valid = isinstance(candidate, Mapping) and set(candidate) == {
+            "schema_version", "manifest_path", "manifest_sha256", "executable", "binary_pin", "require_mcp_ready",
+        }
+        if valid:
+            try:
+                pin = candidate["binary_pin"]
+                if not isinstance(pin, Mapping) or not all(isinstance(part, str) for part in pin.values()):
+                    raise ValueError("invalid operator binary pin")
+                parsed_pin = GrokBinaryPin(**pin)
+                valid = (candidate["schema_version"] == "grok-candidate-binding.v1"
+                         and candidate["require_mcp_ready"] is True
+                         and re.fullmatch(r"[a-f0-9]{64}", str(candidate["manifest_sha256"])) is not None
+                         and any(parser(str(candidate["manifest_path"])).is_absolute()
+                                 for parser in (PurePosixPath, PureWindowsPath))
+                         and document["capability_probe"]["command"][0] == candidate["executable"]
+                         and "mcp_readiness_capability" in document
+                         and (expected_binary_sha256 is None or expected_binary_sha256 == parsed_pin.sha256))
+                if expected_binary_sha256 is not None:
+                    valid = valid and all(document["isolation"]["binary"].get(key) == pin[key]
+                                          for key in ("version", "build", "channel", "sha256"))
+            except (TypeError, ValueError, AttributeError):
+                valid = False
+        if not valid:
+            raise ProviderError("BLOCKED_PROVIDER_CANDIDATE", "Operator candidate preflight binding is invalid")
 
 
 def _require_model_mapping(
