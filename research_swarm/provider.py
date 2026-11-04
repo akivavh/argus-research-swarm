@@ -2606,7 +2606,7 @@ class GrokCLIProvider:
         env: Mapping[str, str],
         reason: str,
     ) -> None:
-        """Best-effort trace export after an ambiguous physical invocation.
+        """Best-effort native evidence after a failed physical invocation.
 
         Exporting a trace is read-only with respect to provider inference and
         cannot duplicate the paid call.  Failure remains explicit and never
@@ -3039,6 +3039,12 @@ class GrokCLIProvider:
                 if readiness is not None:
                     terminal.update(state="mcp_not_ready", mcp_readiness=readiness)
                     _write_once(provider_dir / "terminal.json", _canonical_bytes(terminal))
+                    self._reconcile_after_ambiguous_invocation(
+                        invocation=invocation,
+                        provider_dir=provider_dir,
+                        env=env,
+                        reason="mcp_not_ready",
+                    )
                     raise ProviderError(
                         readiness["code"],
                         "Configured MCP infrastructure was not ready before the model prompt",

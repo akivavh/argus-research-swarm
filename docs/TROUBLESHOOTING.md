@@ -1048,6 +1048,14 @@ envelope can report `before_prompt` with `promptSubmitted: false`; an absent
 or invalid envelope does not prove those facts. A later read-only MCP or SDK
 probe describes that probe's startup, not the cause of the original failure.
 
+The pinned 1.0.45/c845 barrier can refuse before its overall maximum when a
+separate one-second MCP-list RPC cannot be verified. A pending/unresolved
+report may contain the configured fallback or a prior snapshot; it does not
+distinguish an RPC timeout, transport failure or invalid response. Refusals
+also attempt a bounded local trace export: inspect `reconciliation.json` and
+any retained `trace.tar.gz`. These diagnostics do not turn the refusal into
+success, authorize another prompt, or make missing usage zero.
+
 ### `MCP_CONNECTING_DURING_ATTEMPT`
 
 The audit found a matching native connecting-reminder event and history row
