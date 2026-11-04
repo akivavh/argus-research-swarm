@@ -1071,6 +1071,17 @@ archive and receipt; replaying the reader can add diagnostic evidence without
 executing MCP, submitting a provider prompt, or changing the original result.
 Archive size, member safety, identity, and chronology checks still apply.
 
+A rebuilt history can instead bind through the native `updates.jsonl` journal
+when its original human `promptIndex`, receipt `promptId`, session, unique
+operation identities, completed turn and exact compaction checkpoint agree.
+Those reports identify `binding_source=native_updates` and retain journal and
+checkpoint hashes. Buffered ACP records are ordered by native emission IDs,
+cross-checked against native timestamps. A checkpoint's next-index counter is
+never substituted for the human turn index. Complete native events and the
+existing paired MCP-reminder checks remain mandatory; missing, duplicated or
+contradictory proof stays unverified. Offline replay does not rewrite receipts
+or qualify an earlier failed comparison.
+
 ### `BLOCKED_WEB_CAPABILITY_UNVERIFIED`
 
 Preflight refused to start a worker because Grok's native web surface could
