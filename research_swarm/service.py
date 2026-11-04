@@ -14,12 +14,14 @@ import sys
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from . import __version__
 from .client_catalog import ROSTER_REQUIRED_GUIDANCE, ClientCatalog, ClientCatalogError
+from .search_plan import resolve_search_plan
 from .contracts.policy import OWNER_CONTEXT_PROVENANCE
 from .roster import (
     MODE_RESOLUTION_RELATIVE,
@@ -31,6 +33,11 @@ from .roster import (
 from .roster_delivery import derive_roster_delivery, required_tool_notice, roster_partial_notice
 from .usage_ledger import UsageLedgerComputer, attach_list_summaries
 from .research_record import DETERMINISTIC_OUTPUT_CONTRACT
+from .grok_candidate import (
+    CANDIDATE_PATH_ENV, CANDIDATE_SHA_ENV, CONFIGURATION_RELATIVE_PATH,
+    load_grok_candidate,
+)
+from .grok_isolation import GrokIsolationError, _require_regular
 
 TERMINAL_STATES = frozenset(
     {"COMPLETED", "BLOCKED", "FAILED", "CANCELLED", "STALE_EXTERNAL_ARCHIVE"}
@@ -389,6 +396,9 @@ def _receipt_usage_budget(
         ceiling = estimate.get("ceiling")
     return {
         "estimate": estimate.get("projected_total"),
+        **{key: deepcopy(estimate[key]) for key in ("known_projection_tokens", "projection_scope",
+            "projection_complete", "host_cost_unmeasured", "host_estimated_tokens", "budget_sufficiency",
+            "host_followup", "potential_host_member_count") if key in estimate},
         "ceiling": ceiling,
         "actual": actual,
         "usage_missing": missing,
@@ -1048,6 +1058,14 @@ class ResearchService:
         provider_factory: Callable[[], Any] | None = None,
     ) -> None:
         self.root = root.expanduser().resolve()
+        # Freeze the operator references now; archived reads do not require the
+        # old executable to remain installed. Validate only an execution path.
+        self._candidate_environment = {
+            key: os.environ[key] for key in (CANDIDATE_PATH_ENV, CANDIDATE_SHA_ENV)
+            if key in os.environ
+        }
+        self._operator_candidate = None
+        self._candidate_loaded = False
         self.owner_id = owner_id
         self.client_id = client_id
         if catalog is None:
@@ -1349,8 +1367,13 @@ class ResearchService:
     ) -> dict[str, Any]:
         from .roster import build_roster, seal_roster_member
         from .roster_template import TemplateError, plan_template_start, read_template
+        from .search_plan import normalize_search_plan
 
         client = dict(request or {})
+        try:
+            requested_search_plan = normalize_search_plan(client["search_plan"]) if "search_plan" in client else None
+        except Exception as exc:
+            raise self._translate(exc) from exc
         if client.get("preset"):
             raise ServiceError(
                 "INVALID_START_ARGS",
@@ -1367,6 +1390,7 @@ class ResearchService:
                 branch_budget=client.get("branch_budget"),
                 context_budget=client.get("context_budget"),
                 tool_policy=client.get("tool_policy"),
+                search_plan=requested_search_plan,
             )
         except TemplateError as exc:
             raise ServiceError(exc.code, exc.message) from exc
@@ -1425,6 +1449,7 @@ class ResearchService:
         merged["context_budget"] = plan["context_budget"]
         if plan.get("tool_policy"):
             merged["tool_policy"] = plan["tool_policy"]
+        merged["search_plan"] = plan["search_plan"]
         merged["template"] = plan["template"]
         parsed = _request(merged)
         return {"request": parsed.to_dict(), "roster": roster}
@@ -1654,6 +1679,9 @@ class ResearchService:
                 },
             },
             "mcp_advanced_flag": "--advanced",
+            "search_plan": {"schema_version": "research-request.v1.3",
+                            "values": ["x_first", "parallel", "web_first"],
+                            "default": "x_first", "host_web_followup": True},
             "catalog_guidance": ROSTER_REQUIRED_GUIDANCE,
             "lens_origin": {
                 "values": ["authored_for_run", "registry", "catalog"],
@@ -1799,13 +1827,16 @@ class ResearchService:
                 "projected {projected} tokens exceed usage_budget.max_total_tokens "
                 "{ceiling}; set acknowledge_over_estimate true to pass preflight "
                 "(runtime cutoff still applies) or raise max_total_tokens".format(
-                    projected=estimate["projected_total"],
+                    projected=estimate["known_projection_tokens"],
                     ceiling=estimate["ceiling"],
                 ),
             )
         campaign_reservation = None
         if campaign:
             from .campaign_policy import CampaignReservationError
+            if estimate.get("projection_complete") is False:
+                raise ServiceError("HOST_COST_UNMEASURED",
+                    "Host follow-up cost is unmeasured; a complete campaign token reservation cannot be made.")
 
             try:
                 campaign_reservation = self.catalog.reserve_campaign_start(
@@ -1836,6 +1867,7 @@ class ResearchService:
         width: int | None = None,
         template_version: str | None = None,
     ) -> dict[str, Any]:
+        candidate_configuration = self._candidate_snapshot()
         exclusive = [name for name, present in (
             ("template", template),
             ("preset", preset),
@@ -1846,6 +1878,8 @@ class ResearchService:
                 "INVALID_START_ARGS",
                 "pass template, preset, or roster, not a combination",
             )
+        caller_search_plan = "search_plan" in request
+        caller_schema = request.get("schema_version")
         expanded: dict[str, Any] | None = None
         if template:
             expanded_template = self.expand_template(
@@ -1874,6 +1908,23 @@ class ResearchService:
             request=request_dict,
             allow_controller_owned_topology=allow_controller_owned_topology,
         )
+        replay_request = request
+        if template and not caller_search_plan:
+            # expand_template returns today's sealed form. Its automatic plan
+            # must not change a pre-upgrade mutation's original payload.
+            replay_request = {key: value for key, value in request.items() if key != "search_plan"}
+            if caller_schema is None:
+                replay_request.pop("schema_version", None)
+            else:
+                replay_request["schema_version"] = caller_schema
+        try:
+            replay = self.catalog.legacy_start_replay(
+                replay_request, self.owner_id, self.client_id, idempotency_key, roster=validated_roster,
+                provider_configuration=candidate_configuration)
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        if replay is not None:
+            return self._run_response(replay)
         from .tool_policy import unknown_tool_policy_members
 
         unknown_members = unknown_tool_policy_members(
@@ -1889,6 +1940,11 @@ class ResearchService:
                 "TOOL_POLICY_UNKNOWN_MEMBER",
                 f"tool_policy.members names unknown member_id(s): {unknown_members}",
             )
+        from .search_plan import resolve_search_plan
+        try:
+            search_plan = resolve_search_plan(request_dict, validated_roster)
+        except Exception as exc:
+            raise self._translate(exc) from exc
         local_source_loader = self._start_attachment_loader(
             parsed, validated_roster
         )
@@ -1908,6 +1964,8 @@ class ResearchService:
                 idempotency_key=idempotency_key,
                 roster=validated_roster,
                 local_source_loader=local_source_loader,
+                **({"provider_configuration": candidate_configuration}
+                   if candidate_configuration is not None else {}),
             )
         except Exception as exc:
             if parsed.campaign:
@@ -1956,6 +2014,7 @@ class ResearchService:
         response["context_budget"] = self._intake_context_budget(response["run_id"])
         response["retrieval"] = self._retrieval_notice(request)
         response["usage_estimate"] = estimate
+        response["search_plan"] = search_plan
         return response
 
     def _load_terminal_record(
@@ -2180,6 +2239,8 @@ class ResearchService:
                     "TERMINAL_RUN_IMMUTABLE",
                     "resume_research only accepts a PAUSED run; use continue_research",
                 )
+        else:
+            self._assert_run_candidate_binding(run_id)
         try:
             record, launch = self.catalog.prepare_resume(
                 run_id,
@@ -2205,6 +2266,7 @@ class ResearchService:
         roster: Mapping[str, Any] | None = None,
         roster_sha256: str | None = None,
     ) -> dict[str, Any]:
+        candidate_configuration = self._candidate_snapshot()
         prior_run = self._get(run_id)
         prior_request = (
             prior_run.request
@@ -2219,6 +2281,9 @@ class ResearchService:
         request_in, inherited_ceiling = inherit_parent_explicit_ceiling(
             request, prior_request
         )
+        legacy_request_in = dict(request_in)
+        if "search_plan" not in request_in and "search_plan" in prior_request:
+            request_in = {**request_in, "search_plan": deepcopy(prior_request["search_plan"])}
         parsed = _request(request_in)
         try:
             prior = self.catalog.load_roster(run_id)
@@ -2235,7 +2300,21 @@ class ResearchService:
             )
         else:
             validated_roster = self._require_roster(prior)
+        try:
+            replay = self.catalog.legacy_start_replay(
+                legacy_request_in, self.owner_id, self.client_id, idempotency_key,
+                roster=validated_roster, operation="continue_research", continuation_of=run_id,
+                provider_configuration=candidate_configuration)
+        except Exception as exc:
+            raise self._translate(exc) from exc
+        if replay is not None:
+            return self._run_response(replay)
         request_dict = _request_dict(parsed)
+        from .search_plan import resolve_search_plan
+        try:
+            search_plan = resolve_search_plan(request_dict, validated_roster)
+        except Exception as exc:
+            raise self._translate(exc) from exc
         prior_campaign = None
         if isinstance(prior_request, Mapping) and isinstance(prior_request.get("campaign"), Mapping):
             prior_campaign = prior_request["campaign"]
@@ -2257,6 +2336,8 @@ class ResearchService:
                 continuation_of=run_id,
                 roster=validated_roster,
                 local_source_loader=local_source_loader,
+                **({"provider_configuration": candidate_configuration}
+                   if candidate_configuration is not None else {}),
             )
         except Exception as exc:
             if parsed.campaign:
@@ -2308,6 +2389,7 @@ class ResearchService:
             parent_request=prior_request,
             inherited=inherited_ceiling,
         )
+        response["search_plan"] = search_plan
         return response
 
     def cancel_research(self, run_id: str, *, idempotency_key: str) -> dict[str, Any]:
@@ -3460,8 +3542,9 @@ class ResearchService:
         try:
             try:
                 result = controller.execute(
-                    _request(record_data["request"]),
+                    record_data["request"],
                     run_id,
+                    sealed_request=True,
                     checkpoint=checkpoint,
                     input_bindings=input_bindings,
                     roster=self.catalog.load_roster(run_id),
@@ -3771,6 +3854,7 @@ class ResearchService:
 
         run_root = self.root / "runs" / run_id
         archive = self.catalog.archive(run_id)
+        self._assert_run_candidate_binding(run_id)
         renewal_lock = threading.Lock()
 
         def heartbeat() -> None:
@@ -3915,6 +3999,8 @@ class ResearchService:
                     artifact_fetcher=HostSourceFetcher(),
                     team_board_path=team_board_path,
                     cancel_requested=cancel_requested,
+                    **({"operator_candidate": self._operator_candidate}
+                       if self._operator_candidate is not None else {}),
                 )
 
         from .profiles import ProfileRegistry
@@ -4376,8 +4462,20 @@ class ResearchService:
                 "message": str(block_error.get("message") or ""),
             }
         host_quarantined_sources = receipt_rows(sources)
+        from .web_followup import receipt_block as web_followup_receipt
+        web_followup = web_followup_receipt(result_dict, contract_document, final_claims=record["claims"])
+        if web_followup is not None:
+            self.catalog.add_artifact(run_id, "web-followup-v1",
+                json.dumps(web_followup, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
+                "application/json", owner_id=self.owner_id, relative_path="final/web-followup.v1.json",
+                client_id=self.client_id)
         receipt = {
             "schema_version": "run-receipt.v1",
+            **({"web_followup": web_followup} if web_followup is not None else {}),
+            **({"search_plan": deepcopy((result_dict.get("telemetry") or {}).get("search_plan"))}
+               if isinstance((result_dict.get("telemetry") or {}).get("search_plan"), Mapping)
+               else ({"search_plan": resolve_search_plan(request_payload, sealed_roster)}
+                     if isinstance(request_payload, Mapping) and "search_plan" in request_payload else {})),
             "run_id": run_id,
             "state": state,
             "roster_members": public_roster_members(sealed_roster),
@@ -4500,6 +4598,7 @@ class ResearchService:
                 "controller-result-v1",
                 RECORD_ARTIFACT_ID,
                 "report-md",
+                *(["web-followup-v1"] if web_followup is not None else []),
                 *(["shared-research-contract-v1"] if contract_document is not None else []),
                 *(["issue-packet-md"] if issue_packet_written else []),
             ],
@@ -5333,6 +5432,45 @@ class ResearchService:
             "status": "CONFIGURED_NOT_YET_TRACE_VERIFIED",
         }
 
+    def _candidate_snapshot(self) -> dict[str, Any] | None:
+        if not self._candidate_loaded:
+            try:
+                self._operator_candidate = load_grok_candidate(self._candidate_environment)
+            except GrokIsolationError as exc:
+                raise ServiceError(exc.code, exc.message) from exc
+            self._candidate_loaded = True
+        candidate = self._operator_candidate
+        if candidate is None:
+            return None
+        try:
+            candidate.assert_unchanged()
+        except GrokIsolationError as exc:
+            raise ServiceError(exc.code, exc.message) from exc
+        return candidate.snapshot()
+
+    def _assert_run_candidate_binding(self, run_id: str) -> None:
+        """A resume cannot silently change the operator's runtime selection."""
+        from .archive import canonical_json, sha256_bytes
+        run_root = self.catalog.archive(run_id).path
+        path = run_root / CONFIGURATION_RELATIVE_PATH
+        expected = self._candidate_snapshot()
+        try:
+            manifest_path = run_root / "manifest.v1.json"
+            _require_regular(manifest_path, "run manifest")
+            manifest = json.loads(manifest_path.read_bytes())
+            marker = manifest.get("provider_configuration_sha256")
+            if marker is None and expected is None and not path.exists() and not path.is_symlink():
+                return  # Existing default-binary runs keep their original behavior.
+            _require_regular(path, "operator provider configuration binding")
+            if expected is None or path.stat().st_size > 64 * 1024:
+                raise ValueError("configuration binding differs")
+            raw = path.read_bytes()
+            if raw != canonical_json(expected) or marker != sha256_bytes(raw):
+                raise ValueError("configuration binding differs")
+        except (OSError, ValueError, AttributeError, GrokIsolationError):
+            raise ServiceError("BLOCKED_PROVIDER_CANDIDATE_DRIFT",
+                               "Operator Grok candidate configuration differs from the run binding") from None
+
     @staticmethod
     def _load_test_provider_barrier() -> tuple[Path, float] | None:
         """Validate the opt-in file barrier used only by detached wire tests."""
@@ -5447,6 +5585,7 @@ class ResearchService:
             self.catalog.complete_mutation(_plain(reservation).get("token"), dict(result))
 
     def _launch_detached(self, run_id: str) -> None:
+        self._assert_run_candidate_binding(run_id)
         command = [
             sys.executable,
             "-m",
@@ -5465,6 +5604,12 @@ class ResearchService:
             "RESEARCH_SWARM_CLIENT_ID": self.client_id,
             "RESEARCH_SWARM_SUPERVISOR_LOG": str(log_path),
         }
+        if self._operator_candidate is not None:
+            child_env.update(self._operator_candidate.child_environment())
+        else:
+            # Ambient mutation after service construction cannot opt a worker in.
+            child_env.pop(CANDIDATE_PATH_ENV, None)
+            child_env.pop(CANDIDATE_SHA_ENV, None)
         working_directory = os.getcwd()
         if os.name == "nt":
             # MCP clients commonly terminate the entire stdio process tree. A
@@ -5608,6 +5753,8 @@ class ResearchService:
             "RESEARCH_SWARM_REQUIRE_LIVE_TOKEN",
             "RESEARCH_SWARM_GROK_ISOLATION_ROOT",
             "RESEARCH_SWARM_GROK_AUTH_PATH",
+            CANDIDATE_PATH_ENV,
+            CANDIDATE_SHA_ENV,
             "RESEARCH_SWARM_ACTIVE_ALIGNMENT_PATH",
             "RESEARCH_SWARM_TEST_MODE",
             "RESEARCH_SWARM_TEST_PROVIDER_FIXTURE",

@@ -1,0 +1,28 @@
+FFFF                                                                     [100%]
+================================== FAILURES ===================================
+_ test_invalid_ready_retains_native_usage_or_explicit_unknown_before_exit[True] _
+tests\test_issue_275_mcp_readiness.py:380: in test_invalid_ready_retains_native_usage_or_explicit_unknown_before_exit
+    assert error.details["total_tokens"] == (41 if metered else None)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: 'NoneType' object is not subscriptable
+_ test_invalid_ready_retains_native_usage_or_explicit_unknown_before_exit[False] _
+tests\test_issue_275_mcp_readiness.py:380: in test_invalid_ready_retains_native_usage_or_explicit_unknown_before_exit
+    assert error.details["total_tokens"] == (41 if metered else None)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: 'NoneType' object is not subscriptable
+_ test_invalid_ready_usage_stops_dispatch_and_survives_checkpoint_once[True] __
+tests\test_issue_275_mcp_retry.py:171: in test_invalid_ready_usage_stops_dispatch_and_survives_checkpoint_once
+    assert result.telemetry["budget_stop_reason"] == (
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'budget_stop_reason'
+_ test_invalid_ready_usage_stops_dispatch_and_survives_checkpoint_once[False] _
+tests\test_issue_275_mcp_retry.py:171: in test_invalid_ready_usage_stops_dispatch_and_survives_checkpoint_once
+    assert result.telemetry["budget_stop_reason"] == (
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'budget_stop_reason'
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_mcp_readiness.py::test_invalid_ready_retains_native_usage_or_explicit_unknown_before_exit[True]
+FAILED tests/test_issue_275_mcp_readiness.py::test_invalid_ready_retains_native_usage_or_explicit_unknown_before_exit[False]
+FAILED tests/test_issue_275_mcp_retry.py::test_invalid_ready_usage_stops_dispatch_and_survives_checkpoint_once[True]
+FAILED tests/test_issue_275_mcp_retry.py::test_invalid_ready_usage_stops_dispatch_and_survives_checkpoint_once[False]
+4 failed, 53 deselected in 3.92s

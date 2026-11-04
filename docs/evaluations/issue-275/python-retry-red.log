@@ -1,0 +1,40 @@
+FF.FF..                                                                  [100%]
+================================== FAILURES ===================================
+_______ test_post_ready_native_connecting_empty_resumes_full_task_once ________
+tests\test_issue_275_mcp_retry.py:71: in test_post_ready_native_connecting_empty_resumes_full_task_once
+    assert retry.request == first.request and retry.branch == first.branch
+E   AssertionError: assert ({'question': ...: 'AUTO', ...} == {'question': ...: 'AUTO', ...}
+E     
+E     Omitting 8 identical items, use -vv to show
+E     Use -v to get more diff and {'branch_id':... focus.', ...} == {'branch_id':... focus.', ...}
+E     
+E     Omitting 14 identical items, use -vv to show
+E     Differing items:
+E     {'updated_at': '2026-11-02T22:42:01.551619Z'} != {'updated_at': '2026-11-02T22:42:01.544040Z'}
+E     {'next_possible_step': 'Your first action is a WebSearch tool call, before any text, plan, or JSON. Call WebSearch now... before that tool has returned. Then continue the mission: fetch the primary pages it needs and emit claims or a gap.'} != {'next_possible_step': None}
+E     {'status': 'RUNNING'} != {'status': 'LEASED'}
+E     Use -v to get more diff)
+_ test_timeout_and_post_ready_reminder_share_one_slot_no_third_call[states0] __
+tests\test_issue_275_mcp_retry.py:87: in test_timeout_and_post_ready_reminder_share_one_slot_no_third_call
+    assert len(_red_team_invocations(provider)) == 2
+E   AssertionError: assert 1 == 2
+E    +  where 1 = len([ProviderInvocation(run_id='run-client-selected-mcp275', attempt_id='attempt:branch:roster:red-team:1', session_id='72...y_instruction=None, prior_research_record=None, seeded_source_urls=(), empty_end_turn_resume=False, known_evidence=())])
+E    +    where [ProviderInvocation(run_id='run-client-selected-mcp275', attempt_id='attempt:branch:roster:red-team:1', session_id='72...y_instruction=None, prior_research_record=None, seeded_source_urls=(), empty_end_turn_resume=False, known_evidence=())] = _red_team_invocations(<research_swarm.provider.ScriptedProvider object at 0x000001ED38EC5090>)
+_ test_timeout_and_post_ready_reminder_share_one_slot_no_third_call[states2] __
+tests\test_issue_275_mcp_retry.py:87: in test_timeout_and_post_ready_reminder_share_one_slot_no_third_call
+    assert len(_red_team_invocations(provider)) == 2
+E   AssertionError: assert 3 == 2
+E    +  where 3 = len([ProviderInvocation(run_id='run-client-selected-mcp275', attempt_id='attempt:branch:roster:red-team:1', session_id='72...brarian', 'semantic_rationale': 'Fixture explicitly adjudicates the quoted proposition.', 'limitation_scope': None},))])
+E    +    where [ProviderInvocation(run_id='run-client-selected-mcp275', attempt_id='attempt:branch:roster:red-team:1', session_id='72...brarian', 'semantic_rationale': 'Fixture explicitly adjudicates the quoted proposition.', 'limitation_scope': None},))] = _red_team_invocations(<research_swarm.provider.ScriptedProvider object at 0x000001ED386CA650>)
+___ test_unknown_history_stops_without_empty_ladder_or_infrastructure_retry ___
+tests\test_issue_275_mcp_retry.py:94: in test_unknown_history_stops_without_empty_ladder_or_infrastructure_retry
+    assert len(_red_team_invocations(provider)) == 1
+E   AssertionError: assert 2 == 1
+E    +  where 2 = len([ProviderInvocation(run_id='run-client-selected-mcp275', attempt_id='attempt:branch:roster:red-team:1', session_id='72... claims or a gap.', prior_research_record=None, seeded_source_urls=(), empty_end_turn_resume=False, known_evidence=())])
+E    +    where [ProviderInvocation(run_id='run-client-selected-mcp275', attempt_id='attempt:branch:roster:red-team:1', session_id='72... claims or a gap.', prior_research_record=None, seeded_source_urls=(), empty_end_turn_resume=False, known_evidence=())] = _red_team_invocations(<research_swarm.provider.ScriptedProvider object at 0x000001ED386CA2C0>)
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_mcp_retry.py::test_post_ready_native_connecting_empty_resumes_full_task_once
+FAILED tests/test_issue_275_mcp_retry.py::test_timeout_and_post_ready_reminder_share_one_slot_no_third_call[states0]
+FAILED tests/test_issue_275_mcp_retry.py::test_timeout_and_post_ready_reminder_share_one_slot_no_third_call[states2]
+FAILED tests/test_issue_275_mcp_retry.py::test_unknown_history_stops_without_empty_ladder_or_infrastructure_retry
+4 failed, 3 passed in 0.79s

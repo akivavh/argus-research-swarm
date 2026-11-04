@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local.invalid/research-request.v1.3.schema.json",
+  "title": "Research request v1.3",
+  "description": "New intake seals v1.3 with a canonical search plan. Older request versions remain accepted input; archived requests and shared-research-contract.v1.2.0 stay unchanged.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "question",
+    "deliverable",
+    "search_plan"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "research-request.v1.3"
+    },
+    "question": {
+      "type": "string",
+      "minLength": 1
+    },
+    "deliverable": {
+      "type": "string",
+      "minLength": 1
+    },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "social_scope": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "time_window": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "seed_urls": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "retrieval": {
+      "type": "string"
+    },
+    "local_sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "lots": {
+      "type": "array"
+    },
+    "owner_context": {
+      "type": "array"
+    },
+    "tool_policy": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "context_budget": {
+      "type": "object"
+    },
+    "branch_budget": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "verification": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "prior_projection_tokens": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "usage_budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_total_tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "acknowledge_over_estimate": {
+          "type": "boolean"
+        },
+        "ceiling_source": {
+          "enum": [
+            "default",
+            "explicit"
+          ]
+        }
+      }
+    },
+    "campaign": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "preset": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "preset_id",
+        "version",
+        "content_sha256"
+      ],
+      "properties": {
+        "preset_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "mode": {
+      "type": "string"
+    },
+    "visibility": {
+      "type": "string"
+    },
+    "search_plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "enum": [
+            "x_first",
+            "parallel",
+            "web_first"
+          ]
+        },
+        "members": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^\\S(?:.*\\S)?$"
+          },
+          "additionalProperties": {
+            "enum": [
+              "x_first",
+              "parallel",
+              "web_first"
+            ]
+          }
+        }
+      }
+    },
+    "template": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "template_id",
+        "version",
+        "content_sha256"
+      ],
+      "properties": {
+        "template_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "content_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    }
+  }
+}

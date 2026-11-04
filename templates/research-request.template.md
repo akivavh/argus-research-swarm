@@ -36,7 +36,7 @@ Choose from measured data, not from a default:
 
 - **Width.** 4–8 members for a bounded question; 32 for a survey. The example is `mode: PANEL` with an explicit roster (width is the roster, not a request field).
 - **Depth.** Add a continue round when follow-ups are expected (`continue_research` ingesting `research_record`).
-- **Tools.** `tool_policy` / X-first `focus` when the answer lives in recent discourse. The example denies `XSearch` because the decision is in docs and a stable spec, not in live posts.
+- **Search order.** New requests seal `research-request.v1.3` and default to `search_plan: {"default": "x_first", "members": {}}`. Choose `parallel` for both XSearch and WebSearch in the first observable research turn, or `web_first` for web discovery first. Member overrides use exact roster member IDs. The example explicitly selects `web_first` and denies `XSearch` because its decision is in docs and a stable spec. An X-led WEB plan with denied X is rejected before execution; the plan grants no tools. NONE and assigned lots retain their existing restrictions and report the plan as not applicable. Continuations inherit the entire parent plan unless replaced explicitly.
 - **Branches.** `branch_budget` when lenses should open new lines. It is not in this JSON: intake rejects unknown request fields. Set it when the engine advertises the field.
 
 ## 4. How to read the result

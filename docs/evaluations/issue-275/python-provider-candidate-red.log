@@ -1,0 +1,14 @@
+FF                                                                       [100%]
+================================== FAILURES ===================================
+___ test_real_provider_uses_candidate_without_changing_model_or_tool_policy ___
+tests\test_issue_275_grok_candidate.py:166: in test_real_provider_uses_candidate_without_changing_model_or_tool_policy
+    provider = GrokCLIProvider(operator_candidate=load_grok_candidate(env),
+E   TypeError: GrokCLIProvider.__init__() got an unexpected keyword argument 'operator_candidate'
+_ test_provider_rechecks_candidate_drift_before_prompt_even_with_cached_preflight _
+tests\test_issue_275_grok_candidate.py:186: in test_provider_rechecks_candidate_drift_before_prompt_even_with_cached_preflight
+    provider = GrokCLIProvider(operator_candidate=load_grok_candidate(env), runner=runner,
+E   TypeError: GrokCLIProvider.__init__() got an unexpected keyword argument 'operator_candidate'
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_grok_candidate.py::test_real_provider_uses_candidate_without_changing_model_or_tool_policy
+FAILED tests/test_issue_275_grok_candidate.py::test_provider_rechecks_candidate_drift_before_prompt_even_with_cached_preflight
+2 failed, 17 deselected in 0.44s

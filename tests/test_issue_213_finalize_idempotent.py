@@ -28,7 +28,7 @@ def _service(tmp_path: Path) -> tuple[Catalog, ResearchService]:
 
 def _running_result(catalog: Catalog, service: ResearchService) -> tuple[Any, dict[str, Any], int]:
     run = catalog.create_run(
-        {"question": "q", "deliverable": "d", "visibility": "shared"},
+        {"question": "q", "deliverable": "d", "visibility": "shared", "search_plan": {"default": "web_first"}},
         owner_id="owner",
         client_id="codex",
     )
@@ -177,7 +177,7 @@ def test_supervisor_crash_before_seal_is_logged_and_recovered(
 ) -> None:
     catalog, service = _service(tmp_path)
     run = catalog.create_run(
-        {"question": "q", "deliverable": "d", "visibility": "shared"},
+        {"question": "q", "deliverable": "d", "visibility": "shared", "search_plan": {"default": "web_first"}},
         owner_id="owner",
         client_id="codex",
     )

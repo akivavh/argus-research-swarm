@@ -1,0 +1,275 @@
+   Compiling windows-sys v0.61.2
+   Compiling mio v1.2.1
+   Compiling tokio v1.52.3
+   Compiling tokio-util v0.7.17
+   Compiling h2 v0.4.19
+   Compiling hyper v1.8.1
+   Compiling hyper-util v0.1.20
+   Compiling tokio-rustls v0.26.4
+   Compiling schannel v0.1.28
+   Compiling rustls-native-certs v0.8.2
+   Compiling tower v0.5.2
+   Compiling hyper-rustls v0.27.7
+   Compiling tower-http v0.6.8
+   Compiling windows-sys v0.60.2
+   Compiling async-compression v0.4.19
+   Compiling tokio-stream v0.1.17
+   Compiling reqwest v0.12.24
+   Compiling aws-smithy-types v1.4.3
+   Compiling tokio-tungstenite v0.28.0
+   Compiling axum v0.8.6
+   Compiling hyper-timeout v0.5.2
+   Compiling aws-smithy-async v1.2.14
+   Compiling aws-smithy-runtime-api v1.11.3
+   Compiling tonic v0.14.3
+   Compiling reqwest v0.13.4
+   Compiling xai-tty-utils v0.1.0 (<candidate-source>\crates\codegen\xai-tty-utils)
+warning: unused import: `AsRawHandle`
+    --> crates\codegen\xai-tty-utils\src\lib.rs:1136:36
+     |
+1136 |         use std::os::windows::io::{AsRawHandle, FromRawHandle};
+     |                                    ^^^^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `xai-tty-utils` (lib) generated 1 warning (run `cargo fix --lib -p xai-tty-utils` to apply 1 suggestion)
+   Compiling tonic-prost v0.14.3
+   Compiling socket2 v0.6.4
+   Compiling opentelemetry_sdk v0.32.1
+   Compiling aws-smithy-eventstream v0.60.18
+   Compiling aws-smithy-http v0.62.6
+   Compiling tempfile v3.27.0
+   Compiling prost-build v0.14.1
+   Compiling opentelemetry-proto v0.32.0
+   Compiling aws-credential-types v1.2.8
+   Compiling reqwest-middleware v0.4.2
+   Compiling xai-grok-env v0.1.0 (<candidate-source>\crates\codegen\xai-grok-env)
+   Compiling xai-grok-config v0.1.0 (<candidate-source>\crates\codegen\xai-grok-config)
+warning: field `directory` is never read
+   --> crates\codegen\xai-grok-config\src\managed_text\source.rs:131:5
+    |
+128 | pub(super) struct ParentAnchor {
+    |                   ------------ field in this struct
+...
+131 |     directory: fs::File,
+    |     ^^^^^^^^^
+    |
+    = note: `ParentAnchor` has a derived impl for the trait `Debug`, but this is intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `xai-grok-config` (lib) generated 1 warning
+   Compiling tonic-types v0.14.5
+   Compiling tonic-prost-build v0.14.3
+   Compiling opentelemetry-http v0.32.0
+   Compiling aws-smithy-observability v0.1.4
+   Compiling aws-smithy-runtime v1.9.3
+   Compiling opentelemetry-otlp v0.32.0
+   Compiling xai-proto-build v0.0.0 (<candidate-source>\crates\build\xai-proto-build)
+   Compiling aws-types v1.3.9
+   Compiling aws-sigv4 v1.3.5
+   Compiling aws-runtime v1.5.12
+   Compiling windows-sys v0.59.0
+   Compiling xai-grok-tools-api v0.1.220-alpha.4 (<candidate-source>\crates\codegen\xai-grok-tools-api)
+   Compiling aws-smithy-json v0.61.6
+   Compiling backoff v0.4.0
+   Compiling reqwest-eventsource v0.6.0
+   Compiling async-openai v0.33.1 (https://github.com/our-forks/async-openai.git?rev=95b52ebdedf42143083cf3d6f0e0be7c84e9c808#95b52ebd)
+   Compiling xai-grok-extra-ca v0.1.0 (<candidate-source>\crates\codegen\xai-grok-extra-ca)
+   Compiling fastrace-opentelemetry v0.18.1
+   Compiling xai-tool-runtime v0.1.0 (<candidate-source>\crates\common\xai-tool-runtime)
+   Compiling windows-sys v0.48.0
+   Compiling fastrace-reqwest v0.2.0
+   Compiling xai-grok-auth v0.1.0 (<candidate-source>\crates\codegen\xai-grok-auth)
+   Compiling gcloud-metadata v1.0.2
+   Compiling aws-smithy-query v0.60.8
+   Compiling home v0.5.12
+   Compiling gcloud-auth v1.3.0
+   Compiling flate2 v1.1.5
+   Compiling aws-smithy-checksums v0.63.13
+   Compiling aws-sdk-sts v1.88.0
+   Compiling xai-tracing v0.1.0 (<candidate-source>\crates\common\xai-tracing)
+   Compiling dirs-sys v0.4.1
+   Compiling xai-computer-hub-core v0.1.0 (<candidate-source>\crates\common\xai-computer-hub-core)
+   Compiling xai-sqlite-journal v0.1.0 (<candidate-source>\crates\codegen\xai-sqlite-journal)
+   Compiling aws-sdk-ssooidc v1.89.0
+   Compiling aws-sdk-sso v1.86.0
+   Compiling reqwest-middleware v0.5.1
+   Compiling gix-sec v0.14.1
+   Compiling ttf-parser v0.25.1
+   Compiling gcloud-storage v1.3.0
+   Compiling aws-sdk-s3 v1.109.0
+   Compiling aws-config v1.8.8
+   Compiling xai-computer-hub-sdk v0.1.0 (<candidate-source>\crates\common\xai-computer-hub-sdk)
+   Compiling dirs v5.0.1
+   Compiling xai-grok-otel v0.1.0 (<candidate-source>\crates\codegen\xai-grok-otel)
+   Compiling aws-smithy-http-client v1.1.9
+   Compiling xai-grok-compaction v0.1.0 (<candidate-source>\crates\common\xai-grok-compaction)
+   Compiling strict-num v0.1.1
+   Compiling tiny-skia-path v0.12.0
+   Compiling xai-grok-sampling-types v0.1.0 (<candidate-source>\crates\codegen\xai-grok-sampling-types)
+   Compiling xai-file-utils v0.1.0 (<candidate-source>\crates\codegen\xai-file-utils)
+   Compiling xai-grok-sandbox v0.1.0 (<candidate-source>\crates\codegen\xai-grok-sandbox)
+   Compiling rustybuzz v0.20.1
+   Compiling xai-grok-tools v0.1.220-alpha.4 (<candidate-source>\crates\codegen\xai-grok-tools)
+   Compiling tiny-skia v0.12.0
+   Compiling fontdb v0.23.0
+   Compiling waitpid-any v0.3.0
+   Compiling os_info v3.14.0
+   Compiling similar v2.7.0
+   Compiling xai-grok-permission-rules v0.1.0 (<candidate-source>\crates\codegen\xai-grok-permission-rules)
+   Compiling pdf_oxide v0.3.74
+   Compiling sentry-contexts v0.42.0
+   Compiling async-lsp v0.2.3
+warning: unused variable: `task_ids`
+    --> crates\codegen\xai-grok-tools\src\computer\local\terminal.rs:1611:51
+     |
+1611 |     async fn collect_shell_state_dumps(&mut self, task_ids: &[String]) {
+     |                                                   ^^^^^^^^ help: if this is intentional, prefix it with an underscore: `_task_ids`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> crates\codegen\xai-grok-tools\src\computer\local\terminal.rs:3378:9
+     |
+3378 |     let mut build_cmd = |with_breakaway: bool| -> std::io::Result<tokio::process::Command> {
+     |         ----^^^^^^^^^
+     |         |
+     |         help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `login_shell_capture` is never read
+   --> crates\codegen\xai-grok-tools\src\computer\local\terminal.rs:591:5
+    |
+548 | struct LocalTerminalActor {
+    |        ------------------ field in this struct
+...
+591 |     login_shell_capture: bool,
+    |     ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `xai-grok-tools` (lib) generated 3 warnings (run `cargo fix --lib -p xai-grok-tools` to apply 2 suggestions)
+   Compiling sentry v0.42.0
+   Compiling xai-grok-sampler v0.1.0 (<candidate-source>\crates\codegen\xai-grok-sampler)
+   Compiling gix-discover v0.51.0
+   Compiling xai-mixpanel v0.1.0 (<candidate-source>\crates\codegen\xai-mixpanel)
+   Compiling xai-grok-telemetry v0.1.0 (<candidate-source>\crates\codegen\xai-grok-telemetry)
+   Compiling gix-dir v0.25.0
+   Compiling gix-transport v0.57.2
+   Compiling gix-config v0.56.0
+   Compiling gix-protocol v0.61.0
+   Compiling gix-submodule v0.30.0
+   Compiling gix-status v0.30.0
+   Compiling gix v0.83.0
+   Compiling xai-grok-hooks v0.1.0 (<candidate-source>\crates\codegen\xai-grok-hooks)
+   Compiling xai-grok-agent v0.1.0 (<candidate-source>\crates\codegen\xai-grok-agent)
+   Compiling xai-gix-status v0.1.0 (<candidate-source>\crates\codegen\xai-gix-status)
+   Compiling oauth2 v5.0.0
+   Compiling rmcp v3.4.0
+   Compiling xai-acp-lib v0.1.0 (<candidate-source>\crates\codegen\xai-acp-lib)
+   Compiling toml_datetime v0.6.11
+   Compiling toml_edit v0.22.27
+   Compiling xai-codebase-graph v0.1.0 (<candidate-source>\crates\codegen\xai-codebase-graph)
+   Compiling xai-grok-mcp v0.1.0 (<candidate-source>\crates\codegen\xai-grok-mcp)
+   Compiling xai-fast-worktree v0.1.0 (<candidate-source>\crates\codegen\xai-fast-worktree)
+   Compiling xai-fsnotify v0.1.0 (<candidate-source>\crates\codegen\xai-fsnotify)
+   Compiling xai-hunk-tracker v0.1.0 (<candidate-source>\crates\codegen\xai-hunk-tracker)
+   Compiling xai-grok-workspace-daemon v0.1.0 (<candidate-source>\crates\codegen\xai-grok-workspace-daemon)
+   Compiling xai-grok-workspace-client v0.1.0 (<candidate-source>\crates\codegen\xai-grok-workspace-client)
+   Compiling xai-grok-config-types v0.1.0 (<candidate-source>\crates\codegen\xai-grok-config-types)
+   Compiling xai-grok-egress-proxy v0.1.0 (<candidate-source>\crates\codegen\xai-grok-egress-proxy)
+   Compiling xai-computer-hub-mcp-adapter v0.1.0 (<candidate-source>\crates\common\xai-computer-hub-mcp-adapter)
+   Compiling xai-grok-diag-server v0.1.0 (<candidate-source>\crates\codegen\xai-grok-diag-server)
+   Compiling xai-grok-lifecycle v0.1.0 (<candidate-source>\crates\codegen\xai-grok-lifecycle)
+   Compiling xai-grok-workspace v0.1.220-alpha.4 (<candidate-source>\crates\codegen\xai-grok-workspace)
+   Compiling xai-grok-http v0.1.0 (<candidate-source>\crates\codegen\xai-grok-http)
+   Compiling xai-grok-shared v0.0.0 (<candidate-source>\crates\codegen\xai-grok-shared)
+warning: unused imports: `Command` and `Stdio`
+    --> crates\codegen\xai-grok-shared\src\clipboard.rs:1024:24
+     |
+1024 |     use std::process::{Command, Stdio};
+     |                        ^^^^^^^  ^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `arboard_error` is never read
+    --> crates\codegen\xai-grok-shared\src\clipboard.rs:1801:33
+     |
+1801 |         let mut arboard_error = None;
+     |                                 ^^^^
+     |
+     = help: maybe it is overwritten before being read?
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `arboard_error` is never read
+    --> crates\codegen\xai-grok-shared\src\clipboard.rs:1907:33
+     |
+1907 |         let mut arboard_error = None;
+     |                                 ^^^^
+     |
+     = help: maybe it is overwritten before being read?
+
+warning: `xai-grok-shared` (lib) generated 3 warnings (run `cargo fix --lib -p xai-grok-shared` to apply 1 suggestion)
+   Compiling xai-grok-memory v0.1.0 (<candidate-source>\crates\codegen\xai-grok-memory)
+   Compiling xai-grok-shell-base v0.1.0 (<candidate-source>\crates\codegen\xai-grok-shell-base)
+   Compiling fs-err v3.1.3
+   Compiling xai-system-power v0.1.0 (<candidate-source>\crates\codegen\xai-system-power)
+   Compiling backon v1.6.0
+   Compiling dtor-proc-macro v0.0.5
+   Compiling xai-grok-login v0.1.0 (<candidate-source>\crates\codegen\xai-grok-login)
+   Compiling dtor v0.0.6
+   Compiling axum-server v0.8.0
+   Compiling xai-compaction-transcript v0.1.0 (<candidate-source>\crates\codegen\xai-compaction-transcript)
+   Compiling xai-grok-shell v1.0.45 (<candidate-source>\crates\codegen\xai-grok-shell)
+   Compiling process-wrap v9.0.0
+   Compiling ctor-proc-macro v0.0.6
+   Compiling jsonschema v0.30.0
+   Compiling ctor v0.4.3
+   Compiling xai-grok-shell-terminal v0.1.0 (<candidate-source>\crates\codegen\xai-grok-shell-terminal)
+warning: function `default_shell_path` is never used
+  --> crates\codegen\xai-grok-shell-terminal\src\lib.rs:45:15
+   |
+45 | pub(crate) fn default_shell_path() -> &'static str {
+   |               ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `xai-grok-shell-terminal` (lib) generated 1 warning
+   Compiling xai-grok-plugin-marketplace v0.1.0 (<candidate-source>\crates\codegen\xai-grok-plugin-marketplace)
+   Compiling xai-chat-state v0.1.0 (<candidate-source>\crates\codegen\xai-chat-state)
+   Compiling xai-grok-test-support v0.1.0 (<candidate-source>\crates\codegen\xai-grok-test-support)
+   Compiling xai-workflow v0.1.0 (<candidate-source>\crates\codegen\xai-workflow)
+   Compiling xai-grok-cloud-config v0.1.0 (<candidate-source>\crates\codegen\xai-grok-cloud-config)
+   Compiling xai-grok-shell-session-support v0.1.0 (<candidate-source>\crates\codegen\xai-grok-shell-session-support)
+   Compiling xai-grok-subagent-resolution v0.1.0 (<candidate-source>\crates\codegen\xai-grok-subagent-resolution)
+   Compiling xai-grok-session-search v0.1.0 (<candidate-source>\crates\codegen\xai-grok-session-search)
+   Compiling xai-grok-announcements v0.1.0 (<candidate-source>\crates\codegen\xai-grok-announcements)
+   Compiling xai-grok-bundle v0.1.0 (<candidate-source>\crates\codegen\xai-grok-bundle)
+   Compiling xai-grok-foreign-sessions v0.1.0 (<candidate-source>\crates\codegen\xai-grok-foreign-sessions)
+   Compiling xai-grok-external-agent-migration v0.1.0 (<candidate-source>\crates\codegen\xai-grok-external-agent-migration)
+   Compiling tokio-retry v0.3.0
+   Compiling xai-test-utils v0.1.0 (<candidate-source>\crates\common\xai-test-utils)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14m 39s
+     Running unittests src\lib.rs (<candidate-target>\debug\deps\xai_grok_shell-eabe0378d824e996.exe)
+
+running 1 test
+
+thread '<unnamed>' (57600) panicked at crates\codegen\xai-grok-shell\src\session\acp_session_tests\mcp_connecting_reminder_tests.rs:39:9:
+assertion `left == right` failed
+  left: Null
+ right: "native-current-prompt"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'session::acp_session::mcp_connecting_reminder_tests::real_turn_identity_uses_the_accepted_prompt_before_the_scope_guard' (35252) panicked at crates\codegen\xai-grok-shell\src\session\acp_session_tests\mcp_connecting_reminder_tests.rs:223:10:
+test thread: Any { .. }
+test session::acp_session::mcp_connecting_reminder_tests::real_turn_identity_uses_the_accepted_prompt_before_the_scope_guard ... FAILED
+
+failures:
+
+failures:
+    session::acp_session::mcp_connecting_reminder_tests::real_turn_identity_uses_the_accepted_prompt_before_the_scope_guard
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6936 filtered out; finished in 0.31s
+
+error: test failed, to rerun pass `-p xai-grok-shell --lib`

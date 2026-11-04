@@ -262,7 +262,7 @@ def test_start_research_preset_seals_identity(tmp_path: Path) -> None:
     roster = json.loads((archive.path / "roster.v1.json").read_text(encoding="utf-8"))
     assert sealed["preset"]["preset_id"] == _EVERYDAY
     assert sealed["preset"]["content_sha256"]
-    assert sealed["schema_version"] == "research-request.v1.2"
+    assert sealed["schema_version"] == "research-request.v1.3"
     assert roster["topology"] == "PANEL"
     assert len(roster["members"]) == 4
 

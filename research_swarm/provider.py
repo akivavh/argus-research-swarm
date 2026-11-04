@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Protocol, runtime_checkable
 from urllib.parse import parse_qsl, urlsplit
 
@@ -38,6 +38,7 @@ from .contracts.policy import (
     validate_branch_proposal,
 )
 from .grok_isolation import (
+    GrokBinaryPin,
     GrokIsolationContext,
     GrokIsolationError,
     PAPER_SEARCH_MCP_SERVER_NAME,
@@ -54,7 +55,15 @@ from .local_sources import (
 )
 from .prefixed_ids import strip_repeated_prefix
 from .tool_policy import require_native_tool_policy
-from .models import validate_research_input_binding
+from .models import IntakeError, validate_research_input_binding
+from .mcp_readiness import (
+    MCP_HELP_MARKERS,
+    read_native_mcp_audit,
+    validate_mcp_readiness,
+)
+from .grok_isolation import PAPER_SEARCH_MCP_SERVER_NAME
+from .grok_candidate import GrokCandidate
+from .web_followup import phase_purpose as branch_phase_purpose, text_sha256
 
 
 REQUESTED_MODEL = "grok-4.6"
@@ -141,8 +150,12 @@ EMPTY_END_TURN_EXECUTE_NOW_ASSIGNED = (
 CONCRETE_TOOL_RETRY_PREFIX = "Your first action is a WebSearch tool call"
 # Covers both the WebSearch and the XSearch first call (issue #269).
 FRESH_SESSION_TOOL_PREFIX = "Open a new session. Your first action is a"
+FRESH_SESSION_PARALLEL_PREFIX = "Open a new session. Your first research turn must call both"
+FRESH_SESSION_FETCH_PREFIX = "Open a new session. Use WebFetch"
+FRESH_SESSION_TOOL_PREFIXES = (FRESH_SESSION_TOOL_PREFIX, FRESH_SESSION_PARALLEL_PREFIX, FRESH_SESSION_FETCH_PREFIX)
 X_TOOL_RETRY_PREFIX = "Your first action is an XSearch tool call"
-CONCRETE_TOOL_RETRY_PREFIXES = (CONCRETE_TOOL_RETRY_PREFIX, X_TOOL_RETRY_PREFIX)
+PARALLEL_TOOL_RETRY_PREFIX = "Your first research turn must call both XSearch and WebSearch"
+CONCRETE_TOOL_RETRY_PREFIXES = (CONCRETE_TOOL_RETRY_PREFIX, X_TOOL_RETRY_PREFIX, PARALLEL_TOOL_RETRY_PREFIX)
 CONCRETE_TOOL_RETRY_SYSTEM = (
     "This turn's first action is the tool call named in the user message. "
     "Do that call before any plan or JSON. "
@@ -158,7 +171,21 @@ def concrete_tool_retry_instruction(queries: Sequence[str], tool: str = "WebSear
     """
 
     listed = [item for item in queries if item]
+    if tool == "none":
+        return ("No native discovery tool is permitted. Use only already permitted material "
+                "or permitted paper-search, and emit an explicit gap if it cannot settle the mission.")
+    if tool == "WebFetch":
+        urls = [item for item in listed if item.startswith(("https://", "http://"))]
+        return ("Use WebFetch only on assigned or already known URLs. "
+                + ("Fetch these URLs: " + ", ".join(urls) + ". " if urls else "")
+                + "If no permitted URL is available, emit an explicit gap; do not invent one. "
+                "Then continue the mission and emit claims or a gap.")
     first = listed[0] if listed else "the member starter queries"
+    if tool == "parallel":
+        return (PARALLEL_TOOL_RETRY_PREFIX + ", before text, plans, or JSON. "
+                f"Call each channel with this query: {first}. "
+                "Do not end the turn before both tools return. Then continue the mission, "
+                "fetch primary pages and emit claims or an explicit gap.")
     rest = ", ".join(f'"{item}"' for item in listed[1:])
     return (
         (X_TOOL_RETRY_PREFIX if tool == X_SEARCH_TOOL else CONCRETE_TOOL_RETRY_PREFIX)
@@ -234,12 +261,19 @@ def _system_prompt_body(invocation: "ProviderInvocation") -> str:
             return BATCHES_NONE_SYSTEM_PROMPT
         return ASSIGNED_SYSTEM_PROMPT
     if allowed is None or WEB_TOOLS <= frozenset(allowed):
-        return PROVIDER_SYSTEM_PROMPT
+        body = PROVIDER_SYSTEM_PROMPT
+        instruction = _plan_first_action(invocation)
+        if instruction:
+            if _invocation_search_plan(invocation).get("effective") in {"x_first", "parallel"}:
+                body = body.replace("Tools: WebSearch, WebFetch, XSearch", "Tools: XSearch, WebSearch, WebFetch")
+            body = instruction + " " + body
+        return body
     names = [name for name in WEB_TOOL_ACCOUNTING_ORDER if name in allowed]
     named = ", ".join(names) if names else "none"
     extra = "paper-search-mcp (legal OA only; never Sci-Hub)"
     tools = f"Tools: {named}, {extra}. " if names else f"Tools: {extra}. "
-    return (
+    plan_instruction = _plan_first_action(invocation)
+    return (plan_instruction + " " if plan_instruction else "") + (
         "You are one worker inside a host-controlled source-first research run. "
         + tools
         + "Use tools before answering; empty search after tools is valid. "
@@ -256,7 +290,7 @@ def _system_prompt_for(invocation: "ProviderInvocation") -> str:
     instruction = str(invocation.retry_instruction or "")
     if invocation.incomplete_retry and (
         instruction.startswith(CONCRETE_TOOL_RETRY_PREFIXES)
-        or instruction.startswith(FRESH_SESSION_TOOL_PREFIX)
+        or instruction.startswith(FRESH_SESSION_TOOL_PREFIXES)
     ):
         return text + " " + CONCRETE_TOOL_RETRY_SYSTEM
     return text
@@ -1633,8 +1667,38 @@ class ProviderInvocation:
     # Canonical claims do not carry source_id; evidence retains that binding
     # after source deduplication across lenses. Host-side prompt projection uses it.
     known_evidence: tuple[Mapping[str, Any], ...] = ()
+    resolved_search_plan: Mapping[str, Any] | None = None
+    member_id: str | None = None
+    phase_purpose: str = "discovery"
+    target_claim_text_sha256: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
+        inferred_phase = branch_phase_purpose(str(self.branch.get("branch_id") or ""))
+        if self.phase_purpose == "discovery" and inferred_phase != "discovery":
+            object.__setattr__(self, "phase_purpose", inferred_phase)
+        if self.phase_purpose not in {"discovery", "web_followup", "adversarial", "synthesis"}:
+            raise ProviderError("PHASE_PURPOSE_INVALID", "Unknown host phase purpose")
+        if self.target_claim_text_sha256 and self.phase_purpose != "web_followup":
+            raise ProviderError("HOST_TARGET_SCOPE_INVALID", "Only host web follow-up may bind target IDs")
+        if self.phase_purpose == "web_followup":
+            permitted = set(self.allowed_native_tools if self.allowed_native_tools is not None else WEB_TOOLS)
+            object.__setattr__(self, "allowed_native_tools", tuple(sorted(permitted & {"WebSearch", "WebFetch"})))
+            claims = {c["claim_id"]: c for c in self.known_claims}
+            if any(cid not in claims or text_sha256(str(claims[cid].get("text") or "")) != sha
+                   for cid, sha in (self.target_claim_text_sha256 or {}).items()):
+                raise ProviderError("HOST_TARGET_SCOPE_INVALID", "Target ID/text differs from host binding")
+        if isinstance(self.request.get("tool_policy"), Mapping):
+            from .tool_policy import resolve_allowed_native_tools
+            member = self.member_id or str(self.branch.get("branch_id") or "").removeprefix("branch:roster:")
+            permitted = resolve_allowed_native_tools(self.tool_contract, self.request["tool_policy"], member_id=member)
+            if permitted is not None:
+                if self.allowed_native_tools is not None:
+                    permitted = permitted.intersection(self.allowed_native_tools)
+                object.__setattr__(self, "allowed_native_tools", tuple(sorted(permitted)))
+        try:
+            _invocation_search_plan(self)
+        except IntakeError as exc:
+            raise ProviderError(exc.code, str(exc)) from exc
         try:
             uuid.UUID(self.session_id)
         except (ValueError, AttributeError) as exc:
@@ -1778,6 +1842,9 @@ class ProviderReceipt:
     cli_stop_reasons: tuple[str, ...] = ()
     output_salvage: dict[str, Any] | None = None
     assigned_fetch_audit: dict[str, Any] | None = None
+    mcp_readiness: dict[str, Any] | None = None
+    mcp_history_audit: dict[str, Any] | None = None
+    operator_candidate_sha256: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         value = asdict(self)
@@ -1785,6 +1852,9 @@ class ProviderReceipt:
         value["tool_receipts"] = deepcopy(list(self.tool_receipts))
         value["provider_artifact_paths"] = deepcopy(self.provider_artifact_paths)
         value["cli_stop_reasons"] = list(self.cli_stop_reasons)
+        for optional in ("mcp_readiness", "mcp_history_audit", "operator_candidate_sha256"):
+            if value.get(optional) is None:
+                value.pop(optional, None)
         if value.get("assigned_fetch_audit") is None:
             value.pop("assigned_fetch_audit", None)
         else:
@@ -2127,6 +2197,19 @@ class ScriptedProvider:
         return self.receipts.get(session_id)
 
 
+def _attempt_artifact_paths(provider_dir: Path, prompt_path: Path, trace_path: Path) -> dict[str, str]:
+    """The same captured-input contract applies to completed and failed calls."""
+    return {
+        "prompt": str(prompt_path), "schema": str(provider_dir / "schema.json"),
+        "command": str(provider_dir / "command.json"), "preflight": str(provider_dir / "preflight.json"),
+        "authorization": str(provider_dir / "authorization.json"),
+        "session_binding": str(provider_dir / "session-binding.json"),
+        "stdout": str(provider_dir / "stdout.json"), "stderr": str(provider_dir / "stderr.txt"),
+        "terminal": str(provider_dir / "terminal.json"), "trace": str(trace_path),
+        "receipt": str(provider_dir / "receipt.json"),
+    }
+
+
 class GrokCLIProvider:
     """Exact-model, trace-required Grok CLI provider.
 
@@ -2151,12 +2234,17 @@ class GrokCLIProvider:
         invocation_authorizer: Callable[[ProviderInvocation], Mapping[str, Any]] | None = None,
         team_board_path: str | Path | None = None,
         cancel_requested: Callable[[], bool] | None = None,
+        require_mcp_ready: bool = False,
+        operator_candidate: GrokCandidate | None = None,
     ) -> None:
         if requested_model != REQUESTED_MODEL:
             raise ProviderError(
                 "REQUESTED_MODEL_UNSUPPORTED", f"V1 requires exactly {REQUESTED_MODEL}"
             )
         self.executable = executable
+        self._operator_candidate = operator_candidate
+        if operator_candidate is not None:
+            self.executable = str(operator_candidate.executable)
         self.requested_model = requested_model
         self.cwd = cwd
         if timeout_seconds is not None and timeout_seconds <= 0:
@@ -2182,6 +2270,9 @@ class GrokCLIProvider:
         self._allow_unisolated_test_provider = allow_unisolated_test_provider
         self._invocation_authorizer = invocation_authorizer
         self._cancel_requested = cancel_requested
+        # Opt-in only: old sealed binary pins and historical receipts retain
+        # their contract. A candidate still must pass exact-byte isolation.
+        self.require_mcp_ready = require_mcp_ready or operator_candidate is not None
         if allow_unisolated_test_provider and (
             runner is subprocess.run or (catalog_runner is None or catalog_runner is subprocess.run)
         ):
@@ -2322,6 +2413,7 @@ class GrokCLIProvider:
         self, tool_contract: str = TOOL_CONTRACT_WEB
     ) -> GrokIsolationContext | None:
         with self._isolation_gate:
+            self._assert_operator_candidate()
             if self._isolation_context is not None:
                 prepared_env = self._isolation_context.child_env()
                 prepared_env.update(self._provider_env_controls(tool_contract))
@@ -2347,6 +2439,8 @@ class GrokCLIProvider:
                     executable=self.executable,
                     auth_path=Path(auth_value),
                     team_board_path=self.team_board_path,
+                    **({"binary_pin": self._operator_candidate.binary_pin}
+                       if self._operator_candidate is not None else {}),
                 )
             except GrokIsolationError as exc:
                 raise _provider_error_from_isolation(exc) from exc
@@ -2359,6 +2453,21 @@ class GrokCLIProvider:
             self.executable = str(self._isolation_context.executable)
             self.cwd = self._isolation_context.cwd
             return self._isolation_context
+
+    def _assert_operator_candidate(self) -> None:
+        candidate = self._operator_candidate
+        if candidate is None:
+            return
+        try:
+            candidate.assert_unchanged()
+        except GrokIsolationError as exc:
+            raise _provider_error_from_isolation(exc) from exc
+        context = self._isolation_context
+        if context is not None and (
+            context.executable != candidate.executable or context.binary_pin != candidate.binary_pin
+        ):
+            raise ProviderError("BLOCKED_PROVIDER_CANDIDATE_DRIFT",
+                                "The sealed Grok context differs from the operator candidate")
 
     @staticmethod
     def _provider_env_controls(
@@ -2428,6 +2537,8 @@ class GrokCLIProvider:
         catalog: bool = False,
         honor_cancel: bool = False,
     ) -> subprocess.CompletedProcess[str]:
+        if honor_cancel:
+            self._assert_operator_candidate()
         runner = self._catalog_runner if catalog else self._runner
         effective_timeout = timeout or self.timeout_seconds
         should_cancel = self._cancel_requested if honor_cancel else None
@@ -2561,6 +2672,8 @@ class GrokCLIProvider:
             # exactly as given (grok --help, 2026-08-27).
             "--verbatim",
         ]
+        if self.require_mcp_ready:
+            command.extend(["--require-mcp-ready", "--mcp-ready-timeout-secs", "120"])
         if invocation.tool_contract == TOOL_CONTRACT_NONE:
             # Grok documents --tools as the allow-list of built-ins. The frozen
             # corpus contract is defined by having no tools at all, so naming an
@@ -2751,6 +2864,7 @@ class GrokCLIProvider:
         # or mismatched stage token therefore blocks before even local Grok
         # preflight subprocesses, and necessarily before provider inference.
         authorization = self._authorize_invocation(invocation)
+        self._assert_operator_candidate()
         trace_parent = invocation.trace_dir
         temporary: tempfile.TemporaryDirectory[str] | None = None
         if trace_parent is None:
@@ -2880,6 +2994,7 @@ class GrokCLIProvider:
         stdout_bytes = b""
         stderr_bytes = b""
         envelope: Mapping[str, Any] | None = None
+        mcp_readiness: dict[str, Any] | None = None
 
         def persist_identity() -> None:
             self._persist_invocation_artifacts(
@@ -2930,6 +3045,22 @@ class GrokCLIProvider:
                 "stderr_sha256": _sha256_bytes(stderr_bytes),
                 "finished_at": _utc_now(),
             }
+            if self.require_mcp_ready:
+                readiness = validate_mcp_readiness(
+                    _iter_json_values(completed.stdout or ""),
+                    session_id=invocation.session_id,
+                    expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,),
+                    require_error=True,
+                )
+                if readiness is not None:
+                    terminal.update(state="mcp_not_ready", mcp_readiness=readiness)
+                    _write_once(provider_dir / "terminal.json", _canonical_bytes(terminal))
+                    raise ProviderError(
+                        readiness["code"],
+                        "Configured MCP infrastructure was not ready before the model prompt",
+                        ambiguous=False,
+                        details={"mcp_readiness": readiness},
+                    )
             _write_once(provider_dir / "terminal.json", _canonical_bytes(terminal))
             too_large = _provider_prompt_too_large_error(
                 completed.stderr or completed.stdout or ""
@@ -3018,7 +3149,29 @@ class GrokCLIProvider:
             if stop:
                 cli_stop_reasons.append(stop)
             invocation_usages.append(_usage_from_terminal_output(completed.stdout or ""))
-            if _envelope_is_retryable_cancellation(envelope) and call_index == 1:
+            if self.require_mcp_ready:
+                mcp_readiness = validate_mcp_readiness(
+                    _iter_json_values(completed.stdout or ""),
+                    session_id=invocation.session_id,
+                    expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,),
+                )
+                if mcp_readiness is None:
+                    persist_identity()
+                    usage = _combine_invocation_usages(invocation_usages)
+                    _write_once(provider_dir / "terminal.json", _canonical_bytes({
+                        "state": "mcp_readiness_unverified", "code": "MCP_READY_UNVERIFIED",
+                        "usage": usage, "finished_at": _utc_now(),
+                        "stdout_sha256": _sha256_bytes(stdout_bytes),
+                        "stderr_sha256": _sha256_bytes(stderr_bytes),
+                    }))
+                    raise ProviderError(
+                        "MCP_READY_UNVERIFIED", "Native pre-prompt readiness proof is absent or invalid",
+                        ambiguous=True,
+                        details={"usage": usage, "total_tokens": usage["total_tokens"],
+                                 "usage_missing_reason": usage["missing_reason"]},
+                    )
+            if (_envelope_is_retryable_cancellation(envelope) and call_index == 1
+                and not self.require_mcp_ready):
                 self._persist_invocation_artifacts(
                     provider_dir,
                     invocation=invocation,
@@ -3149,6 +3302,13 @@ class GrokCLIProvider:
         trace_bytes = trace_path.read_bytes()
         trace_documents = _read_trace_documents(trace_bytes, envelope=self.resource_envelope)
         _require_session_binding(trace_documents, invocation.session_id)
+        mcp_history_audit = (
+            read_native_mcp_audit(
+                trace_bytes, session_id=invocation.session_id, readiness=mcp_readiness,
+                prompt=prompt_path.read_text(encoding="utf-8"),
+                expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,), envelope=self.resource_envelope,
+            ) if mcp_readiness is not None else None
+        )
         observed_backend_model = _resolved_model_from_trace(trace_documents)
         _require_model_mapping(
             self.requested_model,
@@ -3203,23 +3363,93 @@ class GrokCLIProvider:
                 "TRACE_TOOL_POLICY_VIOLATION",
                 "NONE trace must contain no tool receipts",
             )
+        def retain_mcp_failure(exc: ProviderError, code: str, state: str) -> ProviderError:
+            """Seal a completed physical call, including actual usage, before recovery."""
+            usage = _combine_invocation_usages(invocation_usages)
+            if not usage["observed"] and len(invocation_usages) == 1:
+                trace_usage = _usage_from_trace(trace_documents)
+                if trace_usage["observed"]:
+                    usage = trace_usage
+            terminal = {
+                "state": state, "code": code,
+                "mcp_readiness": mcp_readiness, "mcp_history_audit": mcp_history_audit,
+                "usage": usage, "finished_at": _utc_now(),
+            }
+            terminal_bytes = _canonical_bytes(terminal)
+            _write_once(provider_dir / "terminal.json", terminal_bytes)
+            retained_prompt = prompt_path.read_bytes()
+            receipt = ProviderReceipt(
+                provider="grok-cli", requested_model=self.requested_model,
+                expected_backend_model=self.expected_backend_model, resolved_model=self.requested_model,
+                observed_backend_model=observed_backend_model, session_id=invocation.session_id,
+                attempt_id=invocation.attempt_id, started_at=started, finished_at=terminal["finished_at"],
+                exit_code=completed.returncode, prompt_sha256=_sha256_bytes(retained_prompt),
+                prompt_bytes=len(retained_prompt), schema_sha256=_sha256_bytes(_canonical_bytes(WORKER_OUTPUT_SCHEMA)),
+                command_sha256=_sha256_bytes(_canonical_bytes(_redacted_command(command))),
+                tool_names=tool_names, tool_receipts=tool_receipts,
+                trace_sha256=_sha256_bytes(trace_bytes), preflight_sha256=str(preflight["sha256"]),
+                tool_contract=invocation.tool_contract, frozen_corpus_sha256=invocation.frozen_corpus_sha256,
+                frozen_corpus_payload_sha256=invocation.frozen_corpus_payload_sha256,
+                campaign_id=authorization.get("campaign_id"), authorization_sha256=authorization.get("authorization_sha256"),
+                campaign_stage_id=authorization.get("stage_id"),
+                authorization_grant_sha256=authorization.get("authorization_grant_sha256"),
+                duration_ms=max(0, (time.monotonic_ns() - monotonic_started) // 1_000_000),
+                input_tokens=usage["input_tokens"], output_tokens=usage["output_tokens"],
+                total_tokens=usage["total_tokens"], cost=usage["cost"], usage_missing_reason=usage["missing_reason"],
+                watchdog_timeout_seconds=self.timeout_seconds, termination_reason=state,
+                provider_call_count=max(1, len(invocation_usages)),
+                stdout_sha256=_sha256_bytes(stdout_bytes), stderr_sha256=_sha256_bytes(stderr_bytes),
+                terminal_sha256=_sha256_bytes(terminal_bytes), trace_path=str(trace_path),
+                physical_attempt_slug=attempt_slug,
+                provider_artifact_paths=_attempt_artifact_paths(provider_dir, prompt_path, trace_path),
+                mcp_readiness=mcp_readiness, mcp_history_audit=mcp_history_audit,
+                operator_candidate_sha256=(self._operator_candidate.manifest_sha256
+                                           if self._operator_candidate is not None else None),
+            )
+            _write_once(provider_dir / "receipt.json", _canonical_bytes(receipt.to_dict()))
+            details = {**dict(exc.details or {}), "mcp_readiness": mcp_readiness,
+                       "mcp_history_audit": mcp_history_audit, "total_tokens": usage["total_tokens"],
+                       "usage_missing_reason": usage["missing_reason"], "usage": usage,
+                       "receipt": receipt.to_dict()}
+            return ProviderError(code, exc.message, ambiguous=False, details=details)
+
+        salvage_notes: list[dict[str, Any]] = []
+        salvaged_output = None
         if _envelope_is_retryable_cancellation(envelope):
             structured_error = _cli_structured_output_error(envelope)
-            raise _worker_cancelled_error(
-                envelope,
-                retried=attempt_retried,
-                usage=_combine_invocation_usages(invocation_usages),
-                code=(
-                    "STRUCTURED_OUTPUT_ERROR"
-                    if structured_error
-                    else "WORKER_CANCELLED"
-                ),
-                tool_receipts=tool_receipts if structured_error else None,
+            # The strict mode never repeats a provider command before the native
+            # history audit. A recoverable schema payload still uses the existing
+            # parser/salvage rules and keeps its exact bytes and diagnostic.
+            if self.require_mcp_ready and structured_error:
+                try:
+                    salvaged_output = WorkerOutput.from_mapping(
+                        _parse_worker_output(completed.stdout, salvage_notes=salvage_notes)
+                    )
+                except ProviderError:
+                    pass
+            if salvaged_output is None:
+                error = _worker_cancelled_error(
+                    envelope, retried=attempt_retried,
+                    usage=_combine_invocation_usages(invocation_usages),
+                    code="STRUCTURED_OUTPUT_ERROR" if structured_error else "WORKER_CANCELLED",
+                    tool_receipts=tool_receipts if structured_error else None,
+                )
+                if self.require_mcp_ready:
+                    raise retain_mcp_failure(error, error.code, "provider_cancelled")
+                raise error
+        try:
+            output = salvaged_output or WorkerOutput.from_mapping(
+                _parse_worker_output(completed.stdout, salvage_notes=salvage_notes)
             )
-        salvage_notes: list[dict[str, Any]] = []
-        output = WorkerOutput.from_mapping(
-            _parse_worker_output(completed.stdout, salvage_notes=salvage_notes)
-        )
+        except ProviderError as exc:
+            if exc.code != "WORKER_OUTPUT_MISSING" or mcp_history_audit is None or tool_receipts:
+                raise
+            code = (
+                "MCP_CONNECTING_DURING_ATTEMPT" if mcp_history_audit["state"] == "connecting"
+                else "MCP_HISTORY_UNVERIFIED" if mcp_history_audit["state"] == "unverified"
+                else exc.code
+            )
+            raise retain_mcp_failure(exc, code, "worker_output_missing") from exc
         trace_artifacts = tuple(
             _artifacts_from_trace(
                 trace_documents,
@@ -3335,6 +3565,8 @@ class GrokCLIProvider:
             "trace_sha256": _sha256_bytes(trace_bytes),
             "finished_at": finished,
         }
+        if mcp_readiness is not None:
+            terminal_document.update(mcp_readiness=mcp_readiness, mcp_history_audit=mcp_history_audit)
         terminal_bytes = _canonical_bytes(terminal_document)
         _write_once(provider_dir / "terminal.json", terminal_bytes)
         num_turns = _num_turns_from_documents(
@@ -3382,19 +3614,7 @@ class GrokCLIProvider:
             terminal_sha256=_sha256_bytes(terminal_bytes),
             trace_path=str(trace_path),
             physical_attempt_slug=attempt_slug,
-            provider_artifact_paths={
-                "prompt": str(prompt_path),
-                "schema": str(provider_dir / "schema.json"),
-                "command": str(provider_dir / "command.json"),
-                "preflight": str(provider_dir / "preflight.json"),
-                "authorization": str(provider_dir / "authorization.json"),
-                "session_binding": str(provider_dir / "session-binding.json"),
-                "stdout": str(provider_dir / "stdout.json"),
-                "stderr": str(provider_dir / "stderr.txt"),
-                "terminal": str(provider_dir / "terminal.json"),
-                "trace": str(trace_path),
-                "receipt": str(provider_dir / "receipt.json"),
-            },
+            provider_artifact_paths=_attempt_artifact_paths(provider_dir, prompt_path, trace_path),
             num_turns=num_turns,
             capability_probe_retried=self._capability_probe_retried,
             attempt_retried=attempt_retried,
@@ -3402,6 +3622,11 @@ class GrokCLIProvider:
             cli_stop_reasons=tuple(cli_stop_reasons),
             output_salvage=salvage_notes[-1] if salvage_notes else None,
             assigned_fetch_audit=assigned_fetch_audit,
+            mcp_readiness=mcp_readiness,
+            mcp_history_audit=mcp_history_audit,
+            provider_call_count=(max(1, len(invocation_usages)) if self.require_mcp_ready else 1),
+            operator_candidate_sha256=(self._operator_candidate.manifest_sha256
+                                       if self._operator_candidate is not None else None),
         )
         _write_once(provider_dir / "receipt.json", _canonical_bytes(receipt.to_dict()))
         # A caller-supplied trace directory preserves the export.  Temporary
@@ -3496,6 +3721,21 @@ class GrokCLIProvider:
             expected=self.expected_backend_model,
         )
         provider_dir = trace_path.parent
+        retained_candidate_sha256 = None
+        preflight = None
+        retained_preflight_path = provider_dir / "preflight.json"
+        if retained_preflight_path.is_file():
+            try:
+                retained_preflight = json.loads(retained_preflight_path.read_text(encoding="utf-8"))
+                verify_grok_provider_preflight_receipt(retained_preflight)
+            except (OSError, ValueError, TypeError, ProviderError) as exc:
+                raise ProviderError("PROVIDER_ARCHIVE_INVALID", "retained provider preflight is invalid") from exc
+            retained_candidate = retained_preflight.get("operator_candidate")
+            if retained_candidate is not None:
+                if self._operator_candidate is not None and retained_candidate != self._operator_candidate.snapshot():
+                    raise ProviderError("BLOCKED_PROVIDER_CANDIDATE_DRIFT", "retained candidate differs from the selected runtime")
+                retained_candidate_sha256 = retained_candidate["manifest_sha256"]
+            preflight = retained_preflight
         binding = binding_by_dir.get(provider_dir, {})
         tool_contract = str(binding.get("tool_contract", TOOL_CONTRACT_WEB))
         if tool_contract not in TOOL_CONTRACTS:
@@ -3606,7 +3846,7 @@ class GrokCLIProvider:
                     "PROVIDER_ARCHIVE_INVALID", "TEAM grant lacks its native TEAM isolation capture"
                 )
             _require_session_binding(documents, session_id)
-        else:
+        elif preflight is None:
             preflight = self.preflight()
         tools = tuple(
             sorted(
@@ -3713,6 +3953,20 @@ class GrokCLIProvider:
                     terminal = parsed_terminal
             except (OSError, json.JSONDecodeError):
                 terminal = {}
+        retained_mcp_readiness = None
+        retained_mcp_audit = None
+        if self.require_mcp_ready and stdout_path.is_file():
+            retained_mcp_readiness = validate_mcp_readiness(
+                _iter_json_values(stdout_path.read_text(encoding="utf-8")), session_id=session_id,
+                expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,),
+            )
+            prompt_path = provider_dir / "prompt.md"
+            if retained_mcp_readiness is not None and prompt_path.is_file():
+                retained_mcp_audit = read_native_mcp_audit(
+                    raw_trace, session_id=session_id, readiness=retained_mcp_readiness,
+                    prompt=prompt_path.read_text(encoding="utf-8"),
+                    expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,), envelope=self.resource_envelope,
+                )
         trace_usage = _usage_from_trace(documents)
         terminal_usage = terminal.get("usage")
         usage = (
@@ -3731,6 +3985,7 @@ class GrokCLIProvider:
             ("reconciliation", provider_dir / "reconciliation.json"),
             ("authorization", authorization_path),
             ("session_binding", provider_dir / "session-binding.json"),
+            ("preflight", retained_preflight_path),
         ):
             if path.is_file():
                 paths[name] = str(path)
@@ -3793,6 +4048,9 @@ class GrokCLIProvider:
                     terminal,
                 ]
             ),
+            mcp_readiness=retained_mcp_readiness,
+            mcp_history_audit=retained_mcp_audit,
+            operator_candidate_sha256=retained_candidate_sha256,
         )
 
     def _preflight_grok_home(self) -> str | None:
@@ -3891,6 +4149,7 @@ class GrokCLIProvider:
     def preflight(self) -> dict[str, Any]:
         """Verify model and native web capability before paid/live invocation."""
 
+        self._assert_operator_candidate()
         if self._preflight is not None:
             return deepcopy(self._preflight)
         with self._isolation_gate:
@@ -3999,6 +4258,16 @@ class GrokCLIProvider:
                 exc.code, exc.message, captures, details=exc.details, cause=exc
             )
             raise
+        if self.require_mcp_ready:
+            help_text, _ = _strip_ansi_csi(_joined_help_output(
+                capability_completed.stdout or "", capability_completed.stderr or "",
+            ))
+            if any(help_text.count(literal) != 1 for literal in MCP_HELP_MARKERS):
+                self._raise_with_preflight_evidence(
+                    "BLOCKED_MCP_READINESS_CAPABILITY",
+                    "Pinned Grok lacks the required native MCP readiness flags",
+                    captures,
+                )
         if context is not None:
             # ``models`` and ``--help`` also pass through Grok's process init.
             # Re-run the complete local isolation inventory after both probes
@@ -4056,6 +4325,14 @@ class GrokCLIProvider:
                 "sealed_grok_isolation.v1" if isolation is not None else "injected_test_runner"
             ),
         }
+        if self.require_mcp_ready:
+            document["mcp_readiness_capability"] = {
+                "schema_version": "mcp-readiness-capability.v1", "timeout_ms": 120000,
+                "required_servers": [PAPER_SEARCH_MCP_SERVER_NAME],
+                "help_markers": list(MCP_HELP_MARKERS),
+            }
+        if self._operator_candidate is not None:
+            document["operator_candidate"] = self._operator_candidate.snapshot()
         document["sha256"] = _sha256_bytes(_canonical_bytes(document))
         verify_grok_provider_preflight_receipt(document)
         self._preflight = document
@@ -4431,6 +4708,10 @@ def verify_grok_provider_preflight_receipt(value: Mapping[str, Any]) -> None:
         "isolation_sha256",
         "execution_environment",
     }
+    if "mcp_readiness_capability" in document:
+        required.add("mcp_readiness_capability")
+    if "operator_candidate" in document:
+        required.add("operator_candidate")
     if (
         set(document) != required
         or document.get("schema_version") != "grok-provider-preflight.v2"
@@ -4488,6 +4769,43 @@ def verify_grok_provider_preflight_receipt(value: Mapping[str, Any]) -> None:
         document.get("capability_probe", {}),
         expected_binary_sha256=expected_binary_sha256,
     )
+    if "mcp_readiness_capability" in document:
+        expected = {
+            "schema_version": "mcp-readiness-capability.v1", "timeout_ms": 120000,
+            "required_servers": [PAPER_SEARCH_MCP_SERVER_NAME], "help_markers": list(MCP_HELP_MARKERS),
+        }
+        probe = document["capability_probe"]
+        text, _ = _strip_ansi_csi(_joined_help_output(probe["stdout"], probe["stderr"]))
+        if document["mcp_readiness_capability"] != expected or any(
+            text.count(literal) != 1 for literal in MCP_HELP_MARKERS
+        ):
+            raise ProviderError("BLOCKED_MCP_READINESS_CAPABILITY", "MCP readiness capability seal is invalid")
+    if "operator_candidate" in document:
+        candidate = document["operator_candidate"]
+        valid = isinstance(candidate, Mapping) and set(candidate) == {
+            "schema_version", "manifest_path", "manifest_sha256", "executable", "binary_pin", "require_mcp_ready",
+        }
+        if valid:
+            try:
+                pin = candidate["binary_pin"]
+                if not isinstance(pin, Mapping) or not all(isinstance(part, str) for part in pin.values()):
+                    raise ValueError("invalid operator binary pin")
+                parsed_pin = GrokBinaryPin(**pin)
+                valid = (candidate["schema_version"] == "grok-candidate-binding.v1"
+                         and candidate["require_mcp_ready"] is True
+                         and re.fullmatch(r"[a-f0-9]{64}", str(candidate["manifest_sha256"])) is not None
+                         and any(parser(str(candidate["manifest_path"])).is_absolute()
+                                 for parser in (PurePosixPath, PureWindowsPath))
+                         and document["capability_probe"]["command"][0] == candidate["executable"]
+                         and "mcp_readiness_capability" in document
+                         and (expected_binary_sha256 is None or expected_binary_sha256 == parsed_pin.sha256))
+                if expected_binary_sha256 is not None:
+                    valid = valid and all(document["isolation"]["binary"].get(key) == pin[key]
+                                          for key in ("version", "build", "channel", "sha256"))
+            except (TypeError, ValueError, AttributeError):
+                valid = False
+        if not valid:
+            raise ProviderError("BLOCKED_PROVIDER_CANDIDATE", "Operator candidate preflight binding is invalid")
 
 
 def _require_model_mapping(
@@ -4705,7 +5023,9 @@ def _empty_end_turn_execute_now_prompt(invocation: ProviderInvocation) -> str | 
     if instruction.startswith(CONCRETE_TOOL_RETRY_PREFIXES):
         return instruction if instruction.endswith("\n") else instruction + "\n"
     if invocation.tool_contract == TOOL_CONTRACT_WEB:
-        return EMPTY_END_TURN_EXECUTE_NOW_WEB
+        instruction = _plan_first_action(invocation)
+        return (instruction + " Execute now in this session, then continue the mission and emit JSON.\n"
+                if instruction else EMPTY_END_TURN_EXECUTE_NOW_WEB)
     if invocation.tool_contract == TOOL_CONTRACT_ASSIGNED:
         return EMPTY_END_TURN_EXECUTE_NOW_ASSIGNED
     return None
@@ -4957,6 +5277,7 @@ def _fit_incomplete_retry_prompt(
                     candidate[name] = []
                 branch = payload["branch"]
                 claim_ids = {row["claim_id"] for row in candidate["known_claims"]}
+                claim_ids.update(invocation.target_claim_text_sha256 or {})
                 if branch.get("root_claim_id"):
                     claim_ids.add(branch["root_claim_id"])
                 source_ids = {row["source_id"] for row in candidate["known_sources"]}
@@ -5053,6 +5374,8 @@ def _close_prompt_ledger(
     sources = [row for row in sources if row.get("source_id") in source_ids]
     payload["known_sources"] = sources
     payload["known_claims"] = claims
+    if "known_evidence" in payload:
+        payload["known_evidence"] = [dict(row) for row in evidence if row.get("claim_id") in claim_ids]
     payload["current_dispositions"] = [
         row for row in payload["current_dispositions"] if row.get("claim_id") in claim_ids
     ]
@@ -5066,7 +5389,8 @@ def _scope_lens_prompt_ledger(
     branch = invocation.branch
     proposal = bool(branch.get("proposed_by"))
     repair = invocation.incomplete_retry and invocation.contract_retry_code == "SOURCE_PARENT_MISSING"
-    if not proposal and not repair:
+    host = invocation.phase_purpose == "web_followup"
+    if not proposal and not repair and not host:
         return
     branch_id = str(branch.get("branch_id") or "")
     lens_id = str(branch.get("parent_branch_id") or branch_id) if proposal else branch_id
@@ -5076,6 +5400,8 @@ def _scope_lens_prompt_ledger(
         row["claim_id"] for row in payload["known_claims"]
         if row.get("claim_id") and row.get("owner_branch_id") in owners
     }
+    if host:
+        claim_ids = set(invocation.target_claim_text_sha256 or {})
     if branch.get("root_claim_id"):
         claim_ids.add(branch["root_claim_id"])
     source_ids = {
@@ -5090,7 +5416,7 @@ def _scope_lens_prompt_ledger(
     payload["request"] = _prompt_request(invocation.request, sources)
     payload["prompt_scope"] = {
         "lens_branch_id": lens_id,
-        "reason": "branch_proposal" if proposal else "source_parent_repair",
+        "reason": "web_followup" if host else "branch_proposal" if proposal else "source_parent_repair",
         "before_counts": before,
         "after_counts": _carried_counts(payload),
     }
@@ -5128,7 +5454,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
     if execute_now is not None:
         return execute_now
     fresh = str(invocation.retry_instruction or "")
-    fresh_session = invocation.incomplete_retry and fresh.startswith(FRESH_SESSION_TOOL_PREFIX)
+    fresh_session = invocation.incomplete_retry and fresh.startswith(FRESH_SESSION_TOOL_PREFIXES)
     payload = {
         "request": _prompt_request(invocation.request, invocation.known_sources),
         "branch": _prompt_branch(invocation.branch),
@@ -5146,6 +5472,10 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             for binding in invocation.research_inputs
         ],
     }
+    if invocation.phase_purpose == "web_followup":
+        payload["phase_purpose"] = "web_followup"
+        payload["target_claim_text_sha256"] = dict(invocation.target_claim_text_sha256 or {})
+        payload["known_evidence"] = [deepcopy(dict(row)) for row in invocation.known_evidence]
     if fresh_session and invocation.specialist_method is not None:
         # The failed method remains bypassed (#184). A copied mission that
         # explicitly declares PLAN ONLY must not restore that failed strategy;
@@ -5178,7 +5508,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
         # immutable profile hash.  Provenance, qualification metrics, persona,
         # and tool instructions stay outside the model prompt. WEB overlays the
         # sealed "WebSearch and WebFetch only" limit so Grok is not told to
-        # skip X after ADR-0028 opened it.
+        # skip native X discovery (issue #268).
         method = deepcopy(dict(invocation.specialist_method))
         if invocation.tool_contract == TOOL_CONTRACT_WEB:
             allowed = invocation.allowed_native_tools
@@ -5186,6 +5516,10 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
                 method = _web_v2_method_overlay(method)
             else:
                 method = _web_without_x_overlay(method)
+            plan_instruction = _plan_first_action(invocation)
+            if plan_instruction:
+                method["limits"] = [item for item in method.get("limits", []) if item != _WEB_V2_TOOL_LIMIT] + [plan_instruction]
+                method["method_checklist"] = [plan_instruction, *method.get("method_checklist", [])]
         payload["specialist_method"] = {
             "profile_content_sha256": invocation.specialist_method_sha256,
             "method": method,
@@ -5294,7 +5628,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
     changed_empty_retry = (invocation.retry_instruction or "").startswith(
         (
             *CONCRETE_TOOL_RETRY_PREFIXES,
-            FRESH_SESSION_TOOL_PREFIX,
+            *FRESH_SESSION_TOOL_PREFIXES,
             "Engine seed for this retry:",
             EMIT_FROM_RETRIEVED_PROMPT_PREFIX,
             "Reassigned mission:",
@@ -5360,7 +5694,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
         invocation.retry_instruction or ""
     ).startswith(EMIT_FROM_RETRIEVED_PROMPT_PREFIX):
         return _fit_emit_from_retrieved_prompt(prefix_lines, payload, tail)
-    if invocation.incomplete_retry or invocation.branch.get("proposed_by"):
+    if invocation.incomplete_retry or invocation.branch.get("proposed_by") or invocation.phase_purpose == "web_followup":
         return _fit_incomplete_retry_prompt(prefix_lines, payload, tail, invocation=invocation)
     return _render_worker_prompt(prefix_lines, payload, tail)
 
@@ -5371,6 +5705,9 @@ _WEB_ONLY_TOOL_LIMIT = (
 
 
 def _first_action_instruction(invocation: "ProviderInvocation") -> str:
+    instruction = _plan_first_action(invocation)
+    if instruction:
+        return instruction
     if invocation.allowed_native_tools is None:
         return (
             "Your first action must be a WebSearch, WebFetch, XSearch, or paper-search-mcp call."
@@ -5389,6 +5726,33 @@ def _first_action_instruction(invocation: "ProviderInvocation") -> str:
     else:
         listed = ", ".join(names[:-1]) + f", or {names[-1]}"
     return f"Your first action must be a {listed} call."
+
+
+def _invocation_search_plan(invocation: "ProviderInvocation") -> Mapping[str, Any]:
+    from .search_plan import member_plan
+    member_id = invocation.member_id or str(invocation.branch.get("branch_id") or "").removeprefix("branch:roster:")
+    resolved = member_plan(invocation.request, member_id=member_id,
+        tool_contract=invocation.tool_contract, allowed=invocation.allowed_native_tools,
+        phase=invocation.phase_purpose)
+    if invocation.frozen_corpus is not None:
+        resolved["reason"] = "frozen_corpus"
+    if invocation.resolved_search_plan is not None and dict(invocation.resolved_search_plan) != resolved:
+        raise IntakeError("provider invocation differs from the sealed search plan", code="SEARCH_PLAN_RESOLUTION_MISMATCH")
+    return resolved
+
+
+def _plan_first_action(invocation: "ProviderInvocation") -> str | None:
+    from .search_plan import first_action
+    if invocation.phase_purpose == "web_followup":
+        tool = "WebSearch" if "WebSearch" in (invocation.allowed_native_tools or ()) else "WebFetch"
+        return ("Host web-follow-up phase: verify every whitelisted claim on primary web material. "
+                "Discovery/X obligations do not apply. Use a unique claim_id per evidence row, "
+                "set parent_claim_id to the exact target ID, repeat the exact target text, "
+                "and cite one exact retained quote supporting or contradicting it. "
+                "Keep every distinct quote/relation in its own row, or return an explicit gap for each target. "
+                "Do not propose branches or use XSearch. "
+                + first_action({"effective": "web_first", "plan_required_tools": [tool]}))
+    return first_action(_invocation_search_plan(invocation))
 
 
 def _web_without_x_overlay(method: Mapping[str, Any]) -> dict[str, Any]:
@@ -6963,6 +7327,10 @@ def _tool_receipts_from_trace(
                 )
             if tool_name:
                 current["tool_name"] = tool_name
+            # This recursive walk also visits untrusted tool results. Generic
+            # sequence/turn fields, even on a matching call ID, are not native
+            # assistant coordinates. No inspected CLI format proves them yet;
+            # retain raw traces but leave normalized order unobservable.
             if arguments not in ({}, None):
                 digest = _sha256_bytes(_canonical_bytes(arguments))
                 if current["arguments_sha256"] not in {None, digest}:

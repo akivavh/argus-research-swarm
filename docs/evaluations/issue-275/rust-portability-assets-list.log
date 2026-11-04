@@ -1,0 +1,5 @@
+session::helpers::session_compact::retain_session_asset_files_tests::keeps_only_regular_files_inside_the_assets_dir: test
+session::helpers::session_compact::retain_session_asset_files_tests::keeps_the_newest_assets_up_to_the_cap: test
+session::helpers::session_compact::retain_session_asset_files_tests::newer_junk_does_not_consume_the_cap: test
+
+3 tests, 0 benchmarks

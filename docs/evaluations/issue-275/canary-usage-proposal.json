@@ -1,0 +1,32 @@
+{
+  "source": {
+    "run_id": "rs_01M57SQZCF9KSF532SGSKE6Q6M",
+    "catalog_anchored_seal_sha256": "5f430881b17219b6a320bc144452092f295b2efcb5d71cedd1429319c639149e",
+    "receipt_sha256": "d926556e5ea0529b38dbcbc24730b61a16dac6822df63a1cc4c87db80a204da0",
+    "provider_receipts": 69,
+    "all_metered": true,
+    "width": 40,
+    "total_tokens": 36573446
+  },
+  "estimate": {
+    "mode": "PANEL",
+    "member_count": 20,
+    "nearest_width": 40,
+    "per_lens": {
+      "n": 1,
+      "min": 914336,
+      "median": 914336,
+      "max": 914336
+    },
+    "projected_total": 19201056,
+    "retry_allowance": 914336,
+    "ceiling": 20000000,
+    "exceeds_ceiling": false,
+    "history": "sealed"
+  },
+  "limits": [
+    "Different question, engine revision and isolated CLI build: a planning estimate, not a controlled cost prediction.",
+    "No conversion from tokens to money or weekly credit percentage is available here.",
+    "Runtime token cutoff prevents subsequent dispatch; in-flight calls can overshoot the stated token ceiling."
+  ]
+}

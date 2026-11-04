@@ -1,0 +1,90 @@
+{
+  "schema_version": "issue-275-acp-control.v1",
+  "source_kind": "retained local tool execution; selected records only; not rerun",
+  "interpretation": "Both controls initialize/authenticate and create a native session. Neither sends session/prompt. The negative 2-second bound belongs to the client, not the native handshake timeout.",
+  "records": {
+    "positive": {
+      "input_sha256": "7b02439c3a75c9e95aa796aa0e2e7ee64de526bd9fd16f8c86e675b06528ca9d",
+      "rpc_methods": [
+        "initialize",
+        "authenticate",
+        "session/new"
+      ],
+      "source_input_line": 919,
+      "observed_at": "2026-11-02T18:45:39.019Z",
+      "source_output_line": 922,
+      "output_sha256": "90cc340eba98b5a0d0becff6f1eff937f7be4d094153b62d762b51957f008a5a",
+      "tool_chunk_id": "ee5957",
+      "exit_code": 0,
+      "native_result": {
+        "binary_version": "1.0.46",
+        "binary_build": "2765805b9442",
+        "binary_sha_matches_pin": true,
+        "no_prompt_sent": true,
+        "session_id_preserved": true,
+        "slow_started": true,
+        "slow_serving": true,
+        "notification_methods": [
+          "_x.ai/announcements/update",
+          "_x.ai/mcp/init_progress",
+          "_x.ai/mcp/server_status",
+          "_x.ai/mcp/servers_updated",
+          "_x.ai/mcp_initialized",
+          "_x.ai/models/update",
+          "_x.ai/session/setup",
+          "_x.ai/session_notification",
+          "_x.ai/settings/update",
+          "session/update"
+        ],
+        "session_update_kinds": [
+          "available_commands_update"
+        ],
+        "stderr_lines": 0,
+        "status": "ready",
+        "native_method": "_x.ai/mcp/server_status",
+        "elapsed_seconds": 5.328,
+        "event_metadata": {
+          "name": "argus-slow-probe",
+          "status": "ready",
+          "reason": "initialized",
+          "source": "local"
+        }
+      }
+    },
+    "negative": {
+      "input_sha256": "666489a889096811964cd0244001a7aba5b57d7d247a2ca822151f8df563f97b",
+      "rpc_methods": [
+        "initialize",
+        "authenticate",
+        "session/new"
+      ],
+      "source_input_line": 1152,
+      "observed_at": "2026-11-02T19:00:56.290Z",
+      "source_output_line": 1155,
+      "output_sha256": "e76e2010bf85c81a113e9a6f9e9f196adb402e850e9c306d2fceb55ef50921ad",
+      "tool_chunk_id": "50186d",
+      "exit_code": 0,
+      "native_result": {
+        "no_prompt_sent": true,
+        "session_id_preserved": true,
+        "startup_timeout_bound_seconds": 2,
+        "elapsed_seconds": 2.156,
+        "slow_started": true,
+        "slow_serving": false,
+        "ready_observed": false,
+        "server_events": [],
+        "notification_methods": [
+          "_x.ai/announcements/update",
+          "_x.ai/mcp/init_progress",
+          "_x.ai/mcp/servers_updated",
+          "_x.ai/models/update",
+          "_x.ai/session/setup",
+          "_x.ai/session_notification",
+          "_x.ai/settings/update",
+          "session/update"
+        ],
+        "stderr_lines": 0
+      }
+    }
+  }
+}

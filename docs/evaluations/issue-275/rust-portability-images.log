@@ -1,0 +1,9 @@
+
+running 4 tests
+test session::acp_session::tool_layer_images_bridge_tests::handle_bridge_tool_success_replacement_drops_images_and_keeps_reminders ... ok
+test session::acp_session::tool_layer_images_bridge_tests::handle_bridge_tool_success_multimodal_mcp_image_deferred_followup ... ok
+test session::acp_session::tool_layer_images_bridge_tests::post_tool_use_replacement_reaches_model_original_stays_on_record ... ok
+test session::acp_session::tool_layer_images_bridge_tests::post_tool_use_rejection_downgrades_only_the_producing_run ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 6931 filtered out; finished in 7.51s
+

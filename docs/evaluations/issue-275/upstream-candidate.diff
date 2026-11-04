@@ -1,0 +1,1082 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index d3aa3f7..d923f63 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3425,9 +3425,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "find-msvc-tools"
+-version = "0.1.13"
++version = "0.1.14"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ef25905e51abafe4dcea6c15fec58c57b601cdbd0ee53d22ea1d3016c587d39b"
++checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
+ 
+ [[package]]
+ name = "findshlibs"
+diff --git a/crates/build/xai-proto-build/src/lib.rs b/crates/build/xai-proto-build/src/lib.rs
+index 60fbc0a..1a2905c 100644
+--- a/crates/build/xai-proto-build/src/lib.rs
++++ b/crates/build/xai-proto-build/src/lib.rs
+@@ -153,9 +153,15 @@ impl XaiProtoBuilder {
+         // Can only process one input file when using --dependency_out=FILE.
+         for proto in protos {
+             let mut command = Command::new(protoc.unwrap_or(Path::new("protoc")));
++            let dependency_dir = tempfile::TempDir::new()?;
++            let dependency_path = dependency_dir.path().join("dependencies.d");
++            let descriptor_path = dependency_dir.path().join("descriptor.pbbin");
+             command
+-                .arg("--dependency_out=/dev/stdout")
+-                .arg("--descriptor_set_out=/dev/null");
++                .arg(format!("--dependency_out={}", dependency_path.display()))
++                .arg(format!(
++                    "--descriptor_set_out={}",
++                    descriptor_path.display()
++                ));
+ 
+             // Add protoc's well-known types include directory first (if found).
+             // This is needed for Bazel sandboxed builds where protoc and its
+@@ -181,14 +187,14 @@ impl XaiProtoBuilder {
+                 return Err(anyhow::anyhow!("protoc command failed"));
+             }
+ 
+-            let output =
+-                String::from_utf8(output.stdout).context("protoc command output not UTF-8")?;
++            let output = fs::read_to_string(&dependency_path)
++                .context("protoc dependency output not UTF-8")?;
+ 
+             let mut lines = output.lines();
+             let first_line = lines.next().context("protoc command output is empty")?;
+-            let prefix = "/dev/null:";
+-            let rem = first_line.strip_prefix(prefix).with_context(|| {
+-                format!("protoc command output must start with /dev/null: {output:?}")
++            // Match the makefile target delimiter, not a Windows drive colon.
++            let (_, rem) = first_line.split_once(": ").with_context(|| {
++                format!("protoc dependency output is missing its target: {output:?}")
+             })?;
+             for line in iter::once(rem).chain(lines) {
+                 let line = line.trim();
+diff --git a/crates/codegen/xai-grok-pager-bin/src/main.rs b/crates/codegen/xai-grok-pager-bin/src/main.rs
+index 34d2e43..fe6fd7b 100644
+--- a/crates/codegen/xai-grok-pager-bin/src/main.rs
++++ b/crates/codegen/xai-grok-pager-bin/src/main.rs
+@@ -2430,6 +2430,9 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
+         args.prompt_json.as_deref(),
+         args.prompt_file.as_deref(),
+     )?;
++    if args.require_mcp_ready && headless_prompt.is_none() {
++        anyhow::bail!("--require-mcp-ready requires a headless prompt");
++    }
+     if headless_prompt.is_some() || args.memory_flush {
+         if args.memory_flush
+             && headless_prompt.is_none()
+@@ -2472,6 +2475,10 @@ async fn async_main(mut args: PagerArgs) -> Result<()> {
+                 cwd: args.cwd,
+                 yolo: launch_yolo.yolo,
+                 trust: args.trust,
++                require_mcp_ready: args.require_mcp_ready,
++                mcp_ready_timeout: std::time::Duration::from_secs(
++                    args.mcp_ready_timeout_secs.unwrap_or(120),
++                ),
+                 output_format: args.output_format,
+                 include_partial_messages: args.include_partial_messages,
+                 json_schema,
+diff --git a/crates/codegen/xai-grok-pager/src/app/cli.rs b/crates/codegen/xai-grok-pager/src/app/cli.rs
+index 87f63ae..3ad5169 100644
+--- a/crates/codegen/xai-grok-pager/src/app/cli.rs
++++ b/crates/codegen/xai-grok-pager/src/app/cli.rs
+@@ -497,6 +497,13 @@ pub struct PagerArgs {
+     /// Send the prompt exactly as given.
+     #[clap(long)]
+     pub verbatim: bool,
++    /// Require session MCP initialization and every enabled server to be ready before a headless prompt.
++    #[arg(long)]
++    pub require_mcp_ready: bool,
++    /// Strict MCP deadline, bounded by the shell's existing 120-second full-init wait.
++    #[arg(long, value_name = "SECONDS", requires = "require_mcp_ready",
++          value_parser = clap::value_parser!(u64).range(1..=120))]
++    pub mcp_ready_timeout_secs: Option<u64>,
+     /// Output format for headless mode.
+     #[clap(long = "output-format", value_enum, default_value = "plain")]
+     pub output_format: OutputFormat,
+@@ -1034,6 +1041,47 @@ impl PagerArgs {
+ mod tests {
+     use super::*;
+     #[test]
++    fn strict_mcp_cli_accepts_the_bounded_native_deadline() {
++        for seconds in ["1", "120"] {
++            assert!(
++                PagerArgs::try_parse_from([
++                    "grok",
++                    "--require-mcp-ready",
++                    "--mcp-ready-timeout-secs",
++                    seconds,
++                    "-p",
++                    "task",
++                ])
++                .is_ok(),
++                "valid strict deadline must parse: {seconds}"
++            );
++        }
++        for seconds in ["0", "121"] {
++            assert!(
++                PagerArgs::try_parse_from([
++                    "grok",
++                    "--require-mcp-ready",
++                    "--mcp-ready-timeout-secs",
++                    seconds,
++                    "-p",
++                    "task",
++                ])
++                .is_err(),
++                "out-of-bound strict deadline must fail: {seconds}"
++            );
++        }
++        assert!(
++            PagerArgs::try_parse_from(["grok", "--mcp-ready-timeout-secs", "1", "-p", "task",])
++                .is_err(),
++            "a strict deadline must require the strict flag"
++        );
++        assert!(
++            PagerArgs::try_parse_from(["grok", "--require-mcp-ready", "--prompt-file", "task.md",])
++                .is_ok(),
++            "Argus prompt-file invocation must parse"
++        );
++    }
++    #[test]
+     fn version_flags_parse_as_early_intent_without_exiting() {
+         for flag in ["--version", "-v", "-V"] {
+             let args = PagerArgs::try_parse_from(["grok", flag]).expect("version flag parses");
+diff --git a/crates/codegen/xai-grok-pager/src/headless.rs b/crates/codegen/xai-grok-pager/src/headless.rs
+index af7a24f..929f959 100644
+--- a/crates/codegen/xai-grok-pager/src/headless.rs
++++ b/crates/codegen/xai-grok-pager/src/headless.rs
+@@ -58,6 +58,8 @@ pub struct HeadlessOptions {
+     pub cwd: Option<PathBuf>,
+     pub yolo: bool,
+     pub trust: bool,
++    pub require_mcp_ready: bool,
++    pub mcp_ready_timeout: Duration,
+     pub output_format: OutputFormat,
+     /// Emit `stream_event` deltas for `streaming-messages-json`.
+     pub include_partial_messages: bool,
+@@ -101,6 +103,7 @@ struct HeadlessEmitter {
+     /// Schema-validated output read from the prompt-response `_meta`.
+     structured_output: Option<Result<serde_json::Value, String>>,
+     usage: Option<serde_json::Value>,
++    mcp_readiness: Option<serde_json::Value>,
+     /// Reducer for the streaming formats; `None` for `plain`/`json`.
+     reducer: Option<Box<dyn Reducer>>,
+     /// Set when the prompt is sent; `result.duration_ms` on the terminal line is measured from it.
+@@ -120,6 +123,7 @@ impl HeadlessEmitter {
+             thought_buffer: String::new(),
+             structured_output: None,
+             usage: None,
++            mcp_readiness: None,
+             reducer: reducer_for(format),
+             prompt_started: None,
+             out: std::io::stdout(),
+@@ -297,8 +301,26 @@ impl HeadlessEmitter {
+             attach_result_usage(&mut result, usage);
+         }
+         self.attach_structured_output(&mut result);
++        self.attach_mcp_readiness(&mut result);
+         result
+     }
++    fn attach_mcp_readiness(&self, target: &mut serde_json::Value) {
++        if let Some(report) = &self.mcp_readiness {
++            target["mcpReadiness"] = report.clone();
++        }
++    }
++    fn set_mcp_readiness(&mut self, report: serde_json::Value) {
++        self.mcp_readiness = Some(report.clone());
++        match self.format {
++            OutputFormat::Plain => eprint_line(&format!("mcp-readiness: {report}")),
++            OutputFormat::Json => {}
++            OutputFormat::StreamingJson | OutputFormat::StreamingMessagesJson => {
++                self.emit_line(&serde_json::json!({
++                    "type": "mcp_readiness", "mcpReadiness": report,
++                }));
++            }
++        }
++    }
+     fn on_end(&mut self, stop_reason: &str, session_id: &str, request_id: &str) {
+         match self.format {
+             OutputFormat::Plain => {
+@@ -356,6 +378,7 @@ impl HeadlessEmitter {
+                 if let Some(usage) = &self.usage {
+                     attach_result_usage(&mut err, usage);
+                 }
++                self.attach_mcp_readiness(&mut err);
+                 self.emit_line(&err);
+             }
+             OutputFormat::StreamingJson | OutputFormat::StreamingMessagesJson => {
+@@ -1160,6 +1183,31 @@ pub async fn run_single_turn(
+         emitter.on_error(&msg, None);
+         anyhow::bail!("{msg}");
+     }
++    let headless_prompt_id = uuid::Uuid::new_v4().to_string();
++    if options.require_mcp_ready {
++        match mcp_init::require_mcp_ready(
++            &acp_tx,
++            &session_id,
++            &session_cwd,
++            options.mcp_ready_timeout,
++        )
++        .await
++        {
++            Ok(mut report) => {
++                report["promptId"] = serde_json::Value::String(headless_prompt_id.clone());
++                emitter.set_mcp_readiness(report);
++            }
++            Err(report) => {
++                let code = report["code"]
++                    .as_str()
++                    .unwrap_or("MCP_READY_UNVERIFIED")
++                    .to_string();
++                emitter.set_mcp_readiness(report);
++                emitter.on_error(&code, None);
++                anyhow::bail!("{code}");
++            }
++        }
++    }
+     let t_prompt = Instant::now();
+     emitter.mark_prompt_started();
+     let mut ttf_logged = false;
+@@ -1178,7 +1226,7 @@ pub async fn run_single_turn(
+                 "screenMode".to_string(),
+                 serde_json::Value::String("headless".to_string()),
+             );
+-            let prompt_id = uuid::Uuid::new_v4().to_string();
++            let prompt_id = headless_prompt_id.clone();
+             meta.insert(
+                 "promptId".to_string(),
+                 serde_json::Value::String(prompt_id.clone()),
+diff --git a/crates/codegen/xai-grok-pager/src/headless/mcp_init.rs b/crates/codegen/xai-grok-pager/src/headless/mcp_init.rs
+index 85494cc..a5e4b94 100644
+--- a/crates/codegen/xai-grok-pager/src/headless/mcp_init.rs
++++ b/crates/codegen/xai-grok-pager/src/headless/mcp_init.rs
+@@ -126,6 +126,79 @@ fn decode_mcp_list(raw: &str) -> Option<McpsListResponse> {
+     }
+ }
+ 
++/// Strict opt-in barrier in the opened session. No prompt is sent by this helper.
++/// Poll the existing cached list once per RPC-bound interval, with one absolute
++/// deadline. RPC failure is unverified, never inferred as an empty ready set.
++pub(crate) async fn require_mcp_ready(
++    acp_tx: &AcpAgentTx,
++    session_id: &acp::SessionId,
++    cwd: &Path,
++    timeout: Duration,
++) -> Result<serde_json::Value, serde_json::Value> {
++    let started = tokio::time::Instant::now();
++    let deadline = started + timeout;
++    let required: Vec<String> = pending_from_config(cwd)
++        .into_iter()
++        .map(|server| server.name)
++        .collect();
++    let mut observed = pending_from_config(cwd);
++    let mut resolved = false;
++    let report = |code: &str, servers: &[McpServer], resolved: bool| {
++        serde_json::json!({
++            "schemaVersion": "mcp-readiness.v1",
++            "sessionId": session_id.0.as_ref(),
++            "code": code,
++            "phase": "before_prompt",
++            "promptSubmitted": false,
++            "checkedAt": chrono::Utc::now().to_rfc3339(),
++            "waitMs": started.elapsed().as_millis() as u64,
++            "timeoutMs": timeout.as_millis() as u64,
++            "requiredServers": required,
++            "sessionMcpResolved": resolved,
++            "servers": servers,
++        })
++    };
++    loop {
++        if tokio::time::Instant::now() >= deadline {
++            return Err(report("MCP_READY_TIMEOUT", &observed, resolved));
++        }
++        let rpc_deadline = deadline.min(tokio::time::Instant::now() + MCP_LIST_RPC_TIMEOUT);
++        let Some(list) = fetch_mcp_list_bounded(acp_tx, session_id, rpc_deadline).await else {
++            let code = if tokio::time::Instant::now() >= deadline {
++                "MCP_READY_TIMEOUT"
++            } else {
++                "MCP_READY_UNVERIFIED"
++            };
++            return Err(report(code, &observed, resolved));
++        };
++        resolved = list.session_mcp_resolved == Some(true);
++        observed = servers_from_list(list);
++        let unavailable = observed.iter().any(|server| {
++            matches!(server.status.as_str(), "failed" | "needs-auth")
++                || (server.status == "disabled" && required.contains(&server.name))
++        });
++        if unavailable {
++            return Err(report("MCP_READY_UNAVAILABLE", &observed, resolved));
++        }
++        if resolved {
++            if required
++                .iter()
++                .any(|name| !observed.iter().any(|server| &server.name == name))
++            {
++                return Err(report("MCP_READY_UNVERIFIED", &observed, resolved));
++            }
++            if observed
++                .iter()
++                .all(|server| matches!(server.status.as_str(), "connected" | "disabled"))
++            {
++                return Ok(report("MCP_READY", &observed, resolved));
++            }
++        }
++        tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + MCP_LIST_RPC_TIMEOUT))
++            .await;
++    }
++}
++
+ #[cfg(test)]
+ #[path = "mcp_init_tests.rs"]
+ mod tests;
+diff --git a/crates/codegen/xai-grok-pager/src/headless/mcp_init_tests.rs b/crates/codegen/xai-grok-pager/src/headless/mcp_init_tests.rs
+index e54411c..f3d62c0 100644
+--- a/crates/codegen/xai-grok-pager/src/headless/mcp_init_tests.rs
++++ b/crates/codegen/xai-grok-pager/src/headless/mcp_init_tests.rs
+@@ -228,3 +228,104 @@ async fn failed_list_does_not_retry() {
+     );
+     assert_eq!(calls.load(Ordering::SeqCst), 1);
+ }
++
++#[tokio::test(start_paused = true)]
++async fn strict_wait_outlasts_the_two_second_grace_and_requires_session_resolution() {
++    let cwd = configured_pending_cwd();
++    let (tx, calls) = spawn_mcp_list_agent(vec![
++        McpListReply::Body(list_response("configured", "initializing", false)),
++        McpListReply::Body(list_response("configured", "initializing", false)),
++        McpListReply::Body(list_response("configured", "ready", false)),
++        McpListReply::Body(list_response("configured", "ready", true)),
++    ]);
++    let report = super::require_mcp_ready(
++        &tx,
++        &acp::SessionId::new("strict-session"),
++        cwd.path(),
++        Duration::from_secs(10),
++    )
++    .await
++    .unwrap();
++    assert_eq!(report["code"], "MCP_READY");
++    assert_eq!(report["sessionId"], "strict-session");
++    assert_eq!(report["phase"], "before_prompt");
++    assert_eq!(report["promptSubmitted"], false);
++    assert_eq!(report["sessionMcpResolved"], true);
++    assert!(report["waitMs"].as_u64().unwrap() >= 3_000);
++    assert_eq!(calls.load(Ordering::SeqCst), 4);
++}
++
++#[tokio::test(start_paused = true)]
++async fn strict_hung_rpc_has_one_absolute_deadline() {
++    let cwd = configured_pending_cwd();
++    let (tx, calls) = spawn_mcp_list_agent(vec![McpListReply::Hang]);
++    let report = super::require_mcp_ready(
++        &tx,
++        &acp::SessionId::new("strict-session"),
++        cwd.path(),
++        Duration::from_millis(80),
++    )
++    .await
++    .unwrap_err();
++    assert_eq!(report["code"], "MCP_READY_TIMEOUT");
++    assert_eq!(report["promptSubmitted"], false);
++    assert_eq!(report["requiredServers"], serde_json::json!(["configured"]));
++    assert_eq!(calls.load(Ordering::SeqCst), 1);
++}
++
++#[tokio::test(start_paused = true)]
++async fn strict_rpc_failure_cannot_be_reported_as_no_servers_ready() {
++    let cwd = configured_pending_cwd();
++    let (tx, calls) = spawn_mcp_list_agent(vec![McpListReply::Fail]);
++    let report = super::require_mcp_ready(
++        &tx,
++        &acp::SessionId::new("strict-session"),
++        cwd.path(),
++        Duration::from_secs(10),
++    )
++    .await
++    .unwrap_err();
++    assert_eq!(report["code"], "MCP_READY_UNVERIFIED");
++    assert_eq!(report["promptSubmitted"], false);
++    assert_eq!(calls.load(Ordering::SeqCst), 1);
++}
++
++#[tokio::test(start_paused = true)]
++async fn strict_ready_list_must_include_the_configured_server() {
++    let cwd = configured_pending_cwd();
++    let (tx, _) = spawn_mcp_list_agent(vec![McpListReply::Body(list_response(
++        "a-different-server",
++        "ready",
++        true,
++    ))]);
++    let report = super::require_mcp_ready(
++        &tx,
++        &acp::SessionId::new("strict-session"),
++        cwd.path(),
++        Duration::from_secs(10),
++    )
++    .await
++    .unwrap_err();
++    assert_eq!(report["code"], "MCP_READY_UNVERIFIED");
++}
++
++#[tokio::test(start_paused = true)]
++async fn strict_disabled_or_auth_required_server_fails_before_prompt() {
++    for auth_required in [false, true] {
++        let cwd = configured_pending_cwd();
++        let mut body = list_response("configured", "unavailable", true);
++        body["result"]["servers"][0]["session"]["enabled"] = auth_required.into();
++        body["result"]["servers"][0]["session"]["authRequired"] = auth_required.into();
++        let (tx, _) = spawn_mcp_list_agent(vec![McpListReply::Body(body)]);
++        let report = super::require_mcp_ready(
++            &tx,
++            &acp::SessionId::new("strict-session"),
++            cwd.path(),
++            Duration::from_secs(10),
++        )
++        .await
++        .unwrap_err();
++        assert_eq!(report["code"], "MCP_READY_UNAVAILABLE");
++        assert_eq!(report["promptSubmitted"], false);
++    }
++}
+diff --git a/crates/codegen/xai-grok-pager/src/headless_tests.rs b/crates/codegen/xai-grok-pager/src/headless_tests.rs
+index 650744c..d4b0ad4 100644
+--- a/crates/codegen/xai-grok-pager/src/headless_tests.rs
++++ b/crates/codegen/xai-grok-pager/src/headless_tests.rs
+@@ -647,6 +647,16 @@ fn domain_mode_web_fetch() {
+     assert_eq!(rule.pattern.as_deref(), Some("evil.com"));
+ }
+ 
++#[test]
++fn strict_mcp_readiness_is_retained_in_json_result() {
++    let mut emitter = super::HeadlessEmitter::new(super::OutputFormat::Json, false);
++    emitter.set_mcp_readiness(serde_json::json!({
++        "schemaVersion": "mcp-readiness.v1", "code": "MCP_READY", "phase": "before_prompt",
++    }));
++    let result = emitter.build_json_result("end_turn", "session", "request");
++    assert_eq!(result["mcpReadiness"]["code"], "MCP_READY");
++}
++
+ #[test]
+ fn bash_colon_wildcard_deny_translates_to_prefix() {
+     let rules = parse_permission_rules_strict(&[], &[s("Bash(sed:*)")]).unwrap();
+diff --git a/crates/codegen/xai-grok-pager/tests/strict_mcp_headless.rs b/crates/codegen/xai-grok-pager/tests/strict_mcp_headless.rs
+new file mode 100644
+index 0000000..f3909c4
+--- /dev/null
++++ b/crates/codegen/xai-grok-pager/tests/strict_mcp_headless.rs
+@@ -0,0 +1,235 @@
++//! Exercise the real headless executable against the maintained loopback harness.
++//! No inference service or operator configuration is used by these tests.
++
++use std::time::Duration;
++
++use serde_json::{Value, json};
++use wiremock::{
++    Mock, MockServer, Request, Respond, ResponseTemplate,
++    matchers::{method, path},
++};
++use xai_grok_test_support::headless::{HeadlessResult, run_headless_in_sandbox_borrowed};
++use xai_grok_test_support::mock_server::MockModelEntry;
++use xai_grok_test_support::{MockInferenceServer, TestSandbox};
++
++const PROMPT: &str = "Exercise only the native MCP readiness contract for issue 275.";
++
++#[derive(Clone, Copy)]
++struct McpReply {
++    delay: Duration,
++    mode: &'static str,
++}
++
++impl Respond for McpReply {
++    fn respond(&self, request: &Request) -> ResponseTemplate {
++        let body: Value = serde_json::from_slice(&request.body).expect("MCP JSON request");
++        if body.get("id").is_none() {
++            return ResponseTemplate::new(202);
++        }
++        if self.mode == "auth" {
++            return ResponseTemplate::new(401);
++        }
++        // Match the maintained legacy-server fixture: reject the modern probe
++        // so the client proceeds with its initialize handshake.
++        if body["method"] == "server/discover" {
++            return ResponseTemplate::new(200).set_body_json(json!({
++                "jsonrpc": "2.0", "id": body["id"],
++                "error": {"code": -32601, "message": "Method not found"},
++            }));
++        }
++        let result = match body["method"].as_str().expect("MCP method") {
++            "initialize" => json!({
++                "protocolVersion": body["params"]["protocolVersion"], "capabilities": {"tools": {}},
++                "serverInfo": {"name": "strict-loopback", "version": "1"},
++            }),
++            "tools/list" if self.mode == "malformed" => json!({"tools": "invalid"}),
++            "tools/list" => json!({"tools": []}),
++            "ping" => json!({}),
++            other => panic!("unexpected MCP method: {other}"),
++        };
++        let response = ResponseTemplate::new(200).set_body_json(json!({
++            "jsonrpc": "2.0", "id": body["id"], "result": result,
++        }));
++        if body["method"] == "initialize" {
++            response.set_delay(self.delay)
++        } else {
++            response
++        }
++    }
++}
++
++async fn fixtures(
++    mode: &'static str,
++    delay: Duration,
++) -> (MockInferenceServer, MockServer, TestSandbox) {
++    let inference = MockInferenceServer::start_with_models(vec![MockModelEntry::with_agent_type(
++        "grok-4.6-build",
++        "grok-4.6",
++    )])
++    .await
++    .expect("loopback inference");
++    inference.set_response("Bounded offline response.");
++    let mcp = MockServer::start().await;
++    Mock::given(method("POST"))
++        .respond_with(McpReply { delay, mode })
++        .mount(&mcp)
++        .await;
++    Mock::given(method("GET"))
++        .and(path("/v1/models"))
++        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
++            "object": "list", "data": [{
++                "id": "grok-4.6", "name": "grok-4.6", "model": "grok-4.6-build",
++                "context_length": 131072,
++            }],
++        })))
++        .mount(&mcp)
++        .await;
++    let mut sandbox = TestSandbox::builder().mock_url(inference.url()).build();
++    sandbox.set_env("GROK_MODELS_LIST_URL", format!("{}/v1/models", mcp.uri()));
++    std::fs::write(
++        sandbox.grok_home().join("config.toml"),
++        format!("[mcp_servers.strict-loopback]\nurl = {:?}\n", mcp.uri(),),
++    )
++    .expect("isolated MCP configuration");
++    (inference, mcp, sandbox)
++}
++
++async fn invoke(sandbox: &TestSandbox, sid: &str, resume: bool, deadline: &str) -> HeadlessResult {
++    let mut command = tokio::process::Command::new(xai_grok_test_support::grok_binary());
++    command.current_dir(sandbox.workspace()).args([
++        "--no-auto-update",
++        "--no-leader",
++        "--model",
++        "grok-4.6",
++        "--require-mcp-ready",
++        "--mcp-ready-timeout-secs",
++        deadline,
++        "--output-format",
++        "json",
++        "--permission-mode",
++        "default",
++        "--disable-web-search",
++        "--verbatim",
++        if resume { "--resume" } else { "--session-id" },
++        sid,
++        "-p",
++        PROMPT,
++    ]);
++    run_headless_in_sandbox_borrowed(command, sandbox).await
++}
++
++fn envelope(result: &HeadlessResult) -> Value {
++    assert!(
++        !result.timed_out,
++        "owned subprocess exceeded the harness deadline"
++    );
++    serde_json::from_str(&result.stdout).unwrap_or_else(|error| {
++        panic!(
++            "native JSON result: {error}; stdout={}; stderr={}",
++            result.stdout, result.stderr
++        )
++    })
++}
++
++fn inference_count(inference: &MockInferenceServer) -> usize {
++    inference.request_count_for("/v1/responses")
++        + inference.request_count_for("/v1/chat/completions")
++        + inference.messages_request_count()
++}
++
++#[tokio::test]
++async fn strict_first_prompt_and_same_uuid_resume_outwait_the_old_grace() {
++    let (inference, _mcp, sandbox) = fixtures("ready", Duration::from_secs(4)).await;
++    let sid = "00000000-0000-4000-8000-000000000275";
++    let mut previous_count = 0;
++    for resume in [false, true] {
++        let run = invoke(&sandbox, sid, resume, "12");
++        tokio::pin!(run);
++        let result = tokio::select! {
++            result = &mut run => panic!("prompt completed before the delayed server: {}", result.stdout),
++            _ = tokio::time::sleep(Duration::from_secs(3)) => {
++                assert_eq!(inference_count(&inference), previous_count, "no inference before readiness");
++                run.await
++            }
++        };
++        assert!(result.status.success(), "{}", result.stderr);
++        let value = envelope(&result);
++        assert_eq!(value["sessionId"], sid);
++        let readiness = &value["mcpReadiness"];
++        assert_eq!(readiness["code"], "MCP_READY");
++        assert_eq!(readiness["sessionId"], sid);
++        assert_eq!(readiness["promptSubmitted"], false);
++        assert!(readiness["waitMs"].as_u64().unwrap() >= 3000);
++        assert!(readiness["promptId"].as_str().is_some());
++        assert_eq!(
++            readiness["servers"],
++            json!([{"name": "strict-loopback", "status": "connected"}])
++        );
++        assert!(inference_count(&inference) > previous_count);
++        for entry in inference
++            .requests()
++            .iter()
++            .filter(|entry| entry.endpoint.is_some())
++        {
++            assert_eq!(entry.body.as_ref().unwrap()["model"], "grok-4.6-build");
++        }
++        let trace_path = sandbox.root().join(if resume {
++            "resume.trace.tar.gz"
++        } else {
++            "first.trace.tar.gz"
++        });
++        let mut export = tokio::process::Command::new(xai_grok_test_support::grok_binary());
++        export
++            .current_dir(sandbox.workspace())
++            .args(["--no-auto-update", "trace", sid, "--local", "--output"])
++            .arg(&trace_path);
++        let exported = run_headless_in_sandbox_borrowed(export, &sandbox).await;
++        assert!(
++            exported.status.success(),
++            "native export: {}",
++            exported.stderr
++        );
++        assert!(std::fs::metadata(&trace_path).unwrap().len() > 0);
++        if let Some(directory) = std::env::var_os("GROK_TEST_MCP_ARTIFACT_DIR") {
++            let directory = std::path::PathBuf::from(directory);
++            std::fs::create_dir_all(&directory).unwrap();
++            let label = if resume { "resume" } else { "first" };
++            std::fs::copy(&trace_path, directory.join(format!("{label}.trace.tar.gz"))).unwrap();
++            std::fs::write(
++                directory.join(format!("{label}.stdout.json")),
++                &result.stdout,
++            )
++            .unwrap();
++            std::fs::write(directory.join("prompt.txt"), PROMPT).unwrap();
++        }
++        previous_count = inference_count(&inference);
++    }
++}
++
++#[tokio::test]
++async fn strict_timeout_never_submits_a_prompt_or_inference() {
++    let (inference, _mcp, sandbox) = fixtures("ready", Duration::from_secs(8)).await;
++    let result = invoke(&sandbox, "00000000-0000-4000-8000-000000000276", false, "1").await;
++    assert!(!result.status.success());
++    let value = envelope(&result);
++    assert_eq!(value["mcpReadiness"]["code"], "MCP_READY_TIMEOUT");
++    assert_eq!(value["mcpReadiness"]["promptSubmitted"], false);
++    assert!(value["mcpReadiness"].get("promptId").is_none());
++    assert_eq!(inference_count(&inference), 0);
++}
++
++#[tokio::test]
++async fn strict_auth_and_malformed_servers_fail_closed_without_inference() {
++    for mode in ["auth", "malformed"] {
++        let (inference, _mcp, sandbox) = fixtures(mode, Duration::ZERO).await;
++        let result = invoke(&sandbox, "00000000-0000-4000-8000-000000000277", false, "8").await;
++        assert!(!result.status.success(), "{mode}: {}", result.stdout);
++        let value = envelope(&result);
++        assert_eq!(
++            value["mcpReadiness"]["code"], "MCP_READY_UNAVAILABLE",
++            "{mode}"
++        );
++        assert_eq!(value["mcpReadiness"]["promptSubmitted"], false);
++        assert_eq!(inference_count(&inference), 0);
++    }
++}
+diff --git a/crates/codegen/xai-grok-session-events/src/types.rs b/crates/codegen/xai-grok-session-events/src/types.rs
+index 82ab47f..53ffacc 100644
+--- a/crates/codegen/xai-grok-session-events/src/types.rs
++++ b/crates/codegen/xai-grok-session-events/src/types.rs
+@@ -5,6 +5,12 @@ pub const EVENT_SCHEMA_VERSION: &str = "1.0";
+ #[derive(Debug, Clone, Serialize)]
+ #[serde(tag = "type", rename_all = "snake_case")]
+ pub enum Event {
++    /// Native correlation of the accepted ACP prompt and its history turn.
++    PromptIdentityBound {
++        session_id: String,
++        prompt_id: Option<String>,
++        prompt_index: usize,
++    },
+     TurnStarted {
+         session_id: String,
+         turn_number: u64,
+@@ -201,6 +207,14 @@ pub enum Event {
+         servers: Vec<McpConfigServer>,
+         disabled: Vec<String>,
+     },
++    /// Emitted only when the runtime actually inserts its connecting reminder.
++    McpConnectingReminderInjected {
++        session_id: String,
++        prompt_id: Option<String>,
++        prompt_index: usize,
++        servers: Vec<String>,
++        reminder_sha256: String,
++    },
+     McpManagedConfigResult {
+         server_count: u32,
+         #[serde(skip_serializing_if = "Option::is_none")]
+@@ -609,6 +623,33 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn native_mcp_audit_events_preserve_prompt_coordinates() {
++        let identity = serde_json::to_value(Event::PromptIdentityBound {
++            session_id: "s".into(),
++            prompt_id: Some("p".into()),
++            prompt_index: 7,
++        })
++        .unwrap();
++        assert_eq!(
++            identity,
++            serde_json::json!({
++                "type": "prompt_identity_bound", "session_id": "s", "prompt_id": "p", "prompt_index": 7,
++            })
++        );
++        let reminder = serde_json::to_value(Event::McpConnectingReminderInjected {
++            session_id: "s".into(),
++            prompt_id: Some("p".into()),
++            prompt_index: 7,
++            servers: vec!["paper-search-mcp".into()],
++            reminder_sha256: "a".repeat(64),
++        })
++        .unwrap();
++        assert_eq!(reminder["type"], "mcp_connecting_reminder_injected");
++        assert_eq!(reminder["prompt_index"], identity["prompt_index"]);
++        assert_eq!(reminder["prompt_id"], identity["prompt_id"]);
++    }
++
+     #[test]
+     fn goal_pause_reason_telemetry_serializes_snake_case() {
+         for (variant, expected) in [
+diff --git a/crates/codegen/xai-grok-shell/src/leader/transport.rs b/crates/codegen/xai-grok-shell/src/leader/transport.rs
+index 56ce8c0..9da4ee1 100644
+--- a/crates/codegen/xai-grok-shell/src/leader/transport.rs
++++ b/crates/codegen/xai-grok-shell/src/leader/transport.rs
+@@ -253,7 +253,7 @@ mod windows_impl {
+ 
+         #[test]
+         fn pipe_name_is_bounded() {
+-            let long_path = "/".to_owned() + &"a".repeat(500);
++            let long_path = format!("/{}", "a".repeat(500));
+             let name = path_to_pipe_name(Path::new(&long_path));
+             // \\.\pipe\grok-leader- (20 chars) + 16 hex chars = 36 total
+             assert!(name.len() <= 256, "pipe name too long: {}", name.len());
+diff --git a/crates/codegen/xai-grok-shell/src/session/acp_session_impl/mcp.rs b/crates/codegen/xai-grok-shell/src/session/acp_session_impl/mcp.rs
+index f4d6e17..524027a 100644
+--- a/crates/codegen/xai-grok-shell/src/session/acp_session_impl/mcp.rs
++++ b/crates/codegen/xai-grok-shell/src/session/acp_session_impl/mcp.rs
+@@ -1050,7 +1050,27 @@ impl SessionActor {
+         self.mcp_connecting_reminder_injected.set(true);
+         let delivery_tools = self.delivery_tools.borrow().clone();
+         let text = format_mcp_connecting_reminder(&connecting, &delivery_tools);
+-        self.push_system_reminder(&text);
++        let reminder = super::reminders::wrap_in_reminder_tag(&text, "system-reminder");
++        let reminder_sha256 = {
++            use sha2::Digest;
++            format!(
++                "{:x}",
++                sha2::Sha256::digest(reminder.text_content().as_bytes())
++            )
++        };
++        self.chat_state_handle.push_user_message(reminder);
++        self.events.emit(
++            xai_grok_session_events::Event::McpConnectingReminderInjected {
++                session_id: self.session_info.id.0.to_string(),
++                prompt_id: self.current_prompt_id.lock().ok().and_then(|id| id.clone()),
++                prompt_index: self
++                    .tool_context
++                    .active_message_parent_prompt_index
++                    .load(std::sync::atomic::Ordering::Acquire),
++                servers: connecting.clone(),
++                reminder_sha256,
++            },
++        );
+         tracing::info!(
+             servers = ?connecting,
+             ?delivery_tools,
+diff --git a/crates/codegen/xai-grok-shell/src/session/acp_session_impl/turn.rs b/crates/codegen/xai-grok-shell/src/session/acp_session_impl/turn.rs
+index b93e0a7..da5cf4c 100644
+--- a/crates/codegen/xai-grok-shell/src/session/acp_session_impl/turn.rs
++++ b/crates/codegen/xai-grok-shell/src/session/acp_session_impl/turn.rs
+@@ -856,6 +856,12 @@ impl SessionActor {
+             schema_version: crate::session::events::EVENT_SCHEMA_VERSION.into(),
+             redirect_kind,
+         });
++        self.events
++            .emit(crate::session::events::Event::PromptIdentityBound {
++                session_id: self.session_id_string(),
++                prompt_id: Some(prompt_id.to_string()),
++                prompt_index: turn_number as usize,
++            });
+         self.observability_bridge
+             .emit(
+                 xai_tool_protocol::session_event::SessionEvent::TurnStarted {
+diff --git a/crates/codegen/xai-grok-shell/src/session/acp_session_tests/mcp_connecting_reminder_tests.rs b/crates/codegen/xai-grok-shell/src/session/acp_session_tests/mcp_connecting_reminder_tests.rs
+index 890d7c4..09fd219 100644
+--- a/crates/codegen/xai-grok-shell/src/session/acp_session_tests/mcp_connecting_reminder_tests.rs
++++ b/crates/codegen/xai-grok-shell/src/session/acp_session_tests/mcp_connecting_reminder_tests.rs
+@@ -13,6 +13,177 @@ use super::mcp::format_mcp_connecting_reminder;
+ use super::support::*;
+ use super::{ConversationItem, PromptMode, SessionActor};
+ 
++#[test]
++fn real_turn_identity_uses_the_accepted_prompt_before_the_scope_guard() {
++    block_on_session_turn(|| async {
++        let events_dir = tempfile::tempdir().unwrap();
++        let mut actor = actor_with_persistence_drain().await;
++        std::sync::Arc::get_mut(&mut actor)
++            .expect("fresh fixture")
++            .events = crate::session::events::EventTracker::new(events_dir.path());
++        mark_mid_handshake(&actor, "slow").await;
++        actor.mcp_strategy.set(McpInitStrategy::Blocking);
++        let (ack_tx, ack_rx) = tokio::sync::oneshot::channel();
++        let running = actor.clone();
++        let prompt_task = tokio::task::spawn_local(async move {
++            running
++                .handle_prompt(
++                    "native-current-prompt",
++                    vec![acp::ContentBlock::Text(acp::TextContent::new(
++                        "The full lens task.".to_string(),
++                    ))],
++                    PromptMode::Agent,
++                    None,
++                    None,
++                    None,
++                    None,
++                    true,
++                    false,
++                    None,
++                    Some(ack_tx),
++                    None,
++                )
++                .await
++        });
++        ack_rx
++            .await
++            .expect("real user row persisted before sampling");
++        let log = std::fs::read_to_string(events_dir.path().join("events.jsonl")).unwrap();
++        let identity = log
++            .lines()
++            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
++            .find(|row| row["type"] == "prompt_identity_bound")
++            .expect("native turn identity");
++        assert_eq!(identity["prompt_id"], "native-current-prompt");
++        assert_eq!(identity["session_id"], actor.session_info.id.0.as_ref());
++        assert_eq!(identity["prompt_index"], 0);
++        prompt_task.abort();
++    });
++}
++
++#[tokio::test(flavor = "current_thread")]
++async fn connecting_reminder_after_ready_restart_has_native_event_and_typed_history_proof() {
++    let local = tokio::task::LocalSet::new();
++    local
++        .run_until(async {
++            // Reuse the native ACP SDK handshake pattern from wait_for_mcp_prefix_tests.
++            struct ReadySdkServer;
++            #[async_trait::async_trait]
++            impl xai_grok_mcp::acp_transport::AcpReverseInvoker for ReadySdkServer {
++                async fn invoke(
++                    &self,
++                    _server_id: &str,
++                    message: serde_json::Value,
++                    _timeout: std::time::Duration,
++                ) -> Result<serde_json::Value, String> {
++                    let result = match message["method"].as_str() {
++                        Some("initialize") => serde_json::json!({
++                            "protocolVersion": message["params"]["protocolVersion"],
++                            "capabilities": {"tools": {}},
++                            "serverInfo": {"name": "slow", "version": "1"},
++                        }),
++                        Some("tools/list") => serde_json::json!({"tools": []}),
++                        other => return Err(format!("unexpected MCP method {other:?}")),
++                    };
++                    Ok(serde_json::json!({"jsonrpc": "2.0", "id": message["id"], "result": result}))
++                }
++            }
++            let events_dir = tempfile::tempdir().unwrap();
++            let mut actor = actor_with_persistence_drain().await;
++            std::sync::Arc::get_mut(&mut actor)
++                .expect("fresh fixture")
++                .events = crate::session::events::EventTracker::new(events_dir.path());
++            *actor.current_prompt_id.lock().unwrap() = Some("native-prompt".to_string());
++            actor
++                .tool_context
++                .active_message_parent_prompt_index
++                .store(7, std::sync::atomic::Ordering::Release);
++            let mut prompt = ConversationItem::user("The full lens task.");
++            prompt.set_prompt_index(7);
++            actor.chat_state_handle.push_user_message(prompt);
++            mark_mid_handshake(&actor, "slow").await;
++            let ready_client =
++                std::sync::Arc::new(crate::session::mcp_servers::McpClient::new_acp(
++                    "slow".to_string(),
++                    "ready-before-restart".to_string(),
++                    std::sync::Arc::new(ReadySdkServer),
++                    None,
++                    None,
++                ));
++            ready_client
++                .ensure_initialized()
++                .await
++                .expect("native MCP handshake");
++            assert!(ready_client.is_ready().await);
++            {
++                let mut state = actor.mcp_state.lock().await;
++                state.owned_clients.insert("slow".to_string(), ready_client);
++                state.mark_server_ready("slow");
++                state.finish_init();
++                state.complete_init();
++                assert!(
++                    state.is_initialized(),
++                    "the same native state first reaches ready"
++                );
++            }
++            let bridge = actor.agent.borrow().tool_bridge().clone();
++            let snapshot =
++                crate::extensions::mcp::build_mcp_status(&actor.mcp_state, &bridge, None).await;
++            assert!(snapshot.is_resolved);
++            let server = snapshot
++                .clients
++                .iter()
++                .find(|server| server.name == "slow")
++                .expect("native server row");
++            assert_eq!(serde_json::to_value(&server.status).unwrap(), "ready");
++            actor.maybe_inject_mcp_connecting_reminder().await;
++            assert_eq!(actor.chat_state_handle.get_conversation().await.len(), 1);
++            {
++                let mut state = actor.mcp_state.lock().await;
++                std::mem::forget(state.restart_init());
++                state.mark_servers_initializing(vec!["slow".to_string()]);
++            }
++            actor.maybe_inject_mcp_connecting_reminder().await;
++            let history = actor.chat_state_handle.get_conversation().await;
++            let reminder = history.last().expect("injected reminder");
++            let value = serde_json::to_value(reminder).unwrap();
++            assert_eq!(value["type"], "user");
++            assert_eq!(value["synthetic_reason"], "system_reminder");
++            assert!(
++                reminder
++                    .text_content()
++                    .contains("MCP servers currently connecting")
++            );
++            let log = std::fs::read_to_string(events_dir.path().join("events.jsonl")).unwrap();
++            let events: Vec<serde_json::Value> = log
++                .lines()
++                .map(|line| serde_json::from_str(line).unwrap())
++                .collect();
++            let proof: Vec<_> = events
++                .iter()
++                .filter(|event| event["type"] == "mcp_connecting_reminder_injected")
++                .collect();
++            assert_eq!(proof.len(), 1);
++            assert_eq!(proof[0]["session_id"], actor.session_info.id.0.as_ref());
++            assert_eq!(proof[0]["prompt_id"], "native-prompt");
++            assert_eq!(proof[0]["prompt_index"], 7);
++            assert_eq!(proof[0]["servers"], serde_json::json!(["slow"]));
++            use sha2::Digest;
++            let digest = format!(
++                "{:x}",
++                sha2::Sha256::digest(reminder.text_content().as_bytes())
++            );
++            assert_eq!(proof[0]["reminder_sha256"], digest);
++            actor.maybe_inject_mcp_connecting_reminder().await;
++            let after = std::fs::read_to_string(events_dir.path().join("events.jsonl")).unwrap();
++            assert_eq!(
++                log, after,
++                "an already latched reminder emits no second proof"
++            );
++        })
++        .await;
++}
++
+ #[test]
+ fn default_reminder_lists_connecting_servers() {
+     let text = format_mcp_connecting_reminder(&["alpha".to_string()], &[]);
+diff --git a/crates/codegen/xai-grok-shell/src/session/acp_session_tests/support.rs b/crates/codegen/xai-grok-shell/src/session/acp_session_tests/support.rs
+index 0a5696d..e426b62 100644
+--- a/crates/codegen/xai-grok-shell/src/session/acp_session_tests/support.rs
++++ b/crates/codegen/xai-grok-shell/src/session/acp_session_tests/support.rs
+@@ -284,7 +284,12 @@ async fn create_test_actor_inner(
+     SessionActor,
+     tokio::sync::mpsc::UnboundedReceiver<SessionEvent>,
+ ) {
+-    let cwd = xai_grok_paths::AbsPathBuf::new(std::path::PathBuf::from("/tmp")).unwrap();
++    let fixture_root = if cfg!(windows) {
++        std::env::temp_dir()
++    } else {
++        std::path::PathBuf::from("/tmp")
++    };
++    let cwd = xai_grok_paths::AbsPathBuf::new(fixture_root).unwrap();
+     let fs = Arc::new(xai_grok_workspace::file_system::MockFs::new(
+         cwd.to_path_buf(),
+     ));
+diff --git a/crates/codegen/xai-grok-shell/src/session/acp_session_tests/tool_layer_images_bridge_tests.rs b/crates/codegen/xai-grok-shell/src/session/acp_session_tests/tool_layer_images_bridge_tests.rs
+index 8faa60b..bc48507 100644
+--- a/crates/codegen/xai-grok-shell/src/session/acp_session_tests/tool_layer_images_bridge_tests.rs
++++ b/crates/codegen/xai-grok-shell/src/session/acp_session_tests/tool_layer_images_bridge_tests.rs
+@@ -1,4 +1,5 @@
+ //! Wiring tests for MCP tool-layer images through `handle_bridge_tool_success`.
++use base64::Engine as _;
+ use super::support::*;
+ use super::*;
+ use xai_grok_sampling_types::{ContentPart, ConversationItem};
+diff --git a/crates/codegen/xai-grok-shell/src/session/helpers/session_compact_retain_session_asset_files_tests.rs b/crates/codegen/xai-grok-shell/src/session/helpers/session_compact_retain_session_asset_files_tests.rs
+index 1f60a95..083ab64 100644
+--- a/crates/codegen/xai-grok-shell/src/session/helpers/session_compact_retain_session_asset_files_tests.rs
++++ b/crates/codegen/xai-grok-shell/src/session/helpers/session_compact_retain_session_asset_files_tests.rs
+@@ -1,4 +1,8 @@
+ use std::path::Path;
++#[cfg(unix)]
++use std::os::unix::fs::{symlink as symlink_file, symlink as symlink_dir};
++#[cfg(windows)]
++use std::os::windows::fs::{symlink_file, symlink_dir};
+ 
+ use super::{MAX_COMPACTION_IMAGE_PATHS, retain_session_asset_files};
+ 
+@@ -54,9 +58,9 @@ async fn keeps_only_regular_files_inside_the_assets_dir() {
+     let outside = elsewhere.path().join("image-2.png");
+     std::fs::write(&outside, b"png").unwrap();
+     let link_inside = assets.path().join("link-inside.png");
+-    std::os::unix::fs::symlink(&inside, &link_inside).unwrap();
++    symlink_file(&inside, &link_inside).unwrap();
+     let link_outside = assets.path().join("link-outside.png");
+-    std::os::unix::fs::symlink(&outside, &link_outside).unwrap();
++    symlink_file(&outside, &link_outside).unwrap();
+     let directory = assets.path().join("nested");
+     std::fs::create_dir(&directory).unwrap();
+     let missing = assets.path().join("gone.png");
+@@ -66,7 +70,7 @@ async fn keeps_only_regular_files_inside_the_assets_dir() {
+     std::fs::write(&nested, b"png").unwrap();
+     // A symlinked subdirectory would make an outside file look like it sits under `assets/`.
+     let link_dir = assets.path().join("link");
+-    std::os::unix::fs::symlink(elsewhere.path(), &link_dir).unwrap();
++    symlink_dir(elsewhere.path(), &link_dir).unwrap();
+     let through_link_dir = link_dir.join("image-2.png");
+     // Resolves into the assets dir, but only through `..`.
+     let assets_name = assets.path().file_name().expect("tempdir has a file name");

@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from research_swarm.catalog import Catalog
+from research_swarm.archive import RunArchive
 from research_swarm.service import ResearchService
 
 
@@ -102,6 +103,8 @@ def test_real_provider_uses_dedicated_sterile_workspace(
 
     monkeypatch.setattr("research_swarm.provider.GrokCLIProvider", CapturingProvider)
 
+    # The live controller opens an existing native run, including its manifest.
+    RunArchive(root, "rs_sterile").create({})
     service._make_controller(
         "rs_sterile",
         supervisor_id="supervisor",

@@ -1,0 +1,1 @@
+<argus-checkout>/docs/evaluations/issue-275/protoc-characterization.pbbin: proto/grok-tools.proto

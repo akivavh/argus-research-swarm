@@ -1,0 +1,14 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+_______________ test_provide_and_resume_dispatch_accept_partial _______________
+tests\test_issue_169_partial_roster.py:534: in test_provide_and_resume_dispatch_accept_partial
+    resumed = service.resume_research(run_id, idempotency_key="resume-partial")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+research_swarm\service.py:2200: in resume_research
+    self._assert_run_candidate_binding(run_id)
+research_swarm\service.py:5375: in _assert_run_candidate_binding
+    raise ServiceError("BLOCKED_PROVIDER_CANDIDATE_DRIFT",
+E   research_swarm.service.ServiceError: BLOCKED_PROVIDER_CANDIDATE_DRIFT: Operator Grok candidate configuration differs from the run binding
+=========================== short test summary info ===========================
+FAILED tests/test_issue_169_partial_roster.py::test_provide_and_resume_dispatch_accept_partial
+1 failed in 1.63s

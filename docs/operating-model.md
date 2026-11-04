@@ -669,6 +669,7 @@ WEB / ASSIGNED / NONE contract is unchanged.
 
 ```json
 {
+  "search_plan": {"default": "web_first", "members": {}},
   "tool_policy": {
     "deny": ["XSearch"]
   }
@@ -702,6 +703,44 @@ echoes it as `tool_policy` with `applied_native_tools` (the tools the run
 dispatched after allow/deny). Per-source host class (`x`, `web`, `local`) and the run
 summary `sources_by_origin` live on the same receipt; see
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md#sources_by_origin).
+
+## Search plan
+
+New intake seals `research-request.v1.3` with
+`search_plan: {"default": "x_first", "members": {}}` when omitted. Choices are
+`x_first`, `parallel`, and `web_first`; `members` maps exact roster member IDs
+to overrides. A continuation inherits the complete parent object before default
+normalization; a supplied object replaces it. Preset caller values replace the
+skeleton default. Templates retain member-to-slot overrides and filter them to
+the selected slots. Existing sealed requests, checkpoints, profile hashes and
+qualifications are not upgraded retroactively.
+
+The plan orders permitted discovery. X-led WEB plans require XSearch and
+WebFetch permission, and `parallel` also requires WebSearch; contradictions
+return `SEARCH_PLAN_TOOL_POLICY_CONFLICT` before reservations or provider work.
+Use explicit `web_first` with a web-only policy. NONE, assigned lots and frozen
+corpora acquire no search permission or missing-X obligation. Read requested,
+effective, applicability and reason in `runtime/search-plan.v1.json` and the
+receipt's `search_plan` block.
+
+The same resolved mode drives initial, method, empty and bounded retry prompts.
+Useful output from a missed X-led plan remains retained while the shared
+contract-miss allowance repairs it; it is not `INITIAL_PHASE_EMPTY`.
+Receipt observations retain first-attempt misses, attempted/completed/failed
+native calls and final compliance. `order_unobservable` cannot establish first
+action/turn compliance. A merged lens with an unresolved X-led plan appears in
+`roster_delivery.search_plan_misses` and is excluded from `complete`, while
+remaining included in `merged`.
+
+A later bounded repair failure does not erase an earlier useful merge. Delivery
+can be proved by that immutable merged attempt even when the repair branch is
+now blocked; failed attempts and their usage remain visible, and `complete`
+stays zero while the X-led plan is unresolved. Member summaries use the same
+normalized branch constructor as dispatch while retaining exact public IDs.
+
+This partial implementation does not run a host web-follow-up phase.
+`capabilities.search_plan.host_web_followup` is `false`; discovery prompts alone
+do not establish dual-evidence verification or complete issue #278.
 
 ## Branch budget
 

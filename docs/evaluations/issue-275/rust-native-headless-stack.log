@@ -1,0 +1,39 @@
+
+running 3 tests
+
+thread '<unnamed>' (56692) panicked at crates\codegen\xai-grok-pager\tests\strict_mcp_headless.rs:35:22:
+unexpected MCP method: server/discover
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread '<unnamed>' (12340) panicked at crates\codegen\xai-grok-pager\tests\strict_mcp_headless.rs:35:22:
+unexpected MCP method: server/discover
+[harness-timing] headless command <candidate-target>\debug\xai-grok-pager.exe: 549.4707ms (timed_out=false)
+[harness-timing] headless command <candidate-target>\debug\xai-grok-pager.exe: 549.3811ms (timed_out=false)
+[harness-timing] headless command <candidate-target>\debug\xai-grok-pager.exe: 549.473ms (timed_out=false)
+
+thread 'strict_first_prompt_and_same_uuid_resume_outwait_the_old_grace' (60244) panicked at crates\codegen\xai-grok-pager\tests\strict_mcp_headless.rs:96:34:
+prompt completed before the delayed server: {"type":"error","message":"Couldn't set model 'grok-4.6': Invalid params: \"unknown model id\". Run 'grok models' to see available models."}
+
+
+thread 'strict_timeout_never_submits_a_prompt_or_inference' (23092) panicked at crates\codegen\xai-grok-pager\tests\strict_mcp_headless.rs:123:5:
+assertion `left == right` failed
+  left: Null
+ right: "MCP_READY_TIMEOUT"
+
+thread 'strict_auth_and_malformed_servers_fail_closed_without_inference' (5564) panicked at crates\codegen\xai-grok-pager\tests\strict_mcp_headless.rs:136:9:
+assertion `left == right` failed: auth
+  left: Null
+ right: "MCP_READY_UNAVAILABLE"
+test strict_timeout_never_submits_a_prompt_or_inference ... FAILED
+test strict_first_prompt_and_same_uuid_resume_outwait_the_old_grace ... FAILED
+test strict_auth_and_malformed_servers_fail_closed_without_inference ... FAILED
+
+failures:
+
+failures:
+    strict_auth_and_malformed_servers_fail_closed_without_inference
+    strict_first_prompt_and_same_uuid_resume_outwait_the_old_grace
+    strict_timeout_never_submits_a_prompt_or_inference
+
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
