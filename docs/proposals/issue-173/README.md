@@ -1,5 +1,9 @@
 # Issue #173: native workflow worker, offline feasibility
 
+The subsequent [pending-only candidate projection](pending-projection.md)
+reuses current validators and records the private-target/material limitation.
+It does not activate a live worker or change the historical observations below.
+
 Date: 2026-11-03. Inspection baseline: `8168df2`; publication base: `b672280`
 (`origin/main`, identical runtime code).
 

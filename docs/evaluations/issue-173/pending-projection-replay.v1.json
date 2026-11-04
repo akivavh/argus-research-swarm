@@ -1,0 +1,62 @@
+{
+  "schema_version": "issue173-pending-projection-replay.v1",
+  "native_parent_session_id": "01a1a812-57da-7fe0-bd6f-4a301502ed7f",
+  "native_workflow_id": "wf_01a1a812588e72038d0436085af5fe12",
+  "native_script_sha256": "241c483c83fb88004907e7afb8fcc544a791f293ff9d2cdafb917c919c09d5f5",
+  "original_native_journal_sha256": "1ffc77cb7ac241d3ebf38dbca17f5d5dc56feed747f1bc68fffd88fe92380290",
+  "fixture_sha256": "b6377a0bc208ad1c1e630489fa7da06343cf8451e9670f4869b0f82c242d56ae",
+  "fixture_scope": "Field selection from retained attempt05; not an authenticated receipt.",
+  "real_native_replay": {
+    "native_original_files_verified": 165,
+    "retained_copies_verified": 165,
+    "historical_protected_files_unchanged": 333,
+    "physical_sessions_bound": 10,
+    "native_candidates": 12,
+    "native_leads": 13,
+    "dispositions": {
+      "followup_required": 12
+    },
+    "usage_total": null,
+    "provider_result_constructed": false,
+    "native_exit_code_invented": false,
+    "network_or_provider_calls": 0,
+    "new_native_processes": 0,
+    "target_material_verified_by_existing_intake": true,
+    "new_reference_still_required": true,
+    "pending_output_sha256": "c6768bc4dda8896fdc21b83eb8982b8781ad58b610f1cc07e294a1645e011186",
+    "provenance_sha256": "4b91a94d089d6f61814548df297ac900f4a44df44f2b46a161f3aee7ea3667a4"
+  },
+  "target_material": {
+    "repository": "akivavh/argus-research-swarm",
+    "commit": "588f0ef46eaf363494ee6178778b0f1a6ba949bf",
+    "path": "docs/proposals/issue-173/README.md",
+    "blob": "63f06a2eb8b17bf6a75fe7d51cb50ef6579bf1d5",
+    "raw_bytes": 20141,
+    "raw_sha256": "c7efdb1d8c43be5fca0c7f0a61db08311aae6ca94cb67a62d4f7293a707e1c95",
+    "source_set_sha256": "74d312ba14012457e2930890a1025ef2c0662ba828113a77e3df2284a1457cd4",
+    "bundle_sha256": "f61b17c86e792abd9020b71e61bfb280c130e37b9763fd4c0d0e48b9d95b4c47",
+    "historical_inputs_changed": false,
+    "research_run_created": false
+  },
+  "target_identity_negative_claim_ids": [
+    "claim-6",
+    "claim-7",
+    "claim-8",
+    "claim-10"
+  ],
+  "foreign_repository_preserved_as_leads": "lbx154/Argus",
+  "private_target_original_native_access_outcome": "UNKNOWN: no target fetch receipt retained",
+  "privacy_caused_substitution": "Not established",
+  "new_reference_required_with_declared_local_material": true,
+  "paid_period_ended_at": "2026-11-04T20:37:48.286290Z",
+  "next_period_spend_authorized": false,
+  "focused_tests_passed": 27,
+  "final_code_replay": {
+    "final_projector_sha256": "5dd0008cfc51adcf6b00bfc8286382a0936c3e411f6c647191c97dc6ee4233b2",
+    "final_real_native_replay_matches_pending_output_and_provenance": true,
+    "native_files_unchanged": 330,
+    "usage_total": null,
+    "provider_calls": 0
+  },
+  "projection_constructs_authenticated_native_origin_or_composite_receipt": false
+}
