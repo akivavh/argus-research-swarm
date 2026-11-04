@@ -1,0 +1,3 @@
+headless::tests::strict_mcp_readiness_is_retained_in_json_result: test
+
+1 test, 0 benchmarks

@@ -101,6 +101,7 @@ def _seal(
     roster = _source_roster(snapshots)
     request = {
         "question": f"Why {MARKER} matters",
+        "search_plan": {"default": "web_first", "members": {}},
         "deliverable": f"A note on {MARKER}",
         "usage_budget": {
             "max_total_tokens": 100_000_000,
@@ -300,7 +301,7 @@ def test_intake_seals_template_identity_and_rejects_a_preset_combination() -> No
             },
         }
     )
-    assert sealed.schema_version == "research-request.v1.2"
+    assert sealed.schema_version == "research-request.v1.3"
     assert sealed.to_dict()["template"]["template_id"] == "rt-synthetic"
     with pytest.raises(IntakeError):
         validate_research_request(
@@ -365,7 +366,7 @@ def test_save_and_start_match_mix_budgets_and_receipt(tmp_path: Path) -> None:
     archive = service.catalog.archive(started["run_id"])
     sealed = json.loads((archive.path / "request.v1.json").read_text(encoding="utf-8"))
     roster = json.loads((archive.path / "roster.v1.json").read_text(encoding="utf-8"))
-    assert sealed["schema_version"] == "research-request.v1.2"
+    assert sealed["schema_version"] == "research-request.v1.3"
     assert sealed["template"]["template_id"] == saved["template_id"]
     assert sealed["template"]["content_sha256"] == saved["content_sha256"]
     assert sealed["usage_budget"]["max_total_tokens"] == 100_000_000

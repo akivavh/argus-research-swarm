@@ -1,0 +1,15 @@
+
+running 3 tests
+[harness-timing] headless command <isolated-validation>\candidate-c845-f1a1d927\xai-grok-pager.exe: 2.4503533s (timed_out=false)
+[harness-timing] headless command <isolated-validation>\candidate-c845-f1a1d927\xai-grok-pager.exe: 3.4524468s (timed_out=false)
+test strict_timeout_never_submits_a_prompt_or_inference ... ok
+[harness-timing] headless command <isolated-validation>\candidate-c845-f1a1d927\xai-grok-pager.exe: 1.4830215s (timed_out=false)
+test strict_auth_and_malformed_servers_fail_closed_without_inference ... ok
+[harness-timing] headless command <isolated-validation>\candidate-c845-f1a1d927\xai-grok-pager.exe: 6.756209s (timed_out=false)
+[harness-timing] headless command <isolated-validation>\candidate-c845-f1a1d927\xai-grok-pager.exe: 93.559ms (timed_out=false)
+[harness-timing] headless command <isolated-validation>\candidate-c845-f1a1d927\xai-grok-pager.exe: 4.8259438s (timed_out=false)
+[harness-timing] headless command <isolated-validation>\candidate-c845-f1a1d927\xai-grok-pager.exe: 93.0343ms (timed_out=false)
+test strict_first_prompt_and_same_uuid_resume_outwait_the_old_grace ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.78s
+

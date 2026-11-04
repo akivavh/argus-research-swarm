@@ -1,0 +1,40 @@
+{
+  "service_path": "ResearchService.expand_template -> ClientCatalog.create_profile -> _start_roster -> verify_roster_profile_pins",
+  "proposal_before_sha256": "e07db84d092eb2cd7fb6359d072c281900c8c0a79a7801db88fbc79f9338786f",
+  "proposal_sha256": "c8282670a00fb7c3992cc4f074928a43b3263d4761157070d3b0887e85ccb075",
+  "roster_sha256": "624d7ad09cf3f54643b0a34693cf6944e3d2dcc05cf2a197a23d3442f589e306",
+  "profiles": 20,
+  "foci_exact": true,
+  "snapshots_and_pins_exact": true,
+  "budget_tokens": 20000000,
+  "fixture_profile_registration_count": 20,
+  "live_profile_registration_count": 0,
+  "run_count": 0,
+  "launch_count": 0,
+  "selecting_client": {
+    "client_kind": "CODEX",
+    "client_name": "codex"
+  },
+  "member_ids": [
+    "slot-01",
+    "slot-02",
+    "slot-03",
+    "slot-04",
+    "slot-05",
+    "slot-06",
+    "slot-07",
+    "slot-08",
+    "slot-09",
+    "slot-10",
+    "slot-11",
+    "slot-12",
+    "slot-13",
+    "slot-14",
+    "slot-15",
+    "slot-16",
+    "slot-17",
+    "slot-18",
+    "slot-35",
+    "slot-36"
+  ]
+}

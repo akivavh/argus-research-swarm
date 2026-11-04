@@ -1,0 +1,20 @@
+
+running 3 tests
+test session::helpers::session_compact::retain_session_asset_files_tests::newer_junk_does_not_consume_the_cap ... ok
+test session::helpers::session_compact::retain_session_asset_files_tests::keeps_the_newest_assets_up_to_the_cap ... ok
+test session::helpers::session_compact::retain_session_asset_files_tests::keeps_only_regular_files_inside_the_assets_dir ... FAILED
+
+failures:
+
+---- session::helpers::session_compact::retain_session_asset_files_tests::keeps_only_regular_files_inside_the_assets_dir stdout ----
+
+thread 'session::helpers::session_compact::retain_session_asset_files_tests::keeps_only_regular_files_inside_the_assets_dir' (47840) panicked at crates\codegen\xai-grok-shell\src\session\helpers\session_compact_retain_session_asset_files_tests.rs:61:41:
+called `Result::unwrap()` on an `Err` value: Os { code: 1314, kind: Uncategorized, message: "A required privilege is not held by the client." }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    session::helpers::session_compact::retain_session_asset_files_tests::keeps_only_regular_files_inside_the_assets_dir
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 6932 filtered out; finished in 0.03s
+

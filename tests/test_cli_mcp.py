@@ -156,7 +156,7 @@ def _prepare_input_gate(
     # The input-bind/resume protocol is LEGACY_DYNAMIC. CLIENT_SELECTED
     # SINGLE/BATCHES/PANEL finish with notes (ADR-0040) and never wait.
     record = catalog.start_run(
-        {"question": "q", "deliverable": "d", "visibility": visibility},
+        {"question": "q", "deliverable": "d", "visibility": visibility, "search_plan": {"default": "web_first"}},
         owner_id="same-owner",
         client_id="cursor",
         idempotency_key=f"prepare-{visibility}",
@@ -1481,7 +1481,7 @@ def test_input_is_consumed_once_and_changes_resumed_provider_invocation(
         provider_factory=lambda: provider,
     )
     record = catalog.start_run(
-        {"question": "q", "deliverable": "d"},
+        {"question": "q", "deliverable": "d", "search_plan": {"default": "web_first"}},
         owner_id="same-owner",
         client_id="cursor",
         idempotency_key="input-e2e-start",
@@ -1568,7 +1568,7 @@ def test_get_research_does_not_relaunch_a_newborn_queued_run(tmp_path: Path) -> 
         launcher=launches.append,
     )
     started = service.start_research(
-        {"question": "q", "deliverable": "d", "visibility": "shared"},
+        {"question": "q", "deliverable": "d", "visibility": "shared", "search_plan": {"default": "web_first"}},
         idempotency_key="newborn-1",
         roster=minimal_qualified_roster(),
     )
@@ -1587,7 +1587,7 @@ def test_polling_recovers_expired_supervisor_but_respects_active_lease(
 ) -> None:
     catalog = Catalog(tmp_path)
     run = catalog.create_run(
-        {"question": "q", "deliverable": "d", "visibility": "shared"},
+        {"question": "q", "deliverable": "d", "visibility": "shared", "search_plan": {"default": "web_first"}},
         owner_id="owner",
         client_id="cursor",
     )
@@ -1632,7 +1632,7 @@ def test_polling_recovers_expired_supervisor_but_respects_active_lease(
 def test_concurrent_orphan_polls_execute_provider_only_once(tmp_path: Path) -> None:
     catalog = Catalog(tmp_path)
     run = catalog.create_run(
-        {"question": "q", "deliverable": "d", "visibility": "shared"},
+        {"question": "q", "deliverable": "d", "visibility": "shared", "search_plan": {"default": "web_first"}},
         owner_id="owner",
         client_id="cursor",
     )
@@ -1900,7 +1900,7 @@ def test_supervisor_persists_terminal_branch_and_attempt_graph(tmp_path: Any) ->
         ),
     )
     started = service.start_research(
-        {"question": "q", "deliverable": "d"},
+        {"question": "q", "deliverable": "d", "search_plan": {"default": "web_first"}},
         idempotency_key="graph-start",
         roster=minimal_qualified_roster(),
     )
@@ -2060,6 +2060,7 @@ def test_supervisor_archives_and_rebuilds_qualified_panel_profile(tmp_path: Path
     started = service.start_research(
         {
             "question": "Does this scientific literature establish causality?",
+            "search_plan": {"default": "web_first"},
             "deliverable": "A method and quantitative assessment.",
             "mode": "AUTO",
         },
@@ -2082,9 +2083,14 @@ def test_supervisor_archives_and_rebuilds_qualified_panel_profile(tmp_path: Path
         item for item in provider.invocations if item.attempt_id == professional.attempt_id
     )
     prompt_payload = json.loads(_build_prompt(invocation).split("\n\n", 1)[1])
+    expected_method = _web_v2_method_overlay(invocation.specialist_method)
+    plan_instruction = "Your first action must be a WebSearch tool call, before text, plans, or JSON."
+    expected_method["limits"] = [line for line in expected_method["limits"]
+        if not line.startswith("Tools: WebSearch, WebFetch, and XSearch.")] + [plan_instruction]
+    expected_method["method_checklist"] = [plan_instruction, *expected_method["method_checklist"]]
     assert prompt_payload["specialist_method"] == {
         "profile_content_sha256": snapshot["content_sha256"],
-        "method": _web_v2_method_overlay(invocation.specialist_method),
+        "method": expected_method,
     }
     assert provider.receipts[invocation.session_id].prompt_sha256 == hashlib.sha256(
         _build_prompt(invocation).encode("utf-8")
@@ -2239,6 +2245,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
     release_file = tmp_path / "provider-release.barrier"
     wire_request = {
         "question": "wire question",
+        "search_plan": {"default": "web_first"},
         "deliverable": "wire result",
         "visibility": "shared",
     }
@@ -2616,7 +2623,7 @@ def test_finished_run_indexes_evidence_and_source_snapshots(tmp_path: Path) -> N
         ),
     )
     started = service.start_research(
-        {"question": "What is required?", "deliverable": "Evidence answer"},
+        {"question": "What is required?", "deliverable": "Evidence answer", "search_plan": {"default": "web_first"}},
         idempotency_key="indexed-run",
         roster=minimal_qualified_roster(),
     )
@@ -3102,6 +3109,7 @@ def test_terminal_get_research_stays_under_64kb_and_points_at_the_brief(
     started = service.start_research(
         {
             "question": "q",
+            "search_plan": {"default": "web_first"},
             "deliverable": "d",
             "preset": {
                 "preset_id": "everyday-decision",

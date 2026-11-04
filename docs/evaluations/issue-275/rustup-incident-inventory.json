@@ -1,0 +1,35 @@
+{
+  "destination": "<isolated-validation>\\accidental-rustup-not-active",
+  "created": "2026-11-03T00:50:14.4985438Z",
+  "source": "<user-home>\\.rustup",
+  "children": [
+    {
+      "Name": "downloads",
+      "CreationTimeUtc": "2026-11-03T00:50:14.9145269Z",
+      "LastWriteTimeUtc": "2026-11-03T00:50:31.6030596Z"
+    },
+    {
+      "Name": "tmp",
+      "CreationTimeUtc": "2026-11-03T00:50:14.5090803Z",
+      "LastWriteTimeUtc": "2026-11-03T00:50:31.6175768Z"
+    },
+    {
+      "Name": "toolchains",
+      "CreationTimeUtc": "2026-11-03T00:50:16.7318455Z",
+      "LastWriteTimeUtc": "2026-11-03T00:50:16.7338459Z"
+    },
+    {
+      "Name": "update-hashes",
+      "CreationTimeUtc": "2026-11-03T00:50:14.5080795Z",
+      "LastWriteTimeUtc": "2026-11-03T00:50:31.6185767Z"
+    }
+  ],
+  "pre_invocation_absence_proved": false,
+  "default_rustup_home_exists_now": false,
+  "default_cargo_home_exists_now": false,
+  "quarantined_toolchains": [
+    "1.94.0-x86_64-pc-windows-msvc"
+  ],
+  "download_files": 0,
+  "tmp_files": 0
+}

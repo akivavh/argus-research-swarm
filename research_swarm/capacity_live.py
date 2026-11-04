@@ -22,8 +22,9 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
 from .archive import atomic_write, canonical_json, sha256_bytes
-from .catalog import default_archive_root, validate_capacity_benchmark_pack
+from .catalog import capacity_tool_contract, default_archive_root, validate_capacity_benchmark_pack
 from .intake import validate_research_request
+from .mcp_readiness import _json, _jsonl, _timestamp, read_native_export_members
 from .models import EvidenceBranch, validate_evidence_branch
 from .provider import (
     EXPECTED_BACKEND_MODEL,
@@ -37,6 +38,8 @@ from .provider import (
     ProviderReceipt,
     ProviderResult,
     verify_grok_provider_preflight_receipt,
+    _grok_x_search_record,
+    ResourceEnvelope,
 )
 
 
@@ -136,7 +139,8 @@ def _assert_digest(path: Path, expected: str | None, label: str) -> None:
         raise CapacityLiveError(f"{label} bytes differ from the provider receipt")
 
 
-def _verify_command_contract(path: Path) -> None:
+def _verify_command_contract(path: Path, *, tool_contract: Mapping[str, Any] | None = None) -> None:
+    selected = capacity_tool_contract(tool_contract)
     try:
         command = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -154,12 +158,14 @@ def _verify_command_contract(path: Path) -> None:
         index = command.index(flag)
         if index + 1 >= len(command) or command[index + 1] != expected:
             raise CapacityLiveError(f"retained provider command changes {flag}")
-    # The WEB contract runs on Grok's default built-in set; naming --tools would
-    # silently drop the native X search surface back out of the run.
-    if "--tools" in command:
+    if selected["version"] == "web-tools.v2" and "--tools" in command:
         raise CapacityLiveError(
             "retained provider command narrows the built-in tool set with --tools"
         )
+    if selected["version"] == "web-tools.v1" and (
+        command.count("--tools") != 1 or command[command.index("--tools") + 1] != "WebSearch,WebFetch"
+    ):
+        raise CapacityLiveError("v1 capacity command must retain its exact web-only tool set")
     for flag in ("--no-memory", "--no-subagents", "--session-id"):
         if flag not in command:
             raise CapacityLiveError(f"retained provider command omits {flag}")
@@ -173,9 +179,10 @@ def _verify_command_contract(path: Path) -> None:
         for index, item in enumerate(command[:-1])
         if item == "--deny"
     ]
-    if allowed != ["WebSearch", "WebFetch", "XSearch", *PAPER_SEARCH_MCP_ALLOW]:
+    if allowed != [*selected["allowed_tools"], *PAPER_SEARCH_MCP_ALLOW]:
         raise CapacityLiveError("retained provider command changes web permission rules")
-    if denied != list(PAPER_SEARCH_MCP_DENY):
+    expected_denied = ([] if selected["version"] == "web-tools.v2" else ["XSearch"]) + list(PAPER_SEARCH_MCP_DENY)
+    if denied != expected_denied:
         raise CapacityLiveError("retained provider command changes web permission rules")
     if "--reasoning-effort" in command or "--resume" in command:
         raise CapacityLiveError(
@@ -210,6 +217,7 @@ def _verify_result(
     result: ProviderResult,
     invocation: ProviderInvocation,
     provider_root: Path,
+    tool_contract: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], bool]:
     receipt = result.receipt
     exact = {
@@ -227,8 +235,10 @@ def _verify_result(
     for field, expected in exact.items():
         if getattr(receipt, field) != expected:
             raise CapacityLiveError(f"provider receipt {field} drift/mismatch")
-    if set(receipt.tool_names) - WEB_TOOLS:
-        raise CapacityLiveError("provider receipt contains tools outside WebSearch/WebFetch")
+    receipt_value = receipt.to_dict()
+    selected = capacity_tool_contract(tool_contract)
+    if set(receipt.tool_names) - set(selected["allowed_tools"]):
+        raise CapacityLiveError("provider receipt contains tools outside the selected contract")
     paths = receipt.provider_artifact_paths
     if set(paths) != _PROVIDER_ARTIFACTS:
         raise CapacityLiveError("provider receipt does not retain the complete attempt directory")
@@ -240,18 +250,18 @@ def _verify_result(
     _assert_digest(retained["schema"], receipt.schema_sha256, "schema")
     _assert_digest(retained["command"], receipt.command_sha256, "command")
     try:
-        authorization = json.loads(retained["authorization"].read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        authorization_raw = retained["authorization"].read_bytes()
+        authorization = json.loads(authorization_raw.decode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise CapacityLiveError("retained provider authorization is not valid JSON") from exc
     if not isinstance(authorization, dict):
         raise CapacityLiveError("retained provider authorization must be an object")
     if authorization.get("authorization_grant_sha256") != receipt.authorization_grant_sha256:
         raise CapacityLiveError("provider authorization grant hash mismatch")
     try:
-        session_binding = json.loads(
-            retained["session_binding"].read_text(encoding="utf-8")
-        )
-    except (OSError, json.JSONDecodeError) as exc:
+        session_binding_raw = retained["session_binding"].read_bytes()
+        session_binding = json.loads(session_binding_raw.decode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise CapacityLiveError("retained provider session binding is not valid JSON") from exc
     if session_binding != {
         "run_id": invocation.run_id,
@@ -263,19 +273,39 @@ def _verify_result(
         "frozen_corpus_payload_sha256": invocation.frozen_corpus_payload_sha256,
     }:
         raise CapacityLiveError("provider session binding differs from the invocation")
+    if selected["version"] == "web-tools.v2":
+        # Reuse the archive's identity/null-grant validator without constructing a service.
+        from .service import ResearchService, ServiceError
+        try:
+            ResearchService._validate_grok_attempt_bindings(invocation.run_id, receipt_value, {
+                "authorization": authorization_raw, "session_binding": session_binding_raw,
+            })
+        except ServiceError as exc:
+            raise CapacityLiveError("v2 provider authorization/session binding is invalid") from exc
+        if set(authorization["allowed_tools"]) != set(selected["allowed_tools"]):
+            raise CapacityLiveError("v2 provider authorization differs from the selected grant")
     _assert_digest(retained["stdout"], receipt.stdout_sha256, "stdout")
     _assert_digest(retained["stderr"], receipt.stderr_sha256, "stderr")
     _assert_digest(retained["terminal"], receipt.terminal_sha256, "terminal")
     _assert_digest(retained["trace"], receipt.trace_sha256, "trace")
-    _verify_command_contract(retained["command"])
+    _verify_command_contract(retained["command"], tool_contract=selected)
     _verify_preflight(retained["preflight"], receipt)
     try:
         archived_receipt = json.loads(retained["receipt"].read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise CapacityLiveError("retained provider receipt is not valid JSON") from exc
-    receipt_value = receipt.to_dict()
     if archived_receipt != receipt_value:
         raise CapacityLiveError("retained provider receipt differs from the returned receipt")
+    if selected["version"] == "web-tools.v2":
+        archive_root = provider_root.parent.parent.parent.parent
+        receipt_value["capacity_tool_evidence"] = _v2_tool_evidence(
+            result, retained["trace"].read_bytes(),
+            provider_root, archive_root,
+        )
+        receipt_value["capacity_tool_evidence"]["native_trace"] = {
+            "path": retained["trace"].relative_to(archive_root).as_posix(),
+            "sha256": receipt.trace_sha256, "size": retained["trace"].stat().st_size,
+        }
     trace_digest = _digest(retained["trace"])
     trace = {
         "session_id": invocation.session_id,
@@ -287,6 +317,131 @@ def _verify_result(
     return receipt_value, trace, bool(_RATE_LIMIT.search(stderr))
 
 
+def _v2_tool_evidence(
+    result: ProviderResult, raw: bytes, provider_root: Path, archive_root: Path,
+) -> dict[str, Any]:
+    """Bind known native X completions and captured web bytes; never infer order."""
+    sid = result.receipt.session_id
+    names = {"metadata": f"{sid}/export_metadata.json", "history": f"{sid}/chat_history.jsonl",
+             "updates": f"{sid}/updates.jsonl"}
+    member_report = {}
+    try:
+        retained = read_native_export_members(raw, names, ResourceEnvelope(), member_report)
+        metadata = _json(retained["metadata"])
+        if not isinstance(metadata, Mapping) or metadata.get("session_id") != sid:
+            raise ValueError("native_metadata_identity")
+        exported = _timestamp(metadata.get("exported_at")).timestamp()
+        history, updates = _jsonl(retained["history"]), _jsonl(retained["updates"])
+        completions_input = []
+        for row in updates:
+            params = row.get("params")
+            if (type(row.get("timestamp")) is not int or not 0 <= row["timestamp"] <= exported
+                or row.get("method") not in {"session/update", "_x.ai/session/update"}
+                or not isinstance(params, Mapping) or params.get("sessionId") != sid
+                or not isinstance(params.get("update"), Mapping)):
+                raise ValueError("native_update_identity")
+            if row["method"] == "session/update":
+                completions_input.append(params["update"])
+    except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+        raise CapacityLiveError("v2 native member provenance/session is unverified") from exc
+    rows = {row.get("call_id"): row for row in result.receipt.tool_receipts}
+    fetch_calls, fetch_results = {}, {}
+    for item in history:
+        if item.get("type") == "assistant":
+            for call in item.get("tool_calls", []):
+                if not isinstance(call, Mapping) or call.get("name") != "web_fetch":
+                    continue
+                call_id, arguments = call.get("id"), call.get("arguments")
+                if not isinstance(call_id, str) or not isinstance(arguments, str):
+                    raise CapacityLiveError("native WebFetch call identity is invalid")
+                if call_id in fetch_calls and fetch_calls[call_id] != arguments:
+                    raise CapacityLiveError("native WebFetch call changes arguments")
+                fetch_calls[call_id] = arguments
+        elif item.get("type") == "tool_result":
+            call_id, content = item.get("tool_call_id"), item.get("content")
+            if not isinstance(call_id, str) or not isinstance(content, str):
+                raise CapacityLiveError("native tool result identity is invalid")
+            if call_id in fetch_results and fetch_results[call_id] != content:
+                raise CapacityLiveError("native tool result changes content")
+            fetch_results[call_id] = content
+    completed_fetches = set()
+    for update in completions_input:
+        if update.get("sessionUpdate") != "tool_call_update":
+            continue
+        call_id = update.get("toolCallId")
+        if not isinstance(call_id, str) or not call_id:
+            raise CapacityLiveError("native tool completion lacks call identity")
+        output = update.get("rawOutput")
+        is_error = (update.get("isError") is True
+                    or isinstance(output, Mapping) and output.get("isError") is True)
+        if call_id in rows and (update.get("status") in {"failed", "error", "denied"} or is_error):
+            raise CapacityLiveError("native tool completion failed or was denied")
+        if (call_id in fetch_calls and call_id in fetch_results and update.get("status") == "completed"
+            and not is_error):
+            if (not isinstance(output, str)
+                or sha256_bytes(canonical_json(output)) != sha256_bytes(canonical_json(fetch_results[call_id]))
+                or sha256_bytes(canonical_json(output)) != rows.get(call_id, {}).get("result_sha256")):
+                raise CapacityLiveError("native WebFetch completion differs from retained result")
+            completed_fetches.add(call_id)
+    histories, completions = {}, {}
+    for role, value in [("history", row) for row in history] + [("updates", row) for row in completions_input]:
+        candidate = (value.get("kind") if role == "history" and value.get("type") == "backend_tool_call" else
+                     value.get("rawOutput") if role == "updates" and value.get("sessionUpdate") == "tool_call_update"
+                     and value.get("status") == "completed" else None)
+        if not isinstance(candidate, Mapping):
+            continue
+        if role == "history" and candidate.get("tool_type") != "x_search":
+            continue
+        decoded = _grok_x_search_record(candidate)
+        if decoded is None:
+            continue
+        _, call_id, arguments, output, _ = decoded
+        if role == "updates" and value.get("toolCallId") != call_id:
+            raise CapacityLiveError("native X completion changes call identity")
+        bound = {"call_id": call_id, "variant": arguments["variant"],
+                 "arguments_sha256": sha256_bytes(canonical_json(arguments)),
+                 "result_sha256": sha256_bytes(canonical_json(output))}
+        collection = histories if role == "history" else completions
+        if call_id in collection and collection[call_id] != bound:
+            raise CapacityLiveError("native X call changes identity")
+        collection[call_id] = bound
+    calls = []
+    for call_id, bound in histories.items():
+        row = rows.get(call_id, {})
+        if (completions.get(call_id) == bound and row.get("tool_name") == "XSearch"
+            and row.get("status") == "completed"
+            and all(row.get(k) == bound[k] for k in ("arguments_sha256", "result_sha256"))):
+            calls.append(bound)
+    if not calls:
+        raise CapacityLiveError("X runtime capability remains unproven: no matched native completion")
+    captures = []
+    for artifact in result.artifacts:
+        row = rows.get(artifact.tool_call_id, {})
+        if (artifact.tool_name != "WebFetch" or not artifact.trace_verified or not artifact.raw_bytes
+            or row.get("tool_name") != "WebFetch" or row.get("status") not in {"observed", "completed"}
+            or artifact.tool_call_id not in completed_fetches
+            or row.get("arguments_sha256") != sha256_bytes(canonical_json(fetch_calls[artifact.tool_call_id]))
+            or row.get("result_sha256") != sha256_bytes(canonical_json(fetch_results[artifact.tool_call_id]))
+            or row.get("artifact_sha256") != sha256_bytes(artifact.raw_bytes)
+            or not artifact.tool_result_sha256 or row.get("result_sha256") != artifact.tool_result_sha256):
+            continue
+        path = provider_root / "capacity-captures" / (sha256_bytes(canonical_json({
+            "session_id": result.receipt.session_id, "call_id": artifact.tool_call_id,
+            "sha256": sha256_bytes(artifact.raw_bytes),
+        })) + ".bin")
+        if path.exists() and path.read_bytes() != artifact.raw_bytes:
+            raise CapacityLiveError("capacity capture collision")
+        atomic_write(path, artifact.raw_bytes)
+        captures.append({"path": path.relative_to(archive_root).as_posix(),
+            "sha256": _digest(path), "size": len(artifact.raw_bytes),
+            "tool_call_id": artifact.tool_call_id, "tool_result_sha256": artifact.tool_result_sha256})
+    if not captures:
+        raise CapacityLiveError("v2 requires a retained trace-bound web capture")
+    return {"tool_contract": capacity_tool_contract({"version": "web-tools.v2",
+        "allowed_tools": ["WebSearch", "WebFetch", "XSearch"]}),
+        "x_calls": calls, "web_captures": captures, "native_members": member_report}
+
+
 def _invocation(
     workload: Mapping[str, Any],
     *,
@@ -295,7 +450,9 @@ def _invocation(
     index: int,
     session_id: str,
     provider_root: Path,
+    tool_contract: Mapping[str, Any] | None = None,
 ) -> ProviderInvocation:
+    selected = capacity_tool_contract(tool_contract)
     request = validate_research_request(
         {
             "schema_version": "research-request.v1",
@@ -304,6 +461,7 @@ def _invocation(
             "constraints": [],
             "mode": "SINGLE",
             "visibility": "private",
+            "search_plan": {"default": "x_first" if selected["version"] == "web-tools.v2" else "web_first"},
         }
     ).to_dict()
     branch = validate_evidence_branch(
@@ -331,6 +489,7 @@ def _invocation(
         branch=branch,
         request=request,
         trace_dir=provider_root,
+        allowed_native_tools=tuple(selected["allowed_tools"]),
     )
 
 
@@ -412,6 +571,7 @@ def create_capacity_runner(
                 index=index,
                 session_id=session_ids[index],
                 provider_root=provider_root,
+                tool_contract=pack["config"]["tool_contract"],
             )
             for index, workload in enumerate(workloads)
         ]
@@ -421,6 +581,7 @@ def create_capacity_runner(
                 "schema_version": "capacity-level-plan.v1",
                 "concurrency": concurrency,
                 "pack_sha256": pack["pack_sha256"],
+                "tool_contract": pack["config"]["tool_contract"],
                 "workloads": [
                     {
                         "index": index,
@@ -451,7 +612,7 @@ def create_capacity_runner(
                 elapsed = max(0, (monotonic_ns() - started) // 1_000_000)
                 try:
                     receipt, trace, stderr_rate_limit = _verify_result(
-                        result, invocation, provider_root
+                        result, invocation, provider_root, pack["config"]["tool_contract"]
                     )
                     return {
                         "index": index,

@@ -68,7 +68,7 @@ def test_service_replays_journal_ahead_of_checkpoint_without_duplicate_event_or_
         provider_factory=lambda: provider,
     )
     started = service.start_research(
-        {"question": "q", "deliverable": "d"},
+        {"question": "q", "deliverable": "d", "search_plan": {"default": "web_first"}},
         idempotency_key=f"journal-ahead-{crash_status}",
         roster=minimal_qualified_roster(),
     )
@@ -164,7 +164,7 @@ def test_service_recovers_postretrieval_torn_checkpoint_without_provider_replay(
         provider_factory=lambda: provider,
     )
     started = service.start_research(
-        {"question": "q", "deliverable": "d"},
+        {"question": "q", "deliverable": "d", "search_plan": {"default": "web_first"}},
         idempotency_key="postretrieval-torn-checkpoint",
         roster=minimal_qualified_roster(),
     )
@@ -262,7 +262,7 @@ def test_service_never_reinvokes_when_retrieval_preceded_failed_checkpoint_repla
         provider_factory=lambda: provider,
     )
     run_id = service.start_research(
-        {"question": "q", "deliverable": "d"},
+        {"question": "q", "deliverable": "d", "search_plan": {"default": "web_first"}},
         idempotency_key="retrieved-before-checkpoint-replace",
         roster=minimal_qualified_roster(),
     )["run_id"]

@@ -211,19 +211,55 @@ _PACKS: dict[str, dict[str, Any]] = {
 }
 
 
-def builtin_specialist_candidates() -> tuple[dict[str, Any], ...]:
-    """Return defensive copies of the built-in unqualified methods."""
+def builtin_specialist_candidates(
+    *, version: str = "0.2.0", search_plan: str | None = None,
+) -> tuple[dict[str, Any], ...]:
+    """Return new unqualified defaults, or the exact historical version."""
+    from .search_plan import SEARCH_PLANS, first_action, member_plan
 
-    return deepcopy((_STUDY_DESIGN, _EFFECT_SIZE))
+    if version not in {"0.1.0", "0.2.0"} or (search_plan is not None and search_plan not in SEARCH_PLANS):
+        raise ValueError("unknown built-in profile version or search plan")
+    candidates = deepcopy((_STUDY_DESIGN, _EFFECT_SIZE))
+    if version == "0.1.0":
+        if search_plan not in {None, "web_first"}:
+            raise ValueError("historical methods retain their original web scope")
+        return candidates
+    mode = search_plan or "x_first"
+    instruction = first_action(member_plan({"search_plan": {"default": mode}}))
+    for profile in candidates:
+        if mode != "x_first":
+            profile["profile_id"] += "-" + mode.replace("_", "-")
+        profile["version"] = version
+        profile["required_tools"] = (["WebSearch", "WebFetch"] if mode == "web_first"
+                                     else ["XSearch", "WebSearch", "WebFetch"])
+        profile["method_checklist"].insert(0, instruction)
+        profile["qualification"]["decision_reason"] = "New plan-aware method; independently unqualified."
+        profile["content_sha256"] = specialist_profile_content_sha256(profile)
+        validate_specialist_profile_snapshot(profile)
+    return candidates
 
 
-def builtin_qualification_pack(profile_id: str) -> dict[str, Any]:
-    """Return the held-out pack for one built-in candidate."""
-
-    try:
-        return deepcopy(_PACKS[profile_id])
-    except KeyError as exc:
-        raise KeyError(f"no built-in qualification pack for {profile_id!r}") from exc
+def builtin_qualification_pack(profile_id: str, *, version: str = "2") -> dict[str, Any]:
+    """Versioned workloads are candidates for evaluation, never qualification."""
+    from .search_plan import first_action, member_plan
+    mode = "x_first"
+    base = profile_id
+    for suffix, candidate_mode in (("-web-first", "web_first"), ("-parallel", "parallel")):
+        if base.endswith(suffix):
+            base, mode = base[:-len(suffix)], candidate_mode
+            break
+    if base not in _PACKS or version not in {"1", "2"} or (version == "1" and base != profile_id):
+        raise KeyError(f"no built-in qualification pack for {profile_id!r} at {version!r}")
+    pack = deepcopy(_PACKS[base])
+    if version == "2":
+        pack["version"] = version
+        pack["pack_id"] = pack["pack_id"].removesuffix("-v1") + f"-{mode}-v2"
+        instruction = first_action(member_plan({"search_plan": {"default": mode}})) + " "
+        if mode != "web_first":
+            instruction += "An empty X result is a valid gap. "
+        for workload in pack["workloads"]:
+            workload["objective"] = instruction + workload["objective"]
+    return pack
 
 
 __all__ = ["builtin_qualification_pack", "builtin_specialist_candidates"]

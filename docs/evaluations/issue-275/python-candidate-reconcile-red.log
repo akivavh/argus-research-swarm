@@ -1,0 +1,11 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+______ test_reconciliation_retains_only_the_archived_candidate_identity _______
+tests\test_issue_275_grok_candidate.py:227: in test_reconciliation_retains_only_the_archived_candidate_identity
+    assert recovered.operator_candidate_sha256 == candidate.manifest_sha256
+E   AssertionError: assert None == '57c4e8291e40a40ded3564eda65796f538638ffcbe7b951c6b6dfc0c2bf05266'
+E    +  where None = ProviderReceipt(provider='grok-cli', requested_model='grok-4.6', expected_backend_model='grok-4.6-build', resolved_mod...e325b41ddad3fc2ca1f1a'}}, 'prompt_index': 0, 'history_lines': [2], 'event_lines': [3]}, operator_candidate_sha256=None).operator_candidate_sha256
+E    +  and   '57c4e8291e40a40ded3564eda65796f538638ffcbe7b951c6b6dfc0c2bf05266' = GrokCandidate(manifest_path=WindowsPath('<pytest-root>/pytest-2785/test_reconciliation_retains_on0/can..., channel='stable', sha256='92aa947117da59dd2f0d105a40988a005bf4ad6d1109eef4d1818b2c906ae342'), require_mcp_ready=True).manifest_sha256
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_grok_candidate.py::test_reconciliation_retains_only_the_archived_candidate_identity
+1 failed, 21 deselected in 3.15s

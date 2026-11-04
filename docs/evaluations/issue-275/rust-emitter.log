@@ -1,0 +1,6 @@
+
+running 1 test
+test headless::tests::strict_mcp_readiness_is_retained_in_json_result ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10188 filtered out; finished in 0.00s
+

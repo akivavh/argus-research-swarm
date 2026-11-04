@@ -1,0 +1,56 @@
+[
+  {
+    "label": "first",
+    "readiness_verified": true,
+    "audit": {
+      "schema_version": "mcp-history-audit.v1",
+      "state": "unverified",
+      "session_id": "00000000-0000-4000-8000-000000000275",
+      "prompt_id": "590384ee-a6cc-406d-9d86-dee008a67479",
+      "trace_sha256": "ed312b79a9204a507923366ffe2eb3a337f5346fd22b38bdeb3177c337d55b02",
+      "members": {
+        "history": {
+          "name": "00000000-0000-4000-8000-000000000275/chat_history.jsonl",
+          "sha256": "9d7e04677922c929044cce3937c36f926eb6901940943140ed3238657c615701"
+        },
+        "events": {
+          "name": "00000000-0000-4000-8000-000000000275/events.jsonl",
+          "sha256": "e36d97e1cbf8bef2b9fdde78d2c549ad0cc8a80df4726f42c259bc34d5ff2baf"
+        },
+        "metadata": {
+          "name": "00000000-0000-4000-8000-000000000275/export_metadata.json",
+          "sha256": "8111f92f46255875330e91f9c9d68eb8bdf3dd84abfe022195b753c3cd1b8fdb"
+        }
+      },
+      "prompt_index": 0,
+      "reason": "native_mcp_history_unverified"
+    }
+  },
+  {
+    "label": "resume",
+    "readiness_verified": true,
+    "audit": {
+      "schema_version": "mcp-history-audit.v1",
+      "state": "unverified",
+      "session_id": "00000000-0000-4000-8000-000000000275",
+      "prompt_id": "40e4eac0-ce01-4ba8-b1b0-ee68c1c30a67",
+      "trace_sha256": "ea2dec85992846641c9410f1452ddaa71a20a5654c0e9b63752935e74a43e0d6",
+      "members": {
+        "history": {
+          "name": "00000000-0000-4000-8000-000000000275/chat_history.jsonl",
+          "sha256": "e5f0a2f71726f035c4dbe2580362bdc065093602e7e977ffe3e6b9d40b431dfb"
+        },
+        "events": {
+          "name": "00000000-0000-4000-8000-000000000275/events.jsonl",
+          "sha256": "60534694d13436bd33e58b1a822cda1a69c192ac001388108fcde96e5577f400"
+        },
+        "metadata": {
+          "name": "00000000-0000-4000-8000-000000000275/export_metadata.json",
+          "sha256": "278507256b237227080b53d54795699d471137a90296faea01cdf24e44d8ef37"
+        }
+      },
+      "prompt_index": 1,
+      "reason": "native_mcp_history_unverified"
+    }
+  }
+]

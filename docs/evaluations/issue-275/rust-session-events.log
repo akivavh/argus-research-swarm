@@ -1,0 +1,41 @@
+   Compiling syn v2.0.117
+   Compiling num-traits v0.2.19
+   Compiling once_cell v1.21.3
+   Compiling serde_core v1.0.228
+   Compiling serde_json v1.0.149
+   Compiling serde v1.0.228
+   Compiling strum_macros v0.27.2
+   Compiling serde_derive v1.0.228
+   Compiling tracing-attributes v0.1.31
+   Compiling getrandom v0.4.1
+   Compiling windows-sys v0.60.2
+   Compiling tracing-core v0.1.36
+   Compiling memchr v2.8.2
+   Compiling chrono v0.4.44
+   Compiling tempfile v3.27.0
+   Compiling tracing v0.1.44
+   Compiling strum v0.27.2
+   Compiling xai-grok-session-events v0.1.0 (<candidate-source>\crates\codegen\xai-grok-session-events)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.32s
+     Running unittests src\lib.rs (target\debug\deps\xai_grok_session_events-3174dc81df463e52.exe)
+
+running 16 tests
+test types::tests::cancellation_category_round_trips_every_variant ... ok
+test types::tests::goal_pause_reason_telemetry_serializes_snake_case ... ok
+test types::tests::goal_role_model_resolved_serializes_tag_and_fields ... ok
+test types::tests::cancellation_category_serializes_snake_case ... ok
+test types::tests::goal_role_model_fail_open_omits_skeptic_idx_when_none ... ok
+test types::tests::goal_strategist_fired_serializes_cadence_field ... ok
+test types::tests::redirect_kind_serializes_snake_case ... ok
+test types::tests::goal_role_model_resolved_omits_skeptic_idx_when_none ... ok
+test types::tests::interjected_event_serializes_tag_source_and_count ... ok
+test types::tests::tool_completed_source_omits_shell_writes_workspace ... ok
+test types::tests::tool_outcome_wire_labels_are_pinned ... ok
+test types::tests::turn_started_redirect_kind_present_when_set_omitted_when_none ... ok
+test types::tests::goal_summarizer_events_serialize_tag_and_fields ... ok
+test tracker::tests::prior_interrupt_markers_are_one_shot_and_survive_begin_turn ... ok
+test log::tests::test_emit_writes_jsonl ... ok
+test log::tests::cloned_writer_shares_file ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+

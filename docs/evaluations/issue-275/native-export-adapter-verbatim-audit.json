@@ -1,0 +1,58 @@
+[
+  {
+    "label": "first",
+    "readiness_verified": true,
+    "audit": {
+      "schema_version": "mcp-history-audit.v1",
+      "state": "clear",
+      "session_id": "00000000-0000-4000-8000-000000000275",
+      "prompt_id": "a0cee4c4-fa87-4abc-9ec0-b50e794c0866",
+      "trace_sha256": "4a9ce7e4acdb69175e9b721cc3cec43b0057d39757bb4edeb8c9df1d63818965",
+      "members": {
+        "history": {
+          "name": "00000000-0000-4000-8000-000000000275/chat_history.jsonl",
+          "sha256": "c2773ba01ddb60284e6ed7df5ecb62a8e8c3e90f66d90b005f6e06c01cc3f292"
+        },
+        "events": {
+          "name": "00000000-0000-4000-8000-000000000275/events.jsonl",
+          "sha256": "c260c81ed27102d883dc90d91475a07ec9764b5e8f766fc909cb338d9d2f1374"
+        },
+        "metadata": {
+          "name": "00000000-0000-4000-8000-000000000275/export_metadata.json",
+          "sha256": "f174a8c12fe1532799f757576a0528d0a284e81218b2e5847a39ef1eef1b16db"
+        }
+      },
+      "prompt_index": 0,
+      "history_lines": [],
+      "event_lines": []
+    }
+  },
+  {
+    "label": "resume",
+    "readiness_verified": true,
+    "audit": {
+      "schema_version": "mcp-history-audit.v1",
+      "state": "clear",
+      "session_id": "00000000-0000-4000-8000-000000000275",
+      "prompt_id": "bc051bef-fbb9-4552-a618-d8a62ce55cb9",
+      "trace_sha256": "4e6a3839b1cc3f0283eb0a807132a64416573529f328ab8ccde93ca3a1480ba1",
+      "members": {
+        "history": {
+          "name": "00000000-0000-4000-8000-000000000275/chat_history.jsonl",
+          "sha256": "f8c1fb0f72e96b1e57814bf4116f3cf37557383930ce37c0a2ce4b91c3a1c5da"
+        },
+        "events": {
+          "name": "00000000-0000-4000-8000-000000000275/events.jsonl",
+          "sha256": "e51367895c2fe7a1119ca713ec661c830ed6bc77b115074b669a7e5824221462"
+        },
+        "metadata": {
+          "name": "00000000-0000-4000-8000-000000000275/export_metadata.json",
+          "sha256": "0f957585928d07d9bd64dc2fe0ada4d1e2d46df9ddd473e05d26a3bca215147e"
+        }
+      },
+      "prompt_index": 1,
+      "history_lines": [],
+      "event_lines": []
+    }
+  }
+]

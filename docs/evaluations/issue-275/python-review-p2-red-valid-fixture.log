@@ -1,0 +1,112 @@
+FFFF                                                                     [100%]
+================================== FAILURES ===================================
+_ test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[binary_missing] _
+research_swarm\grok_isolation.py:355: in _is_reparse_or_symlink
+    metadata = path.lstat()
+               ^^^^^^^^^^^^
+..\..\..\..\AppData\Roaming\uv\python\cpython-3.14-windows-x86_64-none\Lib\pathlib\__init__.py:661: in lstat
+    return os.lstat(self)
+           ^^^^^^^^^^^^^^
+E   FileNotFoundError: [WinError 2] The system cannot find the file specified: '<pytest-root>\\pytest-2798\\test_terminal_archive_stays_re0\\candidate.exe'
+
+The above exception was the direct cause of the following exception:
+research_swarm\grok_candidate.py:39: in _regular_local
+    if _is_reparse_or_symlink(component):
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+research_swarm\grok_isolation.py:357: in _is_reparse_or_symlink
+    raise GrokIsolationError(
+E   research_swarm.grok_isolation.GrokIsolationError: BLOCKED_PROVIDER_ISOLATION: an isolation path cannot be inspected
+
+The above exception was the direct cause of the following exception:
+research_swarm\service.py:1057: in __init__
+    self._operator_candidate = load_grok_candidate(os.environ)
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+research_swarm\grok_candidate.py:106: in load_grok_candidate
+    executable = _regular_local(Path(value["executable"]))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+research_swarm\grok_candidate.py:44: in _regular_local
+    raise _invalid() from exc
+E   research_swarm.grok_isolation.GrokIsolationError: BLOCKED_PROVIDER_CANDIDATE: Grok candidate requires a valid, hashed, regular local operator manifest
+
+The above exception was the direct cause of the following exception:
+tests\test_issue_275_grok_candidate.py:328: in test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable
+    reader = ResearchService(root=root, owner_id="owner", client_id="codex",
+tests\conftest.py:35: in init
+    original_init(self, *args, **kwargs)
+research_swarm\service.py:1059: in __init__
+    raise ServiceError(exc.code, exc.message) from exc
+E   research_swarm.service.ServiceError: BLOCKED_PROVIDER_CANDIDATE: Grok candidate requires a valid, hashed, regular local operator manifest
+_ test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[manifest_missing] _
+research_swarm\grok_isolation.py:355: in _is_reparse_or_symlink
+    metadata = path.lstat()
+               ^^^^^^^^^^^^
+..\..\..\..\AppData\Roaming\uv\python\cpython-3.14-windows-x86_64-none\Lib\pathlib\__init__.py:661: in lstat
+    return os.lstat(self)
+           ^^^^^^^^^^^^^^
+E   FileNotFoundError: [WinError 2] The system cannot find the file specified: '<pytest-root>\\pytest-2798\\test_terminal_archive_stays_re1\\candidate.json'
+
+The above exception was the direct cause of the following exception:
+research_swarm\grok_candidate.py:39: in _regular_local
+    if _is_reparse_or_symlink(component):
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+research_swarm\grok_isolation.py:357: in _is_reparse_or_symlink
+    raise GrokIsolationError(
+E   research_swarm.grok_isolation.GrokIsolationError: BLOCKED_PROVIDER_ISOLATION: an isolation path cannot be inspected
+
+The above exception was the direct cause of the following exception:
+research_swarm\service.py:1057: in __init__
+    self._operator_candidate = load_grok_candidate(os.environ)
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+research_swarm\grok_candidate.py:87: in load_grok_candidate
+    manifest = _regular_local(Path(path_value))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+research_swarm\grok_candidate.py:44: in _regular_local
+    raise _invalid() from exc
+E   research_swarm.grok_isolation.GrokIsolationError: BLOCKED_PROVIDER_CANDIDATE: Grok candidate requires a valid, hashed, regular local operator manifest
+
+The above exception was the direct cause of the following exception:
+tests\test_issue_275_grok_candidate.py:328: in test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable
+    reader = ResearchService(root=root, owner_id="owner", client_id="codex",
+tests\conftest.py:35: in init
+    original_init(self, *args, **kwargs)
+research_swarm\service.py:1059: in __init__
+    raise ServiceError(exc.code, exc.message) from exc
+E   research_swarm.service.ServiceError: BLOCKED_PROVIDER_CANDIDATE: Grok candidate requires a valid, hashed, regular local operator manifest
+_ test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[binary_drift] _
+research_swarm\service.py:1057: in __init__
+    self._operator_candidate = load_grok_candidate(os.environ)
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+research_swarm\grok_candidate.py:110: in load_grok_candidate
+    raise _invalid(drift=True)
+E   research_swarm.grok_isolation.GrokIsolationError: BLOCKED_PROVIDER_CANDIDATE_DRIFT: Pinned operator Grok candidate configuration changed
+
+The above exception was the direct cause of the following exception:
+tests\test_issue_275_grok_candidate.py:328: in test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable
+    reader = ResearchService(root=root, owner_id="owner", client_id="codex",
+tests\conftest.py:35: in init
+    original_init(self, *args, **kwargs)
+research_swarm\service.py:1059: in __init__
+    raise ServiceError(exc.code, exc.message) from exc
+E   research_swarm.service.ServiceError: BLOCKED_PROVIDER_CANDIDATE_DRIFT: Pinned operator Grok candidate configuration changed
+_ test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[manifest_drift] _
+research_swarm\service.py:1057: in __init__
+    self._operator_candidate = load_grok_candidate(os.environ)
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+research_swarm\grok_candidate.py:94: in load_grok_candidate
+    raise _invalid(drift=True)
+E   research_swarm.grok_isolation.GrokIsolationError: BLOCKED_PROVIDER_CANDIDATE_DRIFT: Pinned operator Grok candidate configuration changed
+
+The above exception was the direct cause of the following exception:
+tests\test_issue_275_grok_candidate.py:328: in test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable
+    reader = ResearchService(root=root, owner_id="owner", client_id="codex",
+tests\conftest.py:35: in init
+    original_init(self, *args, **kwargs)
+research_swarm\service.py:1059: in __init__
+    raise ServiceError(exc.code, exc.message) from exc
+E   research_swarm.service.ServiceError: BLOCKED_PROVIDER_CANDIDATE_DRIFT: Pinned operator Grok candidate configuration changed
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_grok_candidate.py::test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[binary_missing]
+FAILED tests/test_issue_275_grok_candidate.py::test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[manifest_missing]
+FAILED tests/test_issue_275_grok_candidate.py::test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[binary_drift]
+FAILED tests/test_issue_275_grok_candidate.py::test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable[manifest_drift]
+4 failed, 24 deselected in 3.93s

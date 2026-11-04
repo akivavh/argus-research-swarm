@@ -37,7 +37,6 @@ from .usage_budget import (
     ACCEPTED_REQUEST_SCHEMAS,
     REQUEST_SCHEMA_V1,
     REQUEST_SCHEMA_V1_1,
-    REQUEST_SCHEMA_V1_2,
     normalize_usage_budget,
 )
 from .tool_policy import (
@@ -62,6 +61,7 @@ ALLOWED_FIELDS = frozenset(
         "lots",
         "owner_context",
         "tool_policy",
+        "search_plan",
         "context_budget",
         "branch_budget",
         "verification",
@@ -441,7 +441,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     """
 
     if isinstance(value, ResearchRequest):
-        return value
+        value = value.to_dict()
     if not isinstance(value, Mapping):
         raise IntakeError("research request must be a JSON object")
 
@@ -465,7 +465,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     if schema_version not in ACCEPTED_REQUEST_SCHEMAS:
         raise IntakeError(
             "schema_version must be research-request.v1, research-request.v1.1, "
-            "or research-request.v1.2"
+            "or research-request.v1.2/v1.3"
         )
 
     try:
@@ -501,6 +501,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         raise IntakeError("pass template or preset, not both")
 
     from .adversarial_verification import normalize_verification
+    from .search_plan import normalize_search_plan
 
     branch_budget = normalize_branch_budget(value.get("branch_budget"))
     verification = normalize_verification(value.get("verification"))
@@ -525,6 +526,8 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         owner_context=_owner_context(value.get("owner_context")),
         retrieval=retrieval,
         tool_policy=normalize_tool_policy(value.get("tool_policy")),
+        search_plan=(normalize_search_plan(value["search_plan"]) if "search_plan" in value
+                     else normalize_search_plan()),
         context_budget=normalize_context_budget(value.get("context_budget")),
         branch_budget=branch_budget,
         verification=verification,
@@ -535,9 +538,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         ),
         mode=mode,
         visibility=visibility,
-        schema_version=(
-            REQUEST_SCHEMA_V1_2 if preset is not None or template is not None else REQUEST_SCHEMA_V1_1
-        ),
+        schema_version="research-request.v1.3",
         preset=preset,
         template=template,
     )
