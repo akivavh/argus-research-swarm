@@ -243,11 +243,28 @@ def test_strict_preflight_retains_and_revalidates_capability(tmp_path):
 
 
 @pytest.mark.parametrize("code", ["MCP_READY_TIMEOUT", "MCP_READY_UNAVAILABLE", "MCP_READY_UNVERIFIED"])
-def test_pre_prompt_failure_is_retained_once_without_reconciliation(tmp_path, code):
+@pytest.mark.parametrize("trace_state", ["retained", "missing", "nonzero", "timeout", "oserror", "invalid", "foreign"])
+def test_pre_prompt_failure_keeps_refusal_and_best_effort_trace(tmp_path, code, trace_state):
     calls = []
     bound = replace(invocation(tmp_path), session_id=SID)
+    history, events = native_rows(False)
+    raw = native_archive(history, events, session_id=PID if trace_state == "foreign" else SID)
+
     def runner(command, **kwargs):
         calls.append(command)
+        if len(command) > 1 and command[1] == "trace":
+            assert command[2] == bound.session_id
+            assert "--local" in command
+            assert kwargs["timeout"] <= 120
+            if trace_state == "timeout":
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            if trace_state == "oserror":
+                raise OSError("fixture export unavailable")
+            if trace_state in {"retained", "foreign", "invalid"}:
+                Path(command[command.index("--output") + 1]).write_bytes(
+                    b"invalid native archive" if trace_state == "invalid" else raw
+                )
+            return subprocess.CompletedProcess(command, 2 if trace_state == "nonzero" else 0, "", "")
         report = readiness(code)
         return subprocess.CompletedProcess(command, 1, json.dumps({
             "type": "error", "message": code, "mcpReadiness": report,
@@ -256,12 +273,29 @@ def test_pre_prompt_failure_is_retained_once_without_reconciliation(tmp_path, co
         fixture_provider(runner).invoke(bound)
     error = captured.value
     assert error.code == code and error.ambiguous is False
-    assert len(calls) == 1
+    assert len(calls) == 2
+    assert sum(len(command) > 1 and command[1] == "trace" for command in calls) == 1
+    assert sum("--require-mcp-ready" in command for command in calls) == 1
     assert "total_tokens" not in error.details
+    assert "receipt" not in error.details
     directory = tmp_path / physical_attempt_slug(bound.attempt_id)
     terminal = json.loads((directory / "terminal.json").read_text())
     assert terminal["state"] == "mcp_not_ready" and terminal["mcp_readiness"]["code"] == code
-    assert not (directory / "reconciliation.json").exists()
+    assert terminal["exit_code"] == 1
+    assert not (directory / "receipt.json").exists()
+    reconciliation = json.loads((directory / "reconciliation.json").read_text())
+    assert reconciliation["session_id"] == bound.session_id
+    assert reconciliation["attempt_id"] == bound.attempt_id
+    assert reconciliation["reason"] == "mcp_not_ready"
+    assert reconciliation["trace_exported"] is (trace_state == "retained")
+    if trace_state == "retained":
+        assert (directory / "trace.tar.gz").read_bytes() == raw
+        assert reconciliation["trace_sha256"] == hashlib.sha256(raw).hexdigest()
+    elif trace_state in {"timeout", "oserror", "invalid", "foreign"}:
+        assert reconciliation["trace_export_error"] == {
+            "timeout": "TimeoutExpired", "oserror": "OSError",
+            "invalid": "ProviderError", "foreign": "ProviderError",
+        }[trace_state]
 
 
 def _native_provider_invocation(tmp_path, *, structured=True, cancelled=False, salvage_text=False,
