@@ -35,7 +35,8 @@ _MCP_AUDIT_GUARD_FAILURES = frozenset({
     "native_prompt_identity_missing_or_mismatched",
     "current_prompt_missing_or_ambiguous", "history_rebuilt_or_compacted",
     "incomplete_native_history", "native_pair_missing_or_ambiguous",
-    "native_pair_mismatch",
+    "native_pair_mismatch", "native_updates_identity", "native_updates_clock_order",
+    "native_updates_turn_incomplete", "native_updates_operations", "native_compaction_checkpoint",
 })
 
 
@@ -204,6 +205,150 @@ def read_native_export_members(
     return retained
 
 
+def _compacted_turn_rows(
+    raw: bytes, history: list[dict[str, Any]], turn: Mapping[str, Any],
+    span: list[dict[str, Any]], *, prompt: str, checked: datetime,
+    exported: datetime, report: dict[str, Any], envelope: Any,
+) -> list[tuple[int, dict[str, Any]]]:
+    """Bind a rebuilt projection through the native append-only ACP journal.
+
+    The checkpoint counter is the *next* index, not the original human index.
+    Events remain mandatory: operations alone cannot prove no MCP reminder ran.
+    """
+    humans = [row for row in history if row.get("type") == "user"
+              and row.get("synthetic_reason", "human") == "human"]
+    if (len(humans) != 1 or humans[0].get("prompt_index") is not None
+        or not any(row.get("type") == "user" and row.get("synthetic_reason") == "compaction_meta"
+                   for row in history)):
+        raise ValueError("current_prompt_missing_or_ambiguous")
+    session_id, prompt_id, index = report["session_id"], report["prompt_id"], report["prompt_index"]
+    try:
+        retained = read_native_export_members(
+            raw, {"updates": f"{session_id}/updates.jsonl"}, envelope, report["members"],
+        )
+    except ValueError as exc:
+        if str(exc) == "native_member_missing":
+            raise ValueError("current_prompt_missing_or_ambiguous") from exc
+        raise
+    updates = _jsonl(retained["updates"])
+    ordered = []
+    seen_sequences = set()
+    for line, row in enumerate(updates):
+        params = row.get("params")
+        if (row.get("method") not in {"session/update", "_x.ai/session/update"}
+            or not isinstance(params, dict) or params.get("sessionId") != session_id
+            or not isinstance(params.get("update"), dict) or not isinstance(params.get("_meta"), dict)):
+            raise ValueError("native_updates_identity")
+        update, meta = params["update"], params["_meta"]
+        event_id, milliseconds = meta.get("eventId"), meta.get("agentTimestampMs")
+        suffix = event_id.removeprefix(f"{session_id}-") if isinstance(event_id, str) else ""
+        if (not suffix.isascii() or not suffix.isdecimal() or str(int(suffix)) != suffix
+            or event_id != f"{session_id}-{suffix}"
+            or not _integer(milliseconds) or milliseconds > 253402300799999):
+            raise ValueError("native_updates_identity")
+        stamp = datetime.fromtimestamp(milliseconds // 1000, timezone.utc).replace(
+            microsecond=(milliseconds % 1000) * 1000,
+        )
+        sequence = int(suffix)
+        if sequence in seen_sequences or sequence > 2**64 - 1 or stamp > exported:
+            raise ValueError("native_updates_clock_order")
+        seen_sequences.add(sequence)
+        ordered.append((sequence, line, (row["method"], update, meta, stamp)))
+    # ACP is stamped before ReplayBuffer; direct xAI checkpoints can persist
+    # first. Use the host's unique emission IDs, cross-checked against its clock.
+    # Gaps are normal: the counter is shared with other native notifications.
+    ordered.sort(key=lambda item: item[0])
+    parsed = [item[2] for item in ordered]
+    if any(a[3] > b[3] for a, b in zip(parsed, parsed[1:])):
+        raise ValueError("native_updates_clock_order")
+    starts = [i for i, (_, update, _, _) in enumerate(parsed)
+              if update.get("sessionUpdate") == "user_message_chunk"
+              and isinstance(update.get("_meta"), dict)
+              and type(update["_meta"].get("promptIndex")) is int
+              and update["_meta"]["promptIndex"] == index]
+    ends = [i for i, (_, update, _, _) in enumerate(parsed)
+            if update.get("sessionUpdate") == "turn_completed" and update.get("prompt_id") == prompt_id]
+    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
+        raise ValueError("native_updates_turn_incomplete")
+    first, last = starts[0], ends[0]
+    method, human, human_meta, human_time = parsed[first]
+    if (method != "session/update" or human.get("content", {}).get("type") != "text"
+        or human_meta.get("promptId", prompt_id) != prompt_id
+        or not isinstance(human["content"].get("text"), str)
+        or human["content"]["text"].strip() != prompt.strip()
+        or not checked <= _timestamp(turn["ts"]) <= human_time <= _timestamp(span[-1]["ts"])):
+        raise ValueError("native_updates_identity")
+    operations: dict[str, bool] = {}
+    checkpoints = {}
+    assistant_seen = False
+    for i, (method, update, meta, stamp) in enumerate(parsed):
+        if not first <= i <= last:
+            if meta.get("promptId") == prompt_id:
+                raise ValueError("native_updates_turn_incomplete")
+            continue
+        kind = update.get("sessionUpdate")
+        if i == first:
+            continue
+        if kind == "turn_completed":
+            if (i != last or method != "_x.ai/session/update"
+                or meta.get("promptId", prompt_id) != prompt_id
+                or update.get("prompt_id") != prompt_id or stamp < _timestamp(span[-1]["ts"])):
+                raise ValueError("native_updates_turn_incomplete")
+        elif kind in {"auto_compact_started", "auto_compact_completed", "compaction_checkpoint"}:
+            if method != "_x.ai/session/update" or meta.get("promptId", prompt_id) != prompt_id:
+                raise ValueError("native_updates_identity")
+            if kind == "compaction_checkpoint":
+                checkpoint_id = update.get("checkpoint_id")
+                if (not isinstance(checkpoint_id, str) or str(uuid.UUID(checkpoint_id)) != checkpoint_id
+                    or checkpoint_id in checkpoints or type(update.get("schema_version")) is not int
+                    or update["schema_version"] != 1
+                    or type(update.get("prompt_index_at_compaction")) is not int
+                    or update["prompt_index_at_compaction"] != index + 1
+                    or update.get("checkpoint_file") != f"compaction_checkpoints/{checkpoint_id}.json"):
+                    raise ValueError("native_compaction_checkpoint")
+                created = _timestamp(update.get("created_at"))
+                created = created.replace(microsecond=(created.microsecond // 1000) * 1000)
+                if not human_time <= created <= stamp:
+                    raise ValueError("native_compaction_checkpoint")
+                checkpoints[checkpoint_id] = update
+        elif kind in {"tool_call", "tool_call_update", "agent_message_chunk", "agent_thought_chunk"}:
+            if (method != "session/update" or meta.get("promptId") != prompt_id
+                or stamp > _timestamp(span[-1]["ts"])):
+                raise ValueError("native_updates_identity")
+            if kind in {"tool_call", "tool_call_update"}:
+                call_id, status = update.get("toolCallId"), update.get("status")
+                if (not isinstance(call_id, str) or not call_id
+                    or status not in {None, "pending", "in_progress", "completed", "failed"}
+                    or (kind == "tool_call" and call_id in operations)
+                    or (kind == "tool_call_update" and (call_id not in operations or operations[call_id]))):
+                    raise ValueError("native_updates_operations")
+                operations[call_id] = status in {"completed", "failed"}
+            else:
+                assistant_seen = True
+        else:
+            raise ValueError("native_updates_turn_incomplete")
+    if not assistant_seen or not all(operations.values()) or not checkpoints:
+        raise ValueError("native_updates_turn_incomplete")
+    names = {f"checkpoint:{key}": f"{session_id}/{value['checkpoint_file']}"
+             for key, value in checkpoints.items()}
+    retained_checkpoints = read_native_export_members(raw, names, envelope, report["members"])
+    latest = None
+    for checkpoint_id, update in checkpoints.items():
+        checkpoint = _json(retained_checkpoints[f"checkpoint:{checkpoint_id}"])
+        if (not isinstance(checkpoint, dict)
+            or type(checkpoint.get("prompt_index_at_compaction")) is not int
+            or type(checkpoint.get("schema_version")) is not int or any(
+            checkpoint.get(key) != update[key]
+            for key in ("checkpoint_id", "prompt_index_at_compaction", "schema_version", "created_at")
+        )):
+            raise ValueError("native_compaction_checkpoint")
+        latest = checkpoint.get("compacted_history")
+    if not isinstance(latest, list) or not latest or history[:len(latest)] != latest:
+        raise ValueError("native_compaction_checkpoint")
+    report.update(binding_source="native_updates", update_lines=[ordered[first][1] + 1, ordered[last][1] + 1])
+    return list(enumerate(history))
+
+
 def read_native_mcp_audit(
     raw: bytes, *, session_id: str, readiness: Mapping[str, Any], prompt: str,
     expected_servers: Sequence[str], envelope: Any,
@@ -263,15 +408,21 @@ def read_native_mcp_audit(
                    and row.get("synthetic_reason", "human") == "human"
                    and type(row.get("prompt_index")) is int and row["prompt_index"] == index
                    and _user_text(row) == prompt.strip()]
-        if len(prompts) != 1:
-            raise ValueError("current_prompt_missing_or_ambiguous")
-        first = prompts[0]
-        if first < turn.get("conversation_message_count", len(history)):
-            raise ValueError("history_rebuilt_or_compacted")
-        last = next((i for i in range(first + 1, len(history)) if history[i].get("type") == "user"
-                     and history[i].get("synthetic_reason", "human") == "human"
-                     and _integer(history[i].get("prompt_index"))), len(history))
-        rows = [(i, history[i]) for i in range(first + 1, last)]
+        if not prompts:
+            rows = _compacted_turn_rows(
+                raw, history, turn, span, prompt=prompt, checked=checked,
+                exported=exported, report=report, envelope=envelope,
+            )
+        else:
+            if len(prompts) != 1:
+                raise ValueError("current_prompt_missing_or_ambiguous")
+            first = prompts[0]
+            if first < turn.get("conversation_message_count", len(history)):
+                raise ValueError("history_rebuilt_or_compacted")
+            last = next((i for i in range(first + 1, len(history)) if history[i].get("type") == "user"
+                         and history[i].get("synthetic_reason", "human") == "human"
+                         and _integer(history[i].get("prompt_index"))), len(history))
+            rows = [(i, history[i]) for i in range(first + 1, last)]
         if not any(row.get("type") == "assistant" for _, row in rows):
             raise ValueError("incomplete_native_history")
         proofs = [(start + 1 + i, row) for i, row in enumerate(span)
