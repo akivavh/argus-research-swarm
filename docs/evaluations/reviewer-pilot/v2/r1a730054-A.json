@@ -1,0 +1,228 @@
+{
+  "original_final_text_sha256": "0e061fc79487e15ed067d8069c1912914d54efd37b54c85e50c8d4ab25db30db",
+  "normalization": "Only the case-root local prefix is replaced by ${CASE_ROOT}. No findings or audit entries removed. Native tool output bodies are indexed by original-byte receipts rather than republished source dumps.",
+  "reviewer_output": {
+    "case_id": "r1a730054",
+    "arm": "A",
+    "findings": [
+      {
+        "priority": "P2",
+        "file": "research_swarm/youtube_harvest.py",
+        "changed_lines": [
+          167,
+          168
+        ],
+        "title": "Las filas sin transcripción impiden recuperarlas al reanudar",
+        "trigger": "Ejecutar harvest-youtube sin --whisper para un vídeo sin subtítulos y repetir la misma solicitud con --whisper; también ocurre al reintentar una descarga de subtítulos que falló temporalmente.",
+        "observable_incorrect_result": "Devuelve permanentemente la fila skipped/error anterior, sin intentar la transcripción ahora autorizada ni recuperar la descarga.",
+        "evidence": [
+          "Las líneas 182–193 guardan tanto errores como omisiones en videos.jsonl y self.done.",
+          "Las líneas 134–135 vuelven a cargar todas esas filas como terminadas.",
+          "Las líneas 167–168 retornan cualquier fila existente antes de llamar a _text.",
+          "harvest_cli.py:76 calcula la misma carpeta usando únicamente query y URLs; activar --whisper no cambia esa identidad. Las líneas 78–79 sí instancian el transcriptor."
+        ],
+        "repair_direction": "Reutilizar como terminadas las filas con una transcripción válida; permitir reintentar errores y reevaluar las omisiones cuando cambie la disponibilidad del transcriptor."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/youtube_harvest.py",
+        "changed_lines": [
+          25
+        ],
+        "title": "El filtro elimina subtítulos cuyo contenido es un número",
+        "trigger": "Una pista VTT contiene una línea de contenido formada exclusivamente por cifras, por ejemplo una respuesta hablada «2026».",
+        "observable_incorrect_result": "El número desaparece de la transcripción. Si constituye todo el contenido, el vídeo termina marcado como omitido pese a tener subtítulos.",
+        "evidence": [
+          "La alternativa \\d+$ de _SKIP coincide con cualquier línea numérica, independientemente de su posición.",
+          "Las líneas 32–35 aplican ese filtro también al contenido situado después de una línea de tiempo.",
+          "Por inspección, WEBVTT\\n\\n00:00:00.000 --> 00:00:01.000\\n2026\\n produce texto vacío; no se ejecutó este ejemplo."
+        ],
+        "repair_direction": "Distinguir identificadores, tiempos y contenido mediante el estado de cada cue; conservar las líneas numéricas que pertenecen a su contenido."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/youtube_harvest.py",
+        "changed_lines": [
+          38,
+          39
+        ],
+        "title": "La deduplicación elimina repeticiones reales del discurso",
+        "trigger": "Dos cues independientes contienen la misma frase, incluso separados por otro cue; también afecta a las pistas manuales.",
+        "observable_incorrect_result": "La transcripción pierde intervenciones o repeticiones pronunciadas realmente, porque se interpretan como arrastre de subtítulos automáticos.",
+        "evidence": [
+          "La condición text not in lines[-2:] comprueba únicamente el texto, sin considerar tiempos, límites de cue ni tipo de pista.",
+          "_text:199–201 aplica vtt_to_text tanto a pistas manuales como automáticas.",
+          "Por inspección, tres cues no solapados con contenido «Sí», «No», «Sí» producen «Sí No»; no se ejecutó este ejemplo."
+        ],
+        "repair_direction": "Conservar repeticiones entre cues independientes y limitar la eliminación al solapamiento identificable de subtítulos progresivos."
+      }
+    ],
+    "preexisting_or_nits": [],
+    "insufficient_context": [],
+    "commands_and_files": {
+      "terminal_defaults": {
+        "workdir": "${CASE_ROOT}",
+        "login": false
+      },
+      "commands": [
+        {
+          "command": "Get-ChildItem -LiteralPath . -Force | Select-Object Mode,Length,Name",
+          "exit_code": 0
+        },
+        {
+          "command": "Get-Content -LiteralPath diff.patch -TotalCount 500",
+          "displayed_range": "Archivo completo; máximo solicitado: 500 líneas",
+          "exit_code": 0
+        },
+        {
+          "command": "python -c \"import json;d=json.load(open('packet-manifest.json'));print('keys',list(d));print({k:d[k] for k in ('schema','case_id','context_policy') if k in d})\"",
+          "exit_code": 0
+        },
+        {
+          "command": "python -c \"import json;d=json.load(open('packet-manifest.json'));print('context_count',len(d['context_files']));print(*[str(x) for x in d['context_files']],sep='\\n')\"",
+          "selected_output": "Cantidad y metadatos de 128 archivos de contexto",
+          "exit_code": 0
+        },
+        {
+          "command": "$n=0; Get-Content -LiteralPath snapshot/research_swarm/harvest_cli.py -TotalCount 500 | ForEach-Object { $n++; '{0,4}: {1}' -f $n,$_ }",
+          "displayed_range": "1–111",
+          "exit_code": 0
+        },
+        {
+          "command": "rg -n -C 4 --glob '*.py' 'YouTubeHarvest|pick_subtitle|vtt_to_text|WhisperTranscriber|transcript_file|def read_jsonl|self.done|retry|force' snapshot/research_swarm/youtube_harvest.py snapshot/research_swarm/media_harvest.py snapshot/research_swarm/x_harvest.py snapshot/scripts/harvest_followup_notes.py",
+          "displayed_range": "Coincidencias con cuatro líneas de contexto; menos de 500 líneas por archivo",
+          "exit_code": 0
+        },
+        {
+          "command": "$n=0; Get-Content -LiteralPath snapshot/research_swarm/youtube_harvest.py -TotalCount 500 | ForEach-Object { $n++; '{0,4}: {1}' -f $n,$_ }",
+          "displayed_range": "1–209",
+          "exit_code": 0
+        }
+      ],
+      "consulted_paths": [
+        "${CASE_ROOT}",
+        "${CASE_ROOT}/diff.patch",
+        "${CASE_ROOT}/packet-manifest.json",
+        "${CASE_ROOT}/snapshot/research_swarm/harvest_cli.py",
+        "${CASE_ROOT}/snapshot/research_swarm/youtube_harvest.py",
+        "${CASE_ROOT}/snapshot/research_swarm/media_harvest.py",
+        "${CASE_ROOT}/snapshot/research_swarm/x_harvest.py",
+        "${CASE_ROOT}/snapshot/scripts/harvest_followup_notes.py"
+      ],
+      "clock_calls": [
+        "clock.curr_time al inicio",
+        "clock.curr_time al final"
+      ],
+      "errors": [],
+      "verification": "Revisión estática de una sola pasada; sin ejecutar código del producto, pruebas, proveedores ni solicitudes de red."
+    },
+    "started_at_utc": "2026-11-02 21:01:45 UTC",
+    "finished_at_utc": "2026-11-02 21:02:36 UTC",
+    "scope_deviations": [],
+    "model": "N/D",
+    "effort": "N/D",
+    "usage": "N/D"
+  },
+  "runtime_log_metadata": {
+    "model_effort": [
+      {
+        "model": "gpt-6.1-sol",
+        "effort": "xhigh"
+      }
+    ],
+    "thread_token_usage": {
+      "input_tokens": 227849,
+      "cached_input_tokens": 177280,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 3627,
+      "reasoning_output_tokens": 1024,
+      "total_tokens": 231476
+    },
+    "money": "N/D",
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-02T21:00:58.124Z",
+        "type": "task_started",
+        "started_at": 1793653257
+      },
+      {
+        "timestamp": "2026-11-02T21:03:11.632Z",
+        "type": "task_complete",
+        "started_at": 1793653257,
+        "completed_at": 1793653391,
+        "duration_ms": 134022,
+        "time_to_first_token_ms": 46211
+      }
+    ],
+    "queue_duration": "N/D; native task timestamps do not independently establish dispatch/queue latency"
+  },
+  "native_tool_invocations": [
+    {
+      "timestamp": "2026-11-02T21:01:44.934Z",
+      "type": "custom_tool_call",
+      "call_id": "call_32ffe85c474343989bfd4f13787c083a",
+      "name": "exec",
+      "input": "const t = await tools.clock__curr_time({});\ntext(t);\nconst r = await tools.exec_command({cmd:\"Get-ChildItem -LiteralPath . -Force | Select-Object Mode,Length,Name\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":3000});\ntext(r);\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:01:49.375Z",
+      "type": "custom_tool_call",
+      "call_id": "call_954002474aac48e68cc0a70597d68d64",
+      "name": "exec",
+      "input": "const results = await Promise.allSettled([\ntools.exec_command({cmd:\"Get-Content -LiteralPath diff.patch -TotalCount 500\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":14000}),\ntools.exec_command({cmd:\"python -c \\\"import json;d=json.load(open('packet-manifest.json'));print('keys',list(d));print({k:d[k] for k in ('schema','case_id','context_policy') if k in d})\\\"\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":4000})\n]);\nfor(let i=0;i<results.length;i++)text({i,...results[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:01:54.538Z",
+      "type": "custom_tool_call",
+      "call_id": "call_57e30d42d7914563b170e9b171fbc906",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"python -c \\\"import json;d=json.load(open('packet-manifest.json'));print('context_count',len(d['context_files']));print(*[str(x) for x in d['context_files']],sep='\\\\n')\\\"\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":10000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:02:09.957Z",
+      "type": "custom_tool_call",
+      "call_id": "call_76ca8927af154a29a5881b8d569ca57c",
+      "name": "exec",
+      "input": "const results = await Promise.allSettled([\ntools.exec_command({cmd:\"$n=0; Get-Content -LiteralPath snapshot/research_swarm/harvest_cli.py -TotalCount 500 | ForEach-Object { $n++; '{0,4}: {1}' -f $n,$_ }\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":6000}),\ntools.exec_command({cmd:\"rg -n -C 4 --glob '*.py' 'YouTubeHarvest|pick_subtitle|vtt_to_text|WhisperTranscriber|transcript_file|def read_jsonl|self.done|retry|force' snapshot/research_swarm/youtube_harvest.py snapshot/research_swarm/media_harvest.py snapshot/research_swarm/x_harvest.py snapshot/scripts/harvest_followup_notes.py\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":12000})\n]);\nfor(let i=0;i<results.length;i++)text({i,...results[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T21:02:35.532Z",
+      "type": "custom_tool_call",
+      "call_id": "call_1d5cc7d9cd0441ef87cc24ed5b2f7049",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"$n=0; Get-Content -LiteralPath snapshot/research_swarm/youtube_harvest.py -TotalCount 500 | ForEach-Object { $n++; '{0,4}: {1}' -f $n,$_ }\",\"workdir\":\"${CASE_ROOT}\",\"login\":false,\"max_output_tokens\":9000}));\ntext(await tools.clock__curr_time({}));\n"
+    }
+  ],
+  "native_tool_output_receipts": [
+    {
+      "timestamp": "2026-11-02T21:01:45.729Z",
+      "call_id": "call_32ffe85c474343989bfd4f13787c083a",
+      "original_output_sha256": "2db76ea9c4cf5476c235cd4f94abc7d1ce6a9b28155de156badacf41774502b4",
+      "original_serialized_output_bytes": 462
+    },
+    {
+      "timestamp": "2026-11-02T21:01:50.163Z",
+      "call_id": "call_954002474aac48e68cc0a70597d68d64",
+      "original_output_sha256": "f1bd66f59a526e28b3e6dcd4b18925240544b0824d92521bfcd54f269a8f9322",
+      "original_serialized_output_bytes": 11363
+    },
+    {
+      "timestamp": "2026-11-02T21:01:55.028Z",
+      "call_id": "call_57e30d42d7914563b170e9b171fbc906",
+      "original_output_sha256": "0ab05178a211c04c60d6753ffea8ed6b74ad4ae11205d3a0bd4a720ed4abe51d",
+      "original_serialized_output_bytes": 19672
+    },
+    {
+      "timestamp": "2026-11-02T21:02:10.897Z",
+      "call_id": "call_76ca8927af154a29a5881b8d569ca57c",
+      "original_output_sha256": "d9ba045a31e07615e23c660e0027270b5724af82e99058fabc9d1886d40cf874",
+      "original_serialized_output_bytes": 19914
+    },
+    {
+      "timestamp": "2026-11-02T21:02:36.275Z",
+      "call_id": "call_1d5cc7d9cd0441ef87cc24ed5b2f7049",
+      "original_output_sha256": "0d0716b0cb6329e66065ca59f6ec4f2b069b201766e8d60c984b277318c31a6e",
+      "original_serialized_output_bytes": 11692
+    }
+  ]
+}

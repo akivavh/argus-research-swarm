@@ -27,6 +27,7 @@ def _request() -> dict:
         "question": "What does the primary documentation establish?",
         "deliverable": "A cited report with explicit gaps.",
         "mode": "PANEL",
+        "search_plan": {"default": "web_first"},
     }
 
 

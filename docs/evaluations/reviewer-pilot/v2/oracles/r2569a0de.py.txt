@@ -1,0 +1,20 @@
+import json,os,pathlib
+import research_swarm.grok_isolation as module
+snapshot=pathlib.Path(os.environ['ORACLE_SNAPSHOT_ROOT']).resolve()
+state=pathlib.Path(os.environ['ORACLE_STATE_ROOT']).resolve()
+source=pathlib.Path(module.__file__).resolve()
+assert source.is_relative_to(snapshot), str(source)
+shared=state/'interpreters'/'shared'/'python.exe'
+env={'RESEARCH_SWARM_ROOT':str(state/'data')}
+original_file=module.__file__
+try:
+    module.__file__=str(state/'checkout-a'/'research_swarm'/'grok_isolation.py')
+    a=module.default_isolation_root(shared,environ=env)
+    module.__file__=str(state/'checkout-b'/'research_swarm'/'grok_isolation.py')
+    b=module.default_isolation_root(shared,environ=env)
+    b_again=module.default_isolation_root(shared,environ=env)
+    other=module.default_isolation_root(state/'interpreters'/'other'/'python.exe',environ=env)
+finally:
+    module.__file__=original_file
+controls={'same_checkout_same_interpreter_stable':b==b_again,'different_interpreter_distinct':b!=other,'same_data_parent':a.parent==b.parent}
+print(json.dumps({'source':str(source),'condition':'Same interpreter and data root; module checkout identity differs; no legacy sealed home exists','observed_root_a':a.name,'observed_root_b':b.name,'primary_matches_expected':a!=b,'fixture_adapter':'Only module.__file__ varies to model the checkout for the historical no-repo_root-keyword API','countercontrols':controls,'countercontrols_pass':all(controls.values())}))

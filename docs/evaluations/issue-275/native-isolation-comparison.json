@@ -1,0 +1,64 @@
+[
+  {
+    "label": "baseline",
+    "status": "PASS",
+    "sha256": "29867c52f7a2d08827d667b76c5de179425cdba2c1a4c8a6f97f9d6853182767",
+    "binary": {
+      "version": "1.0.45",
+      "build": "2bdd1d6a6369",
+      "channel": "stable",
+      "reported_channel": null,
+      "sha256": "c550f8decb5943e65462676f75c3f4249fe244f7e63685cac747727072853e89",
+      "version_output_sha256": "c9a754bf829858eedc84e6d5f00b6bb31f4511f6862189b515ecba769dae19d0"
+    },
+    "inventory": {
+      "disabled_instruction_count": 0,
+      "disabled_skill_count": 0,
+      "bundled_skill_count": 0,
+      "active_bundled_skill_count": 0,
+      "discovered_inactive_plugin_count": 0,
+      "discovered_inactive_plugin_hook_count": 0,
+      "isolated_installed_plugin_count": 0,
+      "discovered_agent_count": 3,
+      "mcp_server_count": 1,
+      "discovered_inactive_mcp_server_count": 0,
+      "lsp_server_count": 0,
+      "permission_rule_count": 0,
+      "compatibility_cell_count": 13,
+      "allowed_marker_warning_count": 1
+    },
+    "stack_reserve_bytes": 16777216,
+    "stack_commit_bytes": 4096
+  },
+  {
+    "label": "candidate",
+    "status": "PASS",
+    "sha256": "62d43b7a94dd32e2ea9b8b10bd6f7634e094ec2c82aff36c6b85bfecd789f2a0",
+    "binary": {
+      "version": "1.0.45",
+      "build": "4a7c656c0004",
+      "channel": "stable",
+      "reported_channel": null,
+      "sha256": "3893bbefc6e9e5476978bf74e7497bcd47965f053e23842493b2bf4be6813dd3",
+      "version_output_sha256": "b9544a8cd68c0b41fa92628a71bc7a9b269b57f6134885b2eca25b7289424061"
+    },
+    "inventory": {
+      "disabled_instruction_count": 0,
+      "disabled_skill_count": 0,
+      "bundled_skill_count": 0,
+      "active_bundled_skill_count": 0,
+      "discovered_inactive_plugin_count": 0,
+      "discovered_inactive_plugin_hook_count": 0,
+      "isolated_installed_plugin_count": 0,
+      "discovered_agent_count": 3,
+      "mcp_server_count": 1,
+      "discovered_inactive_mcp_server_count": 0,
+      "lsp_server_count": 0,
+      "permission_rule_count": 0,
+      "compatibility_cell_count": 13,
+      "allowed_marker_warning_count": 1
+    },
+    "stack_reserve_bytes": 16777216,
+    "stack_commit_bytes": 4096
+  }
+]

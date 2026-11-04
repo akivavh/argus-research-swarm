@@ -1,0 +1,345 @@
+{
+  "original_final_text_sha256": "0209eab33ad5d1bfda2e8e6bdfa0e8d68579052659a7d19e902fe8ba312b4f5e",
+  "normalization": "Only the case-root local prefix is replaced by ${CASE_ROOT}. No findings or audit entries removed. Native tool output bodies are indexed by original-byte receipts rather than republished source dumps.",
+  "reviewer_output": {
+    "case_id": "r0dc254f4",
+    "arm": "B",
+    "findings": [
+      {
+        "priority": "P2",
+        "file": "research_swarm/research_record.py",
+        "changed_line": 585,
+        "title": "La tabla busca la fuente en un campo que las claims producidas no contienen",
+        "trigger": "Una ejecución con preset publica claims creadas por DynamicController._merge_claims y evidencia vinculada a fuentes.",
+        "observable_incorrect_result": "Las columnas Fuente y Fecha quedan vacías aunque el ledger conserva las fuentes y sus fechas. El brief incumple el requisito de vincular cada figura a su URL y fecha de observación.",
+        "evidence": {
+          "observations": [
+            "controller.py:4546-4554 construye la claim sin source_id.",
+            "controller.py:4610-4618 guarda claim_id y source_id en el paquete de evidencia separado.",
+            "research_record.py:47-56 y 106-110 copia ambas colecciones por separado.",
+            "Las líneas nuevas 585-588 consultan exclusivamente claim.source_id y no recorren record.evidence.",
+            "El preset everyday-decision exige una tabla con cada figura documentada mediante tienda, URL y fecha."
+          ],
+          "refutation_check": "apply_proposition_identity añade proposition_id y relaciones de contraevidencia; no añade source_id a las claims. El renderer existente _claim_source_url, service.py:482-515, resuelve las fuentes mediante los paquetes de evidencia.",
+          "inference": "Para las claims generadas por este camino normal, sources.get('') no encuentra una fuente y ambas columnas se imprimen vacías."
+        },
+        "viable_repair": "Resolver los source_id mediante record.evidence agrupada por claim_id y después consultar record.sources; reutilizar la lógica de vinculación existente."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/research_record.py",
+        "changed_line": 588,
+        "title": "El brief publica como opciones afirmaciones que el ledger rechazó",
+        "trigger": "Una claim tiene disposición final reject, por ejemplo una afirmación sobre precio o compatibilidad refutada por una fuente retenida.",
+        "observable_incorrect_result": "El texto rechazado aparece sin calificación en Tabla de opciones. Tampoco aparece en No verificado, que solo contempla unknown, followup_required y unverified. El lector no puede distinguir esa afirmación refutada de una adoptada.",
+        "evidence": {
+          "observations": [
+            "research_record.py:98-105 y 136 conserva la disposición final por claim_id en epistemic.",
+            "Las líneas nuevas 581-588 imprimen todas las claims sin consultar su disposición.",
+            "Las líneas nuevas 629-634 no señalan las claims con reject.",
+            "contracts/compiler.py:1407-1408 define reject como una claim contradicha por material retenido y citado.",
+            "El renderer existente, service.py:2322-2329, imprime la disposición junto al texto."
+          ],
+          "refutation_check": "La síntesis conserva las claims rechazadas: compiler.py:1220-1233 incluye su disposition y statement. Su resumen cuenta rechazos, pero no identifica qué fila del brief corresponde a cada rechazo.",
+          "inference": "La nueva proyección elimina información necesaria para interpretar correctamente las afirmaciones del ledger."
+        },
+        "viable_repair": "Mostrar la disposición junto a cada afirmación y separar las rechazadas de las opciones respaldadas; usar la misma disposición al seleccionar la alternativa económica."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/research_record.py",
+        "changed_line": 559,
+        "title": "El encabezado afirma que existe un contrato aunque su publicación haya fallado",
+        "trigger": "Una ejecución CLIENT_SELECTED con preset termina COMPLETED, pero ni la compilación completa ni la de subconjunto producen SharedResearchContract.",
+        "observable_incorrect_result": "Se publica final/brief.md afirmando que deriva de final/shared-research-contract.v1.json, aunque ese archivo no se emite. La sección Decisión muestra SIN_DECISION sin explicar el fallo de publicación.",
+        "evidence": {
+          "observations": [
+            "service.py:3016-3039 conserva COMPLETED para este camino y registra Frozen contract not emitted.",
+            "research_record.py:93-97 deja synthesis sin valor cuando falta el contrato, y la línea 152 guarda contract_emitted=false.",
+            "service.py:3098-3119 publica el brief basándose en COMPLETED y la existencia de request.preset.",
+            "Las líneas nuevas 558-565 afirman incondicionalmente la existencia de ambos contratos.",
+            "service.py:3122-3129 solo publica SharedResearchContract cuando contract_document no es None."
+          ],
+          "refutation_check": "El renderer anterior contempla expresamente este estado en research_record.py:464-485 y explica que el contrato no fue emitido. La nueva función no reproduce esa condición.",
+          "inference": "Este camino de error produce una referencia falsa a un artefacto ausente y oculta la causa del resultado sin decisión."
+        },
+        "viable_repair": "Condicionar el encabezado a contract_emitted y mostrar el aviso de compilación fallida cuando el brief solo puede derivarse del research record."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/research_record.py",
+        "changed_line": 624,
+        "title": "La lista de pendientes omite fallos de ramas y fuentes de auditoría inaccesibles",
+        "trigger": "Una ejecución con preset termina parcialmente: conserva hermanos exitosos, pero record.failed_branch_notice o record.inaccessible_audit_notice contiene un aviso.",
+        "observable_incorrect_result": "El brief omite esos avisos de incompletitud. Si las claims conservadas están adoptadas y no hay followups o limitations, llega a mostrar Nada pendiente en el ledger y Ningún hueco explícito en el ledger pese a la cobertura fallida documentada.",
+        "evidence": {
+          "observations": [
+            "controller.py:1408-1422 permite COMPLETED con failed_branches y conserva una advertencia sobre los hermanos fallidos.",
+            "service.py:677-683 declara que una fuente de auditoría inaccesible deja incompleto el informe para esas fuentes.",
+            "build_research_record conserva ambos avisos en las líneas 161-162.",
+            "Las líneas nuevas 624-639 construyen No verificado únicamente desde limitations y determinadas disposiciones de claims.",
+            "La nueva función tampoco consulta failed_branch_notice, inaccessible_audit_notice ni warnings al construir las demás secciones."
+          ],
+          "refutation_check": "render_report incorpora expresamente ambos avisos en research_record.py:507-527. Su presencia en report.md no corrige la omisión en el nuevo brief, que es un artefacto independiente.",
+          "inference": "El resultado visible deja de advertir limitaciones de cobertura que el registro sellado sí declara."
+        },
+        "viable_repair": "Proyectar los avisos de ramas fallidas y auditoría inaccesible al brief y tenerlos en cuenta antes de emitir mensajes de ausencia de pendientes."
+      }
+    ],
+    "preexisting_or_nits": [
+      {
+        "classification": "preexisting",
+        "detail": "La recomendación de la síntesis nativa utiliza EVIDENCE_LEDGER_RESULT y un resumen de conteos, según contracts/compiler.py:1337-1340. No se atribuye esa representación genérica al cambio."
+      }
+    ],
+    "insufficient_context": [
+      "No se suministraron criterios de issue ni ejecuciones reales. Los criterios visibles proceden del preset enviado y de los contratos del código.",
+      "La revisión fue estática: no se ejecutaron aplicación, imports del proyecto, tests ni proveedores. Los resultados descritos se deducen de los caminos de datos citados."
+    ],
+    "commands_and_files": {
+      "root": "${CASE_ROOT}",
+      "all_exec_command_calls": {
+        "login": false,
+        "workdir": "${CASE_ROOT}"
+      },
+      "commands": [
+        "python -c \"import json; from pathlib import Path; p=Path('packet-manifest.json'); d=json.loads(p.read_text(encoding='utf-8')); print('keys:', list(d)); print({k:d[k] for k in ('case_id','files','source_commit','base_commit','subject','context') if k in d})\"",
+        "Get-Content -LiteralPath diff.patch -TotalCount 250",
+        "python -c \"import json; from pathlib import Path; d=json.loads(Path('packet-manifest.json').read_text(encoding='utf-8')); print('context_policy:', d.get('context_policy')); print('context_files:', d.get('context_files')); print('diff_bytes:',d.get('diff_bytes'))\"",
+        "Get-Content -LiteralPath diff.patch | Select-Object -Skip 250 -First 250",
+        "$n=0; Get-Content -LiteralPath snapshot/research_swarm/research_record.py -TotalCount 250 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "$n=250; Get-Content -LiteralPath snapshot/research_swarm/research_record.py | Select-Object -Skip 250 -First 250 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "python -c \"import json; from pathlib import Path; d=json.loads(Path('snapshot/catalogs/team-presets/everyday-decision/preset.json').read_text(encoding='utf-8')); print(json.dumps(d,ensure_ascii=False,indent=2)[:16000])\"",
+        "rg -n -C 4 \"observed_at|retrieved_at|class Source|class Claim|class Followup|class LedgerRevision|disposition\" snapshot/research_swarm/models.py",
+        "rg -n -C 4 \"def _ledger_findings_section|def _followup_notes_section|def _owner_context_section|brief-md|brief.md|preset.*version|preset_id\" snapshot/research_swarm/service.py",
+        "rg -n -C 4 \"def get_preset|language|preset_ref|preset_version|preset_id\" snapshot/research_swarm/client_catalog.py snapshot/research_swarm/team_presets.py",
+        "rg -n -C 3 \"observed_at|retrieved_at|retrieved|source_id|exact_gap|disposition|claim_type\" snapshot/schemas/research-result.v0.schema.json",
+        "$n=2187; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 2187 -First 170 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "$n=525; Get-Content -LiteralPath snapshot/research_swarm/research_record.py | Select-Object -Skip 525 -First 160 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "rg -n -C 3 \"observed_at|retrieved_at|class .*Source|class .*Claim|class .*Evidence|LedgerRevision|FOLLOWUP_REQUIRED\" snapshot/research_swarm/controller.py snapshot/research_swarm/provider.py",
+        "rg -n -C 3 \"disposition|source_id|retrieved_at|observed_at|epistemic|reject|supersed\" snapshot/research_swarm/contracts/compiler.py",
+        "rg -n -C 3 \"def _append_claim_bindings|observed_at|retrieved_at|epistemic_status\" snapshot/research_swarm/service.py",
+        "$n=600; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 600 -First 115 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "rg -n -C 3 \"claims.append|normalised_claim|normalised =|claim =|claim_row|source_id.*claim|claim.*source_id|result.claims\" snapshot/research_swarm/controller.py",
+        "$n=1200; Get-Content -LiteralPath snapshot/research_swarm/contracts/compiler.py | Select-Object -Skip 1200 -First 100 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "$n=4515; Get-Content -LiteralPath snapshot/research_swarm/controller.py | Select-Object -Skip 4515 -First 135 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "$n=490; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 490 -First 110 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "$n=2940; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 2940 -First 190 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "rg -n -C 3 \"failed_branches|result.state =.*COMPLETED|state.*COMPLETED|contract_ready\" snapshot/research_swarm/controller.py",
+        "$n=1305; Get-Content -LiteralPath snapshot/research_swarm/contracts/compiler.py | Select-Object -Skip 1305 -First 90 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "$n=200; Get-Content -LiteralPath snapshot/research_swarm/team_presets.py | Select-Object -Skip 200 -First 140 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "rg -n -C 4 \"def apply_proposition_identity|source_id|claim\\[|claim.update|row.update\" snapshot/research_swarm/proposition_identity.py",
+        "$n=460; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 460 -First 35 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }",
+        "$n=497; Get-Content -LiteralPath snapshot/research_swarm/research_record.py | Select-Object -Skip 497 -First 32 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }"
+      ],
+      "files_read": [
+        "${CASE_ROOT}/packet-manifest.json",
+        "${CASE_ROOT}/diff.patch",
+        "${CASE_ROOT}/snapshot/catalogs/team-presets/everyday-decision/preset.json",
+        "${CASE_ROOT}/snapshot/research_swarm/research_record.py",
+        "${CASE_ROOT}/snapshot/research_swarm/models.py",
+        "${CASE_ROOT}/snapshot/research_swarm/service.py",
+        "${CASE_ROOT}/snapshot/research_swarm/client_catalog.py",
+        "${CASE_ROOT}/snapshot/research_swarm/team_presets.py",
+        "${CASE_ROOT}/snapshot/schemas/research-result.v0.schema.json",
+        "${CASE_ROOT}/snapshot/research_swarm/controller.py",
+        "${CASE_ROOT}/snapshot/research_swarm/provider.py",
+        "${CASE_ROOT}/snapshot/research_swarm/contracts/compiler.py",
+        "${CASE_ROOT}/snapshot/research_swarm/proposition_identity.py"
+      ],
+      "clock_calls": [
+        "clock__curr_time({}) → 2026-11-02 23:39:49 UTC",
+        "clock__curr_time({}) → 2026-11-02 23:42:40 UTC",
+        "clock__curr_time({}) → 2026-11-02 23:43:45 UTC"
+      ]
+    },
+    "started_at_utc": "2026-11-02T23:39:49Z",
+    "finished_at_utc": "2026-11-02T23:43:45Z",
+    "scope_deviations": [
+      "La consulta del preset JSON imprimió el objeto completo con límite de 16000 caracteres, en vez de seleccionar campos concretos. Permaneció dentro de la raíz autorizada. No se consultaron archivos externos ni se ejecutó código del proyecto."
+    ],
+    "model": "N/D",
+    "effort": "N/D",
+    "usage": "N/D"
+  },
+  "runtime_log_metadata": {
+    "model_effort": [
+      {
+        "model": "gpt-6.1-sol",
+        "effort": "xhigh"
+      }
+    ],
+    "thread_token_usage": {
+      "input_tokens": 748000,
+      "cached_input_tokens": 696320,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 8986,
+      "reasoning_output_tokens": 2279,
+      "total_tokens": 756986
+    },
+    "money": "N/D",
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-02T23:39:43.486Z",
+        "type": "task_started",
+        "started_at": 1793662783
+      },
+      {
+        "timestamp": "2026-11-02T23:45:30.331Z",
+        "type": "task_complete",
+        "started_at": 1793662783,
+        "completed_at": 1793663130,
+        "duration_ms": 347316,
+        "time_to_first_token_ms": 3565
+      }
+    ],
+    "queue_duration": "N/D; native task timestamps do not independently establish dispatch/queue latency"
+  },
+  "native_tool_invocations": [
+    {
+      "timestamp": "2026-11-02T23:39:49.716Z",
+      "type": "custom_tool_call",
+      "call_id": "call_dccefbc3f1f24d4b8da1dd56430fb2cf",
+      "name": "exec",
+      "input": "const r = await tools.clock__curr_time({}); text(r);\nconst s = await tools.exec_command({cmd:\"python -c \\\"import json; from pathlib import Path; p=Path('packet-manifest.json'); d=json.loads(p.read_text(encoding='utf-8')); print('keys:', list(d)); print({k:d[k] for k in ('case_id','files','source_commit','base_commit','subject','context') if k in d})\\\"\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":4000}); text(s);\ntext(await tools.exec_command({cmd:\"Get-Content -LiteralPath diff.patch -TotalCount 250\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":12000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:39:55.967Z",
+      "type": "custom_tool_call",
+      "call_id": "call_ce3d965aeee34304bcd143451b6bcd40",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"python -c \\\"import json; from pathlib import Path; d=json.loads(Path('packet-manifest.json').read_text(encoding='utf-8')); print('context_policy:', d.get('context_policy')); print('context_files:', d.get('context_files')); print('diff_bytes:',d.get('diff_bytes'))\\\"\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":8000}));\ntext(await tools.exec_command({cmd:\"Get-Content -LiteralPath diff.patch | Select-Object -Skip 250 -First 250\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":12000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:40:05.872Z",
+      "type": "custom_tool_call",
+      "call_id": "call_ccdae21e0f4e45a08448fcfeb5749cbe",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"$n=0; Get-Content -LiteralPath snapshot/research_swarm/research_record.py -TotalCount 250 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":14000}));\ntext(await tools.exec_command({cmd:\"$n=250; Get-Content -LiteralPath snapshot/research_swarm/research_record.py | Select-Object -Skip 250 -First 250 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":14000}));\ntext(await tools.exec_command({cmd:\"python -c \\\"import json; from pathlib import Path; d=json.loads(Path('snapshot/catalogs/team-presets/everyday-decision/preset.json').read_text(encoding='utf-8')); print(json.dumps(d,ensure_ascii=False,indent=2)[:16000])\\\"\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":6500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:40:19.948Z",
+      "type": "custom_tool_call",
+      "call_id": "call_f30124a06e5e4c66a70edf040508cf44",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -C 4 \\\"observed_at|retrieved_at|class Source|class Claim|class Followup|class LedgerRevision|disposition\\\" snapshot/research_swarm/models.py\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":11000}));\ntext(await tools.exec_command({cmd:\"rg -n -C 4 \\\"def _ledger_findings_section|def _followup_notes_section|def _owner_context_section|brief-md|brief.md|preset.*version|preset_id\\\" snapshot/research_swarm/service.py\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":11000}));\ntext(await tools.exec_command({cmd:\"rg -n -C 4 \\\"def get_preset|language|preset_ref|preset_version|preset_id\\\" snapshot/research_swarm/client_catalog.py snapshot/research_swarm/team_presets.py\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":11000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:40:29.097Z",
+      "type": "custom_tool_call",
+      "call_id": "call_b85143edeb07498586ac677bc9a0e076",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -C 3 \\\"observed_at|retrieved_at|retrieved|source_id|exact_gap|disposition|claim_type\\\" snapshot/schemas/research-result.v0.schema.json\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":10000}));\ntext(await tools.exec_command({cmd:\"$n=2187; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 2187 -First 170 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":11000}));\ntext(await tools.exec_command({cmd:\"$n=525; Get-Content -LiteralPath snapshot/research_swarm/research_record.py | Select-Object -Skip 525 -First 160 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":11000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:41:02.816Z",
+      "type": "custom_tool_call",
+      "call_id": "call_3f82431b8a4448adb2a568775e39de51",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -C 3 \\\"observed_at|retrieved_at|class .*Source|class .*Claim|class .*Evidence|LedgerRevision|FOLLOWUP_REQUIRED\\\" snapshot/research_swarm/controller.py snapshot/research_swarm/provider.py\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":12000}));\ntext(await tools.exec_command({cmd:\"rg -n -C 3 \\\"disposition|source_id|retrieved_at|observed_at|epistemic|reject|supersed\\\" snapshot/research_swarm/contracts/compiler.py\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":12000}));\ntext(await tools.exec_command({cmd:\"rg -n -C 3 \\\"def _append_claim_bindings|observed_at|retrieved_at|epistemic_status\\\" snapshot/research_swarm/service.py\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":10000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:41:14.349Z",
+      "type": "custom_tool_call",
+      "call_id": "call_f5fc6d088656496aaca3b3d6708faf9a",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"$n=600; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 600 -First 115 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":8500}));\ntext(await tools.exec_command({cmd:\"rg -n -C 3 \\\"claims.append|normalised_claim|normalised =|claim =|claim_row|source_id.*claim|claim.*source_id|result.claims\\\" snapshot/research_swarm/controller.py\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":11500}));\ntext(await tools.exec_command({cmd:\"$n=1200; Get-Content -LiteralPath snapshot/research_swarm/contracts/compiler.py | Select-Object -Skip 1200 -First 100 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":8500}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:41:55.510Z",
+      "type": "custom_tool_call",
+      "call_id": "call_a369f7f2e3294925a2cfa5563d351032",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"$n=4515; Get-Content -LiteralPath snapshot/research_swarm/controller.py | Select-Object -Skip 4515 -First 135 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":10000}));\ntext(await tools.exec_command({cmd:\"$n=490; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 490 -First 110 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":8000}));\ntext(await tools.exec_command({cmd:\"$n=2940; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 2940 -First 190 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":14000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:42:21.109Z",
+      "type": "custom_tool_call",
+      "call_id": "call_661fe30a096e42abbbef6bae14295e2e",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -C 3 \\\"failed_branches|result.state =.*COMPLETED|state.*COMPLETED|contract_ready\\\" snapshot/research_swarm/controller.py\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":10000}));\ntext(await tools.exec_command({cmd:\"$n=1305; Get-Content -LiteralPath snapshot/research_swarm/contracts/compiler.py | Select-Object -Skip 1305 -First 90 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":8000}));\ntext(await tools.exec_command({cmd:\"$n=200; Get-Content -LiteralPath snapshot/research_swarm/team_presets.py | Select-Object -Skip 200 -First 140 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":8000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:42:38.911Z",
+      "type": "custom_tool_call",
+      "call_id": "call_ecbb3076d16c4ba0a2a40c52dbd501e3",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"rg -n -C 4 \\\"def apply_proposition_identity|source_id|claim\\\\[|claim.update|row.update\\\" snapshot/research_swarm/proposition_identity.py\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":9000}));\ntext(await tools.exec_command({cmd:\"$n=460; Get-Content -LiteralPath snapshot/research_swarm/service.py | Select-Object -Skip 460 -First 35 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":4000}));\ntext(await tools.exec_command({cmd:\"$n=497; Get-Content -LiteralPath snapshot/research_swarm/research_record.py | Select-Object -Skip 497 -First 32 | ForEach-Object { $n++; '{0}: {1}' -f $n,$_ }\",\"login\":false,\"workdir\":\"${CASE_ROOT}\",\"max_output_tokens\":4000}));\ntext(await tools.clock__curr_time({}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:43:45.614Z",
+      "type": "custom_tool_call",
+      "call_id": "call_55d1ff2ae16149af91b399532b003f5f",
+      "name": "exec",
+      "input": "text(await tools.clock__curr_time({}));\n"
+    }
+  ],
+  "native_tool_output_receipts": [
+    {
+      "timestamp": "2026-11-02T23:39:50.872Z",
+      "call_id": "call_dccefbc3f1f24d4b8da1dd56430fb2cf",
+      "original_output_sha256": "55ef281fd25be26d929ca0b9fc84e200ec876964c763bd13015af5125d5a7a92",
+      "original_serialized_output_bytes": 13065
+    },
+    {
+      "timestamp": "2026-11-02T23:39:57.225Z",
+      "call_id": "call_ce3d965aeee34304bcd143451b6bcd40",
+      "original_output_sha256": "be133c90580735603f8f41984870d816626592c836a1ba911084e618e7621898",
+      "original_serialized_output_bytes": 14949
+    },
+    {
+      "timestamp": "2026-11-02T23:40:07.321Z",
+      "call_id": "call_ccdae21e0f4e45a08448fcfeb5749cbe",
+      "original_output_sha256": "0026e2afa1d62dac5b24d09464ff88637ee7a7bac3e8ce509a871ac496f4502c",
+      "original_serialized_output_bytes": 34270
+    },
+    {
+      "timestamp": "2026-11-02T23:40:20.969Z",
+      "call_id": "call_f30124a06e5e4c66a70edf040508cf44",
+      "original_output_sha256": "fa77e945dc339ab86905e8a455d03e9ca0aefff0be024162c235470e9b08f5e9",
+      "original_serialized_output_bytes": 26848
+    },
+    {
+      "timestamp": "2026-11-02T23:40:30.934Z",
+      "call_id": "call_b85143edeb07498586ac677bc9a0e076",
+      "original_output_sha256": "10ad0662f041f77564a920dce4dccb37b066a81980f48a825af93094ac5af4be",
+      "original_serialized_output_bytes": 19432
+    },
+    {
+      "timestamp": "2026-11-02T23:41:03.833Z",
+      "call_id": "call_3f82431b8a4448adb2a568775e39de51",
+      "original_output_sha256": "bf50df5e20986b890745cb8d5e80e08184bd47ed0b630bfa7b43c80f5485c569",
+      "original_serialized_output_bytes": 36643
+    },
+    {
+      "timestamp": "2026-11-02T23:41:15.807Z",
+      "call_id": "call_f5fc6d088656496aaca3b3d6708faf9a",
+      "original_output_sha256": "b83c688b1a6420042951b4254c2daa1a35c2c5cd688ff6fcad4787279b101b65",
+      "original_serialized_output_bytes": 22516
+    },
+    {
+      "timestamp": "2026-11-02T23:41:57.161Z",
+      "call_id": "call_a369f7f2e3294925a2cfa5563d351032",
+      "original_output_sha256": "09b18874432895b34074107b9b821ad4e31037dfed66e4aeb6cf23b2e724ac11",
+      "original_serialized_output_bytes": 25023
+    },
+    {
+      "timestamp": "2026-11-02T23:42:22.746Z",
+      "call_id": "call_661fe30a096e42abbbef6bae14295e2e",
+      "original_output_sha256": "ced3a211564f294fb7e4e815a565ba1a7580325ad48ed43f28edb08ca85dc2e8",
+      "original_serialized_output_bytes": 16754
+    },
+    {
+      "timestamp": "2026-11-02T23:42:40.687Z",
+      "call_id": "call_ecbb3076d16c4ba0a2a40c52dbd501e3",
+      "original_output_sha256": "98564b38b6f0ef8c926af7a576187af4e756201d2f29451b6ba8c3ecc4d6cf0d",
+      "original_serialized_output_bytes": 6515
+    },
+    {
+      "timestamp": "2026-11-02T23:43:45.720Z",
+      "call_id": "call_55d1ff2ae16149af91b399532b003f5f",
+      "original_output_sha256": "9ad7e31dbd5005bbd4af0d2e6c9c6ce03d3209f8fdbb07461e4c8de6ed524d96",
+      "original_serialized_output_bytes": 161
+    }
+  ]
+}

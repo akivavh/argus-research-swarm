@@ -1,0 +1,22 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+___ test_clear_turn_requires_its_native_prompt_identity_not_just_the_clock ____
+
+    def test_clear_turn_requires_its_native_prompt_identity_not_just_the_clock():
+        history, events = native_rows(False)
+        wrong = readiness()
+        wrong["promptId"] = "00000000-0000-0000-0000-000000000999"
+        report = read_native_mcp_audit(
+            native_archive(history, events), session_id=SID, readiness=wrong,
+            prompt=PROMPT, expected_servers=(SERVER,), envelope=ResourceEnvelope(),
+        )
+>       assert report["state"] == "unverified"
+E       AssertionError: assert 'clear' == 'unverified'
+E         
+E         - unverified
+E         + clear
+
+tests\test_issue_275_mcp_readiness.py:171: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_mcp_readiness.py::test_clear_turn_requires_its_native_prompt_identity_not_just_the_clock
+1 failed, 27 deselected in 0.44s

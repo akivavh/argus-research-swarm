@@ -1,0 +1,15 @@
+
+running 3 tests
+[harness-timing] headless command <candidate-target>\debug\xai-grok-pager.exe: 596.3695ms (timed_out=false)
+[harness-timing] headless command <candidate-target>\debug\xai-grok-pager.exe: 1.6450883s (timed_out=false)
+test strict_timeout_never_submits_a_prompt_or_inference ... ok
+[harness-timing] headless command <candidate-target>\debug\xai-grok-pager.exe: 1.4623321s (timed_out=false)
+test strict_auth_and_malformed_servers_fail_closed_without_inference ... ok
+[harness-timing] headless command <candidate-target>\debug\xai-grok-pager.exe: 4.7568723s (timed_out=false)
+[harness-timing] headless command <candidate-target>\debug\xai-grok-pager.exe: 91.7292ms (timed_out=false)
+[harness-timing] headless command <candidate-target>\debug\xai-grok-pager.exe: 4.6328959s (timed_out=false)
+[harness-timing] headless command <candidate-target>\debug\xai-grok-pager.exe: 76.7845ms (timed_out=false)
+test strict_first_prompt_and_same_uuid_resume_outwait_the_old_grace ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.57s
+

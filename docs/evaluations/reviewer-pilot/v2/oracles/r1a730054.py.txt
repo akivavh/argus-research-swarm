@@ -1,0 +1,19 @@
+import json,os,pathlib
+import research_swarm.youtube_harvest as module
+snapshot=pathlib.Path(os.environ['ORACLE_SNAPSHOT_ROOT']).resolve()
+source=pathlib.Path(module.__file__).resolve()
+assert source.is_relative_to(snapshot), str(source)
+def tracks(*keys):
+    return {key:[{'ext':'vtt','url':'auto-'+key}] for key in keys}
+conditions=[
+    {'language':'es-US','subtitles':{},'automatic_captions':tracks('ar-orig','ar','en','es','en-orig','pt-orig','es-orig')},
+    {'language':'en-US','subtitles':{},'automatic_captions':tracks('ar-orig','es-US-orig','pt-BR-orig','en-orig')},
+    {'language':'pt','subtitles':{},'automatic_captions':tracks('ar-orig','pt-BR-orig')}
+]
+picked=[module.pick_subtitle(info) for info in conditions]
+actual=[row[0] if row else None for row in picked]
+expected=['es-orig','en-orig','pt-BR-orig']
+manual=module.pick_subtitle({'language':'es','subtitles':{'es':[{'ext':'vtt','url':'manual-es'}]},'automatic_captions':tracks('ar-orig','es-orig')})
+single=module.pick_subtitle({'language':'es','subtitles':{},'automatic_captions':tracks('es-orig')})
+controls={'manual_matching_track':manual==('es','manual','manual-es'),'single_matching_auto_track':single==('es-orig','automatic','auto-es-orig')}
+print(json.dumps({'source':str(source),'condition':'Several orig tracks; dict starts with a dub; original language has regional tag','expected':expected,'observed':actual,'primary_matches_expected':actual==expected,'countercontrols':controls,'countercontrols_pass':all(controls.values())}))

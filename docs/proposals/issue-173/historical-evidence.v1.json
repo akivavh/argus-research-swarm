@@ -1,0 +1,59 @@
+{
+  "schema_version": "issue-173-offline-evidence.v1",
+  "scope": "historical artifact projection; no new run or replay",
+  "native": {
+    "workflow_id": "wf_01a0ca8fd0857cd08bec890b8dfe1b6e",
+    "manifest_version": 4,
+    "status": "complete",
+    "agents": 8,
+    "agent_budget": 128,
+    "agent_usage_incomplete": false,
+    "child_tokens": 3916966,
+    "elapsed_ms_floor": 1180113,
+    "candidate_claims": 24,
+    "verdicts": 24,
+    "supported": 16,
+    "unsupported": 8,
+    "report_unique_http_urls": 19,
+    "files": {
+      "state.json": {
+        "bytes": 16714,
+        "sha256": "425bef35b730ab9cb926efd3aab2aa446663ac82026be97736c630f3ed7a4716"
+      },
+      "journal.jsonl": {
+        "bytes": 69965,
+        "sha256": "dac1f8f6acbe37f715e5e293f1a047f9ee2a22048233447288aa9e4dd2ee9ac7"
+      },
+      "script.rhai": {
+        "bytes": 22748,
+        "sha256": "698ed886903ce399add02956c8c08efccbe5164e34684c544201112336ca6675"
+      },
+      "args.json": {
+        "bytes": 6170,
+        "sha256": "e00a2897e36cd0c9569e5f74a3f90a77c95fd3f7cdd994763ce72ad2a21e8813"
+      },
+      "scratch/report.md": {
+        "bytes": 22847,
+        "sha256": "9f35a1af0e583e4d1a295257b77941d032dad1c4f0e992bea731e13e92274280"
+      }
+    }
+  },
+  "argus": {
+    "run_id": "rs_01M357G0DDP5704Z3DHKRXCKJD",
+    "state": "COMPLETED",
+    "actual_tokens": 5207633,
+    "ceiling_tokens": 12000000,
+    "estimate_tokens": 9318924,
+    "claims": 148,
+    "sources": 74,
+    "retrieved_sources": 64,
+    "source_artifact_refs": 56,
+    "origin_bytes_verified_sources": 56,
+    "web_fetch_calls": 96,
+    "web_search_calls": 45,
+    "x_search_calls": 8,
+    "seal_sha256": "47345a7fc7af65474a7a16349950a9b1cc2e48dd4fe38edd851d802aea16e3af",
+    "mcp_verify_run": "ACCESS_DENIED: originating-client boundary; no successful verification claimed"
+  },
+  "comparability": "historical pair only; not a current control, forecast, or spent authorization"
+}

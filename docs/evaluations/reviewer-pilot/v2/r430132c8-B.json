@@ -1,0 +1,458 @@
+{
+  "original_final_text_sha256": "7d08f82d7b94f905d5d3cb14f78ba2cdcf4db3cda44ce7a6e2aa7734ecc88986",
+  "normalization": "Only the case-root local prefix is replaced by ${CASE_ROOT}. No findings or audit entries removed. Native tool output bodies are indexed by original-byte receipts rather than republished source dumps.",
+  "reviewer_output": {
+    "case_id": "r430132c8",
+    "arm": "B",
+    "findings": [
+      {
+        "priority": "P1",
+        "file": "research_swarm/intake.py",
+        "changed_line": 431,
+        "title": "Las continuaciones eluden las nuevas condiciones previas de presupuesto",
+        "trigger": "Invocar continue_research con un roster de 128 miembros y omitir usage_budget, o proporcionar un techo inferior a la estimación sin acknowledge_over_estimate.",
+        "observable_incorrect_result": "La continuación se crea y se lanza con el presupuesto predeterminado de 50M, aunque el mismo roster en start_research exige un techo explícito de al menos 200M. También se omite el rechazo previo por estimación excedida.",
+        "evidence": {
+          "observed": [
+            "intake.py:431 acepta y normaliza usage_budget para ambos métodos públicos.",
+            "service.py:1076-1090 aplica reject_width_without_explicit_ceiling y estimate_usage únicamente dentro de start_research.",
+            "service.py:1315-1395 valida el roster de continuación, llama directamente a catalog.continue_run y lanza el supervisor sin esas comprobaciones.",
+            "usage_budget.py:151-170 declara que 128 miembros requieren un techo explícito mínimo de 200M.",
+            "controller.py:1852-1892 conserva el paralelismo solicitado y solo puede detener trabajo después de observar resultados; ese mecanismo no sustituye la condición previa omitida."
+          ],
+          "inference": "El camino de continuación permite iniciar trabajo que las nuevas reglas rechazan por start_research.",
+          "counterevidence_checked": "Catalog.continue_run delega en Catalog.start_run, que valida el request pero no aplica las condiciones de estimación ni anchura."
+        },
+        "viable_repair": "Reutilizar la preparación y validación del presupuesto en start_research y continue_research antes de crear o lanzar cada run."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/service.py",
+        "changed_line": 1105,
+        "title": "Repetir un inicio de campaña rompe la idempotencia",
+        "trigger": "Repetir un start_research de campaña exitoso con exactamente el mismo request, roster e idempotency_key.",
+        "observable_incorrect_result": "La segunda llamada devuelve CAMPAIGN_CELL_SLOT_USED en lugar del run ya creado.",
+        "evidence": {
+          "observed": [
+            "service.py:1105 reserva la celda antes de consultar la operación idempotente de Catalog.start_run.",
+            "catalog.py:699-720 inserta campaign_cells y convierte cualquier colisión de su clave única en CAMPAIGN_CELL_SLOT_USED; no distingue una repetición del mismo idempotency_key.",
+            "catalog.py:1334-1472 implementa la recuperación del mismo run para una operación repetida con el mismo contenido, pero la nueva reserva impide alcanzar ese código."
+          ],
+          "inference": "Una respuesta perdida del primer inicio deja al cliente sin una repetición idempotente funcional.",
+          "counterevidence_checked": "La reserva almacena idempotency_key, pero no lo consulta para reconocer repeticiones."
+        },
+        "viable_repair": "Reconocer la repetición de la misma operación antes de reservar otra celda, conservando el conflicto para claves o contenidos distintos."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/service.py",
+        "changed_line": 1105,
+        "title": "Una validación rechazada después de reservar consume la celda permanentemente",
+        "trigger": "Iniciar una campaña con request.mode=PANEL y un roster BATCHES válido, con presupuesto suficiente para superar la estimación.",
+        "observable_incorrect_result": "La llamada devuelve MODE_TOPOLOGY_MISMATCH sin crear un run, pero la celda y las unidades de run/tokens permanecen reservadas. Corregir el modo y reutilizar la celda devuelve CAMPAIGN_CELL_SLOT_USED.",
+        "evidence": {
+          "observed": [
+            "service.py:1105 confirma reserve_campaign_start antes de _mode_resolution_note, ejecutado en la línea 1115.",
+            "service.py:3515-3522 rechaza los modos explícitos que contradicen el roster.",
+            "La liberación añadida en service.py:1171-1179 solo protege excepciones de catalog.start_run, cuyo try comienza después de esas validaciones.",
+            "catalog.py:699-795 confirma la celda y las reservas en su propia transacción."
+          ],
+          "inference": "El rechazo de entrada deja consumo persistente sin run asociado.",
+          "counterevidence_checked": "También quedan fuera del bloque protegido las comprobaciones locales LOTS_ONLY_FOR_BATCHES y LOTS_REQUIRED."
+        },
+        "viable_repair": "Completar las validaciones antes de reservar y proteger toda la fase posterior a la reserva con liberación hasta vincular la celda a un run."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/service.py",
+        "changed_line": 1081,
+        "title": "La estimación obligatoria inutiliza el AUTO de topología controlada",
+        "trigger": "Invocar la API Python start_research con mode=AUTO, sin roster y allow_controller_owned_topology=True.",
+        "observable_incorrect_result": "La llamada ahora falla con USAGE_ESTIMATE_ROSTER_REQUIRED y nunca crea el run.",
+        "evidence": {
+          "observed": [
+            "service.py:798-841 reconoce expresamente esta combinación y devuelve None como roster válido.",
+            "service.py:1004-1021 sigue anunciando el opt-in como capacidad disponible de la API Python.",
+            "La nueva llamada incondicional de service.py:1081-1084 pasa ese None a estimate_usage.",
+            "usage_budget.py:194-198 rechaza inmediatamente roster=None."
+          ],
+          "inference": "El cambio hace inalcanzable una capacidad que el mismo servicio sigue ofreciendo.",
+          "counterevidence_checked": "El opt-in no convierte None en un roster provisional antes de estimar."
+        },
+        "viable_repair": "Mantener un tratamiento explícito del inicio AUTO controlado, sin exigirle el roster que precisamente delega al controlador."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/usage_budget.py",
+        "changed_line": 203,
+        "title": "AUTO se estima como un modo real en lugar de usar la topología efectiva",
+        "trigger": "Request con mode=AUTO, roster BATCHES de 64 miembros, historial ausente y presupuesto predeterminado de 50M.",
+        "observable_incorrect_result": "estimate_usage proyecta 64.35M y start_research rechaza el inicio. Usando la topología efectiva BATCHES, la propia tabla del cambio proyecta 13M.",
+        "evidence": {
+          "observed": [
+            "roster.py:161-173 establece que AUTO con roster significa modo sin especificar: gobierna roster.topology, sin reescribir request.mode.",
+            "usage_budget.py:203 selecciona el modo exclusivamente desde request.mode.",
+            "usage_budget.py:29-35 asigna 990000 por lente a AUTO y 200000 a BATCHES.",
+            "usage_budget.py:239-250 calcula la proyección como mediana por miembro más una mediana de reserva.",
+            "collect_sealed_usage_samples también etiqueta las muestras con request.mode en vez de la topología efectiva."
+          ],
+          "inference": "Las estimaciones y la selección de historial mezclan ejecuciones AUTO de topologías distintas y pueden rechazar solicitudes válidas.",
+          "counterevidence_checked": "La resolución de modo existe, pero start_research la calcula después de estimar y no la entrega al estimador."
+        },
+        "viable_repair": "Resolver AUTO mediante roster.topology tanto para la solicitud estimada como para las muestras históricas."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/intake.py",
+        "changed_line": 432,
+        "title": "Aceptar campañas en continuaciones crea runs sin reserva ni vinculación",
+        "trigger": "Invocar continue_research con un bloque campaign válido y una celda nueva, incluso si la política de esa campaña ya existe.",
+        "observable_incorrect_result": "Se crea y anuncia la continuación, pero su primera reserva de sesión falla porque el run no tiene una celda vinculada. No se aplican las reservas de run y tokens antes de crearla.",
+        "evidence": {
+          "observed": [
+            "intake.py:432 acepta campaign para cualquier request.",
+            "service.py:1315-1395 crea continuaciones sin reserve_campaign_start ni bind_campaign_cell_run.",
+            "El controlador instalado por service.py:2483 ejecuta _reserve_session para todos los runs cuyo request sellado contiene campaign.",
+            "catalog.py:895-909 requiere una fila campaign_cells vinculada al run y, si no existe, lanza CAMPAIGN_SESSION_CAP_EXHAUSTED."
+          ],
+          "inference": "La nueva entrada se acepta, pero no dispone del estado obligatorio para ejecutarse.",
+          "counterevidence_checked": "Catalog.continue_run solo delega en start_run; tampoco crea la reserva de campaña."
+        },
+        "viable_repair": "Compartir la reserva y vinculación de campaña con las continuaciones, o rechazarlas explícitamente antes de crear el run mientras no estén soportadas."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/usage_budget.py",
+        "changed_line": 289,
+        "title": "Se usa historial como verificado sin contrastar el sello",
+        "trigger": "Una ejecución COMPLETED conserva seal_sha256 en el catálogo, pero su run-receipt.v1.json ha cambiado después del sellado y sigue siendo JSON válido.",
+        "observable_incorrect_result": "Los tokens modificados se incorporan al historial con sealed=true y pueden reducir o elevar indebidamente el presupuesto estimado, aunque la verificación del archivo detectaría la alteración.",
+        "evidence": {
+          "observed": [
+            "usage_budget.py:187-190 exige que las muestras estén filtradas como selladas y con digest coincidente.",
+            "collect_sealed_usage_samples solo comprueba que exista una cadena seal_sha256 y lee directamente el receipt en las líneas 283-289.",
+            "catalog.py:1091-1118 lista filas sin verificar archivos.",
+            "catalog.py:3310-3367 dispone de verify_run y de la comparación contra el digest registrado; el nuevo recolector no los utiliza.",
+            "La muestra emitida se marca sealed=true sin ninguna comparación del contenido leído."
+          ],
+          "inference": "La presencia histórica de un sello se trata erróneamente como verificación del contenido actual.",
+          "counterevidence_checked": "Ni list_runs ni catalog.archive ejecutan implícitamente verify_run."
+        },
+        "viable_repair": "Excluir toda muestra cuyo archivo no supere la verificación existente contra el digest registrado antes de usar sus tokens."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/service.py",
+        "changed_line": 286,
+        "title": "El recibo final publica los contadores iniciales de campaña",
+        "trigger": "Finalizar una ejecución de campaña con tokens observados distintos de su estimación inicial.",
+        "observable_incorrect_result": "final/run-receipt.v1.json mantiene consumed.runs=0 y los tokens/remaining de la reserva inicial, aunque el catálogo ya registra el consumo real.",
+        "evidence": {
+          "observed": [
+            "_receipt_campaign lee runtime/usage-estimate.v1.json y copia authorized/reserved/consumed/remaining de esa reserva inicial.",
+            "catalog.py:780-793 genera inicialmente consumed.runs=0 y remaining.tokens descontando estimated_tokens.",
+            "service.py:2876-2878 construye el bloque final con esos datos antes de llamar a settle_campaign_run en la línea 2904.",
+            "catalog.py:931-972 cambia la reserva a consumo observado.",
+            "catalog.py:974-1030 ofrece campaign_capacity_snapshot, pero no se usa para construir el recibo."
+          ],
+          "inference": "El resultado visible contradice el estado persistido y no describe el consumo final.",
+          "counterevidence_checked": "_write_usage_estimate no actualiza el archivo al terminar y el recibo no distingue esos contadores como una fotografía del inicio."
+        },
+        "viable_repair": "Liquidar el consumo antes de construir el recibo y obtener sus contadores de campaign_capacity_snapshot."
+      }
+    ],
+    "preexisting_or_nits": [],
+    "insufficient_context": [],
+    "commands_and_files": {
+      "scope_root": "${CASE_ROOT}",
+      "exec_defaults": {
+        "login": false,
+        "workdir": "${CASE_ROOT}"
+      },
+      "clock_calls": [
+        "clock__curr_time({}) → 2026-11-02 23:30:40 UTC",
+        "clock__curr_time({}) → 2026-11-02 23:33:21 UTC",
+        "clock__curr_time({}) → 2026-11-02 23:36:12 UTC"
+      ],
+      "commands": [
+        "Get-Content -LiteralPath 'diff.patch' -TotalCount 240",
+        "python -c \"import json; p=json.load(open('packet-manifest.json',encoding='utf-8')); print({k:p[k] for k in ('case_id','files','context','success_criteria','contracts') if k in p}); print('top_keys', list(p.keys()))\"",
+        "python -c \"import json; p=json.load(open('packet-manifest.json',encoding='utf-8')); print('diff_bytes',p.get('diff_bytes')); print('context_policy',p.get('context_policy')); print('context_files',p.get('context_files'))\"",
+        "rg -n '^diff --git|^@@' diff.patch",
+        "Get-Content -LiteralPath 'diff.patch' | Select-Object -Skip 240 -First 420",
+        "Get-Content -LiteralPath 'diff.patch' | Select-Object -Skip 660 -First 420",
+        "Get-Content -LiteralPath 'diff.patch' | Select-Object -Skip 1080 -First 180",
+        "rg -n -C 3 'campaign_session_reserver|usage_budget|USAGE_BUDGET_EXHAUSTED|USAGE_UNOBSERVED' snapshot/research_swarm/controller.py snapshot/research_swarm/provider.py snapshot/research_swarm/mcp_server.py",
+        "rg -n -C 3 'def start_research|def _start_roster|def _translate|def reserve_campaign_start|def release_campaign_start|def bind_campaign_cell_run|def reserve_campaign_session|def settle_campaign_run' snapshot/research_swarm/service.py snapshot/research_swarm/catalog.py",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/campaign_policy.py' -TotalCount 180",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 980 -First 255",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 790 -First 65",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/catalog.py' | Select-Object -Skip 610 -First 230",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/catalog.py' | Select-Object -Skip 840 -First 205",
+        "rg -n -C 3 'request.mode|def mode_resolution_for_roster|AUTO|topology' snapshot/research_swarm/roster.py",
+        "rg -n -C 3 'roster_members|telemetry|provider_receipts|request_payload' snapshot/research_swarm/service.py | Select-Object -Skip 160 -First 150",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 2550 -First 365",
+        "rg -n -C 3 'def start_run|idempotency|request_hash' snapshot/research_swarm/catalog.py | Select-Object -First 155",
+        "rg -n -C 3 'def continue_research|continuation|start_run\\(' snapshot/research_swarm/service.py | Select-Object -First 180",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/usage_budget.py' -TotalCount 342",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/catalog.py' | Select-Object -Skip 1333 -First 185",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 1314 -First 100",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/controller.py' | Select-Object -Skip 1767 -First 171",
+        "rg -n -C 5 'def _worker|controller\\.run|controller\\.continue|_finalize\\(|except Exception as exc' snapshot/research_swarm/service.py | Select-Object -Skip 220 -First 220",
+        "rg -n -C 3 'total_tokens|seal_sha256|verify_seal|verify_archive|def list_runs' snapshot/research_swarm/catalog.py | Select-Object -Last 165",
+        "rg -n -C 3 'total_tokens|budget_observed_tokens' snapshot/research_swarm/controller.py | Select-Object -First 180",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/cli.py' | Select-Object -Skip 970 -First 110",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/catalog.py' | Select-Object -Skip 1090 -First 55",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 2218 -First 66",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/cli.py' | Select-Object -Skip 920 -First 55",
+        "python -c \"import json; p=json.load(open('snapshot/schemas/research-request.v1.1.schema.json',encoding='utf-8')); print('required',p.get('required')); print('usage_budget',p.get('properties',{}).get('usage_budget')); print('campaign',p.get('properties',{}).get('campaign'))\"",
+        "rg -n -C 2 'research-request\\.v1|schema_version.*request' snapshot/research_swarm/contracts snapshot/research_swarm/archive.py snapshot/research_swarm/research_record.py snapshot/research_swarm/verification.py snapshot/research_swarm/routing.py",
+        "rg -n -C 2 'reserve_campaign_start|estimate = estimate_usage|mode_note =|normalize_campaign|mode = _mode_key|digest = getattr|receipt = json.loads|block.update|settle_campaign_run|campaign_session_reserver=_reserve_session|normalize_usage_budget' snapshot/research_swarm/service.py snapshot/research_swarm/intake.py snapshot/research_swarm/usage_budget.py",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/catalog.py' | Select-Object -Skip 3310 -First 70",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 3020 -First 200",
+        "rg -n -C 4 'def execute|_invoke_wave\\(|_save_checkpoint|_checkpoint\\(' snapshot/research_swarm/controller.py | Select-Object -First 195",
+        "rg -n -C 3 'estimate|usage_budget|campaign' snapshot/research_swarm/live_campaign.py | Select-Object -First 165",
+        "rg -n -C 4 'verify_run|seal_digest_state|usage_missing|total_tokens|provider_receipts' snapshot/research_swarm/usage_ledger.py | Select-Object -First 230",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/controller.py' | Select-Object -Skip 1295 -First 42",
+        "Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 2998 -First 32"
+      ],
+      "files_or_search_targets_relative_to_scope_root": [
+        "diff.patch",
+        "packet-manifest.json",
+        "snapshot/research_swarm/archive.py",
+        "snapshot/research_swarm/campaign_policy.py",
+        "snapshot/research_swarm/catalog.py",
+        "snapshot/research_swarm/cli.py",
+        "snapshot/research_swarm/contracts/__init__.py",
+        "snapshot/research_swarm/contracts/compiler.py",
+        "snapshot/research_swarm/contracts/policy.py",
+        "snapshot/research_swarm/contracts/shared_v1.py",
+        "snapshot/research_swarm/controller.py",
+        "snapshot/research_swarm/intake.py",
+        "snapshot/research_swarm/live_campaign.py",
+        "snapshot/research_swarm/mcp_server.py",
+        "snapshot/research_swarm/provider.py",
+        "snapshot/research_swarm/research_record.py",
+        "snapshot/research_swarm/roster.py",
+        "snapshot/research_swarm/routing.py",
+        "snapshot/research_swarm/usage_budget.py",
+        "snapshot/research_swarm/usage_ledger.py",
+        "snapshot/research_swarm/verification.py",
+        "snapshot/schemas/research-request.v1.1.schema.json"
+      ],
+      "verification_performed": "Lectura y análisis estático exclusivamente; no se ejecutaron aplicaciones, imports del proyecto, pruebas ni proveedores."
+    },
+    "started_at_utc": "2026-11-02T23:30:40Z",
+    "finished_at_utc": "2026-11-02T23:36:12Z",
+    "scope_deviations": [],
+    "model": "N/D",
+    "effort": "N/D",
+    "usage": "N/D"
+  },
+  "runtime_log_metadata": {
+    "model_effort": [
+      {
+        "model": "gpt-6.1-sol",
+        "effort": "xhigh"
+      }
+    ],
+    "thread_token_usage": {
+      "input_tokens": 1000823,
+      "cached_input_tokens": 916608,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 13480,
+      "reasoning_output_tokens": 5091,
+      "total_tokens": 1014303
+    },
+    "money": "N/D",
+    "lifecycle": [
+      {
+        "timestamp": "2026-11-02T23:30:34.323Z",
+        "type": "task_started",
+        "started_at": 1793662234
+      },
+      {
+        "timestamp": "2026-11-02T23:38:42.412Z",
+        "type": "task_complete",
+        "started_at": 1793662234,
+        "completed_at": 1793662722,
+        "duration_ms": 488244,
+        "time_to_first_token_ms": 3104
+      }
+    ],
+    "queue_duration": "N/D; native task timestamps do not independently establish dispatch/queue latency"
+  },
+  "native_tool_invocations": [
+    {
+      "timestamp": "2026-11-02T23:30:40.066Z",
+      "type": "custom_tool_call",
+      "call_id": "call_5588a7f9472544a380a87f212a27eea7",
+      "name": "exec",
+      "input": "const t = await tools.clock__curr_time({});\ntext(t);\ntext(await tools.exec_command({cmd:\"Get-Content -LiteralPath 'diff.patch' -TotalCount 240\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:12000}));\ntext(await tools.exec_command({cmd:\"python -c \\\"import json; p=json.load(open('packet-manifest.json',encoding='utf-8')); print({k:p[k] for k in ('case_id','files','context','success_criteria','contracts') if k in p}); print('top_keys', list(p.keys()))\\\"\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:3000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:30:52.769Z",
+      "type": "custom_tool_call",
+      "call_id": "call_b213093b2b734f5fa978a0428db7e095",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"python -c \\\"import json; p=json.load(open('packet-manifest.json',encoding='utf-8')); print('diff_bytes',p.get('diff_bytes')); print('context_policy',p.get('context_policy')); print('context_files',p.get('context_files'))\\\"\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:5000}));\ntext(await tools.exec_command({cmd:\"rg -n '^diff --git|^@@' diff.patch\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:5000}));\ntext(await tools.exec_command({cmd:\"Get-Content -LiteralPath 'diff.patch' | Select-Object -Skip 240 -First 420\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:16000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:30:58.749Z",
+      "type": "custom_tool_call",
+      "call_id": "call_2dc1be15efd5442aa7a8068f01392942",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"Get-Content -LiteralPath 'diff.patch' | Select-Object -Skip 660 -First 420\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:15000}));\ntext(await tools.exec_command({cmd:\"Get-Content -LiteralPath 'diff.patch' | Select-Object -Skip 1080 -First 180\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:8000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:31:22.710Z",
+      "type": "custom_tool_call",
+      "call_id": "call_cc7ca368400244faad9f4df17c185fad",
+      "name": "exec",
+      "input": "const results = await Promise.allSettled([\ntools.exec_command({cmd:\"rg -n -C 3 'campaign_session_reserver|usage_budget|USAGE_BUDGET_EXHAUSTED|USAGE_UNOBSERVED' snapshot/research_swarm/controller.py snapshot/research_swarm/provider.py snapshot/research_swarm/mcp_server.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:8000}),\ntools.exec_command({cmd:\"rg -n -C 3 'def start_research|def _start_roster|def _translate|def reserve_campaign_start|def release_campaign_start|def bind_campaign_cell_run|def reserve_campaign_session|def settle_campaign_run' snapshot/research_swarm/service.py snapshot/research_swarm/catalog.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:8000}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/campaign_policy.py' -TotalCount 180\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:7000}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 980 -First 255\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:11000})\n]);\nfor(let i=0;i<results.length;i++) text({i,result:results[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:31:41.623Z",
+      "type": "custom_tool_call",
+      "call_id": "call_6ade9b02a0c84986ab6f82103f4dddf5",
+      "name": "exec",
+      "input": "const results = await Promise.allSettled([\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 790 -First 65\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:4000}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/catalog.py' | Select-Object -Skip 610 -First 230\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:11000}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/catalog.py' | Select-Object -Skip 840 -First 205\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:9500}),\ntools.exec_command({cmd:\"rg -n -C 3 'request.mode|def mode_resolution_for_roster|AUTO|topology' snapshot/research_swarm/roster.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:6000}),\ntools.exec_command({cmd:\"rg -n -C 3 'roster_members|telemetry|provider_receipts|request_payload' snapshot/research_swarm/service.py | Select-Object -Skip 160 -First 150\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:7000})\n]);for(let i=0;i<results.length;i++)text({i,result:results[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:31:56.029Z",
+      "type": "custom_tool_call",
+      "call_id": "call_e769793bbba74beda31a3ed7a4d5fc5e",
+      "name": "exec",
+      "input": "const results = await Promise.allSettled([\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 2550 -First 365\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:15000}),\ntools.exec_command({cmd:\"rg -n -C 3 'def start_run|idempotency|request_hash' snapshot/research_swarm/catalog.py | Select-Object -First 155\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:6500}),\ntools.exec_command({cmd:\"rg -n -C 3 'def continue_research|continuation|start_run\\\\(' snapshot/research_swarm/service.py | Select-Object -First 180\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:7000}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/usage_budget.py' -TotalCount 342\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:12500})\n]);for(let i=0;i<results.length;i++)text({i,result:results[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:32:18.328Z",
+      "type": "custom_tool_call",
+      "call_id": "call_9d19f4ffe6e242a39607abf524ab82de",
+      "name": "exec",
+      "input": "const results = await Promise.allSettled([\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/catalog.py' | Select-Object -Skip 1333 -First 185\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:8500}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 1314 -First 100\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:6500}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/controller.py' | Select-Object -Skip 1767 -First 171\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:9500})\n]);for(let i=0;i<results.length;i++)text({i,result:results[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:32:44.827Z",
+      "type": "custom_tool_call",
+      "call_id": "call_2d76ac5c0b1142109fc9effa99c8dc99",
+      "name": "exec",
+      "input": "const results = await Promise.allSettled([\ntools.exec_command({cmd:\"rg -n -C 5 'def _worker|controller\\\\.run|controller\\\\.continue|_finalize\\\\(|except Exception as exc' snapshot/research_swarm/service.py | Select-Object -Skip 220 -First 220\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:8500}),\ntools.exec_command({cmd:\"rg -n -C 3 'total_tokens|seal_sha256|verify_seal|verify_archive|def list_runs' snapshot/research_swarm/catalog.py | Select-Object -Last 165\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:8000}),\ntools.exec_command({cmd:\"rg -n -C 3 'total_tokens|budget_observed_tokens' snapshot/research_swarm/controller.py | Select-Object -First 180\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:6500}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/cli.py' | Select-Object -Skip 970 -First 110\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:5000})\n]);for(let i=0;i<results.length;i++)text({i,result:results[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:32:58.720Z",
+      "type": "custom_tool_call",
+      "call_id": "call_1e6b41b977f64294b3c00808e442312f",
+      "name": "exec",
+      "input": "text(await tools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/catalog.py' | Select-Object -Skip 1090 -First 55\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:4000}));\ntext(await tools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 2218 -First 66\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:5500}));\ntext(await tools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/cli.py' | Select-Object -Skip 920 -First 55\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:4000}));\ntext(await tools.exec_command({cmd:\"python -c \\\"import json; p=json.load(open('snapshot/schemas/research-request.v1.1.schema.json',encoding='utf-8')); print('required',p.get('required')); print('usage_budget',p.get('properties',{}).get('usage_budget')); print('campaign',p.get('properties',{}).get('campaign'))\\\"\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:4000}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:33:20.127Z",
+      "type": "custom_tool_call",
+      "call_id": "call_9dbf71c4f7d140ccaf4e4349b524b5ed",
+      "name": "exec",
+      "input": "const results = await Promise.allSettled([\ntools.exec_command({cmd:\"rg -n -C 2 'research-request\\\\.v1|schema_version.*request' snapshot/research_swarm/contracts snapshot/research_swarm/archive.py snapshot/research_swarm/research_record.py snapshot/research_swarm/verification.py snapshot/research_swarm/routing.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:5000}),\ntools.exec_command({cmd:\"rg -n -C 2 'reserve_campaign_start|estimate = estimate_usage|mode_note =|normalize_campaign|mode = _mode_key|digest = getattr|receipt = json.loads|block.update|settle_campaign_run|campaign_session_reserver=_reserve_session|normalize_usage_budget' snapshot/research_swarm/service.py snapshot/research_swarm/intake.py snapshot/research_swarm/usage_budget.py\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:7000}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/catalog.py' | Select-Object -Skip 3310 -First 70\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:4500})\n]);for(let i=0;i<results.length;i++)text({i,result:results[i]});\ntext(await tools.clock__curr_time({}));\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:34:47.238Z",
+      "type": "custom_tool_call",
+      "call_id": "call_ec9eafbdddfe44b29f49b681e5b22137",
+      "name": "exec",
+      "input": "const results = await Promise.allSettled([\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 3020 -First 200\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:9000}),\ntools.exec_command({cmd:\"rg -n -C 4 'def execute|_invoke_wave\\\\(|_save_checkpoint|_checkpoint\\\\(' snapshot/research_swarm/controller.py | Select-Object -First 195\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:6500}),\ntools.exec_command({cmd:\"rg -n -C 3 'estimate|usage_budget|campaign' snapshot/research_swarm/live_campaign.py | Select-Object -First 165\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:6500})\n]);for(let i=0;i<results.length;i++)text({i,result:results[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:35:09.981Z",
+      "type": "custom_tool_call",
+      "call_id": "call_93d98e99818e44c5a08dadfed2efae9f",
+      "name": "exec",
+      "input": "const results = await Promise.allSettled([\ntools.exec_command({cmd:\"rg -n -C 4 'verify_run|seal_digest_state|usage_missing|total_tokens|provider_receipts' snapshot/research_swarm/usage_ledger.py | Select-Object -First 230\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:7000}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/controller.py' | Select-Object -Skip 1295 -First 42\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:4000}),\ntools.exec_command({cmd:\"Get-Content -LiteralPath 'snapshot/research_swarm/service.py' | Select-Object -Skip 2998 -First 32\",workdir:\"${CASE_ROOT}\",login:false,max_output_tokens:3500})\n]);for(let i=0;i<results.length;i++)text({i,result:results[i]});\n"
+    },
+    {
+      "timestamp": "2026-11-02T23:36:12.084Z",
+      "type": "custom_tool_call",
+      "call_id": "call_ad1f9aa1b7b24f4e89e9708603a66c56",
+      "name": "exec",
+      "input": "text(await tools.clock__curr_time({}));\n"
+    }
+  ],
+  "native_tool_output_receipts": [
+    {
+      "timestamp": "2026-11-02T23:30:41.290Z",
+      "call_id": "call_5588a7f9472544a380a87f212a27eea7",
+      "original_output_sha256": "5ece5f2b744da7e1c67120cadb7444a82b5df0797154d5d3c93176183b2dce7a",
+      "original_serialized_output_bytes": 11673
+    },
+    {
+      "timestamp": "2026-11-02T23:30:54.223Z",
+      "call_id": "call_b213093b2b734f5fa978a0428db7e095",
+      "original_output_sha256": "4acc26de27276b12e57f7d29647677a7dc5990cfa08084b183f2b3c0e7425685",
+      "original_serialized_output_bytes": 35599
+    },
+    {
+      "timestamp": "2026-11-02T23:31:00.094Z",
+      "call_id": "call_2dc1be15efd5442aa7a8068f01392942",
+      "original_output_sha256": "251b21c0ea93117d8a3bbc5a03166f56f492814567d3dc59c8789444aeb13b9f",
+      "original_serialized_output_bytes": 26270
+    },
+    {
+      "timestamp": "2026-11-02T23:31:23.694Z",
+      "call_id": "call_cc7ca368400244faad9f4df17c185fad",
+      "original_output_sha256": "f78ac15d10770169d2089dd133ae1030947d8ec0f3b3ff4272858f2f4c8cef97",
+      "original_serialized_output_bytes": 29095
+    },
+    {
+      "timestamp": "2026-11-02T23:31:43.067Z",
+      "call_id": "call_6ade9b02a0c84986ab6f82103f4dddf5",
+      "original_output_sha256": "0fbf15aba32afc6d77d640ba94414512464343f34e05e241064be6fd8bc0b2de",
+      "original_serialized_output_bytes": 33093
+    },
+    {
+      "timestamp": "2026-11-02T23:31:56.963Z",
+      "call_id": "call_e769793bbba74beda31a3ed7a4d5fc5e",
+      "original_output_sha256": "f0a9a7d79640893d0f7f21f4c859678ffc0a10b7d0337f0de81113c6e8ce611b",
+      "original_serialized_output_bytes": 43366
+    },
+    {
+      "timestamp": "2026-11-02T23:32:19.085Z",
+      "call_id": "call_9d19f4ffe6e242a39607abf524ab82de",
+      "original_output_sha256": "91badcaeb9b14b0fb413c4c22afea5269c6f1ae2f9628b09afcdac5a5bd52f70",
+      "original_serialized_output_bytes": 24079
+    },
+    {
+      "timestamp": "2026-11-02T23:32:46.012Z",
+      "call_id": "call_2d76ac5c0b1142109fc9effa99c8dc99",
+      "original_output_sha256": "2fedd7be0bb66869141973f4a1d2fbd58b47b28f405e892388db1dd196817162",
+      "original_serialized_output_bytes": 20340
+    },
+    {
+      "timestamp": "2026-11-02T23:33:00.920Z",
+      "call_id": "call_1e6b41b977f64294b3c00808e442312f",
+      "original_output_sha256": "7c68652e53599a39620e19ef40c125d13273ff3a1c00e9b3bee14848e00800bf",
+      "original_serialized_output_bytes": 9672
+    },
+    {
+      "timestamp": "2026-11-02T23:33:21.098Z",
+      "call_id": "call_9dbf71c4f7d140ccaf4e4349b524b5ed",
+      "original_output_sha256": "8562dce1714b5cdfd3724430b7d702b92ac46916ee355b0f7cc3ec1410bfcb58",
+      "original_serialized_output_bytes": 10998
+    },
+    {
+      "timestamp": "2026-11-02T23:34:48.008Z",
+      "call_id": "call_ec9eafbdddfe44b29f49b681e5b22137",
+      "original_output_sha256": "ecea87f516f153050b63baaefa3d37ea1d9af9bad6dea7e7f26f94fd14505e38",
+      "original_serialized_output_bytes": 29650
+    },
+    {
+      "timestamp": "2026-11-02T23:35:11.036Z",
+      "call_id": "call_93d98e99818e44c5a08dadfed2efae9f",
+      "original_output_sha256": "a202abb01a4c531349124bbb3280a3acf0e396bc7e6e8946071c2d38b028e244",
+      "original_serialized_output_bytes": 4597
+    },
+    {
+      "timestamp": "2026-11-02T23:36:12.180Z",
+      "call_id": "call_ad1f9aa1b7b24f4e89e9708603a66c56",
+      "original_output_sha256": "2b03c156db6d8f3b8d6534b0ae064c8b0c7fed681d455d133f7b9d3762f36f24",
+      "original_serialized_output_bytes": 161
+    }
+  ]
+}

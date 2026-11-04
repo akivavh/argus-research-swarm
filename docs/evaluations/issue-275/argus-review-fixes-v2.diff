@@ -1,0 +1,473 @@
+diff --git a/research_swarm/controller.py b/research_swarm/controller.py
+index ace9485..754cf0a 100644
+--- a/research_swarm/controller.py
++++ b/research_swarm/controller.py
+@@ -2510,6 +2510,8 @@ class ResearchController:
+                         )
+                     branch, attempt, invocation = item_by_attempt[attempt_id]
+                     outcomes[attempt_id] = self._mcp_outcome(outcomes[attempt_id], invocation)
++                    if isinstance(outcomes[attempt_id], ProviderError):
++                        self._retain_provider_failure_receipt(result, attempt, outcomes[attempt_id])
+                     self._note_retrieved_usage(
+                         result, outcomes[attempt_id], attempt_id=attempt_id
+                     )
+@@ -2785,13 +2787,13 @@ class ResearchController:
+         self._checkpoint(result)
+         return True
+ 
+-    def _block_provider_failure(
++    def _retain_provider_failure_receipt(
+         self,
+         result: ControllerResult,
+-        branch: DynamicBranch,
+         attempt: DynamicAttempt,
+         exc: ProviderError,
+-    ) -> bool:
++    ) -> None:
++        """Keep physical-call evidence before any retry or wave refill."""
+         details = exc.details if isinstance(exc.details, Mapping) else {}
+         retained_receipt = details.get("receipt")
+         if (isinstance(retained_receipt, Mapping)
+@@ -2800,6 +2802,16 @@ class ResearchController:
+             attempt.receipt = deepcopy(dict(retained_receipt))
+             if not any(row.get("attempt_id") == attempt.attempt_id for row in result.provider_receipts):
+                 result.provider_receipts.append(deepcopy(attempt.receipt))
++
++    def _block_provider_failure(
++        self,
++        result: ControllerResult,
++        branch: DynamicBranch,
++        attempt: DynamicAttempt,
++        exc: ProviderError,
++    ) -> bool:
++        details = exc.details if isinstance(exc.details, Mapping) else {}
++        self._retain_provider_failure_receipt(result, attempt, exc)
+         if exc.code in MCP_FAILURE_CODES and not exc.ambiguous:
+             attempt.status = "FAILED"
+             attempt.finished_at = attempt.finished_at or _utc_now()
+diff --git a/research_swarm/provider.py b/research_swarm/provider.py
+index 82287d4..c13fa93 100644
+--- a/research_swarm/provider.py
++++ b/research_swarm/provider.py
+@@ -2133,6 +2133,19 @@ class ScriptedProvider:
+         return self.receipts.get(session_id)
+ 
+ 
++def _attempt_artifact_paths(provider_dir: Path, prompt_path: Path, trace_path: Path) -> dict[str, str]:
++    """The same captured-input contract applies to completed and failed calls."""
++    return {
++        "prompt": str(prompt_path), "schema": str(provider_dir / "schema.json"),
++        "command": str(provider_dir / "command.json"), "preflight": str(provider_dir / "preflight.json"),
++        "authorization": str(provider_dir / "authorization.json"),
++        "session_binding": str(provider_dir / "session-binding.json"),
++        "stdout": str(provider_dir / "stdout.json"), "stderr": str(provider_dir / "stderr.txt"),
++        "terminal": str(provider_dir / "terminal.json"), "trace": str(trace_path),
++        "receipt": str(provider_dir / "receipt.json"),
++    }
++
++
+ class GrokCLIProvider:
+     """Exact-model, trace-required Grok CLI provider.
+ 
+@@ -3059,6 +3072,11 @@ class GrokCLIProvider:
+             stderr_bytes = (completed.stderr or "").encode("utf-8")
+             if completed.returncode != 0:
+                 fail_nonzero()
++            envelope = _cli_envelope_from_stdout(completed.stdout or "")
++            stop = _cli_stop_reason(envelope)
++            if stop:
++                cli_stop_reasons.append(stop)
++            invocation_usages.append(_usage_from_terminal_output(completed.stdout or ""))
+             if self.require_mcp_ready:
+                 mcp_readiness = validate_mcp_readiness(
+                     _iter_json_values(completed.stdout or ""),
+@@ -3067,15 +3085,19 @@ class GrokCLIProvider:
+                 )
+                 if mcp_readiness is None:
+                     persist_identity()
++                    usage = _combine_invocation_usages(invocation_usages)
++                    _write_once(provider_dir / "terminal.json", _canonical_bytes({
++                        "state": "mcp_readiness_unverified", "code": "MCP_READY_UNVERIFIED",
++                        "usage": usage, "finished_at": _utc_now(),
++                        "stdout_sha256": _sha256_bytes(stdout_bytes),
++                        "stderr_sha256": _sha256_bytes(stderr_bytes),
++                    }))
+                     raise ProviderError(
+                         "MCP_READY_UNVERIFIED", "Native pre-prompt readiness proof is absent or invalid",
+                         ambiguous=True,
++                        details={"usage": usage, "total_tokens": usage["total_tokens"],
++                                 "usage_missing_reason": usage["missing_reason"]},
+                     )
+-            envelope = _cli_envelope_from_stdout(completed.stdout or "")
+-            stop = _cli_stop_reason(envelope)
+-            if stop:
+-                cli_stop_reasons.append(stop)
+-            invocation_usages.append(_usage_from_terminal_output(completed.stdout or ""))
+             if (_envelope_is_retryable_cancellation(envelope) and call_index == 1
+                 and not self.require_mcp_ready):
+                 self._persist_invocation_artifacts(
+@@ -3299,11 +3321,9 @@ class GrokCLIProvider:
+                 provider_call_count=max(1, len(invocation_usages)),
+                 stdout_sha256=_sha256_bytes(stdout_bytes), stderr_sha256=_sha256_bytes(stderr_bytes),
+                 terminal_sha256=_sha256_bytes(terminal_bytes), trace_path=str(trace_path),
+-                physical_attempt_slug=attempt_slug, provider_artifact_paths={
+-                    "prompt": str(prompt_path), "stdout": str(provider_dir / "stdout.json"),
+-                    "terminal": str(provider_dir / "terminal.json"), "trace": str(trace_path),
+-                    "receipt": str(provider_dir / "receipt.json"),
+-                }, mcp_readiness=mcp_readiness, mcp_history_audit=mcp_history_audit,
++                physical_attempt_slug=attempt_slug,
++                provider_artifact_paths=_attempt_artifact_paths(provider_dir, prompt_path, trace_path),
++                mcp_readiness=mcp_readiness, mcp_history_audit=mcp_history_audit,
+                 operator_candidate_sha256=(self._operator_candidate.manifest_sha256
+                                            if self._operator_candidate is not None else None),
+             )
+@@ -3515,19 +3535,7 @@ class GrokCLIProvider:
+             terminal_sha256=_sha256_bytes(terminal_bytes),
+             trace_path=str(trace_path),
+             physical_attempt_slug=attempt_slug,
+-            provider_artifact_paths={
+-                "prompt": str(prompt_path),
+-                "schema": str(provider_dir / "schema.json"),
+-                "command": str(provider_dir / "command.json"),
+-                "preflight": str(provider_dir / "preflight.json"),
+-                "authorization": str(provider_dir / "authorization.json"),
+-                "session_binding": str(provider_dir / "session-binding.json"),
+-                "stdout": str(provider_dir / "stdout.json"),
+-                "stderr": str(provider_dir / "stderr.txt"),
+-                "terminal": str(provider_dir / "terminal.json"),
+-                "trace": str(trace_path),
+-                "receipt": str(provider_dir / "receipt.json"),
+-            },
++            provider_artifact_paths=_attempt_artifact_paths(provider_dir, prompt_path, trace_path),
+             num_turns=num_turns,
+             capability_probe_retried=self._capability_probe_retried,
+             attempt_retried=attempt_retried,
+diff --git a/research_swarm/service.py b/research_swarm/service.py
+index 812b6d9..01741cc 100644
+--- a/research_swarm/service.py
++++ b/research_swarm/service.py
+@@ -1053,10 +1053,14 @@ class ResearchService:
+         provider_factory: Callable[[], Any] | None = None,
+     ) -> None:
+         self.root = root.expanduser().resolve()
+-        try:
+-            self._operator_candidate = load_grok_candidate(os.environ)
+-        except GrokIsolationError as exc:
+-            raise ServiceError(exc.code, exc.message) from exc
++        # Freeze the operator references now; archived reads do not require the
++        # old executable to remain installed. Validate only an execution path.
++        self._candidate_environment = {
++            key: os.environ[key] for key in (CANDIDATE_PATH_ENV, CANDIDATE_SHA_ENV)
++            if key in os.environ
++        }
++        self._operator_candidate = None
++        self._candidate_loaded = False
+         self.owner_id = owner_id
+         self.client_id = client_id
+         if catalog is None:
+@@ -1845,6 +1849,7 @@ class ResearchService:
+         width: int | None = None,
+         template_version: str | None = None,
+     ) -> dict[str, Any]:
++        candidate_configuration = self._candidate_snapshot()
+         exclusive = [name for name, present in (
+             ("template", template),
+             ("preset", preset),
+@@ -1917,8 +1922,8 @@ class ResearchService:
+                 idempotency_key=idempotency_key,
+                 roster=validated_roster,
+                 local_source_loader=local_source_loader,
+-                **({"provider_configuration": self._candidate_snapshot()}
+-                   if self._operator_candidate is not None else {}),
++                **({"provider_configuration": candidate_configuration}
++                   if candidate_configuration is not None else {}),
+             )
+         except Exception as exc:
+             if parsed.campaign:
+@@ -2191,6 +2196,8 @@ class ResearchService:
+                     "TERMINAL_RUN_IMMUTABLE",
+                     "resume_research only accepts a PAUSED run; use continue_research",
+                 )
++        else:
++            self._assert_run_candidate_binding(run_id)
+         try:
+             record, launch = self.catalog.prepare_resume(
+                 run_id,
+@@ -2216,6 +2223,7 @@ class ResearchService:
+         roster: Mapping[str, Any] | None = None,
+         roster_sha256: str | None = None,
+     ) -> dict[str, Any]:
++        candidate_configuration = self._candidate_snapshot()
+         prior_run = self._get(run_id)
+         prior_request = (
+             prior_run.request
+@@ -2268,8 +2276,8 @@ class ResearchService:
+                 continuation_of=run_id,
+                 roster=validated_roster,
+                 local_source_loader=local_source_loader,
+-                **({"provider_configuration": self._candidate_snapshot()}
+-                   if self._operator_candidate is not None else {}),
++                **({"provider_configuration": candidate_configuration}
++                   if candidate_configuration is not None else {}),
+             )
+         except Exception as exc:
+             if parsed.campaign:
+@@ -5329,6 +5337,12 @@ class ResearchService:
+         }
+ 
+     def _candidate_snapshot(self) -> dict[str, Any] | None:
++        if not self._candidate_loaded:
++            try:
++                self._operator_candidate = load_grok_candidate(self._candidate_environment)
++            except GrokIsolationError as exc:
++                raise ServiceError(exc.code, exc.message) from exc
++            self._candidate_loaded = True
+         candidate = self._operator_candidate
+         if candidate is None:
+             return None
+@@ -5341,7 +5355,7 @@ class ResearchService:
+     def _assert_run_candidate_binding(self, run_id: str) -> None:
+         """A resume cannot silently change the operator's runtime selection."""
+         from .archive import canonical_json, sha256_bytes
+-        run_root = self.root / "runs" / run_id
++        run_root = self.catalog.archive(run_id).path
+         path = run_root / CONFIGURATION_RELATIVE_PATH
+         expected = self._candidate_snapshot()
+         try:
+diff --git a/tests/test_issue_275_failed_artifacts.py b/tests/test_issue_275_failed_artifacts.py
+new file mode 100644
+index 0000000..badf6bb
+--- /dev/null
++++ b/tests/test_issue_275_failed_artifacts.py
+@@ -0,0 +1,48 @@
++"""Failed native MCP attempts remain readable through the sealed service archive."""
++
++import base64
++import hashlib
++import json
++from dataclasses import replace
++
++import pytest
++
++from research_swarm.catalog import Catalog
++from research_swarm.provider import ProviderError
++from research_swarm.service import ResearchService
++from tests.test_issue_213_finalize_idempotent import _running_result
++from tests.test_issue_275_mcp_readiness import _native_provider_invocation, SID
++from tests.test_runtime_contract_policy import invocation
++
++
++@pytest.mark.parametrize("connecting", [False, True])
++def test_failed_native_attempt_artifacts_are_indexed_sealed_and_readable(tmp_path, connecting):
++    catalog = Catalog(tmp_path)
++    service = ResearchService(root=tmp_path, owner_id="owner", client_id="codex",
++                              catalog=catalog, launcher=lambda _: None)
++    run, result, token = _running_result(catalog, service)
++    directory = catalog.archive(run.run_id).path / "provider"
++    bound = replace(invocation(directory), run_id=run.run_id, session_id=SID)
++    provider, bound = _native_provider_invocation(directory, structured=False,
++                                                  connecting=connecting, bound=bound)
++    with pytest.raises(ProviderError) as captured:
++        provider.invoke(bound)
++    error = captured.value
++    receipt = error.details["receipt"]
++    assert receipt["total_tokens"] == 41
++    result["attempts"] = [{"attempt_id": bound.attempt_id, "branch_id": bound.branch["branch_id"], "session_id": SID,
++                           "status": "FAILED", "outcome": {"code": error.code}}]
++    result["provider_receipts"] = [receipt]
++    service._finalize(run.run_id, "COMPLETED", result, token)
++    artifacts = service.list_artifacts(run.run_id)["artifacts"]
++    provider_artifacts = [row for row in artifacts if row["artifact_id"].startswith("provider-")]
++    assert len(provider_artifacts) == 11
++    for kind in ("receipt", "trace"):
++        artifact = next(row for row in provider_artifacts if row["artifact_id"].startswith(f"provider-{kind}-"))
++        readback = service.read_artifact(run.run_id, artifact["artifact_id"])
++        raw = base64.b64decode(readback["data_base64"])
++        if kind == "receipt":
++            assert json.loads(raw) == receipt
++        else:
++            assert hashlib.sha256(raw).hexdigest() == receipt["trace_sha256"]
++    assert service.verify_run(run.run_id)["valid"] is True
+diff --git a/tests/test_issue_275_grok_candidate.py b/tests/test_issue_275_grok_candidate.py
+index c9ec8d1..a76b690 100644
+--- a/tests/test_issue_275_grok_candidate.py
++++ b/tests/test_issue_275_grok_candidate.py
+@@ -297,3 +297,44 @@ def test_real_detached_worker_reads_same_candidate_and_constructs_live_provider(
+         if child is not None:
+             if child.poll() is None: child.terminate()
+             child.wait(timeout=5)
++
++
++@pytest.mark.parametrize("damage", ["binary_missing", "manifest_missing", "binary_drift", "manifest_drift"])
++def test_terminal_archive_stays_readable_when_selected_runtime_is_unavailable(tmp_path, monkeypatch, damage):
++    from tests.test_issue_213_finalize_idempotent import _running_result
++    manifest, executable, body, env = candidate_files(tmp_path)
++    for key, value in env.items():
++        monkeypatch.setenv(key, value)
++    root = tmp_path / "archive"
++    catalog = Catalog(root)
++    service = ResearchService(root=root, owner_id="owner", client_id="codex",
++                              catalog=catalog, launcher=lambda _: None)
++    candidate = load_grok_candidate(env)
++    create = catalog.create_run
++    monkeypatch.setattr(catalog, "create_run", lambda *a, **kw: create(
++        *a, **kw, provider_configuration=candidate.snapshot(),
++    ))
++    run, result, token = _running_result(catalog, service)
++    service._finalize(run.run_id, "COMPLETED", result, token)
++    active = create(request(), owner_id="owner", client_id="codex",
++                    provider_configuration=candidate.snapshot())
++    lease = catalog.acquire_lease(active.run_id, "fixture")
++    catalog.update_run(active.run_id, state="RUNNING", owner_id="owner", client_id="codex",
++                       fencing_token=lease.fencing_token)
++    catalog.update_run(active.run_id, state="PAUSED", owner_id="owner", client_id="codex",
++                       fencing_token=lease.fencing_token)
++    target = executable if damage.startswith("binary") else manifest
++    target.unlink() if damage.endswith("missing") else target.write_bytes(b"changed")
++    reader = ResearchService(root=root, owner_id="owner", client_id="codex",
++                             catalog=catalog, launcher=lambda _: None)
++    assert reader.get_research(run.run_id)["state"] == "COMPLETED"
++    assert any(row["run_id"] == run.run_id for row in reader.list_runs()["runs"])
++    assert reader.read_artifact(run.run_id, "research-record-v1")["data_base64"]
++    assert reader.verify_run(run.run_id)["valid"] is True
++    with pytest.raises(ServiceError):
++        reader.start_research(request(), idempotency_key="unavailable-start",
++                              allow_controller_owned_topology=True)
++    with pytest.raises(ServiceError):
++        reader.resume_research(active.run_id, idempotency_key="unavailable-resume")
++    with pytest.raises(ServiceError):
++        reader._make_controller(active.run_id, supervisor_id="s", lease_token="l", fencing_token=1)
+diff --git a/tests/test_issue_275_mcp_readiness.py b/tests/test_issue_275_mcp_readiness.py
+index 693b20f..2e3cb18 100644
+--- a/tests/test_issue_275_mcp_readiness.py
++++ b/tests/test_issue_275_mcp_readiness.py
+@@ -103,11 +103,11 @@ def native_rows(connecting=True):
+     return history, events
+ 
+ 
+-def native_archive(history, events, *, extras=(), metadata_sid=SID):
++def native_archive(history, events, *, extras=(), metadata_sid=None, session_id=SID):
+     files = [
+-        (f"{SID}/export_metadata.json", json.dumps({"session_id": metadata_sid, "exported_at": "2026-11-02T20:00:01Z"}).encode()),
+-        (f"{SID}/chat_history.jsonl", ("\n".join(map(json.dumps, history)) + "\n").encode()),
+-        (f"{SID}/events.jsonl", ("\n".join(map(json.dumps, events)) + "\n").encode()),
++        (f"{session_id}/export_metadata.json", json.dumps({"session_id": metadata_sid or session_id, "exported_at": "2026-11-02T20:00:01Z"}).encode()),
++        (f"{session_id}/chat_history.jsonl", ("\n".join(map(json.dumps, history)) + "\n").encode()),
++        (f"{session_id}/events.jsonl", ("\n".join(map(json.dumps, events)) + "\n").encode()),
+         *extras,
+     ]
+     buffer = io.BytesIO()
+@@ -264,17 +264,23 @@ def test_pre_prompt_failure_is_retained_once_without_reconciliation(tmp_path, co
+     assert not (directory / "reconciliation.json").exists()
+ 
+ 
+-def _native_provider_invocation(tmp_path, *, structured=True, cancelled=False, salvage_text=False):
+-    bound = replace(invocation(tmp_path), session_id=SID)
+-    history, events = native_rows()
++def _native_provider_invocation(tmp_path, *, structured=True, cancelled=False, salvage_text=False,
++                                connecting=True, bound=None):
++    bound = bound or replace(invocation(tmp_path), session_id=SID)
++    history, events = native_rows(connecting)
++    for row in events:
++        if "session_id" in row:
++            row["session_id"] = bound.session_id
++    ready = readiness()
++    ready["sessionId"] = bound.session_id
+     history[0]["content"][0]["text"] = _build_prompt(bound).strip()
+     history[-1]["model_id"] = "grok-4.6-build"
+-    raw = native_archive(history, events)
++    raw = native_archive(history, events, session_id=bound.session_id)
+     def runner(command, **kwargs):
+         if len(command) > 1 and command[1] == "trace":
+             Path(command[command.index("--output") + 1]).write_bytes(raw)
+             return subprocess.CompletedProcess(command, 0, "{}", "")
+-        envelope = {"sessionId": SID, "stopReason": "end_turn", "mcpReadiness": readiness(),
++        envelope = {"sessionId": bound.session_id, "stopReason": "end_turn", "mcpReadiness": ready,
+                     "usage": {"input_tokens": 38, "output_tokens": 3, "total_tokens": 41},
+                     "text": "The MCP servers are still connecting."}
+         if structured:
+@@ -354,3 +360,30 @@ def test_real_operator_cancel_stays_cancelled_without_infrastructure_recovery(tm
+     assert len(calls) == 1
+     terminal = json.loads((tmp_path / physical_attempt_slug(bound.attempt_id) / "terminal.json").read_text())
+     assert terminal["state"] == "cancelled"
++
++
++def _invalid_ready_provider_invocation(tmp_path, *, metered, bound=None):
++    bound = bound or replace(invocation(tmp_path), session_id=SID)
++    report = readiness()
++    report.update(sessionId=bound.session_id, promptId="invalid-native-prompt-id")
++    def runner(command, **kwargs):
++        assert command[1] != "trace", "an invalid readiness envelope must retain usage before exit"
++        envelope = {"sessionId": bound.session_id, "stopReason": "end_turn",
++                    "mcpReadiness": report, "structured_output": empty_output()}
++        if metered:
++            envelope["usage"] = {"input_tokens": 38, "output_tokens": 3, "total_tokens": 41}
++        return subprocess.CompletedProcess(command, 0, json.dumps(envelope), "")
++    return fixture_provider(runner), bound
++
++
++@pytest.mark.parametrize("metered", [True, False])
++def test_invalid_ready_retains_native_usage_or_explicit_unknown_before_exit(tmp_path, metered):
++    provider, bound = _invalid_ready_provider_invocation(tmp_path, metered=metered)
++    with pytest.raises(ProviderError) as captured:
++        provider.invoke(bound)
++    error = captured.value
++    assert error.code == "MCP_READY_UNVERIFIED"
++    assert error.details["total_tokens"] == (41 if metered else None)
++    assert bool(error.details["usage_missing_reason"]) is not metered
++    terminal = json.loads((tmp_path / physical_attempt_slug(bound.attempt_id) / "terminal.json").read_text())
++    assert terminal["usage"]["total_tokens"] == (41 if metered else None)
+diff --git a/tests/test_issue_275_mcp_retry.py b/tests/test_issue_275_mcp_retry.py
+index df144a1..4af7a68 100644
+--- a/tests/test_issue_275_mcp_retry.py
++++ b/tests/test_issue_275_mcp_retry.py
+@@ -26,6 +26,18 @@ def _panel(tmp_path, monkeypatch, states, *, max_tokens=None):
+         ordinal += 1
+         if state == "done":
+             return result
++        if state.startswith("invalid_ready"):
++            from tests.test_issue_275_mcp_readiness import _invalid_ready_provider_invocation
++            native, bound = _invalid_ready_provider_invocation(
++                tmp_path, metered=state == "invalid_ready_metered", bound=bound,
++            )
++            return native.invoke(bound)
++        if state == "clear_missing_output":
++            from tests.test_issue_275_mcp_readiness import _native_provider_invocation
++            native, bound = _native_provider_invocation(
++                tmp_path, structured=False, connecting=False, bound=bound,
++            )
++            return native.invoke(bound)
+         ready = readiness("MCP_READY_TIMEOUT" if state == "timeout" else "MCP_READY")
+         ready["sessionId"] = bound.session_id
+         if state == "timeout":
+@@ -155,3 +167,30 @@ def test_checkpoint_rebuild_of_infrastructure_retry_also_has_full_task_flags(tmp
+     _panel(tmp_path, monkeypatch, ["connecting", "done"])
+     assert rebuilt and all(bound.resume and not bound.incomplete_retry
+                            and bound.retry_instruction is None for bound in rebuilt)
++
++
++@pytest.mark.parametrize("metered", [True, False])
++def test_invalid_ready_usage_stops_dispatch_and_survives_checkpoint_once(tmp_path, monkeypatch, metered):
++    state = "invalid_ready_metered" if metered else "invalid_ready_unknown"
++    result, provider = _panel(tmp_path, monkeypatch, [state, "done"], max_tokens=41)
++    assert len(_red_team_invocations(provider)) == 1
++    assert result.telemetry["budget_stop_reason"] == (
++        "USAGE_BUDGET_EXHAUSTED" if metered else "USAGE_UNOBSERVED"
++    )
++    before = result.telemetry["budget_observed_tokens"]
++    controller = ResearchController(provider)
++    controller._restore_observed_budget(result)
++    controller._restore_observed_budget(result)
++    assert result.telemetry["budget_observed_tokens"] == before == (41 if metered else 0)
++    assert result.telemetry.get("mcp_infrastructure_retries", {}) == {}
++
++
++def test_clear_native_missing_output_keeps_the_failed_physical_receipt_before_retry(tmp_path, monkeypatch):
++    result, provider = _panel(tmp_path, monkeypatch, ["clear_missing_output", "done"])
++    first = _red_team_attempts(result)[0]
++    assert first.outcome["code"] == "WORKER_OUTPUT_MISSING"
++    assert first.receipt["total_tokens"] == 41
++    assert first.receipt["mcp_history_audit"]["state"] == "clear"
++    rows = [row for row in result.provider_receipts if row.get("attempt_id") == first.attempt_id]
++    assert len(rows) == 1 and rows[0] == first.receipt
++    assert result.telemetry["budget_observed_tokens"] == 41

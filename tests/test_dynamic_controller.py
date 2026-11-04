@@ -40,6 +40,8 @@ def request(**changes: Any) -> dict[str, Any]:
         "constraints": [],
         "mode": "AUTO",
         "visibility": "shared",
+        # Existing fixture studies web evidence/control, not the new X-first default.
+        "search_plan": {"default": "web_first", "members": {}},
     }
     value.update(changes)
     return value

@@ -1,0 +1,15 @@
+............F                                                            [100%]
+================================== FAILURES ===================================
+_______ test_contradictory_or_unbound_ready_is_not_proof[servers-bad12] _______
+tests\test_issue_275_mcp_readiness.py:70: in test_contradictory_or_unbound_ready_is_not_proof
+    assert validate({"sessionId": SID, "stopReason": "end_turn", "mcpReadiness": value}) is None
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_issue_275_mcp_readiness.py:42: in validate
+    return validate_mcp_readiness(
+research_swarm\mcp_readiness.py:93: in validate_mcp_readiness
+    or row.get("status") not in {"connected", "pending", "failed", "needs-auth", "disabled"}):
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: unhashable type: 'list'
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_mcp_readiness.py::test_contradictory_or_unbound_ready_is_not_proof[servers-bad12]
+1 failed, 12 passed, 24 deselected in 0.58s

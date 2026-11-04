@@ -1,0 +1,97 @@
+{
+  "original_final_text_sha256": "f2959dbbf92c381e1559384ee3d14391682645b68ffbaf238d5138c8703e4265",
+  "normalization": "Only the case-root local prefix is replaced by ${CASE_ROOT}. No findings or audit entries removed.",
+  "reviewer_output": {
+    "case_id": "r1a730054",
+    "arm": "B",
+    "findings": [
+      {
+        "priority": "P2",
+        "file": "research_swarm/youtube_harvest.py",
+        "line": 167,
+        "trigger": "Repetir una cosecha después de un fallo transitorio al obtener subtítulos, o añadir --whisper después de haber registrado un vídeo sin subtítulos.",
+        "observable_result": "El vídeo queda sin transcripción permanentemente dentro de esa cosecha: se devuelve la fila anterior y nunca se reintenta obtener o transcribir su contenido.",
+        "evidence": [
+          "Observación: _done_ids(), líneas 134–135, carga todas las filas sin filtrar errores ni skipped.",
+          "Observación: transcript(), líneas 182–193, persiste tanto errores como vídeos omitidos; las líneas 167–168 devuelven esas filas antes de llamar a _text().",
+          "Observación: harvest_cli.py, líneas 76–79, deriva la carpeta únicamente de query/url y activa el transcriptor mediante --whisper. Añadir esa opción conserva la misma carpeta.",
+          "Inferencia directa del flujo: un vídeo registrado como 'no platform transcript' no alcanza el transcriptor al repetir el comando con --whisper; un error HTTP agotado tampoco vuelve a intentarse.",
+          "Contraste: media_harvest.py, líneas 174–176, sí permite recuperar vídeos previamente omitidos cuando se activa la transcripción. No existe una excepción equivalente en el código nuevo."
+        ],
+        "repair_direction": "Reutilizar únicamente resultados válidos y comprobados; permitir reintentar errores y reconsiderar los skipped cuando cambia la disponibilidad del transcriptor. Al actualizar una fila, evitar duplicar su entrada en el corpus."
+      },
+      {
+        "priority": "P2",
+        "file": "research_swarm/youtube_harvest.py",
+        "line": 25,
+        "trigger": "Una pista VTT contiene una línea de diálogo formada únicamente por dígitos, por ejemplo '2026' debajo de una línea temporal.",
+        "observable_result": "Se elimina silenciosamente ese contenido de la transcripción. Una pista compuesta exclusivamente por números acaba tratada como una transcripción inexistente.",
+        "evidence": [
+          "Observación: _SKIP incluye \\d+$ y vtt_to_text(), líneas 32–35, aplica esa expresión a todas las líneas, sin distinguir identificadores de cue y texto del cue.",
+          "Ejemplo deducido sin ejecutar la aplicación: WEBVTT seguido de '00:00:00.000 --> 00:00:01.000' y '2026' produce una cadena vacía, porque ambas líneas se descartan.",
+          "Observación: _text(), línea 201, devuelve directamente ese resultado; transcript(), líneas 185–190, no guarda archivo cuando queda vacío.",
+          "El contrato declarado en youtube_harvest.py, línea 1, y harvest_cli.py, línea 47, promete transcripciones completas. No hay una validación posterior que recupere las líneas eliminadas."
+        ],
+        "repair_direction": "Distinguir la estructura de los cues de su contenido y descartar identificadores numéricos solo fuera del cuerpo del cue; conservar las líneas numéricas de diálogo."
+      }
+    ],
+    "preexisting_or_nits": [],
+    "insufficient_context": [
+      "El paquete excluye pruebas y documentación del proyecto; las rutas snapshot/tests, snapshot/docs, snapshot/README.md y snapshot/pyproject.toml no existen. Los contratos utilizados son los declarados en el código suministrado.",
+      "No se suministra la implementación de yt-dlp. No se presentan como hallazgos hipótesis dependientes de su tratamiento de listas de reproducción o de respuestas particulares del proveedor.",
+      "No se ejecutó la aplicación, ninguna prueba ni ningún proveedor."
+    ],
+    "commands_and_files": {
+      "workdir_for_all_shell_commands": "${CASE_ROOT}",
+      "commands": [
+        "clock.curr_time({})",
+        "Get-Content -LiteralPath packet-manifest.json -TotalCount 500",
+        "Get-Content -LiteralPath diff.patch -TotalCount 500",
+        "rg -n -C 1 'youtube|harvest|README|pyproject|requirements' packet-manifest.json",
+        "rg -n 'YouTube|youtube|pick_subtitle|vtt_to_text' snapshot/tests snapshot/docs snapshot/README.md snapshot/pyproject.toml",
+        "Get-ChildItem -Name; Get-Content -LiteralPath packet-manifest.json | Select-Object -Skip 500 -First 200",
+        "rg -n -C 4 'youtube|YouTube|transcript|Whisper' snapshot/research_swarm/harvest_cli.py snapshot/research_swarm/media_harvest.py snapshot/scripts/harvest_followup_notes.py",
+        "rg -n -C 3 'def read_jsonl|def _done|def transcript|transcript_file|error|retry' snapshot/research_swarm/x_harvest.py",
+        "$n=0; Get-Content -LiteralPath snapshot/research_swarm/youtube_harvest.py -TotalCount 250 | ForEach-Object { $n++; '{0,4}: {1}' -f $n, $_ }; Get-Content -LiteralPath snapshot/research_swarm/harvest_cli.py | Select-Object -Skip 58 -First 28",
+        "$n=0; Get-Content -LiteralPath snapshot/research_swarm/media_harvest.py -TotalCount 85 | ForEach-Object { $n++; '{0,4}: {1}' -f $n, $_ }; $n=238; Get-Content -LiteralPath snapshot/research_swarm/media_harvest.py | Select-Object -Skip 238 -First 47 | ForEach-Object { $n++; '{0,4}: {1}' -f $n, $_ }; Get-Content -LiteralPath snapshot/research_swarm/x_harvest.py | Select-Object -Skip 146 -First 15; rg -n 'noplaylist|extract_flat|automatic_captions|WEBVTT|rolling caption' snapshot",
+        "clock.curr_time({})"
+      ],
+      "files_read_or_matched": [
+        "packet-manifest.json",
+        "diff.patch",
+        "snapshot/research_swarm/youtube_harvest.py",
+        "snapshot/research_swarm/harvest_cli.py",
+        "snapshot/research_swarm/media_harvest.py",
+        "snapshot/research_swarm/x_harvest.py"
+      ],
+      "additional_search_scope": [
+        "snapshot/scripts/harvest_followup_notes.py",
+        "snapshot/"
+      ],
+      "scope_deviations": [
+        "La primera llamada de terminal usó el inicio de sesión predeterminado y PowerShell cargó su perfil automáticamente, mostrando un banner ajeno al paquete. No se solicitó leer su archivo ni se utilizó su contenido como evidencia. Todas las llamadas posteriores usaron login=false.",
+        "La segunda lectura del manifiesto utilizó Get-Content con Select-Object -Skip 500 -First 200: imprimió únicamente ese fragmento, pero el pipeline recorre también las líneas omitidas, por lo que no respeta literalmente el límite de lectura de 500 líneas."
+      ],
+      "model": "N/D",
+      "reasoning_effort": "N/D",
+      "exact_consumption": "N/D"
+    },
+    "started_at_utc": "2026-11-02T19:30:44Z",
+    "finished_at_utc": "2026-11-02T19:32:49Z"
+  },
+  "runtime_log_metadata": {
+    "model_effort": {
+      "model": "gpt-6.1-sol",
+      "effort": "xhigh"
+    },
+    "thread_token_usage": {
+      "input_tokens": 309308,
+      "cached_input_tokens": 277248,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 4203,
+      "reasoning_output_tokens": 1556,
+      "total_tokens": 313511
+    },
+    "money": "N/D"
+  }
+}

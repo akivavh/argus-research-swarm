@@ -34,6 +34,7 @@ def _result(**overrides: object) -> dict[str, object]:
         "selection_mode": "CLIENT_SELECTED",
         "request": {
             "question": "What does the source say?",
+            "search_plan": {"default": "web_first"},
             "deliverable": "A source-bound brief",
             "owner_context": [],
         },
@@ -163,6 +164,7 @@ def test_sealed_run_writes_research_record_next_to_report(tmp_path: Path) -> Non
     started = service.start_research(
         {
             "question": "What does the source say?",
+            "search_plan": {"default": "web_first"},
             "deliverable": "A source-bound brief",
         },
         idempotency_key="record-artifact",
@@ -309,6 +311,7 @@ def test_get_research_returns_the_canonical_record(tmp_path: Path) -> None:
     started = service.start_research(
         {
             "question": "What does the source say?",
+            "search_plan": {"default": "web_first"},
             "deliverable": "A source-bound brief",
         },
         idempotency_key="record-get",
@@ -391,6 +394,7 @@ def test_continue_ingests_prior_research_record_into_the_next_run(
     started = service.start_research(
         {
             "question": "What does the source say?",
+            "search_plan": {"default": "web_first"},
             "deliverable": "A source-bound brief",
         },
         idempotency_key="record-chain-1",
@@ -501,6 +505,7 @@ def test_continue_from_terminal_prior_without_record_fails(
     started = service.start_research(
         {
             "question": "What does the source say?",
+            "search_plan": {"default": "web_first"},
             "deliverable": "A source-bound brief",
         },
         idempotency_key="missing-record-base",

@@ -410,6 +410,7 @@ def test_panel_still_replicates_the_full_corpus() -> None:
     ).execute(
         {
             "question": "Verify the corpus.",
+            "search_plan": {"default": "web_first", "members": {}},
             "deliverable": "A source-bound verdict.",
             "mode": "PANEL",
             "local_sources": [path for path, _ in files],

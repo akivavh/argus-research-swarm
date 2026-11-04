@@ -1,0 +1,11 @@
+{
+  "digest_basis": "canonical LF repository blob bytes",
+  "argus_code_diff_sha256": "a0bc556d556b32c749dc9c2ae85edb771915b9a8eecf8550d1916c283a72dd27",
+  "upstream_diff_sha256": "cbc0e314fde22af8c321b6ebfe35a64d73daa78ee719402298e75a6531b3f2c5",
+  "canary_proposal_sha256": "f02f435bfb02d25b79d76cb9112e9be8d55bbc2f9b7bc4fac04908af2347fe48",
+  "canary_proposal_original_windows_bytes_sha256": "c8282670a00fb7c3992cc4f074928a43b3263d4761157070d3b0887e85ccb075",
+  "proposal_json_semantics_unchanged_by_normalization": true,
+  "canary_request_canonical_sha256": "a0786778ef0f1aabc7731b299aa79c25ba28c5b658f308ee19e6f23d1ddbdcd9",
+  "canary_roster_sha256": "624d7ad09cf3f54643b0a34693cf6944e3d2dcc05cf2a197a23d3442f589e306",
+  "native_binary_sha256": "f1a1d9273cb0cec2a4397f62917325e8718554dedf467906e6b1fbb8cee5e278"
+}

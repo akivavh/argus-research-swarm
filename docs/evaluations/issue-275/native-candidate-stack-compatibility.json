@@ -1,0 +1,72 @@
+{
+  "version": {
+    "exit_code": 0,
+    "stdout_sha256": "aaf3a2cb44984697424db6d79fe5d9e417b877867e9c18960c6e2d7e9d4b5465",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stdout_bytes": 27,
+    "version_output": "grok 1.0.45 (4a7c656c0004)"
+  },
+  "help": {
+    "exit_code": 0,
+    "stdout_sha256": "c8f4719475af3de92cb6c820bf47126b131dd7704a0ab29060d5ec786224b6c4",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stdout_bytes": 7563,
+    "strict_markers": {
+      "--require-mcp-ready": 1,
+      "--mcp-ready-timeout-secs": 1
+    }
+  },
+  "inspect": {
+    "exit_code": 0,
+    "stdout_sha256": "c3d4597d1ddc72c6b2a6383c105599f800a7a616ba58cb5dc9ef5c1b2d1fdcc2",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stdout_bytes": 3700,
+    "top_level_fields": [
+      "agents",
+      "channel",
+      "configSources",
+      "configWarnings",
+      "cwd",
+      "externalCompat",
+      "grokVersion",
+      "hooks",
+      "loginPolicy",
+      "lspServers",
+      "marketplaces",
+      "mcpServers",
+      "permissions",
+      "plugins",
+      "projectInstructions",
+      "projectRoot",
+      "projectTrusted",
+      "skills"
+    ],
+    "permissions": {
+      "sources": [],
+      "loaded": 0,
+      "skipped": [],
+      "mcpServerAllowlist": [],
+      "mcpLockdownSources": [],
+      "mcpManagedServersOnly": "off",
+      "marketplaceAllowlist": [],
+      "marketplaceLockdownSources": [],
+      "managedMarketplaces": [],
+      "managedSettingsExists": false,
+      "managedSettingsActive": false,
+      "claudeBypassLockAdvisory": false
+    },
+    "projectTrusted": true
+  },
+  "plugins": {
+    "exit_code": 0,
+    "stdout_sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stdout_bytes": 3
+  },
+  "binary": {
+    "sha256": "3893bbefc6e9e5476978bf74e7497bcd47965f053e23842493b2bf4be6813dd3",
+    "bytes": 251838976,
+    "stack_reserve_bytes": 16777216,
+    "stack_commit_bytes": 4096
+  }
+}

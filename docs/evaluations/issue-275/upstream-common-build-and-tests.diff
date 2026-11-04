@@ -1,0 +1,133 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index d3aa3f7..d923f63 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3425,9 +3425,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "find-msvc-tools"
+-version = "0.1.13"
++version = "0.1.14"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ef25905e51abafe4dcea6c15fec58c57b601cdbd0ee53d22ea1d3016c587d39b"
++checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
+ 
+ [[package]]
+ name = "findshlibs"
+diff --git a/crates/build/xai-proto-build/src/lib.rs b/crates/build/xai-proto-build/src/lib.rs
+index 60fbc0a..1a2905c 100644
+--- a/crates/build/xai-proto-build/src/lib.rs
++++ b/crates/build/xai-proto-build/src/lib.rs
+@@ -153,9 +153,15 @@ impl XaiProtoBuilder {
+         // Can only process one input file when using --dependency_out=FILE.
+         for proto in protos {
+             let mut command = Command::new(protoc.unwrap_or(Path::new("protoc")));
++            let dependency_dir = tempfile::TempDir::new()?;
++            let dependency_path = dependency_dir.path().join("dependencies.d");
++            let descriptor_path = dependency_dir.path().join("descriptor.pbbin");
+             command
+-                .arg("--dependency_out=/dev/stdout")
+-                .arg("--descriptor_set_out=/dev/null");
++                .arg(format!("--dependency_out={}", dependency_path.display()))
++                .arg(format!(
++                    "--descriptor_set_out={}",
++                    descriptor_path.display()
++                ));
+ 
+             // Add protoc's well-known types include directory first (if found).
+             // This is needed for Bazel sandboxed builds where protoc and its
+@@ -181,14 +187,14 @@ impl XaiProtoBuilder {
+                 return Err(anyhow::anyhow!("protoc command failed"));
+             }
+ 
+-            let output =
+-                String::from_utf8(output.stdout).context("protoc command output not UTF-8")?;
++            let output = fs::read_to_string(&dependency_path)
++                .context("protoc dependency output not UTF-8")?;
+ 
+             let mut lines = output.lines();
+             let first_line = lines.next().context("protoc command output is empty")?;
+-            let prefix = "/dev/null:";
+-            let rem = first_line.strip_prefix(prefix).with_context(|| {
+-                format!("protoc command output must start with /dev/null: {output:?}")
++            // Match the makefile target delimiter, not a Windows drive colon.
++            let (_, rem) = first_line.split_once(": ").with_context(|| {
++                format!("protoc dependency output is missing its target: {output:?}")
+             })?;
+             for line in iter::once(rem).chain(lines) {
+                 let line = line.trim();
+diff --git a/crates/codegen/xai-grok-shell/src/leader/transport.rs b/crates/codegen/xai-grok-shell/src/leader/transport.rs
+index 56ce8c0..9da4ee1 100644
+--- a/crates/codegen/xai-grok-shell/src/leader/transport.rs
++++ b/crates/codegen/xai-grok-shell/src/leader/transport.rs
+@@ -253,7 +253,7 @@ mod windows_impl {
+ 
+         #[test]
+         fn pipe_name_is_bounded() {
+-            let long_path = "/".to_owned() + &"a".repeat(500);
++            let long_path = format!("/{}", "a".repeat(500));
+             let name = path_to_pipe_name(Path::new(&long_path));
+             // \\.\pipe\grok-leader- (20 chars) + 16 hex chars = 36 total
+             assert!(name.len() <= 256, "pipe name too long: {}", name.len());
+diff --git a/crates/codegen/xai-grok-shell/src/session/acp_session_tests/support.rs b/crates/codegen/xai-grok-shell/src/session/acp_session_tests/support.rs
+index 0a5696d..e426b62 100644
+--- a/crates/codegen/xai-grok-shell/src/session/acp_session_tests/support.rs
++++ b/crates/codegen/xai-grok-shell/src/session/acp_session_tests/support.rs
+@@ -284,7 +284,12 @@ async fn create_test_actor_inner(
+     SessionActor,
+     tokio::sync::mpsc::UnboundedReceiver<SessionEvent>,
+ ) {
+-    let cwd = xai_grok_paths::AbsPathBuf::new(std::path::PathBuf::from("/tmp")).unwrap();
++    let fixture_root = if cfg!(windows) {
++        std::env::temp_dir()
++    } else {
++        std::path::PathBuf::from("/tmp")
++    };
++    let cwd = xai_grok_paths::AbsPathBuf::new(fixture_root).unwrap();
+     let fs = Arc::new(xai_grok_workspace::file_system::MockFs::new(
+         cwd.to_path_buf(),
+     ));
+diff --git a/crates/codegen/xai-grok-shell/src/session/acp_session_tests/tool_layer_images_bridge_tests.rs b/crates/codegen/xai-grok-shell/src/session/acp_session_tests/tool_layer_images_bridge_tests.rs
+index 8faa60b..bc48507 100644
+--- a/crates/codegen/xai-grok-shell/src/session/acp_session_tests/tool_layer_images_bridge_tests.rs
++++ b/crates/codegen/xai-grok-shell/src/session/acp_session_tests/tool_layer_images_bridge_tests.rs
+@@ -1,4 +1,5 @@
+ //! Wiring tests for MCP tool-layer images through `handle_bridge_tool_success`.
++use base64::Engine as _;
+ use super::support::*;
+ use super::*;
+ use xai_grok_sampling_types::{ContentPart, ConversationItem};
+diff --git a/crates/codegen/xai-grok-shell/src/session/helpers/session_compact_retain_session_asset_files_tests.rs b/crates/codegen/xai-grok-shell/src/session/helpers/session_compact_retain_session_asset_files_tests.rs
+index 1f60a95..083ab64 100644
+--- a/crates/codegen/xai-grok-shell/src/session/helpers/session_compact_retain_session_asset_files_tests.rs
++++ b/crates/codegen/xai-grok-shell/src/session/helpers/session_compact_retain_session_asset_files_tests.rs
+@@ -1,4 +1,8 @@
+ use std::path::Path;
++#[cfg(unix)]
++use std::os::unix::fs::{symlink as symlink_file, symlink as symlink_dir};
++#[cfg(windows)]
++use std::os::windows::fs::{symlink_file, symlink_dir};
+ 
+ use super::{MAX_COMPACTION_IMAGE_PATHS, retain_session_asset_files};
+ 
+@@ -54,9 +58,9 @@ async fn keeps_only_regular_files_inside_the_assets_dir() {
+     let outside = elsewhere.path().join("image-2.png");
+     std::fs::write(&outside, b"png").unwrap();
+     let link_inside = assets.path().join("link-inside.png");
+-    std::os::unix::fs::symlink(&inside, &link_inside).unwrap();
++    symlink_file(&inside, &link_inside).unwrap();
+     let link_outside = assets.path().join("link-outside.png");
+-    std::os::unix::fs::symlink(&outside, &link_outside).unwrap();
++    symlink_file(&outside, &link_outside).unwrap();
+     let directory = assets.path().join("nested");
+     std::fs::create_dir(&directory).unwrap();
+     let missing = assets.path().join("gone.png");
+@@ -66,7 +70,7 @@ async fn keeps_only_regular_files_inside_the_assets_dir() {
+     std::fs::write(&nested, b"png").unwrap();
+     // A symlinked subdirectory would make an outside file look like it sits under `assets/`.
+     let link_dir = assets.path().join("link");
+-    std::os::unix::fs::symlink(elsewhere.path(), &link_dir).unwrap();
++    symlink_dir(elsewhere.path(), &link_dir).unwrap();
+     let through_link_dir = link_dir.join("image-2.png");
+     // Resolves into the assets dir, but only through `..`.
+     let assets_name = assets.path().file_name().expect("tempdir has a file name");

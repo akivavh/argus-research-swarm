@@ -1,0 +1,25 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+____ test_request_and_late_ambient_configuration_cannot_select_a_candidate ____
+research_swarm\service.py:181: in _request
+    return ResearchRequest.from_mapping(payload)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+research_swarm\models.py:663: in from_mapping
+    return validate_research_request(value)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+research_swarm\intake.py:456: in validate_research_request
+    raise IntakeError(
+E   research_swarm.models.IntakeError: research request contains unsupported fields: ['provider_configuration']; accepted fields: ['branch_budget', 'campaign', 'constraints', 'context_budget', 'deliverable', 'local_sources', 'lots', 'mode', 'owner_context', 'preset', 'prior_projection_tokens', 'question', 'retrieval', 'schema_version', 'seed_urls', 'social_scope', 'template', 'time_window', 'tool_policy', 'usage_budget', 'verification', 'visibility']
+
+The above exception was the direct cause of the following exception:
+tests\test_issue_275_grok_candidate.py:185: in test_request_and_late_ambient_configuration_cannot_select_a_candidate
+    started = service.start_research({**request(), "provider_configuration": load_grok_candidate(env).snapshot()},
+research_swarm\service.py:1879: in start_research
+    parsed = _request(request)
+             ^^^^^^^^^^^^^^^^^
+research_swarm\service.py:188: in _request
+    raise ServiceError(
+E   research_swarm.service.ServiceError: INVALID_RESEARCH_REQUEST: research request contains unsupported fields: ['provider_configuration']; accepted fields: ['branch_budget', 'campaign', 'constraints', 'context_budget', 'deliverable', 'local_sources', 'lots', 'mode', 'owner_context', 'preset', 'prior_projection_tokens', 'question', 'retrieval', 'schema_version', 'seed_urls', 'social_scope', 'template', 'time_window', 'tool_policy', 'usage_budget', 'verification', 'visibility']
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_grok_candidate.py::test_request_and_late_ambient_configuration_cannot_select_a_candidate
+1 failed, 23 deselected in 0.67s

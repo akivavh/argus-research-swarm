@@ -1,0 +1,1102 @@
+{
+  "schema": "argus-file-size-evaluation.v1",
+  "reference": "0fe028771ad83698fce3722eb71c245bf7928ad0",
+  "command": "git ls-tree -r -l 0fe028771ad83698fce3722eb71c245bf7928ad0",
+  "measured_at": "2026-11-02T23:38:06.114743+00:00",
+  "scope": "All tracked .py blobs: research_swarm, scripts and tests; Git blob bytes, not checkout bytes or tokenizer counts",
+  "python_files": 218,
+  "above_20000_bytes": 52,
+  "above_100000_bytes": 8,
+  "files": [
+    {
+      "path": "research_swarm/controller.py",
+      "bytes": 303688,
+      "git_blob": "85ea32212746d111f6217b82f9a4a924c896f9a9"
+    },
+    {
+      "path": "research_swarm/provider.py",
+      "bytes": 298091,
+      "git_blob": "989920e8681490338dcf914d8862415deb4f9f94"
+    },
+    {
+      "path": "research_swarm/service.py",
+      "bytes": 219563,
+      "git_blob": "096d055fe87ac83edb92771f9f339523b4cef91c"
+    },
+    {
+      "path": "research_swarm/catalog.py",
+      "bytes": 207951,
+      "git_blob": "02053b47bc1586f250fd7224260010f25a9da65e"
+    },
+    {
+      "path": "research_swarm/live_campaign.py",
+      "bytes": 152896,
+      "git_blob": "10c35f2544b8a9cd10c0382f80ae0ef0e4fed2a9"
+    },
+    {
+      "path": "tests/test_runtime_contract_policy.py",
+      "bytes": 141887,
+      "git_blob": "405c12eeed33a4549800b245c9850f95868728ef"
+    },
+    {
+      "path": "tests/test_client_selected_controller.py",
+      "bytes": 124893,
+      "git_blob": "57fe8616165b0b7dac39d73e3727e30b5488add9"
+    },
+    {
+      "path": "tests/test_cli_mcp.py",
+      "bytes": 114722,
+      "git_blob": "76006c559265e860607780cdc93b918ad0c33bc0"
+    },
+    {
+      "path": "tests/test_dynamic_controller.py",
+      "bytes": 83871,
+      "git_blob": "f5eb35bb0b229830d1f35a69604f6f8d4c8239c1"
+    },
+    {
+      "path": "research_swarm/live_execution.py",
+      "bytes": 74424,
+      "git_blob": "d330db196b7e3fe61ffea93032e9478a0362f2ca"
+    },
+    {
+      "path": "research_swarm/shared_research_contract.py",
+      "bytes": 62840,
+      "git_blob": "a21fdb7d62c92e650f82a0bae74207f6231477d8"
+    },
+    {
+      "path": "research_swarm/contracts/compiler.py",
+      "bytes": 56096,
+      "git_blob": "9a2d7f8f7c74987bd7ffc29c7289b74e129156cf"
+    },
+    {
+      "path": "research_swarm/offline_judges.py",
+      "bytes": 55204,
+      "git_blob": "1f7a6d87420733108bd1216519e63a06e95254e4"
+    },
+    {
+      "path": "research_swarm/models.py",
+      "bytes": 50982,
+      "git_blob": "f3cb61bc64bd833424cd342678b4a9440bceb17b"
+    },
+    {
+      "path": "research_swarm/cli.py",
+      "bytes": 50620,
+      "git_blob": "dc0e30c7a85eb7431cfc6737e3e4704e114d76db"
+    },
+    {
+      "path": "research_swarm/grok_isolation.py",
+      "bytes": 48817,
+      "git_blob": "ca303f8f54f7859843796d83bb2670d3ab8f9108"
+    },
+    {
+      "path": "research_swarm/profiles.py",
+      "bytes": 47064,
+      "git_blob": "fbc38df15614a2aee90d5ee21fee9f68ebf0d4bf"
+    },
+    {
+      "path": "tests/test_dynamic_runtime_store.py",
+      "bytes": 42285,
+      "git_blob": "0cf658a3432615a1b892314588ed1dc7a9787375"
+    },
+    {
+      "path": "tests/test_host_fetch.py",
+      "bytes": 40976,
+      "git_blob": "76a639342d9e2aeea3f09aa4c5c2eb7080876295"
+    },
+    {
+      "path": "research_swarm/client_catalog.py",
+      "bytes": 40046,
+      "git_blob": "f1a714c5625c35a2bb1d7c83efc08fe1423abe95"
+    },
+    {
+      "path": "research_swarm/research_record.py",
+      "bytes": 39420,
+      "git_blob": "6c6e3f475fb93f32523b8b62f0b3974fce0f4b75"
+    },
+    {
+      "path": "research_swarm/utility_harness.py",
+      "bytes": 39262,
+      "git_blob": "f158995c43bded2858a3b62f284a501d12e363d9"
+    },
+    {
+      "path": "research_swarm/host_fetch.py",
+      "bytes": 36571,
+      "git_blob": "5d42eb959a364fd67c18ee3514aa20550ee02ef4"
+    },
+    {
+      "path": "tests/test_client_catalog_api.py",
+      "bytes": 33419,
+      "git_blob": "5901f660deb0333bfe0207a9ed67e160ecdb15a2"
+    },
+    {
+      "path": "research_swarm/local_sources.py",
+      "bytes": 32848,
+      "git_blob": "fa46f86f649553727105d51ec163b392ba7cd7b0"
+    },
+    {
+      "path": "research_swarm/roster_template.py",
+      "bytes": 32361,
+      "git_blob": "1dd830ea2b0d4399e028cb91d25bb69d1b33a8a3"
+    },
+    {
+      "path": "tests/test_batches_lots.py",
+      "bytes": 32297,
+      "git_blob": "437b89ff278036be8cf1b80e196896f5973c47b4"
+    },
+    {
+      "path": "tests/test_local_sources.py",
+      "bytes": 31798,
+      "git_blob": "cf96063928246d2316f968d3bb8f881b966b3ecc"
+    },
+    {
+      "path": "research_swarm/self_loop.py",
+      "bytes": 30129,
+      "git_blob": "01b6a11725f3274f1468a378d5c1a2590cb07f7c"
+    },
+    {
+      "path": "research_swarm/agency_agents_catalog.py",
+      "bytes": 29231,
+      "git_blob": "f99c04ae1a494d91144b8c469a971adb02e4b8ee"
+    },
+    {
+      "path": "tests/test_issue_100_subset_invariant.py",
+      "bytes": 29168,
+      "git_blob": "aacd19fae54834640dce7495d74ff935ba27982e"
+    },
+    {
+      "path": "tests/test_specialist_profiles.py",
+      "bytes": 27371,
+      "git_blob": "0615b80a3e2bc8c315b1143d7fc230e9816f83c4"
+    },
+    {
+      "path": "research_swarm/archive.py",
+      "bytes": 27236,
+      "git_blob": "4b1cebd92d38338b4215f4fa5af8b7c93733f85f"
+    },
+    {
+      "path": "tests/test_issue_114_adversarial_verification.py",
+      "bytes": 26836,
+      "git_blob": "803b628cf1b6de988b2a956998e2c6a29e10d163"
+    },
+    {
+      "path": "scripts/replay_sealed_run.py",
+      "bytes": 26298,
+      "git_blob": "bd525e630401283f1d146e59c3ca428580d897d0"
+    },
+    {
+      "path": "research_swarm/capability_usage.py",
+      "bytes": 25556,
+      "git_blob": "05a02fc28c0f5b63a295b6c0dd163bf7a1f2da64"
+    },
+    {
+      "path": "tests/test_issue_138_usage_budget.py",
+      "bytes": 24428,
+      "git_blob": "5215888fb619f7f7f5035a11a26a8bc9fdf93054"
+    },
+    {
+      "path": "tests/test_grok_isolation.py",
+      "bytes": 24060,
+      "git_blob": "2cb984fce89149d9901e344f96bb564bace86645"
+    },
+    {
+      "path": "tests/test_issue_126_contract_miss_predicate.py",
+      "bytes": 23864,
+      "git_blob": "adf6e753eb648fd807fa3d481178ae5b0b33ce2e"
+    },
+    {
+      "path": "research_swarm/legacy_finance_catalog.py",
+      "bytes": 22923,
+      "git_blob": "6f9874574d57f862cd45261b9b9b862e7f90f568"
+    },
+    {
+      "path": "tests/test_issue_249_roster_templates.py",
+      "bytes": 22905,
+      "git_blob": "722311620649f540ae623b2fbefd81d4a5243697"
+    },
+    {
+      "path": "tests/test_issue_119_x_verified_web_verification.py",
+      "bytes": 22605,
+      "git_blob": "4f690d3f1b26cf1ad6040e5b49092e69eab21976"
+    },
+    {
+      "path": "research_swarm/verification.py",
+      "bytes": 22463,
+      "git_blob": "788a469a199aeae04586feb6deff8452a1262613"
+    },
+    {
+      "path": "research_swarm/capacity_live.py",
+      "bytes": 22343,
+      "git_blob": "3de91e14b4b48bcb01b266df1c4fb6cfc24f0da6"
+    },
+    {
+      "path": "research_swarm/roster.py",
+      "bytes": 22217,
+      "git_blob": "7c1714306d31c5dea1f0be40cf1cec0c47415258"
+    },
+    {
+      "path": "scripts/usage_table_from_sealed_runs.py",
+      "bytes": 21853,
+      "git_blob": "e1cd1746f03437c4d1fdcf8aa3526b44bf39369a"
+    },
+    {
+      "path": "tests/test_issue_124_explicit_offline_intent.py",
+      "bytes": 20669,
+      "git_blob": "34a2a12f07fac711734220bd885d7afb1d27187f"
+    },
+    {
+      "path": "tests/test_offline_judges.py",
+      "bytes": 20652,
+      "git_blob": "6235af4a4c0cba1c2438e0848fb3a5b4402abcd5"
+    },
+    {
+      "path": "research_swarm/source_origin.py",
+      "bytes": 20608,
+      "git_blob": "5dc661f5856a887c43a3b24395065ad9c62ec309"
+    },
+    {
+      "path": "research_swarm/intake.py",
+      "bytes": 20442,
+      "git_blob": "55276a02c1fb01c76daca12b96cec42b930da518"
+    },
+    {
+      "path": "research_swarm/eval_gate.py",
+      "bytes": 20300,
+      "git_blob": "2aafda5b076edef477df050f087ca30a6cb48193"
+    },
+    {
+      "path": "tests/test_issue_163_team_presets.py",
+      "bytes": 20079,
+      "git_blob": "85606a7d3e4d576a890fb40644ebbee8ed174378"
+    },
+    {
+      "path": "research_swarm/mcp_server.py",
+      "bytes": 19805,
+      "git_blob": "130c7b5760b1bd4615ca435349a233fa73dbc37d"
+    },
+    {
+      "path": "tests/test_continue_attempt_ids.py",
+      "bytes": 19505,
+      "git_blob": "0a9da9c611d3a05ec002d71df15f76c998fb3274"
+    },
+    {
+      "path": "research_swarm/x_harvest.py",
+      "bytes": 19356,
+      "git_blob": "2cfb274009a3a54b016ed7130359f41848ecab26"
+    },
+    {
+      "path": "tests/test_tool_policy_source_origin.py",
+      "bytes": 19348,
+      "git_blob": "19ec89e1ba5d8e3c83fde6b7f96b12b182278909"
+    },
+    {
+      "path": "tests/test_self_loop.py",
+      "bytes": 19259,
+      "git_blob": "2da917cf6ac45a5533ab14a92e574345e48d241a"
+    },
+    {
+      "path": "tests/test_issue_111_prior_record_projection.py",
+      "bytes": 19211,
+      "git_blob": "93d3d97dfd096ab68b6f7aa58890c11133daa387"
+    },
+    {
+      "path": "scripts/validate_source_manifest_v1_1.py",
+      "bytes": 19047,
+      "git_blob": "9678c5a8239c96037d95eb3b1410784ad321d8c7"
+    },
+    {
+      "path": "tests/test_issue_101_branch_budget.py",
+      "bytes": 19031,
+      "git_blob": "34b4c48e231c0980facdfec011d2d7cd8ceeafc3"
+    },
+    {
+      "path": "tests/test_context_budget.py",
+      "bytes": 18854,
+      "git_blob": "85115cae66d2cafe402c05fde9052b2cb28fca47"
+    },
+    {
+      "path": "tests/test_issue_169_partial_roster.py",
+      "bytes": 18490,
+      "git_blob": "20d467efc3eae6e2c8bd4e3c2d53c58e154f40d3"
+    },
+    {
+      "path": "tests/test_isolation_intake.py",
+      "bytes": 18461,
+      "git_blob": "2156ec7d050bdfc59d3231e996f50a9e384667f7"
+    },
+    {
+      "path": "research_swarm/contracts/policy.py",
+      "bytes": 18354,
+      "git_blob": "82613c5f3f326c40cb041a2e38dc4590a7f758e6"
+    },
+    {
+      "path": "tests/test_issue_120_campaign_reservations.py",
+      "bytes": 17949,
+      "git_blob": "0827fef48507c92da7a758327cfe892f395bda4a"
+    },
+    {
+      "path": "tests/test_claim_parent_canonical.py",
+      "bytes": 17823,
+      "git_blob": "4956afc6477bb70d7f5a673530175387b9ebceb2"
+    },
+    {
+      "path": "tests/test_research_record.py",
+      "bytes": 17405,
+      "git_blob": "40da60d335d567384e09e940e90672f8520b88ee"
+    },
+    {
+      "path": "research_swarm/adversarial_verification.py",
+      "bytes": 17315,
+      "git_blob": "81d27e9bf0b365efe4f0a4b61a80e92b2b40d046"
+    },
+    {
+      "path": "tests/test_issue_243_cancel_stops_workers.py",
+      "bytes": 17025,
+      "git_blob": "2388e41ad2414e939c956cee14aa89a0e2cec7f6"
+    },
+    {
+      "path": "tests/test_issue_262_assigned_off_lot.py",
+      "bytes": 16916,
+      "git_blob": "83be942105e0f520413732f253fe6a78b4eecd1f"
+    },
+    {
+      "path": "tests/test_issue_118_verified_reads.py",
+      "bytes": 16739,
+      "git_blob": "9642a399f7908032098f31ab584400e4eaa853b2"
+    },
+    {
+      "path": "research_swarm/usage_budget.py",
+      "bytes": 16594,
+      "git_blob": "e799c3bb715f8da8685c03cb8e82c5e8f41b4242"
+    },
+    {
+      "path": "tests/test_issue_87_contract_compiler.py",
+      "bytes": 16339,
+      "git_blob": "e3f29e0dfdad7a971debb9f581e6a05c4772e046"
+    },
+    {
+      "path": "tests/test_issue_137_eval_gate.py",
+      "bytes": 16290,
+      "git_blob": "311035ad8318146e55e0c5b1b903d4248c02e1fc"
+    },
+    {
+      "path": "tests/test_usage_ledger.py",
+      "bytes": 16116,
+      "git_blob": "19d6cd40c4e721610a8174ab3aecab3360b7ca47"
+    },
+    {
+      "path": "tests/test_guard_issue_close.py",
+      "bytes": 15932,
+      "git_blob": "e4f2e156c31b8e3b1c7fa9f58f4611ad6c05e0d3"
+    },
+    {
+      "path": "tests/test_source_graph_issue85.py",
+      "bytes": 15923,
+      "git_blob": "424ebb18e6ebf55f9668dc949927f8b9e03614cb"
+    },
+    {
+      "path": "tests/test_issue_121_publication.py",
+      "bytes": 15802,
+      "git_blob": "d109befabc0a0eec6de64c763a6e1634ba9ec6a1"
+    },
+    {
+      "path": "research_swarm/usage_ledger.py",
+      "bytes": 15687,
+      "git_blob": "506e1c9c51263f9729a5f92f45ff26f80fdea6b3"
+    },
+    {
+      "path": "research_swarm/media_harvest.py",
+      "bytes": 14996,
+      "git_blob": "3f14563af846096d1a024f6f7f72f993d2da7b12"
+    },
+    {
+      "path": "research_swarm/team_presets.py",
+      "bytes": 14383,
+      "git_blob": "1996666d3f81e8f5f70ff371790658ca2032fab6"
+    },
+    {
+      "path": "research_swarm/retention.py",
+      "bytes": 14262,
+      "git_blob": "0e681d23cda48632af3625eb542850af961f43c4"
+    },
+    {
+      "path": "tests/test_issue_116_subset_adopt_non_material.py",
+      "bytes": 13912,
+      "git_blob": "c93a6d8886c1b6ca2412b111c26809bef1ed854d"
+    },
+    {
+      "path": "tests/test_issue_108_x_lead_lineage.py",
+      "bytes": 13855,
+      "git_blob": "d65be65ff66f7cea1a400710570f7a8b02ca8762"
+    },
+    {
+      "path": "tests/test_checkpoint_recovery.py",
+      "bytes": 13599,
+      "git_blob": "16cf48bdba8ded28e9522f55fc98ee909c561e69"
+    },
+    {
+      "path": "tests/test_replay_sealed_run.py",
+      "bytes": 13587,
+      "git_blob": "ad8923a80a820e499b5c0ddb7ad96bbc9e117ad6"
+    },
+    {
+      "path": "tests/test_engine_identity.py",
+      "bytes": 13489,
+      "git_blob": "4559cbf126f131da1d8dd2b8d3701c80282045e5"
+    },
+    {
+      "path": "scripts/reprocess_reference_run.py",
+      "bytes": 13200,
+      "git_blob": "70b3071d35c4965186f7bc9af8bdeadb2aabee18"
+    },
+    {
+      "path": "tests/test_issue_125_proposition_recount.py",
+      "bytes": 13087,
+      "git_blob": "893988f6810ab7967253ca25bbb65376e14cb286"
+    },
+    {
+      "path": "tests/test_issue_117_shared_eligibility.py",
+      "bytes": 12993,
+      "git_blob": "2f61914406090d368a9fe97ff80602629aede8c3"
+    },
+    {
+      "path": "scripts/recount_url_exclusivity.py",
+      "bytes": 12715,
+      "git_blob": "87f09d04b02a22ad19ece1f31c9a8b0327c273c8"
+    },
+    {
+      "path": "scripts/guard_issue_create.py",
+      "bytes": 12586,
+      "git_blob": "e7ee50e9cb3e5de45cf45b9c9f814d1d0cc3fe68"
+    },
+    {
+      "path": "scripts/verify_gate.py",
+      "bytes": 12360,
+      "git_blob": "244ee31101d64d01739f794d9cd4aff42bad8f90"
+    },
+    {
+      "path": "tests/test_capability_usage.py",
+      "bytes": 12288,
+      "git_blob": "adc8d7ba2644a2d1dee1b73de97c7a5364504ddb"
+    },
+    {
+      "path": "scripts/validate_source_manifest.py",
+      "bytes": 12229,
+      "git_blob": "cc1875a2c0f9dd9b7a5de8ae8028f2a5bdcaaf42"
+    },
+    {
+      "path": "tests/test_issue_120_budget_and_authorization.py",
+      "bytes": 11794,
+      "git_blob": "98020160350c6653cdf1123e9dca82cde7a287d8"
+    },
+    {
+      "path": "research_swarm/proposition_identity.py",
+      "bytes": 11300,
+      "git_blob": "5eefbf2cfd93c3c434f8d2bcba00730b65b2d03b"
+    },
+    {
+      "path": "tests/test_roster_contract.py",
+      "bytes": 11253,
+      "git_blob": "bc9bdc0dca6a3a5099a55f9e96235bccd3e84247"
+    },
+    {
+      "path": "tests/test_issue_83_unstamped_runs.py",
+      "bytes": 11101,
+      "git_blob": "52977eef51f6a65ec619bd55b7a97d55b8e4a527"
+    },
+    {
+      "path": "research_swarm/contracts/eligibility.py",
+      "bytes": 11056,
+      "git_blob": "8b7eb551b8d2eedf3837901459e9b1e6c135a3ac"
+    },
+    {
+      "path": "tests/test_issue_246_emit_retry_and_reconcile.py",
+      "bytes": 10930,
+      "git_blob": "51db8d7140c4e0535efa48bc15a6d4eaed8df226"
+    },
+    {
+      "path": "tests/test_source_collision.py",
+      "bytes": 10904,
+      "git_blob": "96a46fb5524514ffcd645ee396ead288504925a5"
+    },
+    {
+      "path": "tests/test_issue_122_url_exclusivity_recount.py",
+      "bytes": 10798,
+      "git_blob": "5909c775c393cb5421468dfb6973d1bca1118164"
+    },
+    {
+      "path": "tests/test_issue_125_proposition_identity.py",
+      "bytes": 10701,
+      "git_blob": "5acd77317695e93e9d84aa65e6389a669ef18757"
+    },
+    {
+      "path": "tests/test_issue_230_continue_preset_path.py",
+      "bytes": 10394,
+      "git_blob": "3f353c9dd50151688dd7fca66cd7811282351104"
+    },
+    {
+      "path": "tests/test_guard_issue_create.py",
+      "bytes": 10362,
+      "git_blob": "552ce8960cd125da49b4ef0fb1ea2015be2d3f58"
+    },
+    {
+      "path": "research_swarm/builtin_profiles.py",
+      "bytes": 10264,
+      "git_blob": "073f4e291822d9f8335842bafdcc0dfa36d88665"
+    },
+    {
+      "path": "tests/test_issue_122_discovered_by.py",
+      "bytes": 9971,
+      "git_blob": "8e5d0fdd1b60b86a57113fb7a6f813031d9c368a"
+    },
+    {
+      "path": "scripts/validate_citation_literalness.py",
+      "bytes": 9967,
+      "git_blob": "2d6d5b3ec1bbee43ab2ee896f544546f26e77455"
+    },
+    {
+      "path": "tests/test_partition_shape.py",
+      "bytes": 9851,
+      "git_blob": "74e2767cd27d463b4f5a7faddc2cf2f043c49936"
+    },
+    {
+      "path": "tests/test_issue_165_empty_lens_resume.py",
+      "bytes": 9767,
+      "git_blob": "0e3354b60735dabc045b712d2c7e621c3b29006a"
+    },
+    {
+      "path": "research_swarm/tool_policy.py",
+      "bytes": 9749,
+      "git_blob": "562908128e6c2e1cfb1b45b9bf42d3e73d69990a"
+    },
+    {
+      "path": "scripts/guard_tests.py",
+      "bytes": 9746,
+      "git_blob": "e8621038e846230ad6c4c1194de19763db9bd4a3"
+    },
+    {
+      "path": "research_swarm/lots.py",
+      "bytes": 9597,
+      "git_blob": "e511aec211e98a68154696e501da4cdf4ace572b"
+    },
+    {
+      "path": "tests/test_issue_196_invocation_usage.py",
+      "bytes": 9592,
+      "git_blob": "f485185d103ea1abe2cecd4a9c6812c4007f358f"
+    },
+    {
+      "path": "research_swarm/publication.py",
+      "bytes": 9453,
+      "git_blob": "9f14c462cf20139e6fe8c029db0c8dfecffdba13"
+    },
+    {
+      "path": "tests/test_issue_98_subset_unknown_source.py",
+      "bytes": 9443,
+      "git_blob": "97337442f41eef6bd1c0a1909fb6743239fb1691"
+    },
+    {
+      "path": "scripts/guard_issue_close.py",
+      "bytes": 9427,
+      "git_blob": "022d4012b60a882f92c85e1ade383c5ddd313375"
+    },
+    {
+      "path": "tests/test_issue_94_cancelled_envelope.py",
+      "bytes": 9359,
+      "git_blob": "8f01855e248cb5943d5a01a0f1d05ca86590e5f0"
+    },
+    {
+      "path": "tests/test_issue_227_engine_mismatch_blocked.py",
+      "bytes": 9338,
+      "git_blob": "aae6610a35f72b995a77de6d5e410abcb3030529"
+    },
+    {
+      "path": "research_swarm/youtube_harvest.py",
+      "bytes": 9097,
+      "git_blob": "156a9d466555b71972db6fd497055c9d12e841a8"
+    },
+    {
+      "path": "tests/test_issue_138_usage_table.py",
+      "bytes": 8890,
+      "git_blob": "77d860665c3a63fe4511f838660c284aadf74120"
+    },
+    {
+      "path": "tests/test_issue_213_finalize_idempotent.py",
+      "bytes": 8737,
+      "git_blob": "c5b85c806a36f68829c639aec2cdc393b6b0a905"
+    },
+    {
+      "path": "tests/test_bounded_absence.py",
+      "bytes": 8690,
+      "git_blob": "99648fdeddfbb4bfbc9e9f12aed5e69f9af14efa"
+    },
+    {
+      "path": "research_swarm/roster_delivery.py",
+      "bytes": 8333,
+      "git_blob": "0bbb273c475429aee0f284200db1cffff9c3425c"
+    },
+    {
+      "path": "tests/test_x_harvest.py",
+      "bytes": 8294,
+      "git_blob": "de608d4d38b2c85dac8e141bc3ffe31f9005c1d1"
+    },
+    {
+      "path": "tests/test_issue_224_continue_ceiling.py",
+      "bytes": 8292,
+      "git_blob": "6f3f2ce4a282b56ae05688df48384e1c8e67b2b5"
+    },
+    {
+      "path": "tests/test_issue_118_seal_digest_in_catalog.py",
+      "bytes": 8271,
+      "git_blob": "fe72d8366ac271618e9142744bceb58e769e7332"
+    },
+    {
+      "path": "tests/test_issue_240_empty_payload_retry.py",
+      "bytes": 8198,
+      "git_blob": "09b5cc8b84ade220547e21ef32a17bc39e58f8e6"
+    },
+    {
+      "path": "tests/test_issue_81_profiles_normalize.py",
+      "bytes": 8097,
+      "git_blob": "3b70b787a55eaddbfb6fd8aa98b408eca4c171ca"
+    },
+    {
+      "path": "research_swarm/context_budget.py",
+      "bytes": 8036,
+      "git_blob": "407f886e6c0de9ed9fe59090dc3c4811eb2826bd"
+    },
+    {
+      "path": "research_swarm/routing.py",
+      "bytes": 8001,
+      "git_blob": "f16afa006b95470f09d33a078b016b4bfd033aec"
+    },
+    {
+      "path": "tests/test_media_harvest.py",
+      "bytes": 7916,
+      "git_blob": "34185d1ba39574e0458d404e2468361920cbb43a"
+    },
+    {
+      "path": "tests/test_issue_197_structured_output.py",
+      "bytes": 7892,
+      "git_blob": "7cc477f79afb13975128ce7b8eac3d3a579e621e"
+    },
+    {
+      "path": "research_swarm/utility_evaluation.py",
+      "bytes": 7863,
+      "git_blob": "20d216f3135d2407a2c592256408ddd29b8ff700"
+    },
+    {
+      "path": "tests/test_issue_259_assigned_json_seed.py",
+      "bytes": 7793,
+      "git_blob": "a19c2989305b0cdeb9f44ad16c5638adddc469d9"
+    },
+    {
+      "path": "tests/test_guard_tests.py",
+      "bytes": 7716,
+      "git_blob": "4b2e5df3768116058b32824fcd7212189633ec56"
+    },
+    {
+      "path": "scripts/recount_propositions.py",
+      "bytes": 7676,
+      "git_blob": "5933cb370ea0044d01886b130748723c412d34f5"
+    },
+    {
+      "path": "tests/test_multilingual_recall.py",
+      "bytes": 7611,
+      "git_blob": "74ae2d5512de5b737c560480235f52fb347b9275"
+    },
+    {
+      "path": "tests/test_issue_184_named_tool_without_receipt.py",
+      "bytes": 7505,
+      "git_blob": "7ddd4c88bd989a2f2c52358608b0d7db7d076674"
+    },
+    {
+      "path": "tests/test_issue_221_host_quarantine.py",
+      "bytes": 7062,
+      "git_blob": "3fc2df4f21c300c07abe8cb5e8b5b2c6ace70ba3"
+    },
+    {
+      "path": "tests/test_issue_138_live_prepare.py",
+      "bytes": 6991,
+      "git_blob": "c87c18d3e387788222a505e3825eb6fc11c0ded2"
+    },
+    {
+      "path": "scripts/harvest_followup_notes.py",
+      "bytes": 6989,
+      "git_blob": "7cd0c0a71e054ecda265b240d0c69626bf4e65e4"
+    },
+    {
+      "path": "research_swarm/multilingual_recall.py",
+      "bytes": 6985,
+      "git_blob": "2b4f51fab6fccd1e63438609b2f8575ba27119b1"
+    },
+    {
+      "path": "tests/test_issue_184_empty_retry_strategy.py",
+      "bytes": 6973,
+      "git_blob": "b7608c69a949186a53c994e7d5704295d4836a54"
+    },
+    {
+      "path": "scripts/ocultar_skills_duplicadas.py",
+      "bytes": 6871,
+      "git_blob": "85e024450b2a7d77c7b3b59a854b6eefdc861554"
+    },
+    {
+      "path": "tests/test_issue_189_presets.py",
+      "bytes": 6823,
+      "git_blob": "3e5fbdb02c24fbb7ac61aaa160e0d4b205c6e6e8"
+    },
+    {
+      "path": "tests/test_issue_211_empty_cap.py",
+      "bytes": 6725,
+      "git_blob": "daa419218b61cb5ab0fc4f80624a439ff0029e0f"
+    },
+    {
+      "path": "tests/test_issue_96_fetch_payload_cap.py",
+      "bytes": 6594,
+      "git_blob": "1a0da4be15ba2c4a6557273fd02c789c496e4bfc"
+    },
+    {
+      "path": "tests/test_issue_189_mcp_layers.py",
+      "bytes": 6522,
+      "git_blob": "aa9d5f07d68dbab97702e0ef319304495eba9148"
+    },
+    {
+      "path": "tests/test_issue_287_288_brief_provenance.py",
+      "bytes": 6500,
+      "git_blob": "57f3fb1486a74359d262aacf565eaf2fd2ac9069"
+    },
+    {
+      "path": "tests/test_corpus_map.py",
+      "bytes": 6334,
+      "git_blob": "26a8921325f22cde2e3bbeef750bf79950642aff"
+    },
+    {
+      "path": "research_swarm/host_quarantine.py",
+      "bytes": 6251,
+      "git_blob": "ae37192759b014f221e16ab748f268be9707ec5d"
+    },
+    {
+      "path": "tests/test_issue_182.py",
+      "bytes": 6250,
+      "git_blob": "4afb49552ad667f5a5f75592db83ad972dc9570f"
+    },
+    {
+      "path": "tests/test_issue_223_incomplete_native_completion.py",
+      "bytes": 6188,
+      "git_blob": "8b3778f35772dc8143855f256670ca6cab061274"
+    },
+    {
+      "path": "tests/test_issue_283_289_consumer_contract.py",
+      "bytes": 5831,
+      "git_blob": "cc40826f8d5a2b5b5e07d511013ef8988bdd4ab0"
+    },
+    {
+      "path": "tests/test_issue_248_text_salvage.py",
+      "bytes": 5725,
+      "git_blob": "a47e853ddaf29a624f732d0fcf1410ccc4516bbc"
+    },
+    {
+      "path": "tests/test_issue_270_required_tool_not_used.py",
+      "bytes": 5700,
+      "git_blob": "40f227a05542873594c74bf77b2ea947dc2ff908"
+    },
+    {
+      "path": "research_swarm/corpus_map.py",
+      "bytes": 5698,
+      "git_blob": "fcd28c7145c1b8c888e5f6a283841eb10bc10839"
+    },
+    {
+      "path": "tests/test_agency_agents_catalog.py",
+      "bytes": 5695,
+      "git_blob": "089d1bcd3d33759f3d7599c33771b36bb6849a86"
+    },
+    {
+      "path": "tests/test_issue_205.py",
+      "bytes": 5637,
+      "git_blob": "ca23b9cdedfbf01f516dfdf39b523f52a4444c2b"
+    },
+    {
+      "path": "tests/test_issue_181.py",
+      "bytes": 5422,
+      "git_blob": "437dd7daee6018966a3a94d20624529ba4ba9fd9"
+    },
+    {
+      "path": "tests/test_issue_184_original_profiles.py",
+      "bytes": 5331,
+      "git_blob": "e91b233536eb2ab20d0207ec9f0fcabecaf5effd"
+    },
+    {
+      "path": "scripts/medir_skills.py",
+      "bytes": 5249,
+      "git_blob": "4240c351311600b2250a1c7388d23083147e8cba"
+    },
+    {
+      "path": "research_swarm/engine_identity.py",
+      "bytes": 5170,
+      "git_blob": "e9ebc6deae29ceec29e7b4a30a5dcbfe9950f203"
+    },
+    {
+      "path": "tests/test_issue_238_rejected_peer_sources.py",
+      "bytes": 5170,
+      "git_blob": "4e4e4597af14ab02a3f76e88247af96978d0b05e"
+    },
+    {
+      "path": "tests/test_certification_ladder_removed.py",
+      "bytes": 5150,
+      "git_blob": "2e24d180515a955e3cbd33d5cc10befa6d112094"
+    },
+    {
+      "path": "tests/test_issue_235_retry_prompt_budget.py",
+      "bytes": 4993,
+      "git_blob": "dcc89a42d4e5ddbffa88c9151c72acca3fa059ee"
+    },
+    {
+      "path": "research_swarm/harvest_cli.py",
+      "bytes": 4988,
+      "git_blob": "e2e46a10c5d20e2be85787c447df28f223b77feb"
+    },
+    {
+      "path": "scripts/auditar_descripciones.py",
+      "bytes": 4846,
+      "git_blob": "f114f6e69c12dcdddda1eac6633e4782420e4832"
+    },
+    {
+      "path": "tests/test_issue_286_preset_budget.py",
+      "bytes": 4433,
+      "git_blob": "de440cf6d6ac5ac2921264be5613b515b549c35a"
+    },
+    {
+      "path": "tests/test_issue_234_contract_dispute.py",
+      "bytes": 4307,
+      "git_blob": "65eefc9740729449356b21f115f5624669e4bcb7"
+    },
+    {
+      "path": "research_swarm/campaign_policy.py",
+      "bytes": 4289,
+      "git_blob": "16517a5a500e7d176783574991bd1aeb7bd89c79"
+    },
+    {
+      "path": "scripts/measure_mcp_surface.py",
+      "bytes": 4281,
+      "git_blob": "44cd33a580dfb46e7132adde533cc5e4dc1be345"
+    },
+    {
+      "path": "tests/test_issue_250_non_ascii_claim_id.py",
+      "bytes": 4245,
+      "git_blob": "088ad10aeb38f67956cdf980cb7c17372f95b7aa"
+    },
+    {
+      "path": "tests/test_repo_root.py",
+      "bytes": 4144,
+      "git_blob": "7b57bd04099ff4a09fa75093bf31f7bac3e0fa58"
+    },
+    {
+      "path": "tests/test_issue_206.py",
+      "bytes": 4022,
+      "git_blob": "b178287b3bc48dab97b76d4f083fb769fd321829"
+    },
+    {
+      "path": "tests/test_issue_121_124_docs.py",
+      "bytes": 3990,
+      "git_blob": "e98052adabbaf3f375e74e40d64e69bc2cb1ebca"
+    },
+    {
+      "path": "tests/test_controller_owned_topology_optin.py",
+      "bytes": 3964,
+      "git_blob": "b3e22c0221ac89bf843a5f0d4736f0135db3de17"
+    },
+    {
+      "path": "scripts/eval_frozen_manifest.py",
+      "bytes": 3837,
+      "git_blob": "45bc176860cfa34d9f2f8a51f8568955e25ce306"
+    },
+    {
+      "path": "tests/test_issue_247_general_preset_seeds.py",
+      "bytes": 3594,
+      "git_blob": "b0520a1ad09f80b882b761d582f6bbebae265844"
+    },
+    {
+      "path": "tests/test_live_service_boundary.py",
+      "bytes": 3534,
+      "git_blob": "7692a6079a0ab23023e8b19aa71c9618362ad21f"
+    },
+    {
+      "path": "tests/test_utility_evaluation.py",
+      "bytes": 3302,
+      "git_blob": "9209d09d0f4aaea5bbed1afcabcebf75eb9274a6"
+    },
+    {
+      "path": "tests/test_issue_186.py",
+      "bytes": 3233,
+      "git_blob": "45d1db7a1b5c68612255c37060f325f4a52359a5"
+    },
+    {
+      "path": "tests/test_issue_123_routing_explanations.py",
+      "bytes": 3072,
+      "git_blob": "f553c56fa44c46be5aad9368584017f4f32c65a3"
+    },
+    {
+      "path": "tests/test_issue_123_dead_profile_plumbing_removed.py",
+      "bytes": 3054,
+      "git_blob": "baab6da1572e2f41910415e37fca659e1e33617c"
+    },
+    {
+      "path": "tests/test_issue_168_contract_import.py",
+      "bytes": 3052,
+      "git_blob": "16bb1750454020daa894ae5716274304e86cf2a4"
+    },
+    {
+      "path": "tests/test_issue_258.py",
+      "bytes": 2848,
+      "git_blob": "3382bd87419915c6c46d0cba1b4423fa76c89638"
+    },
+    {
+      "path": "tests/test_issue_281_youtube_original_track.py",
+      "bytes": 2622,
+      "git_blob": "ccf4a66963a1dacb006193945216d1e89a91b7f4"
+    },
+    {
+      "path": "tests/test_issue_216_brief.py",
+      "bytes": 2499,
+      "git_blob": "60beaeaa580990d8705d26a051cc6e87e085f614"
+    },
+    {
+      "path": "tests/test_issue_269_empty_retry_tool.py",
+      "bytes": 2446,
+      "git_blob": "e54d72d189bc7d1b59ce60f6f6fbc747ac6c0607"
+    },
+    {
+      "path": "tests/test_verify_gate.py",
+      "bytes": 2401,
+      "git_blob": "bdab8f724d443551c745fc2c5605aa71f4372a89"
+    },
+    {
+      "path": "research_swarm/paper_search_mcp_server.py",
+      "bytes": 2333,
+      "git_blob": "e29bf2bc4a0e423ccfb86d1a0f8b01640395064c"
+    },
+    {
+      "path": "tests/test_issue_123_native_adapter_audit.py",
+      "bytes": 2308,
+      "git_blob": "db57ae5b0cdbd2d3137b36a92780b5c16acb4470"
+    },
+    {
+      "path": "tests/roster_fixtures.py",
+      "bytes": 2260,
+      "git_blob": "bfa8a0cf5addbf34fbf604886601ad1a0c58c094"
+    },
+    {
+      "path": "tests/test_profile_registry_atomic_paths.py",
+      "bytes": 2094,
+      "git_blob": "1225ffea1804d5ef4161fb0383f56594f2012f1d"
+    },
+    {
+      "path": "tests/test_issue_234_report_header.py",
+      "bytes": 2087,
+      "git_blob": "fe33754fd515b742deb6f45c3c891c61b477a867"
+    },
+    {
+      "path": "scripts/log_gate_ceded.py",
+      "bytes": 2058,
+      "git_blob": "8e83c4bd00d5321f1917358150d4e1e38249b439"
+    },
+    {
+      "path": "research_swarm/contracts/shared_v1.py",
+      "bytes": 2016,
+      "git_blob": "cbeb2d889a4d141c8b0037ec414d4fdd7e43e135"
+    },
+    {
+      "path": "tests/test_profile_evaluation.py",
+      "bytes": 1932,
+      "git_blob": "74541ffa2594d5561b21a518aca795c16c8713db"
+    },
+    {
+      "path": "tests/test_builtin_profiles.py",
+      "bytes": 1922,
+      "git_blob": "bb4eaf76774ccdb8efd2b21a4ef10a59bae50b75"
+    },
+    {
+      "path": "tests/conftest.py",
+      "bytes": 1875,
+      "git_blob": "27019b29e65add18266c8fa74f0e10c8db1cc2b5"
+    },
+    {
+      "path": "tests/test_issue_139_scripts_import_resolution.py",
+      "bytes": 1762,
+      "git_blob": "f2718daea223c6945b7ad278b7f3c6b0b46c5f93"
+    },
+    {
+      "path": "tests/test_issue_215_argus_name.py",
+      "bytes": 1710,
+      "git_blob": "e8e9b2c95bf8a8db276b6f7728f54e90693ddda1"
+    },
+    {
+      "path": "tests/test_issue_277_x_mirror_origin.py",
+      "bytes": 1614,
+      "git_blob": "83d5cb9b40b7eab745508fb1b66b927709cb6a28"
+    },
+    {
+      "path": "tests/test_issue_268_tool_policy_keeps_x.py",
+      "bytes": 1522,
+      "git_blob": "dd5e2b04b1cfb7964666b0ff301b0bdc93ddcd71"
+    },
+    {
+      "path": "research_swarm/prefixed_ids.py",
+      "bytes": 1509,
+      "git_blob": "ec5404ade4c9c86d69fc3f2a165e0abfa81d3f4e"
+    },
+    {
+      "path": "scripts/validate_server_json.py",
+      "bytes": 1468,
+      "git_blob": "e8a1b5a3d915d7f0f433f7e9abe5506245f18e6e"
+    },
+    {
+      "path": "scripts/materialize_agency_agents_candidates.py",
+      "bytes": 1394,
+      "git_blob": "a8ce6dc190e9ee8a59c1dc155538e136cd0c9cd8"
+    },
+    {
+      "path": "research_swarm/contracts/__init__.py",
+      "bytes": 1315,
+      "git_blob": "345f6de292059fe1e9d41224934eb0b035aa18aa"
+    },
+    {
+      "path": "tests/test_paper_search_mcp_server.py",
+      "bytes": 1225,
+      "git_blob": "0b0161bd8f2839b2e3be54b6bf033caeaad8e04e"
+    },
+    {
+      "path": "scripts/repo_root.py",
+      "bytes": 1056,
+      "git_blob": "fdb3b06379d6734d942d625ba8ce082950578e0b"
+    },
+    {
+      "path": "tests/environment.py",
+      "bytes": 929,
+      "git_blob": "970aa1ca3efe448722a6c1164f51e720ae213a52"
+    },
+    {
+      "path": "scripts/shared_research_contract.py",
+      "bytes": 427,
+      "git_blob": "0e5796b248a8938482c123c1e30891b03873cd68"
+    },
+    {
+      "path": "scripts/__init__.py",
+      "bytes": 228,
+      "git_blob": "3d3f3a7e088d05f54853d4e5758ec44746aa204c"
+    },
+    {
+      "path": "research_swarm/__main__.py",
+      "bytes": 199,
+      "git_blob": "8e3c7606744634bc752fe6449911c19340cb2904"
+    },
+    {
+      "path": "tests/known_failures.py",
+      "bytes": 147,
+      "git_blob": "a90fa14cf13f5d26f4e01beef00ed02d1bdef102"
+    },
+    {
+      "path": "research_swarm/__init__.py",
+      "bytes": 129,
+      "git_blob": "8cc68d850060ba4e770b0c5e7df7120c07d9a631"
+    }
+  ]
+}

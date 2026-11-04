@@ -437,7 +437,7 @@ def _seal_receipt(
         launcher=lambda _: None,
     )
     started = service.start_research(
-        request_body,
+        {"search_plan": {"default": "web_first"}, **request_body},
         idempotency_key=idempotency_key,
         roster=minimal_qualified_roster(),
     )

@@ -1,0 +1,10 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+_ test_removing_both_candidate_binding_and_operator_selection_cannot_resume_as_default _
+tests\test_issue_275_grok_candidate.py:155: in test_removing_both_candidate_binding_and_operator_selection_cannot_resume_as_default
+    with pytest.raises(ServiceError) as captured:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceError
+=========================== short test summary info ===========================
+FAILED tests/test_issue_275_grok_candidate.py::test_removing_both_candidate_binding_and_operator_selection_cannot_resume_as_default
+1 failed, 20 deselected in 3.55s
