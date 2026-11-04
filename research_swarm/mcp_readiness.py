@@ -23,6 +23,21 @@ MCP_INFRA_RETRY_CODES = frozenset({"MCP_READY_TIMEOUT", "MCP_CONNECTING_DURING_A
 MCP_FAILURE_CODES = MCP_PREPROMPT_CODES | {"MCP_CONNECTING_DURING_ATTEMPT", "MCP_HISTORY_UNVERIFIED"}
 MCP_HELP_MARKERS = ("--require-mcp-ready", "--mcp-ready-timeout-secs <SECONDS>")
 
+# Only fixed parser guard names may leave this module as diagnostic text.
+# Library exception messages can contain native payloads or filesystem paths.
+_MCP_AUDIT_GUARD_FAILURES = frozenset({
+    "timestamp_type", "timestamp_zone", "duplicate_json_key",
+    "truncated_native_stream", "native_row_type", "compressed_limit",
+    "unsafe_or_duplicate_member", "uncompressed_limit", "native_member_type",
+    "native_member_missing", "export_identity", "export_before_snapshot",
+    "current_turn_ambiguous", "turn_identity", "incomplete_current_turn",
+    "native_clock_order", "native_session_conflict",
+    "native_prompt_identity_missing_or_mismatched",
+    "current_prompt_missing_or_ambiguous", "history_rebuilt_or_compacted",
+    "incomplete_native_history", "native_pair_missing_or_ambiguous",
+    "native_pair_mismatch",
+})
+
 
 def _sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
@@ -281,6 +296,12 @@ def read_native_mcp_audit(
             or proof.get("reminder_sha256") != _sha(text.encode("utf-8"))):
             raise ValueError("native_pair_mismatch")
         report.update(state="connecting", history_lines=[history_line + 1], event_lines=[event_line + 1])
-    except (ValueError, KeyError, TypeError, AttributeError, UnicodeError, tarfile.TarError, OSError):
+    except (ValueError, KeyError, TypeError, AttributeError, UnicodeError, tarfile.TarError, OSError) as exc:
         report["reason"] = "native_mcp_history_unverified"
+        guard_failure = str(exc)
+        report["diagnostic"] = {
+            "exception_type": type(exc).__name__,
+            "guard_failure": (guard_failure if guard_failure in _MCP_AUDIT_GUARD_FAILURES
+                              else "unclassified_parse_failure"),
+        }
     return report

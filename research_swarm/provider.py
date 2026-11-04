@@ -2289,6 +2289,16 @@ class GrokCLIProvider:
         # wave concurrency is preserved after the sterile check passes.
         self._isolation_gate = threading.RLock()
 
+    def _required_mcp_servers(self) -> tuple[str, ...]:
+        servers = (tuple(self._isolation_context.allowlisted_mcp_servers)
+                   if self._isolation_context is not None else (PAPER_SEARCH_MCP_SERVER_NAME,))
+        if servers not in (
+            (PAPER_SEARCH_MCP_SERVER_NAME,),
+            (PAPER_SEARCH_MCP_SERVER_NAME, TEAM_BOARD_SERVER_NAME),
+        ):
+            raise ProviderError("BLOCKED_MCP_READINESS_CAPABILITY", "Native MCP server set is not closed")
+        return servers
+
     def _authorize_invocation(self, invocation: ProviderInvocation) -> dict[str, Any]:
         expected_tools = (
             WEB_TOOLS
@@ -3049,7 +3059,7 @@ class GrokCLIProvider:
                 readiness = validate_mcp_readiness(
                     _iter_json_values(completed.stdout or ""),
                     session_id=invocation.session_id,
-                    expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,),
+                    expected_servers=self._required_mcp_servers(),
                     require_error=True,
                 )
                 if readiness is not None:
@@ -3153,7 +3163,7 @@ class GrokCLIProvider:
                 mcp_readiness = validate_mcp_readiness(
                     _iter_json_values(completed.stdout or ""),
                     session_id=invocation.session_id,
-                    expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,),
+                    expected_servers=self._required_mcp_servers(),
                 )
                 if mcp_readiness is None:
                     persist_identity()
@@ -3306,7 +3316,7 @@ class GrokCLIProvider:
             read_native_mcp_audit(
                 trace_bytes, session_id=invocation.session_id, readiness=mcp_readiness,
                 prompt=prompt_path.read_text(encoding="utf-8"),
-                expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,), envelope=self.resource_envelope,
+                expected_servers=self._required_mcp_servers(), envelope=self.resource_envelope,
             ) if mcp_readiness is not None else None
         )
         observed_backend_model = _resolved_model_from_trace(trace_documents)
@@ -3956,16 +3966,21 @@ class GrokCLIProvider:
         retained_mcp_readiness = None
         retained_mcp_audit = None
         if self.require_mcp_ready and stdout_path.is_file():
+            # The validated archive preflight, not the current provider's home,
+            # determines the historical attempt's required server identities.
+            retained_mcp_servers = tuple(preflight.get("mcp_readiness_capability", {}).get(
+                "required_servers", (PAPER_SEARCH_MCP_SERVER_NAME,),
+            ))
             retained_mcp_readiness = validate_mcp_readiness(
                 _iter_json_values(stdout_path.read_text(encoding="utf-8")), session_id=session_id,
-                expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,),
+                expected_servers=retained_mcp_servers,
             )
             prompt_path = provider_dir / "prompt.md"
             if retained_mcp_readiness is not None and prompt_path.is_file():
                 retained_mcp_audit = read_native_mcp_audit(
                     raw_trace, session_id=session_id, readiness=retained_mcp_readiness,
                     prompt=prompt_path.read_text(encoding="utf-8"),
-                    expected_servers=(PAPER_SEARCH_MCP_SERVER_NAME,), envelope=self.resource_envelope,
+                    expected_servers=retained_mcp_servers, envelope=self.resource_envelope,
                 )
         trace_usage = _usage_from_trace(documents)
         terminal_usage = terminal.get("usage")
@@ -4328,7 +4343,7 @@ class GrokCLIProvider:
         if self.require_mcp_ready:
             document["mcp_readiness_capability"] = {
                 "schema_version": "mcp-readiness-capability.v1", "timeout_ms": 120000,
-                "required_servers": [PAPER_SEARCH_MCP_SERVER_NAME],
+                "required_servers": list(self._required_mcp_servers()),
                 "help_markers": list(MCP_HELP_MARKERS),
             }
         if self._operator_candidate is not None:
@@ -4770,9 +4785,17 @@ def verify_grok_provider_preflight_receipt(value: Mapping[str, Any]) -> None:
         expected_binary_sha256=expected_binary_sha256,
     )
     if "mcp_readiness_capability" in document:
+        required_servers = [PAPER_SEARCH_MCP_SERVER_NAME]
+        if isinstance(isolation, Mapping):
+            inventory = isolation.get("inventory")
+            count = inventory.get("mcp_server_count") if isinstance(inventory, Mapping) else None
+            if type(count) is not int or count not in (1, 2):
+                raise ProviderError("BLOCKED_MCP_READINESS_CAPABILITY", "Native MCP server capture is invalid")
+            if count == 2:
+                required_servers.append(TEAM_BOARD_SERVER_NAME)
         expected = {
             "schema_version": "mcp-readiness-capability.v1", "timeout_ms": 120000,
-            "required_servers": [PAPER_SEARCH_MCP_SERVER_NAME], "help_markers": list(MCP_HELP_MARKERS),
+            "required_servers": required_servers, "help_markers": list(MCP_HELP_MARKERS),
         }
         probe = document["capability_probe"]
         text, _ = _strip_ansi_csi(_joined_help_output(probe["stdout"], probe["stderr"]))
