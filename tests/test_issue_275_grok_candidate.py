@@ -265,15 +265,21 @@ def test_real_detached_worker_reads_same_candidate_and_constructs_live_provider(
         f"s=ResearchService(root=Path({str(service.root)!r}),owner_id='owner',client_id='client');"
         f"c=s._make_controller({started['run_id']!r},supervisor_id='s',lease_token='l',fencing_token=1);"
         "d={'candidate':c.provider._operator_candidate.snapshot(),'model':c.provider.requested_model,"
-        "'strict':c.provider.require_mcp_ready,'context':s._configured_provider_context()};"
+        "'strict':c.provider.require_mcp_ready,'context':s._configured_provider_context(),"
+        "'diagnostic_filter':c.provider._base_env().get('RUST_LOG')};"
         f"Path({str(result_path)!r}).write_text(json.dumps(d))"
     )
+    worker_script = tmp_path / "configuration_worker.py"
+    worker_script.write_text(code, encoding="utf-8")
+    worker_command = [sys.executable, str(worker_script)]
+    diagnostic_filter = "off,xai_grok_pager::headless::mcp_init=warn"
     child_env = {**env, "PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(Path.cwd()),
+                 "RUST_LOG": diagnostic_filter,
                  "RESEARCH_SWARM_TEST_PROVIDER_FIXTURE": "", "RESEARCH_SWARM_TEST_MODE": "0"}
     child = None
     try:
         if os.name == "nt":
-            arguments = service._windows_cim_create_arguments([sys.executable, "-c", code], child_env,
+            arguments = service._windows_cim_create_arguments(worker_command, child_env,
                                                               current_directory=str(Path.cwd()))
             broker = service._windows_cim_create_broker_script(arguments)
             encoded = base64.b64encode(broker.encode("utf-16le")).decode("ascii")
@@ -281,7 +287,7 @@ def test_real_detached_worker_reads_same_candidate_and_constructs_live_provider(
                                       capture_output=True, text=True, timeout=20,
                                       creationflags=subprocess.CREATE_NO_WINDOW, check=True)
         else:
-            child = subprocess.Popen([sys.executable, "-c", code], env=child_env,
+            child = subprocess.Popen(worker_command, env=child_env,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL, start_new_session=True)
         deadline = time.monotonic() + 20
@@ -293,6 +299,7 @@ def test_real_detached_worker_reads_same_candidate_and_constructs_live_provider(
         assert observed["model"] == "grok-4.6" and observed["strict"] is True
         assert observed["context"]["provider_kind"] == "grok_cli_live"
         assert observed["context"]["test_mode"] is False
+        assert observed["diagnostic_filter"] == diagnostic_filter
     finally:
         if child is not None:
             if child.poll() is None: child.terminate()
