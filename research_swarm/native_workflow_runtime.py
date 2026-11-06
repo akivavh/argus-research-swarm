@@ -43,7 +43,25 @@ def acp_stdio_command(context: GrokIsolationContext) -> list[str]:
             "--no-leader", "stdio"]
 
 
+def _native_fs_path(path: Path) -> Path:
+    """Use Windows extended paths only for host filesystem observation.
+
+    Native session storage includes an encoded cwd, which can exceed MAX_PATH
+    even when the owned home itself is short. ACP cwd/profile strings retain
+    their original spelling so native session identity does not change.
+    """
+    if os.name != "nt":
+        return path
+    absolute = str(path.absolute())
+    if absolute.startswith("\\\\?\\"):
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
 def _owned(path: Path, root: Path) -> Path:
+    path, root = _native_fs_path(path), _native_fs_path(root)
     resolved, root = path.resolve(), root.resolve()
     if not resolved.is_relative_to(root):
         raise ProviderError("NATIVE_WORKFLOW_PATH_INVALID", "native workflow artifact escaped its owned root")
@@ -63,11 +81,16 @@ def native_session_dir(home: Path, session_id: str) -> Path:
             raise ValueError("noncanonical UUID")
     except (ValueError, TypeError, AttributeError) as exc:
         raise ProviderError("NATIVE_SESSION_IDENTITY_INVALID", "native session ID is not canonical") from exc
-    root = home / "sessions"
+    root = _native_fs_path(home / "sessions")
     candidates = [path for path in [root / session_id, *root.glob(f"*/{session_id}")] if path.is_dir()]
     if len(candidates) != 1:
         raise ProviderError("NATIVE_SESSION_IDENTITY_INVALID", "native session directory is missing or ambiguous")
-    return _owned(candidates[0], home)
+    found = _owned(candidates[0], home)
+    # Preserve the existing short local-path representation for callers.
+    if os.name == "nt" and str(found).startswith("\\\\?\\") and len(str(found)) < 252:
+        value = str(found)
+        return Path("\\\\" + value[8:] if value.startswith("\\\\?\\UNC\\") else value[4:])
+    return found
 
 
 def native_terminal_origin(

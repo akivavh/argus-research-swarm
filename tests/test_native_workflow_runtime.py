@@ -1,4 +1,6 @@
 from copy import deepcopy
+import os
+from pathlib import Path
 
 import pytest
 
@@ -77,3 +79,15 @@ def test_session_lookup_rejects_traversal_and_ambiguous_owned_directories(tmp_pa
     (tmp_path / "sessions/two" / SID).mkdir(parents=True)
     with pytest.raises(ProviderError):
         native_session_dir(tmp_path, SID)
+
+
+def test_session_lookup_reads_owned_native_paths_beyond_windows_max_path(tmp_path):
+    home = tmp_path / ("owned-" + "h" * 70)
+    target = home / "sessions" / ("encoded-cwd-" + "w" * 100) / SID
+    assert len(str(target)) > 260
+    extended = Path("\\\\?\\" + str(target)) if os.name == "nt" else target
+    extended.mkdir(parents=True)
+    (extended / "summary.json").write_text('{"owned":true}', encoding="utf-8")
+    found = native_session_dir(home, SID)
+    assert (found / "summary.json").read_text(encoding="utf-8") == '{"owned":true}'
+    assert found.samefile(extended)
