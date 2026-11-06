@@ -269,6 +269,9 @@ def test_real_detached_worker_reads_same_candidate_and_constructs_live_provider(
         "'diagnostic_filter':c.provider._base_env().get('RUST_LOG')};"
         f"Path({str(result_path)!r}).write_text(json.dumps(d))"
     )
+    worker_script = tmp_path / "configuration_worker.py"
+    worker_script.write_text(code, encoding="utf-8")
+    worker_command = [sys.executable, str(worker_script)]
     diagnostic_filter = "off,xai_grok_pager::headless::mcp_init=warn"
     child_env = {**env, "PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(Path.cwd()),
                  "RUST_LOG": diagnostic_filter,
@@ -276,7 +279,7 @@ def test_real_detached_worker_reads_same_candidate_and_constructs_live_provider(
     child = None
     try:
         if os.name == "nt":
-            arguments = service._windows_cim_create_arguments([sys.executable, "-c", code], child_env,
+            arguments = service._windows_cim_create_arguments(worker_command, child_env,
                                                               current_directory=str(Path.cwd()))
             broker = service._windows_cim_create_broker_script(arguments)
             encoded = base64.b64encode(broker.encode("utf-16le")).decode("ascii")
@@ -284,7 +287,7 @@ def test_real_detached_worker_reads_same_candidate_and_constructs_live_provider(
                                       capture_output=True, text=True, timeout=20,
                                       creationflags=subprocess.CREATE_NO_WINDOW, check=True)
         else:
-            child = subprocess.Popen([sys.executable, "-c", code], env=child_env,
+            child = subprocess.Popen(worker_command, env=child_env,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL, start_new_session=True)
         deadline = time.monotonic() + 20
