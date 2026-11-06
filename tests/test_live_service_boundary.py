@@ -23,6 +23,7 @@ def test_windows_detached_supervisor_keeps_live_authority_and_isolation_paths(
     )
     incoming = {
         "PATH": "controlled-path",
+        "RUST_LOG": "off,xai_grok_pager::headless::mcp_init=warn",
         "RESEARCH_SWARM_ROOT": str(root),
         "RESEARCH_SWARM_OWNER_ID": "owner",
         "RESEARCH_SWARM_CLIENT_ID": "codex",

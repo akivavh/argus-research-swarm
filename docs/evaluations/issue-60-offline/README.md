@@ -290,3 +290,35 @@ separates the failed observations, intermediate cuts, final checks and limits.
 The pending merge and draft PR still require independent review before
 publication; no effectiveness or spend-admission criterion follows from this
 offline repair.
+
+## Integration with main 08663792
+
+The next integration retains main `08663792df65f7ffff71e9f7d5b7ff13646afc5a`
+and the TEAM branch `4a2de2d5ad9f8c51eb8f073c8428575137d92297`. Their single
+text conflict is in the worker prompt: TEAM's board instructions and main's
+single-root adjudication rule must both survive. A new composition regression
+first fails on the old TEAM branch, then passes with both instructions retained.
+
+Prompt review also reproduces contradictory first-action instructions in the
+normal, retry and short-resume TEAM paths. The generic directive demands a
+research call first while TEAM requires a board read before searching. All three
+new cases fail before correction. TEAM web prompts now put coordination first
+and explicitly scope the following first-action directives to the first research
+operation after that board read. The short-resume path keeps the same ordering
+and the rooted adjudication instruction. This changes prompt guidance, not tool
+permissions, board validation, receipt eligibility or the research search plan.
+
+The focused group covers 230 cases. Its first run passes 223; seven publication
+fixtures cannot create a 262-character temporary path on Windows. Those seven
+alone pass with a shorter temporary root and unchanged source. The original path
+failures remain retained. No test is skipped or removed. Eight common
+PANEL/BATCHES prompt renderings (normal, retry, resume and frozen) also remain
+byte-identical to main in the offline comparison; this is a bounded fixture check.
+
+The existing host-owned stdio board and installed JSON Schema validator remain
+the reused implementation. The separate retained native/PANEL/bridge comparison
+in [issue 173](https://github.com/akivavh/argus-research-swarm/issues/173#issuecomment-6691677576)
+keeps its experimental scope and delivery limitations. No new framework or
+dependency is introduced by this integration. Complete locked Windows/Linux
+checks and the new registered TEAM/PANEL comparison remain pending; prompt tests
+do not establish actual board reads or coordination effectiveness.

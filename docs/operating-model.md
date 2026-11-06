@@ -778,6 +778,12 @@ the budget are followups with `kind: branch-proposal`. Events:
 `branch_proposal_planned` / `branch_proposal_skipped`. The receipt echoes
 `branch_budget` and `proposals: {emitted, executed, skipped_by_reason}`.
 
+If a branch has `root_claim_id`, its worker may return at most one claim
+with `parent_claim_id: null` to adjudicate that root. Novel claims name a
+parent from the known or returned claims. The worker receives this contract
+on initial and retry prompts; multiple unparented claims still fail merge
+with `AMBIGUOUS_ROOT_CLAIM_ADJUDICATION`.
+
 A zero on an individual cap means **zero**, including once the budget is on:
 `{max_per_lens: 0, max_total: 0, max_waves: 1}` plans nothing and every
 proposal is skipped with `over_per_lens`. "No cap on this axis" has to be
