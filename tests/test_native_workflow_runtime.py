@@ -91,3 +91,23 @@ def test_session_lookup_reads_owned_native_paths_beyond_windows_max_path(tmp_pat
     found = native_session_dir(home, SID)
     assert (found / "summary.json").read_text(encoding="utf-8") == '{"owned":true}'
     assert found.samefile(extended)
+
+
+def test_native_observer_defers_file_reads_while_the_native_writer_can_replace_state(tmp_path):
+    from research_swarm.native_workflow_runtime import native_outcome_manifest
+
+    target = tmp_path / "state.json"
+    reads = []
+    def observe():
+        reads.append(target)
+        return target.read_bytes()
+    # An absent/replaced live file must not be opened. Windows native writes
+    # remove then rename, and even a delete-shared read blocks replacement.
+    for status in ("running", "paused", "pending"):
+        assert native_outcome_manifest({"update": {"status": status}}, observe) is None
+    assert not reads
+    target.write_bytes(b'{"revision":2,"status":"complete"}')
+    assert native_outcome_manifest({"update": {"status": "complete"}}, observe) == {
+        "revision": 2, "status": "complete",
+    }
+    assert reads == [target]

@@ -93,6 +93,20 @@ def native_session_dir(home: Path, session_id: str) -> Path:
     return found
 
 
+def native_outcome_manifest(notice: Mapping[str, Any], read_snapshot: Callable[[], bytes]) -> Any:
+    """Defer native state-file observation until the workflow notifies an outcome.
+
+    Its Windows writer removes then renames state.json. Opening that live file
+    can make the native reservation fail. ACP notifications supply live status;
+    persisted bytes still have to match before terminal capture is accepted.
+    """
+    if notice.get("update", {}).get("status") not in {
+        "complete", "failed", "cancelled", "interrupted", "budget_limited",
+    }:
+        return None
+    return json.loads(read_snapshot())
+
+
 def native_terminal_origin(
     manifest: Mapping[str, Any], notice: Mapping[str, Any], events: list[Mapping[str, Any]], *,
     parent_session_id: str, workflow_id: str, agent_budget: int, client_prompt_ids: set[str],
@@ -291,11 +305,21 @@ async def _run(
                 notice = client.latest
                 if notice:
                     workflow_id = notice["update"]["run_id"]
+                    should_stop = ((cancel_requested and cancel_requested()) or loop.time() >= deadline
+                                   or notice["update"].get("status") == "paused")
+                    if should_stop and not stopped:
+                        await prompt("/workflow stop " + workflow_id, cleanup=True)
+                        stopped = True
+                        deadline = loop.time() + DEFAULT_AUXILIARY_TIMEOUT_SECONDS
                     workflow = _owned(parent / "workflows" / workflow_id, context.home)
                     manifest_path = workflow / "state.json"
-                    if manifest_path.exists():
+                    manifest_raw = None
+                    def terminal_bytes() -> bytes:
+                        nonlocal manifest_raw
                         manifest_raw = read(manifest_path)
-                        manifest = json.loads(manifest_raw)
+                        return manifest_raw
+                    manifest = native_outcome_manifest(notice, terminal_bytes) if manifest_path.exists() else None
+                    if manifest is not None:
                         state = manifest.get("state", {})
                         origin = native_terminal_origin(manifest, notice, events(parent),
                             parent_session_id=invocation.session_id, workflow_id=workflow_id,
@@ -318,12 +342,6 @@ async def _run(
                             record("native-captured/notice.json", dict(notice))
                             record("native-captured/parent-completion-origin.json", origin)
                             break
-                        should_stop = ((cancel_requested and cancel_requested()) or loop.time() >= deadline
-                                       or state.get("status") == "paused")
-                        if should_stop and not stopped:
-                            await prompt("/workflow stop " + workflow_id, cleanup=True)
-                            stopped = True
-                            deadline = loop.time() + DEFAULT_AUXILIARY_TIMEOUT_SECONDS
                 if loop.time() >= deadline:
                     raise ProviderError("NATIVE_WORKFLOW_TIMEOUT", "native workflow exceeded its owned attempt watchdog", ambiguous=True)
                 client.changed.clear()
