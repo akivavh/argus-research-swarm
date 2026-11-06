@@ -672,8 +672,9 @@ def test_load_rejects_retrieved_sources_without_trace_packets(tmp_path: Path) ->
     )
 
 
+@pytest.mark.parametrize("entrypoint", ["adopt_and_merge", "execute"])
 def test_load_reconstructs_trace_artifacts_and_merge_keeps_eligible_packets(
-    tmp_path: Path,
+    tmp_path: Path, entrypoint: str,
 ) -> None:
     from research_swarm.contracts.eligibility import packet_supports_adopt
     from research_swarm.controller import (
@@ -681,6 +682,7 @@ def test_load_reconstructs_trace_artifacts_and_merge_keeps_eligible_packets(
         DynamicAttempt,
         DynamicBranch,
         ResearchController,
+        _request_mapping,
     )
     from research_swarm.retention import RetentionStore
     from tests.test_dynamic_controller import request
@@ -729,23 +731,30 @@ def test_load_reconstructs_trace_artifacts_and_merge_keeps_eligible_packets(
         branches=[branch],
         attempts=[attempt],
     )
+    provider = ScriptedProvider([])
     controller = ResearchController(
-        ScriptedProvider([]),
+        provider,
         retention=RetentionStore(archive),
         checkpoint_sink=lambda _cp: None,
     )
-    controller._active_result = result
-    assert controller._adopt_durable_disk_attempt(result, branch, attempt) is True
-    assert attempt.status == "COMPLETED"
-    assert attempt.attempt_id in result.staged_results
-    assert result.retained_artifacts
-    controller._merge_staged_results(
-        result,
-        {branch.branch_id: branch},
-        {row["source_id"]: row for row in result.sources},
-        {row["claim_id"]: row for row in result.claims},
-        {row["source_id"]: row for row in result.retained_artifacts},
-    )
+    if entrypoint == "execute":
+        result.request = _request_mapping(result.request)
+        result = controller.execute(result.request, run_id, checkpoint=result.to_dict())
+        assert result.state == "COMPLETED"
+    else:
+        controller._active_result = result
+        assert controller._adopt_durable_disk_attempt(result, branch, attempt) is True
+        assert attempt.status == "COMPLETED"
+        assert attempt.attempt_id in result.staged_results
+        assert result.retained_artifacts
+        controller._merge_staged_results(
+            result,
+            {branch.branch_id: branch},
+            {row["source_id"]: row for row in result.sources},
+            {row["claim_id"]: row for row in result.claims},
+            {row["source_id"]: row for row in result.retained_artifacts},
+        )
+    assert provider.invocations == []
     assert result.claims
     assert result.evidence
     source_by_id = {row["source_id"]: row for row in result.sources}
@@ -755,6 +764,14 @@ def test_load_reconstructs_trace_artifacts_and_merge_keeps_eligible_packets(
         if packet_supports_adopt(packet, source_by_id.get(str(packet.get("source_id")))).eligible
     ]
     assert eligible, result.evidence
+    if entrypoint == "execute":
+        assert len(result.provider_receipts) == 1
+        assert result.telemetry["budget_observed_tokens"] == 154724
+        reentry = controller.execute(result.request, run_id, checkpoint=result.to_dict())
+        assert reentry.provider_receipts == result.provider_receipts
+        assert reentry.telemetry["budget_observed_tokens"] == 154724
+        assert reentry.evidence == result.evidence
+        assert provider.invocations == []
 
 
 @pytest.mark.parametrize(

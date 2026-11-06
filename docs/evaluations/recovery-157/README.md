@@ -105,6 +105,51 @@ runtime repair or proof of no lost evidence support. No runtime code,
 production assertion, test or citation rule was loosened between those replays.
 The old empty #101 export was not reconstructed or used as this validation.
 
+## Actual interrupted attempt: offline controller replay
+
+On 2026-11-06, `rs_01M6S1XW2N9J0GNQDH7S28FNWC` reached a real process exit
+after the CLI had written its completed receipt and trace, while the saved
+checkpoint still held the attempt RUNNING without staged results. The external
+observer compared a Windows virtual-environment launcher PID with the actual
+worker PID, failed its identity assertion and requested cooperative cancellation.
+It never restarted the service. That original case remains a failed control;
+its checkpoint, stop request, receipt, error and all 70 files are preserved.
+A separate zero-provider probe verified live launcher/child ownership through
+independent process records and rejected a foreign worker. It does not prove
+the original processes' historical parentage after their exit.
+
+Fresh copies replayed the byte-identical actual pre-stop checkpoint
+(`4326558155a31689dd713d319832630183066e544492e10e9e20fc0db71db93f`).
+These direct controller calls intentionally exclude the later cancellation;
+they do not establish original service recovery, publication or resealing.
+Provider invocation, reconciliation, network and process dispatch were blocked.
+An independent service copy retained the stop and ended CANCELLED with a valid
+seal, rather than silently clearing it.
+
+The controller replay exposed two recovery defects:
+
+1. Grok's exported trace held a preview, while the host had already retained
+   the full HTTP response. Reconstructing the preview collided with the existing
+   source bytes. Recovery now reuses the existing hash-chained `tool_called`
+   and `source_retrieved` records, correlated to the attempt, session, trace,
+   native call/result and receipt. Raw and canonical paths, sizes and digests
+   must match within the archive and configured artifact envelope. The same
+   journal byte snapshot is hashed and parsed; no response is fetched again.
+2. Durable adoption populated the retained artifact list, but `execute` passed
+   its earlier empty index to citation binding. Instrumentation measured four
+   retained records and zero indexed records. Recovery now refreshes that index
+   before merging. The execute-level regression failed on missing eligible
+   packets before this correction, then passed without changing citation rules.
+
+The corrected fresh-copy replay retained four artifacts and merged three
+claims/packets. Two packets meet the unchanged adopt-eligibility predicate;
+the third remains unsupported. The original quotes, heading/URL locators and
+source scopes were not edited. The selected receipt's **222,457 tokens** were
+counted once and stayed unchanged on terminal re-entry. These are historical
+receipt accounting, not new provider usage by the replay. No provider or
+reconciliation call occurred, and the network/process guards were not triggered.
+The original strong service-publication oracle remains false.
+
 ## Cross-client CI diagnostic
 
 The original PR302 Windows failure was at the pre-tamper `verify_run.valid`
@@ -136,9 +181,11 @@ head; its current checks must be read separately.
 
 ## Remaining boundary
 
-PR157 remains a draft and #101 remains open. This work does not resume paused
-research, spend provider quota, reconstruct an empty export, activate native
-hooks, change AGENTS, or prove a complete recovered service publication.
+PR157 remains a draft and #101 remains open. The earlier replay and the new
+offline controls do not resume paused research, spend provider quota,
+reconstruct an empty export, activate native hooks, change AGENTS, or prove a
+complete recovered service publication. The separately identified actual
+interruption control did make a new provider attempt and failed as described above.
 Raw native archives, checkpoint cuts and diagnostic packets remain private;
 the public manifest contains counts, decisions, hashes and safe verification
 results, without local filesystem paths or research content.

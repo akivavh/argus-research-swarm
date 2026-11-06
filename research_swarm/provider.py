@@ -1948,6 +1948,112 @@ def _allowed_tools_for_contract(tool_contract: str) -> frozenset[str]:
     return frozenset()
 
 
+def _journal_retained_artifacts(
+    root: Path, receipt: ProviderReceipt, artifacts: tuple[ProviderArtifact, ...],
+    envelope: ResourceEnvelope,
+) -> tuple[ProviderArtifact, ...]:
+    """Prefer the exact host capture already certified by the run journal.
+
+    Native exports may contain a preview while the interrupted stage already
+    wrote a complete HTTP response. Bind both host events to the same native
+    call before reading retained files. Never fetch or overwrite anything.
+    """
+    from pathlib import PurePosixPath
+    from .archive import RunArchive
+    from .retention import RetainedArtifact
+
+    journal_raw = _bytes_inside_archive(root / "runtime/events.v1.jsonl", root)
+    if journal_raw is None:
+        return artifacts
+
+    def invalid() -> None:
+        raise ProviderError("DURABLE_ARTIFACT_UNVERIFIED", "retained artifact journal proof is invalid")
+
+    archive = RunArchive.from_run_dir(root)
+    if archive.verify_event_chain(raw_bytes=journal_raw):
+        invalid()
+    events = [json.loads(line) for line in journal_raw.splitlines() if line.strip()]
+    calls = [event for event in events if event.get("event_type") == "tool_called"]
+    native_by_id = {artifact.source_id: artifact for artifact in artifacts}
+    recovered: dict[str, ProviderArtifact] = {}
+
+    def retained_bytes(relative: str, digest: str, count: int, directory: str) -> bytes:
+        if (not isinstance(relative, str) or "\x00" in relative
+            or not isinstance(count, int) or isinstance(count, bool) or count < 0):
+            invalid()
+        path = PurePosixPath(relative.replace("\\", "/"))
+        if path.is_absolute() or ".." in path.parts or path.parts[:2] != ("sources", directory):
+            invalid()
+        inside = _file_inside_archive(root.joinpath(*path.parts), root)
+        if inside is None or inside.stat().st_size != count:
+            invalid()
+        raw = _bytes_inside_archive(inside, root)
+        if raw is None or len(raw) != count or not _require_claimed_hash(raw, digest):
+            invalid()
+        return raw
+
+    for event in events:
+        payload = event.get("payload", {})
+        if (event.get("event_type") != "source_retrieved"
+            or not isinstance(payload, Mapping) or payload.get("attempt_id") != receipt.attempt_id):
+            continue
+        metadata = payload.get("artifact")
+        if not isinstance(metadata, Mapping):
+            invalid()
+        if metadata.get("tool_name") != "WebFetch":
+            continue
+        # Older captures without call correlation retain the legacy trace path.
+        if metadata.get("tool_call_id") is None and metadata.get("tool_result_sha256") is None:
+            continue
+        retained = RetainedArtifact(**dict(metadata))
+        if (retained.trace_verified is not True or type(retained.raw_http_response_verified) is not bool
+            or not isinstance(retained.media_type, str) or not retained.media_type
+            or payload.get("source_id") != retained.source_id
+            or not isinstance(retained.raw_byte_count, int) or isinstance(retained.raw_byte_count, bool)
+            or not 0 <= retained.raw_byte_count <= envelope.max_artifact_bytes):
+            invalid()
+        matches = []
+        for called in calls:
+            proof = called.get("payload", {})
+            if (not isinstance(proof, Mapping) or called["sequence"] >= event["sequence"]
+                or proof.get("attempt_id") != receipt.attempt_id
+                or proof.get("session_id") != receipt.session_id
+                or proof.get("trace_sha256") != receipt.trace_sha256
+                or proof.get("call_id") != retained.tool_call_id
+                or proof.get("result_sha256") != retained.tool_result_sha256
+                or proof.get("artifact_sha256") != retained.raw_sha256
+                or proof.get("artifact_payload_kind") != retained.payload_kind
+                or proof.get("raw_http_response_verified") is not retained.raw_http_response_verified):
+                continue
+            native = native_by_id.get(str(proof.get("artifact_source_id")))
+            if (native is None or native.tool_call_id != retained.tool_call_id
+                or native.tool_result_sha256 != retained.tool_result_sha256
+                or native.tool_name != retained.tool_name
+                or native.url != (retained.original_url or retained.url)):
+                continue
+            if not any(all(proof.get(key) == tool.get(key) for key in (
+                "call_id", "arguments_sha256", "result_sha256", "tool_name"
+            )) for tool in receipt.tool_receipts):
+                continue
+            matches.append(native)
+        if len(matches) != 1:
+            invalid()
+        native = matches[0]
+        raw = retained_bytes(retained.raw_path, retained.raw_sha256, retained.raw_byte_count, "raw")
+        retained_bytes(retained.canonical_path, retained.canonical_sha256, retained.canonical_byte_count, "canonical")
+        restored = ProviderArtifact(
+            source_id=native.source_id, url=retained.url, media_type=retained.media_type,
+            raw_bytes=raw, tool_name=retained.tool_name, trace_verified=True,
+            final_url=retained.final_url, payload_kind=retained.payload_kind,
+            raw_http_response_verified=retained.raw_http_response_verified,
+            tool_call_id=retained.tool_call_id, tool_result_sha256=retained.tool_result_sha256,
+        )
+        if native.source_id in recovered and recovered[native.source_id].metadata() != restored.metadata():
+            invalid()
+        recovered[native.source_id] = restored
+    return tuple(recovered.get(artifact.source_id, artifact) for artifact in artifacts)
+
+
 def load_durable_completed_attempt(
     *,
     archive_root: Path,
@@ -1962,7 +2068,9 @@ def load_durable_completed_attempt(
     hashes, stdout/terminal format and digests, original tool contract, and
     ``end_turn``. Each file is read once; hash and parse use those same bytes
     (PR142 same-bytes pattern). Retrieved sources require trace artifacts from
-    ``_artifacts_from_trace``. Missing or mismatched evidence returns None;
+    ``_artifacts_from_trace``. A matching hash-chained host journal can replace
+    a native preview with its already retained full response. Missing or
+    mismatched evidence returns None;
     this function never invokes the provider. Absolute
     ``provider_artifact_paths`` are ignored so a copied archive cannot read
     files outside itself.
@@ -2126,7 +2234,8 @@ def load_durable_completed_attempt(
                     max_artifact_bytes=envelope.max_artifact_bytes,
                 )
             )
-        except ProviderError:
+            artifacts = _journal_retained_artifacts(root, receipt, artifacts, envelope)
+        except (ProviderError, OSError, ValueError, TypeError, KeyError):
             return None
     retrieved = [
         str(source["source_id"])

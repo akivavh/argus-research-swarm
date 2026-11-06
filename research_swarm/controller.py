@@ -1361,6 +1361,11 @@ class ResearchController:
             if result.state == "BLOCKED":
                 self._checkpoint(result)
                 return result
+            # Durable-attempt adoption can retain sources absent from the
+            # checkpoint. Bind citations against that recovered inventory.
+            retained_index = {
+                artifact["source_id"]: artifact for artifact in result.retained_artifacts
+            }
             self._merge_staged_results(
                 result,
                 branch_index,
