@@ -77,7 +77,8 @@ class NativeWorkflowProvider(GrokCLIProvider):
                 return None
             expected = {"command.json": data["command_sha256"], "prompt.md": data["prompt_sha256"],
                         "schema.json": data["schema_sha256"], "preflight.json": native["preflight_file_sha256"],
-                        "terminal.json": data["terminal_sha256"], "worker-output.json": native["worker_output_sha256"]}
+                        "terminal.json": data["terminal_sha256"], "worker-output.json": native["worker_output_sha256"],
+                        "native-evidence.tar.gz": native["evidence_bundle_sha256"]}
             if set(native["file_sha256"]) != {"state.json", "script.rhai", "args.json", "journal.jsonl", "report.md"}:
                 return None
             expected.update({"native/" + name: digest for name, digest in native["file_sha256"].items()})
@@ -260,6 +261,26 @@ class NativeWorkflowProvider(GrokCLIProvider):
         finished_at = _now()
         terminal_sha = save("terminal.json", canonical_json({"state": "native_workflow_complete",
                             "workflow_id": snapshot.workflow_id, "exit_code": 0, "finished_at": finished_at}))
+        # Publish the full family proof through the existing artifact index.
+        # This host-created bundle preserves original file bytes; it is not a
+        # native trace export or a synthesized native stdout receipt.
+        bundle_members = {}
+        retained_paths = sorted(path for path in provider_dir.rglob("*") if path.is_file())
+        bundle_path = provider_dir / "native-evidence.tar.gz"
+        with bundle_path.open("xb") as target, tarfile.open(fileobj=target, mode="w:gz") as bundle:
+            for path in retained_paths:
+                if path.is_symlink() or not path.resolve().is_relative_to(provider_dir.resolve()):
+                    raise ProviderError("NATIVE_WORKFLOW_PATH_INVALID", "native evidence bundle contains an unowned path")
+                name = path.relative_to(provider_dir).as_posix()
+                with path.open("rb") as source:
+                    info = tarfile.TarInfo(name)
+                    info.size, info.mode = os.fstat(source.fileno()).st_size, 0o600
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()
+                    source.seek(0)
+                    bundle.addfile(info, source)
+                bundle_members[name] = {"sha256": digest, "bytes": info.size}
+        with bundle_path.open("rb") as source:
+            bundle_sha = hashlib.file_digest(source, "sha256").hexdigest()
         native = {"workflow_id": snapshot.workflow_id, "state": state["status"], "revision": state["revision"],
                   "file_sha256": digests, "session_traces": traces, "native_reported_agents": state["agents"],
                   "native_agent_usage_incomplete": state.get("agent_usage_incomplete"),
@@ -271,6 +292,8 @@ class NativeWorkflowProvider(GrokCLIProvider):
         native["non_http_dispositions"] = list(captured.non_http_dispositions)
         native["material_delivery"] = system_proofs
         native["preflight_file_sha256"] = preflight_file_sha
+        native["evidence_bundle_sha256"] = bundle_sha
+        native["evidence_bundle_members"] = bundle_members
         receipt = ProviderReceipt(provider="grok-workflow-fixture" if self._native_runtime is not None else "grok-workflow",
             requested_model=REQUESTED_MODEL, expected_backend_model=EXPECTED_BACKEND_MODEL,
             resolved_model=REQUESTED_MODEL, observed_backend_model=EXPECTED_BACKEND_MODEL,
@@ -287,6 +310,8 @@ class NativeWorkflowProvider(GrokCLIProvider):
             watchdog_timeout_seconds=self.timeout_seconds, termination_reason="native_workflow_complete",
             trace_path=str(provider_dir / "native/traces" / f"{invocation.session_id}.tar.gz"),
             operator_candidate_sha256=(self._operator_candidate.manifest_sha256 if self._operator_candidate else None),
-            physical_attempt_slug=provider_dir.name, native_workflow=native)
+            physical_attempt_slug=provider_dir.name, native_workflow=native,
+            provider_artifact_paths={"trace": str(provider_dir / "native/traces" / f"{invocation.session_id}.tar.gz"),
+                                     "receipt": str(provider_dir / "receipt.json"), "native_evidence": str(bundle_path)})
         save("receipt.json", canonical_json(receipt.to_dict()))
         return ProviderResult(captured.output, receipt, captured.artifacts, snapshot.report.decode("utf-8"))

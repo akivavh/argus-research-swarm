@@ -4724,6 +4724,15 @@ class ResearchService:
             # receipts explicitly enumerate every immutable attempt artifact.
             if receipt.get("trace_path") and "trace" not in paths:
                 paths = {**dict(paths), "trace": receipt["trace_path"]}
+            native_proof = receipt.get("native_workflow")
+            native_bundle_sha = native_proof.get("evidence_bundle_sha256") if isinstance(native_proof, Mapping) else None
+            if receipt.get("provider") in {"grok-workflow", "grok-workflow-fixture"}:
+                if (not {"trace", "receipt", "native_evidence"} <= set(paths)
+                    or not isinstance(native_bundle_sha, str)
+                    or re.fullmatch(r"[0-9a-f]{64}", native_bundle_sha) is None):
+                    raise ServiceError("PROVIDER_ARCHIVE_INCOMPLETE", "native workflow receipt omits its retained family proof")
+            elif "native_evidence" in paths:
+                raise ServiceError("PROVIDER_ARCHIVE_INVALID", "native evidence bundle requires a native workflow receipt")
             expected_hashes = {
                 "prompt": receipt.get("prompt_sha256"),
                 "schema": receipt.get("schema_sha256"),
@@ -4732,6 +4741,7 @@ class ResearchService:
                 "stderr": receipt.get("stderr_sha256"),
                 "terminal": receipt.get("terminal_sha256"),
                 "trace": receipt.get("trace_sha256"),
+                "native_evidence": native_bundle_sha,
             }
             media_types = {
                 "prompt": "text/markdown",
@@ -4745,6 +4755,7 @@ class ResearchService:
                 "terminal": "application/json",
                 "trace": "application/gzip",
                 "receipt": "application/json",
+                "native_evidence": "application/gzip",
             }
             required = {
                 "prompt",

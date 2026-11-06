@@ -89,6 +89,11 @@ observed behavior, rather than a claim of universal ACP/Grok compatibility.
 - SDK observer frames are retained as **decoded messages**, not represented as
   original stdout bytes. Native exported files and source bodies retain their
   original byte digests. No headless `MCP_READY` object is synthesized for ACP.
+- The artifact API publishes the parent native trace, receipt and a host-created
+  `native-evidence.tar.gz` containing the complete retained family proof. Its
+  member inventory and bundle digest are bound in the receipt. Original native
+  exports stay byte-for-byte inside that bundle; the bundle itself is explicitly
+  a host archive, not a native export. Recovery refuses changed bundle bytes.
 - Each HTTP citation from the report or structured research/verifier locators
   has one host-retained or inaccessible disposition, preserving occurrences,
   locator variants, final URL and cause. Host capture creates no native WebFetch

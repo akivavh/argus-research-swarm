@@ -197,3 +197,12 @@ def test_native_reconciliation_recovers_the_retained_receipt_without_dispatch(tm
     recovered = selected.reconcile(inv.session_id, trace_dir=inv.trace_dir)
     assert recovered is not None
     assert recovered.to_dict() == completed.receipt.to_dict()
+
+
+def test_native_reconciliation_refuses_a_changed_family_evidence_bundle(tmp_path):
+    selected = provider(tmp_path)
+    inv = invocation(tmp_path)
+    completed = selected.invoke(inv)
+    bundle = Path(completed.receipt.provider_artifact_paths["native_evidence"])
+    bundle.write_bytes(bundle.read_bytes() + b"unexpected trailing bytes")
+    assert selected.reconcile(inv.session_id, trace_dir=inv.trace_dir) is None

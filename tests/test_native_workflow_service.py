@@ -1,4 +1,8 @@
 import json
+import base64
+import hashlib
+import io
+import tarfile
 
 import pytest
 
@@ -91,3 +95,20 @@ def test_controlled_hybrid_runs_through_service_retention_ledger_and_seal(tmp_pa
     captured = receipt["native_workflow"]["url_dispositions"]
     assert captured and all(row["state"] == "retained" for row in captured)
     assert len(final["retained_artifacts"]) >= len(captured)
+    indexed = service.list_artifacts(started["run_id"])["artifacts"]
+    bundles = [row for row in indexed if row["relative_path"].endswith("/native-evidence.tar.gz")]
+    assert len(bundles) == 1, "native family proof must be accessible through the artifact API"
+    raw, offset = bytearray(), 0
+    while True:
+        page = service.read_artifact(started["run_id"], bundles[0]["artifact_id"], offset=offset, length=65536)
+        raw.extend(base64.b64decode(page["data_base64"], validate=True))
+        if page["eof"]:
+            break
+        offset = page["next_offset"]
+    assert hashlib.sha256(raw).hexdigest() == receipt["native_workflow"]["evidence_bundle_sha256"]
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
+        retained = {member.name: archive.extractfile(member).read() for member in archive.getmembers()}
+    attempt = root / "provider" / receipt["physical_attempt_slug"]
+    expected = {path.relative_to(attempt).as_posix(): path.read_bytes() for path in attempt.rglob("*")
+                if path.is_file() and path.name not in {"receipt.json", "native-evidence.tar.gz"}}
+    assert retained == expected
