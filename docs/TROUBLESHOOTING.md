@@ -944,6 +944,8 @@ audit trail, never silently dropped. On old runs: reprocess.
 A rooted branch adjudicated more than one root-level claim (novel claims must
 name a parent). Current versions isolate the offending branch and preserve the
 siblings; older versions failed the whole run closed. On old runs: reprocess.
+Rooted workers receive the root ID and the one-root limit in their initial
+and retry prompts. The merge guard remains enforced.
 
 ### `BLOCKED_PROVIDER_BINARY`
 
