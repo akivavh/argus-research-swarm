@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import tarfile
+from types import SimpleNamespace
 
 import pytest
 
@@ -77,6 +78,35 @@ def provider(tmp_path, *, runtime=snapshot):
     return NativeWorkflowProvider(cwd=ctx.cwd, isolation_context=ctx,
                                   runner=LocalPreflightRunner(ctx, inspect=inspected(ctx)),
                                   artifact_fetcher=fetch, native_runtime=runtime)
+
+
+def test_default_native_home_uses_a_short_owned_root_instead_of_archive_workspace(tmp_path, monkeypatch):
+    from research_swarm import native_workflow_worker as worker
+
+    selected = provider(tmp_path)
+    context = selected._isolation_context
+    selected._isolation_context = None
+    selected._operator_candidate = SimpleNamespace(
+        binary_pin=context.binary_pin, executable=context.executable,
+        manifest_sha256="a" * 64, assert_unchanged=lambda: None,
+    )
+    selected.executable = str(context.executable)
+    owned = tmp_path / "short-owned-native"
+    owned.mkdir()
+    calls = []
+    def allocate(*, prefix):
+        calls.append(prefix)
+        return str(owned)
+    captured = []
+    def prepare(**kwargs):
+        captured.append(kwargs)
+        return context
+    monkeypatch.setattr(worker, "prepare_isolated_grok", prepare)
+    monkeypatch.setattr("tempfile.mkdtemp", allocate)
+    selected.invoke(invocation(tmp_path))
+    assert len(calls) == 1
+    assert captured[0]["root"] == owned / "h"
+    assert captured[0]["cwd"] == owned / "w"
 
 
 def test_hybrid_provider_retains_family_and_citations_and_emits_honest_partial_usage(tmp_path):

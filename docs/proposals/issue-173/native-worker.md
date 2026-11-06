@@ -65,6 +65,11 @@ observed behavior, rather than a claim of universal ACP/Grok compatibility.
   MCP inheritance, and contain the invocation's delimited untrusted material.
   The native isolation variant admits no active MCP server. The ordinary CLI
   worker's MCP/readiness contract is unchanged.
+- Each attempt allocates a short temporary runtime root and records its home
+  and cwd in the attempt archive. Native Windows persistence nests encoded cwd
+  and has temporary-file path limits. Host reads support extended Windows paths;
+  this does not remove the native writer's limits. Runtime files are retained
+  separately from the archive and are not automatically deleted by this spike.
 - The persistent ACP session uses the preassigned parent UUID. Command/tool
   discovery and the persisted parent profile/model/sandbox are checked before
   the launch. Returning from the launch prompt does not finish the attempt.
@@ -72,6 +77,10 @@ observed behavior, rather than a claim of universal ACP/Grok compatibility.
   outcome. The parent's automatic completion must have its native
   `workflow-completed-…` binding, occur after the outcome and finish its turn.
   Argus does not send a model wait/keepalive prompt.
+  Live status uses notifications rather than polling a state file that the
+  native Windows writer removes and renames. The observed elapsed clock can
+  advance within an otherwise unchanged revision; state conflicts still refuse
+  completion. Terminal capture requires the matching persisted revision.
 - Script, arguments, state, journal, full report and every physical session's
   native trace are captured before close can evict state. Exact Research/Verify
   system-prompt members must contain the sealed material packet. Unsafe or

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tarfile
+import tempfile
 import time
 import uuid
 from datetime import datetime, timezone
@@ -138,8 +139,11 @@ class NativeWorkflowProvider(GrokCLIProvider):
         material = native_material_for_invocation(invocation)
         context = self._isolation_context
         if context is None:
-            runtime_root = self.cwd / physical_attempt_slug(invocation.attempt_id)
-            context = prepare_isolated_grok(root=runtime_root / "home", cwd=runtime_root / "workspace",
+            # Native Windows persistence encodes cwd inside home/sessions and
+            # uses temporary-file APIs with MAX_PATH limits. Do not nest this
+            # transient runtime under the substantially longer archive tree.
+            runtime_root = Path(tempfile.mkdtemp(prefix="rsnw-"))
+            context = prepare_isolated_grok(root=runtime_root / "h", cwd=runtime_root / "w",
                                             executable=self.executable, auth_path=default_auth_path(),
                                             binary_pin=self._operator_candidate.binary_pin,
                                             native_workflow_material=material)
@@ -170,6 +174,8 @@ class NativeWorkflowProvider(GrokCLIProvider):
             return self._runner(command, **kwargs)
 
         save("authorization.json", canonical_json(authorization))
+        save("native-runtime.json", canonical_json({"home": str(context.home), "cwd": str(context.cwd),
+             "capture_archive": str(provider_dir), "owned_per_attempt": True}))
         schema_sha = save("schema.json", canonical_json(WORKER_OUTPUT_SCHEMA))
         save("session-binding.json", canonical_json({"run_id": invocation.run_id,
             "attempt_id": invocation.attempt_id, "session_id": invocation.session_id,
