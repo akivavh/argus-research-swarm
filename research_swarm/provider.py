@@ -5611,9 +5611,21 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             "request.local_sources and embedded local source documents differ",
         )
     local_source_ids = [str(document["source_id"]) for document in local_documents]
+    root_claim_id = invocation.branch.get("root_claim_id")
+    rooted_claim_instruction = (
+        f"This branch investigates root claim {json.dumps(root_claim_id)}. "
+        "Return at most one root-level claim (parent_claim_id: null), only to "
+        "adjudicate that root. Novel claims must name a parent_claim_id: use "
+        "the root ID or a known/returned parent claim. Keep existing claim IDs "
+        "unchanged; do not repeat unrelated known roots as unparented claims."
+        if root_claim_id else ""
+    )
     execute_now = _empty_end_turn_execute_now_prompt(invocation)
     if execute_now is not None:
-        return execute_now
+        return (
+            rooted_claim_instruction + "\n" + execute_now
+            if rooted_claim_instruction else execute_now
+        )
     fresh = str(invocation.retry_instruction or "")
     fresh_session = invocation.incomplete_retry and fresh.startswith(FRESH_SESSION_TOOL_PREFIXES)
     payload = {
@@ -5697,6 +5709,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             "Preserve limitations and contradictory material. The host validates hashes and "
             "constructs the blinded comparison; you do not decide profile qualification.\n"
             "Return only the required JSON object.\n\n"
+            + (rooted_claim_instruction + "\n\n" if rooted_claim_instruction else "")
             + json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
         )
     # Operational contract once in the prompt file; security stays in
@@ -5718,6 +5731,8 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             "Report source hops, access gaps, quote proposals, coverage, and novel branch proposals only.",
             _X_VERIFY_WEB_INSTRUCTION,
         ]
+    if rooted_claim_instruction:
+        prefix_lines.append(rooted_claim_instruction)
     from .lots import BATCHES_SYNTHESIS_BRANCH_ID
 
     if str(invocation.branch.get("branch_id") or "") == BATCHES_SYNTHESIS_BRANCH_ID:
