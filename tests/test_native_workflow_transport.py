@@ -106,3 +106,22 @@ def test_owned_stdio_pipe_is_closed_after_the_sdk_connection():
                 process.kill()
                 await process.wait()
     asyncio.run(exercise())
+
+
+def test_same_native_revision_can_report_a_later_elapsed_clock_without_state_change():
+    async def exercise():
+        client = WorkflowACPClient(SID)
+        first = notice(4)
+        first["update"]["elapsed_ms"] = 51
+        second = deepcopy(first)
+        second["update"]["elapsed_ms"] = 52
+        await client.ext_notification("x.ai/session_notification", first)
+        await client.ext_notification("x.ai/session_notification", second)
+        client.raise_if_invalid()
+        assert client.latest == second
+        conflict = deepcopy(second)
+        conflict["update"]["agents_used"] = 2
+        await client.ext_notification("x.ai/session_notification", conflict)
+        with pytest.raises(ProviderError):
+            client.raise_if_invalid()
+    asyncio.run(exercise())

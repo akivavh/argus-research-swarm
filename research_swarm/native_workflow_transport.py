@@ -57,7 +57,12 @@ class WorkflowACPClient(acp.Client):
             and (not previous or (
                 update["run_id"] == previous["run_id"]
                 and revision >= previous["revision"]
-                and (revision != previous["revision"] or dict(update) == previous)
+                # Native live_elapsed_ms advances without a state revision.
+                # Keep all received frames, but compare the revision's state
+                # separately from that observational clock.
+                and (revision != previous["revision"] or
+                     {key: value for key, value in update.items() if key != "elapsed_ms"} ==
+                     {key: value for key, value in previous.items() if key != "elapsed_ms"})
             ))
         )
         if not valid:
