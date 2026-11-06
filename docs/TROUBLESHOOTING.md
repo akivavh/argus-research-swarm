@@ -1021,6 +1021,75 @@ For a current failure, inspect the attempt's
 the exact external rows rejected by the gate, and `env_probes` records the
 home and invocation endpoint used for the decision.
 
+### `MCP_READY_TIMEOUT`
+
+The native readiness barrier reached its bounded timeout before the required
+MCP servers were ready. A validated `before_prompt` report has
+`promptSubmitted: false`; it does not establish that the attempt cost zero.
+Inspect the retained `stdout.json`, `terminal.json`, and `preflight.json` for
+the session, required servers, statuses, wait, and timeout. Do not increase the
+timeout or weaken the barrier to turn the failure into a passing result.
+
+### `MCP_READY_UNAVAILABLE`
+
+The native barrier refused the attempt before submitting the prompt because
+required MCP infrastructure was unavailable. Inspect the retained readiness
+report for the failed server and the attempt's stderr or native logs for a
+concrete startup error. A server status alone does not identify its cause.
+Keep missing usage unknown, and do not repeat a provider call without evidence
+of a relevant change.
+
+### `MCP_READY_UNVERIFIED`
+
+Native readiness could not be established, or its terminal report could not
+be validated. Inspect the retained stdout, terminal, preflight, and session
+binding rather than inferring readiness from model text. A validated error
+envelope can report `before_prompt` with `promptSubmitted: false`; an absent
+or invalid envelope does not prove those facts. A later read-only MCP or SDK
+probe describes that probe's startup, not the cause of the original failure.
+
+The pinned 1.0.45/c845 barrier can refuse before its overall maximum when a
+separate one-second MCP-list RPC cannot be verified. A pending/unresolved
+report may contain the configured fallback or a prior snapshot; it does not
+distinguish an RPC timeout, transport failure or invalid response. Refusals
+also attempt a bounded local trace export: inspect `reconciliation.json` and
+any retained `trace.tar.gz`. These diagnostics do not turn the refusal into
+success, authorize another prompt, or make missing usage zero.
+
+### `MCP_CONNECTING_DURING_ATTEMPT`
+
+The audit found a matching native connecting-reminder event and history row
+bound to the current session, prompt identity, and turn. Retain both archive
+members and their hashes when reviewing the failure. Any retry must use the
+existing full-prompt retry policy; a reminder in arbitrary text is insufficient
+proof and does not authorize an extra call.
+
+### `MCP_HISTORY_UNVERIFIED`
+
+The native archive did not prove the complete bound turn span. The
+`mcp_history_audit` remains `unverified` with reason
+`native_mcp_history_unverified`. New audits also expose `diagnostic` containing
+an exception type and a fixed `guard_failure` name; arbitrary parser exception
+text is replaced by `unclassified_parse_failure`.
+
+For example, `current_prompt_missing_or_ambiguous` can occur when a compacted
+history loses the human row's `prompt_index` or changes its exact text. A
+matching prompt substring does not restore identity. Preserve the original
+archive and receipt; replaying the reader can add diagnostic evidence without
+executing MCP, submitting a provider prompt, or changing the original result.
+Archive size, member safety, identity, and chronology checks still apply.
+
+A rebuilt history can instead bind through the native `updates.jsonl` journal
+when its original human `promptIndex`, receipt `promptId`, session, unique
+operation identities, completed turn and exact compaction checkpoint agree.
+Those reports identify `binding_source=native_updates` and retain journal and
+checkpoint hashes. Buffered ACP records are ordered by native emission IDs,
+cross-checked against native timestamps. A checkpoint's next-index counter is
+never substituted for the human turn index. Complete native events and the
+existing paired MCP-reminder checks remain mandatory; missing, duplicated or
+contradictory proof stays unverified. Offline replay does not rewrite receipts
+or qualify an earlier failed comparison.
+
 ### `BLOCKED_WEB_CAPABILITY_UNVERIFIED`
 
 Preflight refused to start a worker because Grok's native web surface could
