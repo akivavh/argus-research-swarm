@@ -26,7 +26,7 @@ def trace(sid, profile_body):
         for name, content in {
             "export_metadata.json": json.dumps({"session_id": sid}),
             "identity.json": json.dumps({"session_id": sid, "model": "grok-4.6-build"}),
-            "system_prompt.md": profile_body,
+            "system_prompt.txt": profile_body,
         }.items():
             raw = content.encode()
             member = tarfile.TarInfo(sid + "/" + name)
@@ -167,15 +167,16 @@ def test_duplicate_native_prompt_member_is_not_accepted_as_material_proof(tmp_pa
         stream = io.BytesIO()
         with tarfile.open(fileobj=io.BytesIO(captured.traces[sid]), mode="r:gz") as original:
             members = [(member.name, original.extractfile(member).read()) for member in original.getmembers()]
-        members.append(next(row for row in members if row[0].endswith("system_prompt.md")))
+        members.append(next(row for row in members if row[0].endswith("system_prompt.txt")))
         with tarfile.open(fileobj=stream, mode="w:gz") as archive:
             for name, raw in members:
                 item = tarfile.TarInfo(name)
                 item.size = len(raw)
                 archive.addfile(item, io.BytesIO(raw))
         return replace(captured, traces={**captured.traces, sid: stream.getvalue()})
-    with pytest.raises(ProviderError):
+    with pytest.raises(ProviderError) as refused:
         provider(tmp_path, runtime=duplicate).invoke(invocation(tmp_path))
+    assert refused.value.code == "NATIVE_WORKFLOW_TRACE_INVALID"
 
 
 def test_native_reconciliation_does_not_dispatch_a_cli_recovery_attempt(tmp_path, monkeypatch):

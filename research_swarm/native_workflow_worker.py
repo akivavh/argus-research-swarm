@@ -230,7 +230,7 @@ class NativeWorkflowProvider(GrokCLIProvider):
         material_packet = profile_raw.split("<argus-untrusted-material-json>\n", 1)[1].split("\n</argus-untrusted-material-json>", 1)[0]
         protected_stages = {row["agent_id"] for row in state["agents"] if row.get("phase") in {"Research", "Verify"} and row.get("state") == "done"}
         for sid, raw in snapshot.traces.items():
-            members = {"system": f"{sid}/system_prompt.md"} if sid in protected_stages else {}
+            members = {"system": f"{sid}/system_prompt.txt"} if sid in protected_stages else {}
             try:
                 retained = read_native_export_members(raw, members, self.resource_envelope)
             except (ValueError, OSError, tarfile.TarError) as exc:
