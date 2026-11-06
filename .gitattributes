@@ -3,3 +3,5 @@ catalogs/** -text
 # Schema bytes are pinned by sha256 in scripts/shared_research_contract.py
 # (PINNED_SCHEMA_HASHES). Same rule. Refs #139.
 schemas/** -text
+# This upstream stock script fixture is matched against native exported bytes.
+tests/fixtures/issue173_deep_research.rhai -text whitespace=cr-at-eol

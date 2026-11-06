@@ -655,6 +655,7 @@ class ResearchRequest:
     visibility: Visibility = Visibility.SHARED
     schema_version: str = "research-request.v1.1"
     search_plan: Mapping[str, Any] | None = None
+    native_workflow: Mapping[str, int] | None = None
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> "ResearchRequest":
@@ -679,6 +680,8 @@ class ResearchRequest:
         }
         if self.local_sources:
             value["local_sources"] = list(self.local_sources)
+        if self.native_workflow is not None:
+            value["native_workflow"] = dict(self.native_workflow)
         if self.lots:
             value["lots"] = [dict(row) for row in self.lots]
         if self.tool_policy:

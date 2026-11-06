@@ -72,6 +72,7 @@ ALLOWED_FIELDS = frozenset(
         "visibility",
         "preset",
         "template",
+        "native_workflow",
     }
 )
 
@@ -465,7 +466,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     if schema_version not in ACCEPTED_REQUEST_SCHEMAS:
         raise IntakeError(
             "schema_version must be research-request.v1, research-request.v1.1, "
-            "or research-request.v1.2/v1.3"
+            "or research-request.v1.2/v1.3/v1.4"
         )
 
     try:
@@ -514,6 +515,12 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
                 f"(unbounded): {unbounded}"
             )
 
+    native_workflow = None
+    if "native_workflow" in value:
+        from .native_workflow_options import normalize_native_workflow
+
+        native_workflow = normalize_native_workflow(value["native_workflow"], value)
+
     return ResearchRequest(
         question=_text(value.get("question"), "question"),
         deliverable=_text(value.get("deliverable"), "deliverable", maximum=10_000),
@@ -538,7 +545,9 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
         ),
         mode=mode,
         visibility=visibility,
-        schema_version="research-request.v1.3",
+        schema_version=("research-request.v1.4" if native_workflow is not None
+                        else "research-request.v1.3"),
         preset=preset,
         template=template,
+        native_workflow=native_workflow,
     )
