@@ -2841,9 +2841,14 @@ class GrokCLIProvider:
                     "BLOCKED_PROVIDER_ISOLATION",
                     "live Grok requires a sealed isolation root, auth reference, and sterile cwd",
                 )
+            isolation_root = Path(root_value)
+            if self.team_board_path is not None:
+                # Each TEAM config pins its own board; preserve the shared PANEL home.
+                board_identity = str(self.team_board_path.expanduser().resolve()).encode("utf-8")
+                isolation_root = isolation_root / "team" / hashlib.sha256(board_identity).hexdigest()[:24]
             try:
                 prepared = prepare_isolated_grok(
-                    root=Path(root_value),
+                    root=isolation_root,
                     cwd=self.cwd,
                     executable=self.executable,
                     auth_path=Path(auth_value),

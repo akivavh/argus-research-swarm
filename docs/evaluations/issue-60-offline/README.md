@@ -322,3 +322,20 @@ keeps its experimental scope and delivery limitations. No new framework or
 dependency is introduced by this integration. Complete locked Windows/Linux
 checks and the new registered TEAM/PANEL comparison remain pending; prompt tests
 do not establish actual board reads or coordination effectiveness.
+
+### Per-run homes under one isolation base
+
+Preparing the controlled comparison exposed another TEAM boundary: its sealed
+configuration pins an absolute board path, while the automatic provider reused
+one literal isolation home. A TEAM run after PANEL, or a second TEAM run with a
+different board, therefore attempted to change an immutable config. Two native
+filesystem-preparation regressions reproduce the refusal without launching Grok.
+An earlier fixture used the wrong private helper name; that setup failure is
+retained separately and is not counted as a behavior reproduction.
+
+The provider now derives a deterministic TEAM subhome from the host-owned board
+path inside the configured isolation base. PANEL/BATCHES keep the original base
+home. A different board gets a distinct home; the same board reuses its exact
+config. The existing write-once guard stays enforced. Both new cases and the
+existing prompt/readiness/isolation controls pass (42 cases). The next complete
+platform checks and matched comparison must bind this additional source change.
