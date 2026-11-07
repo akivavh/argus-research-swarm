@@ -1903,6 +1903,7 @@ class ResearchService:
             roster = expanded["roster"]
         parsed = _request(request)
         request_dict = _request_dict(parsed)
+        self._require_native_workflow_candidate(request_dict)
         validated_roster = self._start_roster(
             roster,
             request=request_dict,
@@ -3949,6 +3950,7 @@ class ResearchService:
             return snapshot
 
         provider = None
+        native_live = False
         if self._provider_factory is not None:
             provider = self._provider_factory()
         else:
@@ -3984,7 +3986,16 @@ class ResearchService:
                 provider_workspace = (
                     self.root / "provider-runtime" / "workspaces" / run_id
                 )
-                provider = GrokCLIProvider(
+                provider_class = GrokCLIProvider
+                request_path = run_root / "request.v1.json"
+                sealed_request = json.loads(request_path.read_text(encoding="utf-8")) if request_path.exists() else {}
+                if "native_workflow" in sealed_request:
+                    self._require_native_workflow_candidate(sealed_request)
+                    from .native_workflow_worker import NativeWorkflowProvider
+
+                    provider_class = NativeWorkflowProvider
+                    native_live = True
+                provider = provider_class(
                     cwd=provider_workspace,
                     timeout_seconds=None,
                     artifact_fetcher=HostSourceFetcher(),
@@ -4030,6 +4041,7 @@ class ResearchService:
             profile_selection_sink=profile_selection_sink,
             profile_lookup=profile_lookup,
             campaign_session_reserver=_reserve_session,
+            **({"provider_kind": "grok_workflow_live", "test_mode": False} if native_live else {}),
         )
 
     def _finalize(
@@ -4712,6 +4724,15 @@ class ResearchService:
             # receipts explicitly enumerate every immutable attempt artifact.
             if receipt.get("trace_path") and "trace" not in paths:
                 paths = {**dict(paths), "trace": receipt["trace_path"]}
+            native_proof = receipt.get("native_workflow")
+            native_bundle_sha = native_proof.get("evidence_bundle_sha256") if isinstance(native_proof, Mapping) else None
+            if receipt.get("provider") in {"grok-workflow", "grok-workflow-fixture"}:
+                if (not {"trace", "receipt", "native_evidence"} <= set(paths)
+                    or not isinstance(native_bundle_sha, str)
+                    or re.fullmatch(r"[0-9a-f]{64}", native_bundle_sha) is None):
+                    raise ServiceError("PROVIDER_ARCHIVE_INCOMPLETE", "native workflow receipt omits its retained family proof")
+            elif "native_evidence" in paths:
+                raise ServiceError("PROVIDER_ARCHIVE_INVALID", "native evidence bundle requires a native workflow receipt")
             expected_hashes = {
                 "prompt": receipt.get("prompt_sha256"),
                 "schema": receipt.get("schema_sha256"),
@@ -4720,6 +4741,7 @@ class ResearchService:
                 "stderr": receipt.get("stderr_sha256"),
                 "terminal": receipt.get("terminal_sha256"),
                 "trace": receipt.get("trace_sha256"),
+                "native_evidence": native_bundle_sha,
             }
             media_types = {
                 "prompt": "text/markdown",
@@ -4733,6 +4755,7 @@ class ResearchService:
                 "terminal": "application/json",
                 "trace": "application/gzip",
                 "receipt": "application/json",
+                "native_evidence": "application/gzip",
             }
             required = {
                 "prompt",
@@ -5334,7 +5357,12 @@ class ResearchService:
                 if tool_notice:
                     response["required_tool_notice"] = tool_notice
         if "provider_kind" not in response:
-            self._apply_provider_context(response, self._configured_provider_context())
+            request_path = (catalog or self.catalog).archive(run_id).path / "request.v1.json"
+            try:
+                provider_request = json.loads(request_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                provider_request = {}
+            self._apply_provider_context(response, self._configured_provider_context(provider_request))
         if value.get("input_required") is not None:
             response["input_required"] = value["input_required"]
         if catalog is not None:
@@ -5386,7 +5414,7 @@ class ResearchService:
             root = None
         return intake_context_budget(root)
 
-    def _configured_provider_context(self) -> dict[str, Any]:
+    def _configured_provider_context(self, request: Mapping[str, Any] | None = None) -> dict[str, Any]:
         fixture_configured = bool(os.environ.get("RESEARCH_SWARM_TEST_PROVIDER_FIXTURE"))
         trusted_test_mode = os.environ.get("RESEARCH_SWARM_TEST_MODE") == "1"
         if fixture_configured:
@@ -5406,10 +5434,22 @@ class ResearchService:
                 "status": "READY_CONTROLLED",
             }
         return {
-            "provider_kind": "grok_cli_live",
+            "provider_kind": ("grok_workflow_live" if isinstance(request, Mapping) and "native_workflow" in request
+                              else "grok_cli_live"),
             "test_mode": False,
             "status": "CONFIGURED_NOT_YET_TRACE_VERIFIED",
         }
+
+    def _require_native_workflow_candidate(self, request: Mapping[str, Any]) -> None:
+        if "native_workflow" not in request or self._provider_factory is not None:
+            return
+        if os.environ.get("RESEARCH_SWARM_TEST_PROVIDER_FIXTURE") and os.environ.get("RESEARCH_SWARM_TEST_MODE") == "1":
+            return
+        from .native_workflow_worker import QUALIFIED_NATIVE_BINARY_SHA256
+
+        self._candidate_snapshot()
+        if self._operator_candidate is None or self._operator_candidate.binary_pin.sha256 != QUALIFIED_NATIVE_BINARY_SHA256:
+            raise ServiceError("NATIVE_WORKFLOW_BINARY_UNQUALIFIED", "native_workflow requires the qualified operator candidate before a run can start")
 
     def _candidate_snapshot(self) -> dict[str, Any] | None:
         if not self._candidate_loaded:

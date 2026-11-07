@@ -1,0 +1,9 @@
+The unmodified issue173_deep_research.rhai fixture is from xai-org/grok-build,
+commit c845c64290aaae607c4e2994ac6b82843a30acd8:
+crates/codegen/xai-grok-shell/src/session/workflows/deep_research.rhai
+SHA256: 241c483c83fb88004907e7afb8fcc544a791f293ff9d2cdafb917c919c09d5f5
+
+Copyright 2023-2026 SpaceXAI.
+Licensed under the Apache License, Version 2.0; see issue173_grok.LICENSE.
+This is a format-compatibility fixture, not an alternative workflow or a
+modified native implementation. The live worker uses the binary's stock script.

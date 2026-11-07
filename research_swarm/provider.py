@@ -726,6 +726,7 @@ def _terminate_process_tree(process: subprocess.Popen[str]) -> str:
                 capture_output=True,
                 check=False,
                 timeout=PROCESS_TREE_TERMINATION_TIMEOUT_SECONDS,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             if completed.returncode == 0:
                 return "windows_taskkill_tree"
@@ -1837,6 +1838,7 @@ class ProviderReceipt:
     mcp_readiness: dict[str, Any] | None = None
     mcp_history_audit: dict[str, Any] | None = None
     operator_candidate_sha256: str | None = None
+    native_workflow: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         value = asdict(self)
@@ -1844,7 +1846,7 @@ class ProviderReceipt:
         value["tool_receipts"] = deepcopy(list(self.tool_receipts))
         value["provider_artifact_paths"] = deepcopy(self.provider_artifact_paths)
         value["cli_stop_reasons"] = list(self.cli_stop_reasons)
-        for optional in ("mcp_readiness", "mcp_history_audit", "operator_candidate_sha256"):
+        for optional in ("mcp_readiness", "mcp_history_audit", "operator_candidate_sha256", "native_workflow"):
             if value.get(optional) is None:
                 value.pop(optional, None)
         if value.get("assigned_fetch_audit") is None:

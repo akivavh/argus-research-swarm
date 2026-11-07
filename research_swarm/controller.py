@@ -468,7 +468,13 @@ def _request_mapping(request: Any, *, legacy: bool = False) -> dict[str, Any]:
     elif not legacy:
         payload["search_plan"] = normalize_search_plan()
     if not legacy:
-        payload["schema_version"] = "research-request.v1.3"
+        if "native_workflow" in payload:
+            from .native_workflow_options import normalize_native_workflow
+
+            payload["native_workflow"] = normalize_native_workflow(payload["native_workflow"], payload)
+            payload["schema_version"] = "research-request.v1.4"
+        else:
+            payload["schema_version"] = "research-request.v1.3"
     payload["mode"] = str(payload.get("mode", "AUTO")).upper()
     payload["visibility"] = str(payload.get("visibility", "shared")).casefold()
     payload.setdefault("constraints", [])
