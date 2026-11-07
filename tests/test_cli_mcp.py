@@ -2294,7 +2294,7 @@ def test_mcp_stdio_survives_disconnect_and_reconnects_cross_client(
         )
         timed_service.supervise(timed_start["run_id"])
         timed_terminal = timed_service.get_research(timed_start["run_id"])
-        assert timed_terminal["state"] == "BLOCKED"
+        assert timed_terminal["state"] == "BLOCKED", timed_terminal
         assert timed_terminal["result"]["failed_branches"][0]["code"] == (
             "TEST_PROVIDER_BARRIER_TIMEOUT"
         )

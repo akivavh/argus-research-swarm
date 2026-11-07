@@ -1,0 +1,252 @@
+{
+  "schema_version": "durable-recovery-offline-evidence.v1",
+  "base_commit": "3dd2a897d4414aa1772880549b914365bc6627ed",
+  "code_commit": "f4b7f68378f3ebcb2bf4bae47ec60a9711fff154",
+  "preserved_feature_commits": [
+    "fa56eae",
+    "2e2226061563c7f4175f2950a76940779b1ecf71"
+  ],
+  "source_files_sha256": {
+    "tests/test_cli_mcp.py": "311c9b035c1bf3026a2a79d13fb79976f30561f2f4c96141acbde5bfa1c8f8b2",
+    "tests/test_durable_receipt_adoption.py": "4156ea59352fe3dfbadd31ae7ab163083e54061918b28c60557899d789762608",
+    "research_swarm/controller.py": "9464acc56a5bb9e0b129d75b663daac4b8cab440801deee000aacaf02f4a380b",
+    "research_swarm/provider.py": "854d0a5cf41dcb4e9f3bb591cfe27c0108eccff904948ac15dd1e8a94bd67644"
+  },
+  "resource_envelope": {
+    "red": {
+      "summary": "5 failed, 5 passed",
+      "native_exit_code": 1,
+      "stdout_sha256": "6dc6d73db81cce8af6e9407e9e6a11f6e36c35f75eb3bcf3edb80b606dc1d776"
+    },
+    "green_focused": {
+      "summary": "29 passed in 14.74s",
+      "native_exit_code": 0,
+      "stdout_sha256": "83394defff8b36f5171f3d4a84948f94cd11a20936e02f11832d8e7d4fec1e46"
+    },
+    "boundaries": [
+      "compressed trace bytes",
+      "uncompressed trace bytes",
+      "member count",
+      "member bytes",
+      "artifact bytes"
+    ]
+  },
+  "reconnect": {
+    "ci_failure": {
+      "run_id": 41632694426,
+      "job_id": 125906000052,
+      "head": "f7be139ec61b2b6ad0acb844198c8e99c1435b0c",
+      "summary": "1 failed, 1460 passed, 9 skipped",
+      "failure": "verify_run.valid was false before deliberate tamper; underlying errors absent from original CI log",
+      "cause": "unknown"
+    },
+    "focused_reproduction": {
+      "summary": "1 passed in 9.30s",
+      "before_verify_run": {
+        "run_id": "rs_01M6GPZJMYVXY9RZ1T888B0CFB",
+        "valid": true,
+        "sealed": true,
+        "errors": [],
+        "checked_files": 22,
+        "seal_sha256": "ddbbdf53372c180a0c697db12a2c56b17c585c290a6329a4be3ae4ffdde3c708",
+        "seal_digest_state": "MATCHED"
+      },
+      "after_tamper": {
+        "run_id": "rs_01M6GPZJMYVXY9RZ1T888B0CFB",
+        "valid": false,
+        "sealed": true,
+        "errors": [
+          "sealed file hash mismatch: final/report.md",
+          "sealed file size mismatch: final/report.md"
+        ],
+        "checked_files": 22,
+        "seal_sha256": "ddbbdf53372c180a0c697db12a2c56b17c585c290a6329a4be3ae4ffdde3c708",
+        "seal_digest_state": "MATCHED"
+      },
+      "snapshot_file_count": 24,
+      "snapshot_after_verify_non_atomic": true,
+      "capture_error": null,
+      "snapshot_packet_sha256": "574193a0d7df7486cd08f1f4cfd7a0824ef2b2cca318b537df89bc0459943a92"
+    },
+    "earlier_setup_failure": {
+      "reached_ci_assertion": false,
+      "code": "SPECIALIST_PROFILE_ARCHIVE_FAILED",
+      "exception": "WinError 3 during profile-selection rename under long temporary paths",
+      "scope": "Separate setup failure; only temporary locations changed before focused reproduction."
+    },
+    "assertion_predicates_unchanged": true,
+    "original_assertion_count": 29,
+    "flaky_repair_claimed": false,
+    "required_full_suite": {
+      "phase": "required full-suite execution, not another focused CI reproduction",
+      "before_verify_run": {
+        "run_id": "rs_01M6GTEWDG8RXM00BG2QR3K9F7",
+        "valid": true,
+        "sealed": true,
+        "errors": [],
+        "checked_files": 22,
+        "seal_sha256": "0b5bc483ba873558c840bf473aeae9ff6b7d056aa35a2dc2fa47ba4bca4d04b0",
+        "seal_digest_state": "MATCHED"
+      },
+      "after_tamper": {
+        "run_id": "rs_01M6GTEWDG8RXM00BG2QR3K9F7",
+        "valid": false,
+        "sealed": true,
+        "errors": [
+          "sealed file hash mismatch: final/report.md",
+          "sealed file size mismatch: final/report.md"
+        ],
+        "checked_files": 22,
+        "seal_sha256": "0b5bc483ba873558c840bf473aeae9ff6b7d056aa35a2dc2fa47ba4bca4d04b0",
+        "seal_digest_state": "MATCHED"
+      },
+      "capture_error": null
+    }
+  },
+  "native_replay": {
+    "source_run_id": "rs_01M6ED515M4Y8R2PWK866GMQMX",
+    "attempt_id": "attempt:branch:roster:primary:2",
+    "input_seal_sha256": "a0b5301336b9f6d6b48dc459c8c41ef75b6bb63a591bd663cf6f75825e974a38",
+    "input_inventory_sha256": "8c3e090146a4fd55448d29f27fd3191b0e18fb3ef249da0ed6954db112ef483b",
+    "scope": "Constructed in-memory interruption cut; actual native provider bytes; controller recovery and ledger merge, not a service restart or reseal.",
+    "native_loaded": {
+      "sources": 19,
+      "claims": 16,
+      "artifacts": 18
+    },
+    "input_files_sha256": {
+      "receipt.json": "6950038baefbbfa596a9d670ccf3dc9faf200d0ca6577cbd1a7432c47a1a5ee7",
+      "stdout.json": "e0815d4c90b6a268c0c41475b269c8034826fd0e05a9bb6b76617e2ce635942f",
+      "terminal.json": "f2b94df40aaf23f11e9d9e0b6d1dff01c67ef0ec5b360366e325f4a887991ba7",
+      "trace.tar.gz": "baa0519c3064c175a54d0aba02f202da954eacb254e1d461e7528375467b4803",
+      "session-binding.json": "40e809dacf61074bef34f0f03be2c54fa549bab19fd212d4c14076db1b035916",
+      "prompt.md": "fb08e2673dd4877dbce50737b07aee0d31dcc1919fefe359f691bd18ad7e098f",
+      "schema.json": "9c1adf3653331664916ac7f333828b3fc0ea601f91a7b121dd9dbdf94034bf65",
+      "command.json": "4d4dba69072b15ba9a6ea291d6aa405b0358d5a8475438b08d146f4d06845b48",
+      "preflight.json": "7ce06974e77ae47288a1c2190d2bc76c72b71d99f1fb73c30f159a1442fa7c82",
+      "authorization.json": "12674ca62b314641372373eca7b0d4122c0bbf516cffd5fcf64c1a92d78c3356"
+    },
+    "main": {
+      "state": "BLOCKED",
+      "attempt_status": "AMBIGUOUS",
+      "branch_status": "BLOCKED",
+      "staged": false,
+      "error": {
+        "code": "AMBIGUOUS_PROVIDER_ATTEMPT",
+        "message": "A RUNNING provider attempt lacks a durable structured output; automatic retry is forbidden even when a trace can be reconciled."
+      },
+      "provider_invocations": 0,
+      "offline_reconciliations": 1
+    },
+    "candidate": {
+      "state": "RUNNING",
+      "attempt_status": "COMPLETED",
+      "branch_status": "RUNNING",
+      "staged": true,
+      "error": null,
+      "merged_claims": 16,
+      "evidence": 16,
+      "retrieved_evidence_packets": 16,
+      "eligible_evidence": 0,
+      "retained_artifacts": 18,
+      "tokens_added": 1047022,
+      "usage_counted_once": true,
+      "receipts_not_duplicated": true,
+      "limitation": "Provider-extracted trace text does not restore the historical host HTTP payloads. No adopt-eligible packet is claimed; citation and support checks remain enforced.",
+      "provider_invocations": 0,
+      "offline_reconciliations": 0
+    },
+    "tamper": {
+      "mutation": "one trailing ASCII space in copied stdout, unmodified receipt",
+      "original_stdout_sha256": "e0815d4c90b6a268c0c41475b269c8034826fd0e05a9bb6b76617e2ce635942f",
+      "mutated_stdout_sha256": "d9b656b724c87098dec610078c0db8ff69d65b532fb6a2365ee727cd9647a10c",
+      "rejected": true,
+      "state": "BLOCKED",
+      "attempt_status": "AMBIGUOUS",
+      "provider_invocations": 0
+    },
+    "native_copy_unchanged": true,
+    "originals_unchanged": true
+  },
+  "native_replay_qualification": {
+    "first_archive": "rs_01M27X6037CASBZ006ST40NT6C",
+    "completed_attempts_probed": 5,
+    "accepted": 0,
+    "reason": "Declared retrieved sources not fully backed by trace artifacts, including material/local aliases; rejection retained.",
+    "second_archive_files": 463,
+    "second_archive_sealed_files": 461,
+    "community_probe": {
+      "scope": "Initial community attempt replay, retained before switching to another native attempt in the same intact archive.",
+      "attempt_id": "attempt:branch:roster:community:2",
+      "claims": 27,
+      "evidence": 27,
+      "retrieved_evidence": 25,
+      "retained_artifacts": 25,
+      "eligible_evidence": 0,
+      "initial_stricter_replay_expectation": "Requiring an adopt-eligible packet failed. Subsequent inspection found zero literal claim quotes in extracted trace text; no production code or citation gate was changed.",
+      "diagnostic_sha256": "e4690e85b5734a1d5cd736d11b02edb3d23aac4e88c5428337ae6cf61428da01"
+    }
+  },
+  "limits": [
+    "Controller interruption cut only, not a complete service restart or publication.",
+    "No adopt-eligible native packet recovered from this extracted trace text.",
+    "Original archives and exact sealed copy unchanged.",
+    "No provider invocations, host HTTP fetches, engine identity rewrites, or empty export reconstruction.",
+    "Issue #101 remains open; AGENTS and native hook activation remain outside this change."
+  ],
+  "final_gate": {
+    "head": "f4b7f68378f3ebcb2bf4bae47ec60a9711fff154",
+    "summary": "1482 passed, 12 skipped in 344.45s (0:05:44)",
+    "pytest_native_exit_code": 0,
+    "receipt": {
+      "passed": true,
+      "at": "2026-11-03T13:49:05.776985Z",
+      "collected": 1494
+    },
+    "repeat": 1,
+    "extra_pytest_selection": [],
+    "changed_frozen_files": [],
+    "log_sha256": {
+      "pytest.stdout.log": "e818416d04b409394d866ac82c0919f0e2d536f12604aa1a5af5db5ce0a35d6e",
+      "pytest.stderr.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "execution": "Unmodified scripts.verify_gate.main; original subprocess.run result copied to logs without changing arguments, timeout, result or decision."
+  },
+  "native_replay_validation_history": {
+    "runtime_repair_between_replays": false,
+    "original_positive_oracle": "assert result.claims and result.evidence and eligible",
+    "red_results": [
+      {
+        "case": "community:2, original positive oracle",
+        "native_exit_code": 1,
+        "failure": "AssertionError at original positive oracle; counts not emitted in this first execution."
+      },
+      {
+        "case": "community:2, diagnostic instrumentation added",
+        "native_exit_code": 1,
+        "claims": 27,
+        "evidence_packets": 27,
+        "eligible_packets": 0,
+        "failure": "AssertionError at unchanged positive oracle."
+      },
+      {
+        "case": "primary:2, same archive, original positive oracle",
+        "native_exit_code": 1,
+        "claims": 16,
+        "evidence_packets": 16,
+        "eligible_packets": 0,
+        "failure": "AssertionError at unchanged positive oracle."
+      }
+    ],
+    "revised_scope": {
+      "purpose": "Record recovery and conservative rejection, after the stronger native evidence-preservation expectation failed.",
+      "assertions": [
+        "nonempty claims, retrieved evidence packets and retained artifacts",
+        "eligible packets == 0",
+        "no evidence disposition == adopt"
+      ],
+      "native_exit_code": 0,
+      "interpretation": "The original positive oracle did not pass. This is not red-to-green runtime repair or proof of no lost evidence support. Historical host HTTP bytes were not restored. No production assertions, tests or citation guards were relaxed."
+    }
+  }
+}

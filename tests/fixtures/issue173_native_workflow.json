@@ -1,0 +1,411 @@
+{
+  "fixture_note": "Field-selected retained native attempt05; no wording or verdict edits. Omitted planner/report, objective, host paths, times and unused counters. Session session_id values selected from original native events.jsonl[0]. This fixture is not an authenticated receipt.",
+  "original_journal_sha256": "1ffc77cb7ac241d3ebf38dbca17f5d5dc56feed747f1bc68fffd88fe92380290",
+  "parent_session_id": "01a1a812-57da-7fe0-bd6f-4a301502ed7f",
+  "workflow_id": "wf_01a1a812588e72038d0436085af5fe12",
+  "script_sha256": "241c483c83fb88004907e7afb8fcc544a791f293ff9d2cdafb917c919c09d5f5",
+  "observed_at": "2026-11-04T19:47:38.615368+00:00",
+  "state": {
+    "run_id": "wf_01a1a812588e72038d0436085af5fe12",
+    "revision": 44,
+    "status": "complete",
+    "agents": [
+      {
+        "agent_id": "01a1a812-58a3-7180-9f14-48f40e8a9807",
+        "label": "research-planner",
+        "phase": "Plan",
+        "state": "cancelled",
+        "tokens_used": 0,
+        "duration_ms": 0
+      },
+      {
+        "agent_id": "01a1a812-5b51-7351-a4a3-52cff8785ce8",
+        "label": "research-planner",
+        "phase": "Plan",
+        "state": "done",
+        "tokens_used": 73936,
+        "duration_ms": 35931
+      },
+      {
+        "agent_id": "01a1a812-e7cd-78d3-a52b-97ab0351ce94",
+        "label": "researcher-0",
+        "phase": "Research",
+        "state": "cancelled",
+        "tokens_used": 0,
+        "duration_ms": 0
+      },
+      {
+        "agent_id": "01a1a812-e7da-7653-9435-36a68baa383f",
+        "label": "researcher-1",
+        "phase": "Research",
+        "state": "cancelled",
+        "tokens_used": 0,
+        "duration_ms": 0
+      },
+      {
+        "agent_id": "01a1a813-0876-7870-9f62-7dd5e83dd8cf",
+        "label": "researcher-0",
+        "phase": "Research",
+        "state": "done",
+        "tokens_used": 1841707,
+        "duration_ms": 135066
+      },
+      {
+        "agent_id": "01a1a813-0876-7870-9f62-7ded05089342",
+        "label": "researcher-1",
+        "phase": "Research",
+        "state": "done",
+        "tokens_used": 1060793,
+        "duration_ms": 145805
+      },
+      {
+        "agent_id": "01a1a815-4228-75f3-aea1-c21ed3bdae58",
+        "label": "evidence-verifier-0",
+        "phase": "Verify",
+        "state": "done",
+        "tokens_used": 534323,
+        "duration_ms": 108184
+      },
+      {
+        "agent_id": "01a1a815-4229-7bf2-be3b-124ce849b2b2",
+        "label": "evidence-verifier-1",
+        "phase": "Verify",
+        "state": "done",
+        "tokens_used": 969117,
+        "duration_ms": 172067
+      },
+      {
+        "agent_id": "01a1a817-e278-7fc1-a8f6-895ce4053692",
+        "label": "report-synthesizer",
+        "phase": "Report",
+        "state": "done",
+        "tokens_used": 12485,
+        "duration_ms": 79154
+      }
+    ]
+  },
+  "journal": [
+    {
+      "seq": 1,
+      "kind": "spawn_agent",
+      "req_hash": "ec62d14cf7d0bf3bd74ce54ac59735bf",
+      "result": {
+        "agent_id": "01a1a813-0876-7870-9f62-7dd5e83dd8cf",
+        "success": true,
+        "output": {
+          "claims": [
+            {
+              "claim": "Pinned Grok Build slash execution implements workflow launch, observe, pause, resume, stop, and save on a live session, plus a built-in deep-research launch.",
+              "confidence": "high",
+              "evidence": "slash_commands.rs maps /workflow to WorkflowLaunch or WorkflowManage with ops pause|resume|stop|save or runs, and /deep-research to DeepResearch. slash_exec.rs then calls launch_named_workflow, manage_workflow_run, or workflow_manager.launch for deep-research. manage_workflow_run treats empty/runs as a session run overview and Pause/Stop as WorkflowControl, Resume as same-run relaunch with resume_run_id, and Save as persisting the script.",
+              "source_locator": "https://raw.githubusercontent.com/xai-org/grok-build/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/acp_session_impl/slash_exec.rs",
+              "source_title": "xai-org/grok-build slash_exec.rs @2bdd1d6a",
+              "source_type": "repository"
+            },
+            {
+              "claim": "The native workflow tool accepts exactly one tagged source: name, script, script_path, resume, pause, or stop.",
+              "confidence": "high",
+              "evidence": "WorkflowSource is a six-variant tagged enum. Launch sources are registered name, inline script, or script_path; control sources are Resume{resume_from_run_id}, Pause{run_id}, and Stop{run_id}. Validation rejects args/validate_only on resume/pause/stop and allows agent_budget only on launch or resume. A unit test asserts the schema oneOf length is 6.",
+              "source_locator": "https://raw.githubusercontent.com/xai-org/grok-build/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-tools/src/implementations/grok_build/workflow/mod.rs",
+              "source_title": "xai-org/grok-build workflow tool source enum @2bdd1d6a",
+              "source_type": "repository"
+            },
+            {
+              "claim": "Pause and stop cancel child agents but retain the run journal; resume is same-process only and process-restart interruptions are terminal.",
+              "confidence": "high",
+              "evidence": "The tool schema says pause/stop cancel children and keep the journal so resume can continue; resume continues original immutable source and args; process-restart interruptions are terminal; a budget-limited run resumes only with a higher agent_budget. Tracker is_resumable includes paused, failed, and cancelled statuses, and comments that /workflow stop keeps the journal. Pause applies only to Active; stop is refused once the run is completion-reportable (terminal or BudgetLimited).",
+              "source_locator": "https://raw.githubusercontent.com/xai-org/grok-build/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/workflow/tracker.rs",
+              "source_title": "xai-org/grok-build workflow tracker status and journal rules @2bdd1d6a",
+              "source_type": "repository"
+            },
+            {
+              "claim": "Observe and usage-retention are session-local: /workflow runs lists this session's runs by display name, while agent-budget spend is tracked with a sticky incomplete-usage flag.",
+              "confidence": "high",
+              "evidence": "format_workflow_runs_overview lists this session's runs, orders live before terminal, and withholds run IDs. WorkflowToolOutput.task_id is an alias of run_id and must not be passed to wait_tasks. agent_budget defaults in description to 128 and is capped at 1,024. WorkflowRunState stores agents_used, token_leases, journal_path, and agent_usage_incomplete; unresolved leases on restore are charged and mark usage incomplete.",
+              "source_locator": "https://raw.githubusercontent.com/xai-org/grok-build/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/acp_session_impl/workflow.rs",
+              "source_title": "xai-org/grok-build /workflow runs overview @2bdd1d6a",
+              "source_type": "repository"
+            },
+            {
+              "claim": "The Agent Client Protocol Python SDK implements stock ACP session launch/observe/stop/resume, not Grok workflow source operations.",
+              "confidence": "high",
+              "evidence": "AGENT_METHODS includes session/new, session/load, session/prompt, session/cancel, session/list, session/delete, session/fork, session/resume, and session/close. ClientSideConnection exposes new_session, load_session, prompt, resume_session, close_session, and cancel. spawn_agent_process launches an ACP agent subprocess and closes the connection when the context exits. No workflow name/script/pause/stop source methods exist in that SDK surface.",
+              "source_locator": "https://raw.githubusercontent.com/agentclientprotocol/python-sdk/main/src/acp/meta.py",
+              "source_title": "agentclientprotocol/python-sdk AGENT_METHODS",
+              "source_type": "repository"
+            },
+            {
+              "claim": "In a persistent stock ACP session, Grok workflow pause/resume can continue the same in-process run; ending the agent process, including an SDK-spawned or headless process exit, is a terminal interruption for that resume path.",
+              "confidence": "medium",
+              "evidence": "Workflow resume is documented in the tool schema as same-process only, reusing the original immutable source and args. A persistent ACP client can keep that process alive across session/prompt turns via new_session/prompt/cancel. spawn_agent_process always closes the ACP connection on context exit. The x.ai workflows announcement describes background fan-out with /workflows observation and saved progress, but that page is product copy, not a headless runner.",
+              "source_locator": "https://raw.githubusercontent.com/agentclientprotocol/python-sdk/main/src/acp/stdio.py",
+              "source_title": "python-sdk spawn_agent_process lifecycle",
+              "source_type": "repository"
+            }
+          ],
+          "uncertainties": [
+            "I did not inspect Grok Build's headless runner (grok -p / run_headless) at 2bdd1d6a, so whether headless waits for workflow completion, drains usage, or exits while runs are still active is unverified in runtime source.",
+            "x.ai/news/workflows was inspected as product copy (128/1,024 agent budgets, pause/resume never redo finished work, /workflows live view) and is not treated as proof of headless or ACP runtime behavior.",
+            "Whether Grok Build's ACP agent at this commit implements session/resume versus only session/load, and whether restored sessions can resume previously paused workflow journals after a process restart, was not verified in the ACP session actor."
+          ]
+        },
+        "cancelled": false,
+        "tokens_used": 1841707,
+        "duration_ms": 135066
+      },
+      "at_ms": 1793821327902
+    },
+    {
+      "seq": 2,
+      "kind": "spawn_agent",
+      "req_hash": "f3f7d07d07a6352bc85fa0cf614a6104",
+      "result": {
+        "agent_id": "01a1a813-0876-7870-9f62-7ded05089342",
+        "success": true,
+        "output": {
+          "claims": [
+            {
+              "claim": "The public Argus main tree does not contain docs/proposals/issue-173, so that path’s worker-lifecycle and evidence-retention contract cannot be quoted from GitHub.",
+              "confidence": "high",
+              "evidence": "Opening https://github.com/lbx154/Argus/tree/main/docs/proposals returns GitHub 404: “The main branch of Argus does not contain the path docs/proposals.” The listed docs/ tree includes daemon-lifecycle.md, trace-retention.md, CORE_CONCEPTS.md, and backend-providers.md instead.",
+              "source_locator": "https://github.com/lbx154/Argus/tree/main/docs/proposals",
+              "source_title": "Argus/docs/proposals (missing on main)",
+              "source_type": "repository"
+            },
+            {
+              "claim": "Public Argus documents a client-independent worker lifecycle: an accepted background task is owned by a detached daemon, and an interrupted provider call is not resumed from CPU/RAM or blindly retried.",
+              "confidence": "high",
+              "evidence": "daemon-lifecycle.md states “The server owns work. A browser, TUI or SSH session is a client of that server; disconnecting it must not stop an already accepted background task,” and that POSIX launch “double-forks, creates a new session … and ignores SIGHUP.” It further says “If the execution owner dies, the guard reclaims its temporary provider process tree” and “An interrupted provider call is not resumed from CPU/RAM state or blindly retried as a free call.” CORE_CONCEPTS.md adds that paused/research-incomplete missions are resumable, but “Terminal rows are not resurrected; a new attempt after terminal failure requires fresh mission state.”",
+              "source_locator": "https://github.com/lbx154/Argus/blob/main/docs/daemon-lifecycle.md",
+              "source_title": "Argus: Unattended daemon operation",
+              "source_type": "repository"
+            },
+            {
+              "claim": "Public Argus treats project event logs, backlog, and handoffs as durable evidence authority, with Copilot session traces preserved by default and reclamation only after verified immutable ZIP archives.",
+              "confidence": "high",
+              "evidence": "CORE_CONCEPTS.md: “Durable truth remains in Argus state, not in any model transcript,” mapping storage to backlog.jsonl, events.jsonl, and handoffs/<mission-id>/. trace-retention.md: “Argus preserves Copilot session traces by default”; ARGUS_SKILL_COPILOT_SESSION_RETENTION_DAYS default 0 “Preserve all online sessions”; “ZIP archives are immutable and have no automatic expiry”; “Every archive is read back in full, with ZIP CRC, byte-count and SHA-256 checks, then published before source reclamation.”",
+              "source_locator": "https://github.com/lbx154/Argus/blob/main/docs/trace-retention.md",
+              "source_title": "Argus: Research trace retention",
+              "source_type": "repository"
+            },
+            {
+              "claim": "Native Grok Build workflows satisfy in-process worker control and journaled replay: pause/stop cancel child agents, stop keeps the journal, and resume replays a bounded JSONL journal—but only in the same process.",
+              "confidence": "high",
+              "evidence": "workflow/mod.rs describes Resume as “Resume a same-process paused run… Process-restart interruptions are terminal”; Pause “child agents are cancelled and the run is marked paused”; Stop “child agents are cancelled and the run is marked cancelled (finished). It keeps its journal, so resume can still continue it later.” journal.rs caps journals at MAX_JOURNAL_BYTES = 64 MiB, loads/appends journal.jsonl, and tests that record() then load().replay() returns the stored spawn_agent result. Official docs: workflows “orchestrate a bounded set of subagents in the background” with `/workflow pause|resume|stop`, and `/workflows` “lists active and retained runs, not saved files.”",
+              "source_locator": "https://raw.githubusercontent.com/xai-org/grok-build/main/crates/codegen/xai-grok-tools/src/implementations/grok_build/workflow/mod.rs",
+              "source_title": "Grok Build workflow tool source (WorkflowSource Resume/Pause/Stop)",
+              "source_type": "primary"
+            },
+            {
+              "claim": "Minimum integration gaps versus Argus’s public daemon/evidence contract: Argus’s Grok adapter uses session `--resume`, not the workflow tool, and Grok workflow resume is explicitly terminal across process restarts, unlike Argus’s detached daemon.",
+              "confidence": "high",
+              "evidence": "Argus backend-providers.md: “Argus invokes Grok with its native streaming-messages-json protocol, passes role prompts through a private temporary --prompt-file, records the returned session ID, and resumes later turns with --resume.” Grok workflow Resume schema: “Process-restart interruptions are terminal.” Argus daemon-lifecycle.md requires that client disconnect and launcher exit not stop accepted work, and that owner death reclaim children rather than resume provider CPU state. Grok sessions persist under ~/.grok/sessions/ with updates.jsonl as “the authoritative conversation log that drives /resume,” which is conversation restore, not Argus life_dir events.jsonl/handoff evidence.",
+              "source_locator": "https://github.com/lbx154/Argus/blob/main/docs/backend-providers.md",
+              "source_title": "Argus: Backend providers (Grok Build)",
+              "source_type": "repository"
+            },
+            {
+              "claim": "The pinned public Grok source is xai-org/grok-build commit 2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8 with SOURCE_REV 559751fdcec02d413e4c57c8832ab275e4f44980; documented readiness uses a released grok binary plus credential/version checks, not proof that that source built the binary, and Windows source builds are untested.",
+              "confidence": "high",
+              "evidence": "GitHub repo latest commit is “Synced from monorepo” 2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8; raw SOURCE_REV is 559751fdcec02d413e4c57c8832ab275e4f44980. README: “Windows builds are best-effort and not currently tested from this tree.” AIWG grok-build-qualification.md pins CLI 1.0.38 to that same public commit and SOURCE_REV, stating “neither proves that the released 1.0.38 binary was built from it. Use the official released binary on each host.” Argus doctor: “For Grok, readiness checks the CLI version and verifies that either XAI_API_KEY or a cached grok login credential exists without spending a model turn.”",
+              "source_locator": "https://github.com/xai-org/grok-build",
+              "source_title": "xai-org/grok-build README and SOURCE_REV",
+              "source_type": "primary"
+            }
+          ],
+          "uncertainties": [
+            "The specific worker-lifecycle and evidence-retention contract in docs/proposals/issue-173 could not be read: that path is absent from public lbx154/Argus main and from xai-org/grok-build, and this investigation was limited to public web fetch (no local workspace files).",
+            "Any unpublished local readiness candidate (a private grok-build tree, overlay, or Argus proposal mapping) was not inspected, so differences beyond the public pin 2bdd1d6a / SOURCE_REV 559751fd and the released-binary doctor check cannot be verified.",
+            "Whether Argus issue-173 additionally requires durable workflow-journal evidence, Reviewer-gated admission, or cross-restart workflow resume is unknown without that proposal file."
+          ]
+        },
+        "cancelled": false,
+        "tokens_used": 1060793,
+        "duration_ms": 145805
+      },
+      "at_ms": 1793821327904
+    },
+    {
+      "seq": 3,
+      "kind": "spawn_agent",
+      "req_hash": "0fc58f15d7aa1d6ee7d84f5e98a8f64b",
+      "result": {
+        "agent_id": "01a1a815-4228-75f3-aea1-c21ed3bdae58",
+        "success": true,
+        "output": {
+          "verdicts": [
+            {
+              "claim_id": "claim-0",
+              "supported": true,
+              "reason": "Pinned grok-build 2bdd1d6a maps /workflow to launch or manage (runs/pause/resume/stop/save) and /deep-research to a built-in launch; slash_exec then calls launch_named_workflow, manage_workflow_run, or workflow_manager.launch.",
+              "evidence": "slash_commands.rs: /workflow resolve yields WorkflowManage {ops pause|resume|stop|save or runs} or WorkflowLaunch; /deep-research -> DeepResearch. slash_exec.rs DeepResearch uses workflow_manager.launch; WorkflowManage/Launch call manage_workflow_run and launch_named_workflow. workflow.rs: empty/runs = session overview; Pause/Stop = WorkflowControl; Resume relaunches with resume_run_id; Save writes the script via save_project_workflow.",
+              "source_title": "xai-org/grok-build slash_commands.rs, slash_exec.rs, workflow.rs @2bdd1d6a",
+              "source_locator": "https://raw.githubusercontent.com/xai-org/grok-build/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/acp_session_impl/slash_exec.rs"
+            },
+            {
+              "claim_id": "claim-2",
+              "supported": true,
+              "reason": "The workflow tool schema and tracker at the same pin both say pause/stop cancel children and keep the journal; resume is same-process; process-restart Interrupted is terminal.",
+              "evidence": "workflow/mod.rs Resume: 'Resume a same-process paused run... Process-restart interruptions are terminal.' Pause/Stop: child agents cancelled; journal kept so resume can continue. tracker.rs is_resumable = paused || Failed || Cancelled, with comment that /workflow stop keeps the journal; Interrupted is terminal and not resumable. Pause accepts only Active; Stop is refused once is_completion_reportable (terminal or BudgetLimited). Budget-limited resume requires a higher agent_budget.",
+              "source_title": "xai-org/grok-build workflow tool schema and tracker.rs @2bdd1d6a",
+              "source_locator": "https://raw.githubusercontent.com/xai-org/grok-build/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/workflow/tracker.rs"
+            },
+            {
+              "claim_id": "claim-4",
+              "supported": true,
+              "reason": "The ACP Python SDK surface is stock session methods only; meta.py has no workflow name/script/pause/stop sources.",
+              "evidence": "AGENT_METHODS includes session/new, session/load, session/prompt, session/cancel, session/list, session/delete, session/fork, session/resume, session/close and no workflow methods. ClientSideConnection exposes new_session, load_session, prompt, resume_session, close_session, and cancel. spawn_agent_process launches an ACP agent subprocess and closes the connection on context exit.",
+              "source_title": "agentclientprotocol/python-sdk AGENT_METHODS and ClientSideConnection",
+              "source_locator": "https://raw.githubusercontent.com/agentclientprotocol/python-sdk/main/src/acp/meta.py"
+            },
+            {
+              "claim_id": "claim-6",
+              "supported": true,
+              "reason": "GitHub 404s both docs/proposals and docs/proposals/issue-173 on Argus main, so that path cannot be quoted from GitHub.",
+              "evidence": "https://github.com/lbx154/Argus/tree/main/docs/proposals returns 404: 'The main branch of Argus does not contain the path docs/proposals.' issue-173 likewise 404s. The listed docs/ tree includes daemon-lifecycle.md, trace-retention.md, CORE_CONCEPTS.md, and backend-providers.md.",
+              "source_title": "Argus/docs/proposals (missing on main)",
+              "source_locator": "https://github.com/lbx154/Argus/tree/main/docs/proposals"
+            },
+            {
+              "claim_id": "claim-8",
+              "supported": true,
+              "reason": "CORE_CONCEPTS.md and trace-retention.md on Argus main state the durable evidence surfaces and default Copilot-trace retention with verified ZIP reclamation.",
+              "evidence": "CORE_CONCEPTS.md: 'Durable truth remains in Argus state, not in any model transcript'; event log, backlog, and handoff files remain durable authority; storage maps to backlog.jsonl, events.jsonl, and handoffs/<mission-id>/. trace-retention.md: 'Argus preserves Copilot session traces by default'; ARGUS_SKILL_COPILOT_SESSION_RETENTION_DAYS default 0 'Preserve all online sessions'; 'ZIP archives are immutable and have no automatic expiry'; 'Every archive is read back in full, with ZIP CRC, byte-count and SHA-256 checks, then published before source reclamation.'",
+              "source_title": "Argus CORE_CONCEPTS.md and trace-retention.md",
+              "source_locator": "https://github.com/lbx154/Argus/blob/main/docs/trace-retention.md"
+            },
+            {
+              "claim_id": "claim-10",
+              "supported": true,
+              "reason": "Public Argus Grok integration is CLI --resume, not the workflow tool; Grok workflow resume is same-process/terminal on restart, while Argus's daemon detaches from clients.",
+              "evidence": "backend-providers.md: Argus invokes Grok with streaming-messages-json, a private --prompt-file, records the session ID, and resumes later turns with --resume; no workflow tool is documented. Grok Resume schema: 'Process-restart interruptions are terminal.' daemon-lifecycle.md: client disconnect must not stop accepted work; if the execution owner dies, the guard reclaims children and an interrupted provider call is not resumed from CPU/RAM state. Grok 17-sessions.md: sessions live under ~/.grok/sessions/; updates.jsonl 'is the authoritative conversation log that drives /resume'.",
+              "source_title": "Argus backend-providers.md and daemon-lifecycle.md; Grok workflow schema and sessions guide",
+              "source_locator": "https://github.com/lbx154/Argus/blob/main/docs/backend-providers.md"
+            }
+          ]
+        },
+        "cancelled": false,
+        "tokens_used": 534323,
+        "duration_ms": 108184
+      },
+      "at_ms": 1793821500013
+    },
+    {
+      "seq": 4,
+      "kind": "spawn_agent",
+      "req_hash": "2dc66f5f3b1d0de091d691a679f46ed8",
+      "result": {
+        "agent_id": "01a1a815-4229-7bf2-be3b-124ce849b2b2",
+        "success": true,
+        "output": {
+          "verdicts": [
+            {
+              "claim_id": "claim-1",
+              "supported": true,
+              "reason": "WorkflowSource is a six-variant serde tagged enum (name, script, script_path, resume, pause, stop). WorkflowToolInput requires exactly one source; a unit test asserts the generated schema oneOf length is 6; validation rejects args/validate_only on resume/pause/stop and allows agent_budget only on launch or resume.",
+              "evidence": "pub enum WorkflowSource { Name { name }, Script { script }, ScriptPath { script_path }, Resume { resume_from_run_id }, Pause { run_id }, Stop { run_id } } with #[serde(tag = \"type\")]. Description: \"Exactly one workflow source.\" Test model_schema_requires_one_tagged_source asserts source.oneOf.len() == 6. validate() errors: args/validate_only cannot be used when resuming, pausing, or stopping; agent_budget only applies to a launch or resume.",
+              "source_title": "xai-org/grok-build WorkflowSource and schema test @2bdd1d6a",
+              "source_locator": "https://raw.githubusercontent.com/xai-org/grok-build/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-tools/src/implementations/grok_build/workflow/mod.rs"
+            },
+            {
+              "claim_id": "claim-3",
+              "supported": true,
+              "reason": "/workflow runs formats this session's runs by display name, live before terminal, without run IDs. Agent-budget spend lives on session WorkflowRunState (agents_used, token_leases, journal_path, agent_usage_incomplete); unresolved leases on restore are charged and the incomplete flag is sticky.",
+              "evidence": "format_workflow_runs_overview comment: \"Runs are keyed by display name only; run ids stay internal.\" Empty copy: \"No workflow runs in this session yet.\" Sort puts live runs before terminal. Test overview_orders_active_first_then_recency_without_run_ids. WorkflowRunState stores agents_used, token_leases, agent_usage_incomplete, journal_path. from_snapshot charges unresolved leases and sets agent_usage_incomplete; incomplete_accounting_remains_sticky_across_reservations. agent_budget schema default 128, max 1,024.",
+              "source_title": "xai-org/grok-build /workflow runs overview and WorkflowRunState @2bdd1d6a",
+              "source_locator": "https://raw.githubusercontent.com/xai-org/grok-build/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/acp_session_impl/workflow.rs"
+            },
+            {
+              "claim_id": "claim-5",
+              "supported": true,
+              "reason": "Grok Resume is documented as same-process only, with process-restart interruptions terminal. Stock ACP keeps that agent process across session/new, session/prompt, and session/cancel until the process exits. SDK spawn_agent_process/spawn_stdio_transport close the connection and then terminate/kill the subprocess; official headless examples kill the process. The x.ai workflows page is product copy, not a headless resume runner.",
+              "evidence": "Resume schemars: \"Resume a same-process paused run... Process-restart interruptions are terminal.\" ACP session-close RFD: a session remains active until the ACP process is terminated; session/new, session/prompt, session/cancel operate on that live process. spawn_agent_process finally awaits conn.close(); spawn_stdio_transport then closes stdin, waits, terminate(), then kill(). docs.x.ai headless example finally proc.kill(). x.ai/news/workflows describes background fan-out and /workflows observation, not a process-restart resume path.",
+              "source_title": "ACP python-sdk spawn_agent_process plus Grok same-process Resume",
+              "source_locator": "https://raw.githubusercontent.com/agentclientprotocol/python-sdk/main/src/acp/stdio.py"
+            },
+            {
+              "claim_id": "claim-7",
+              "supported": true,
+              "reason": "Argus daemon-lifecycle.md states the server owns accepted background work independently of clients, POSIX launch detaches, and interrupted provider calls are not resumed from CPU/RAM or blindly retried. CORE_CONCEPTS.md adds that paused/research-incomplete missions are resumable while terminal rows are not resurrected.",
+              "evidence": "\"The server owns work. A browser, TUI or SSH session is a client of that server; disconnecting it must not stop an already accepted background task.\" POSIX launcher \"double-forks, creates a new session ... and ignores SIGHUP.\" \"If the execution owner dies, the guard reclaims its temporary provider process tree\" and \"An interrupted provider call is not resumed from CPU/RAM state or blindly retried as a free call.\" CORE_CONCEPTS.md: paused and research-incomplete statuses are resumable; \"Terminal rows are not resurrected; a new attempt after terminal failure requires fresh mission state.\"",
+              "source_title": "Argus: Unattended daemon operation and Core Concepts",
+              "source_locator": "https://raw.githubusercontent.com/lbx154/Argus/main/docs/daemon-lifecycle.md"
+            },
+            {
+              "claim_id": "claim-9",
+              "supported": true,
+              "reason": "Pause and stop cancel child agents; stop keeps the journal so same-process resume can continue; journals are bounded JSONL with a 64 MiB cap and a record/load/replay round-trip test. Official docs describe /workflow pause|resume|stop and /workflows listing active and retained runs, not saved files.",
+              "evidence": "Pause: \"Its child agents are cancelled and the run is marked paused.\" Stop: \"Its child agents are cancelled and the run is marked cancelled (finished). It keeps its journal, so resume can still continue it later.\" Resume: same-process; \"Process-restart interruptions are terminal.\" journal.rs MAX_JOURNAL_BYTES = 64 * 1024 * 1024; load/append journal.jsonl; record_and_replay_roundtrip records spawn_agent then load().replay() returns the stored result. docs.x.ai: workflows \"orchestrate a bounded set of subagents in the background\" with /workflow pause|resume|stop; \"/workflows is the live run dashboard... it lists active and retained runs, not saved files.\"",
+              "source_title": "Grok Build workflow tool Resume/Pause/Stop and journal.rs",
+              "source_locator": "https://raw.githubusercontent.com/xai-org/grok-build/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-tools/src/implementations/grok_build/workflow/mod.rs"
+            },
+            {
+              "claim_id": "claim-11",
+              "supported": true,
+              "reason": "Public grok-build main is commit 2bdd1d6a with SOURCE_REV 559751fd. AIWG pins CLI 1.0.38 to that tree and says it does not prove the released binary was built from it. README marks Windows source builds untested. Argus doctor checks Grok CLI version plus XAI_API_KEY or a cached grok login without a model turn.",
+              "evidence": "GitHub API main SHA 2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8, message \"Synced from monorepo\". SOURCE_REV file is 559751fdcec02d413e4c57c8832ab275e4f44980. README: \"Windows builds are best-effort and not currently tested from this tree.\" AIWG grok-build-qualification.md pins 1.0.38 to that commit and SOURCE_REV and states \"neither proves that the released 1.0.38 binary was built from it. Use the official released binary on each host.\" Argus backend-providers.md: \"For Grok, readiness checks the CLI version and verifies that either XAI_API_KEY or a cached grok login credential exists without spending a model turn.\"",
+              "source_title": "xai-org/grok-build README/SOURCE_REV, AIWG qualification, Argus doctor",
+              "source_locator": "https://github.com/xai-org/grok-build"
+            }
+          ]
+        },
+        "cancelled": false,
+        "tokens_used": 969117,
+        "duration_ms": 172067
+      },
+      "at_ms": 1793821500014
+    }
+  ],
+  "session_documents": {
+    "01a1a812-57da-7fe0-bd6f-4a301502ed7f": [
+      {
+        "session_id": "01a1a812-57da-7fe0-bd6f-4a301502ed7f"
+      }
+    ],
+    "01a1a812-58a3-7180-9f14-48f40e8a9807": [
+      {
+        "session_id": "01a1a812-58a3-7180-9f14-48f40e8a9807"
+      }
+    ],
+    "01a1a812-5b51-7351-a4a3-52cff8785ce8": [
+      {
+        "session_id": "01a1a812-5b51-7351-a4a3-52cff8785ce8"
+      }
+    ],
+    "01a1a812-e7cd-78d3-a52b-97ab0351ce94": [
+      {
+        "session_id": "01a1a812-e7cd-78d3-a52b-97ab0351ce94"
+      }
+    ],
+    "01a1a812-e7da-7653-9435-36a68baa383f": [
+      {
+        "session_id": "01a1a812-e7da-7653-9435-36a68baa383f"
+      }
+    ],
+    "01a1a813-0876-7870-9f62-7dd5e83dd8cf": [
+      {
+        "session_id": "01a1a813-0876-7870-9f62-7dd5e83dd8cf"
+      }
+    ],
+    "01a1a813-0876-7870-9f62-7ded05089342": [
+      {
+        "session_id": "01a1a813-0876-7870-9f62-7ded05089342"
+      }
+    ],
+    "01a1a815-4228-75f3-aea1-c21ed3bdae58": [
+      {
+        "session_id": "01a1a815-4228-75f3-aea1-c21ed3bdae58"
+      }
+    ],
+    "01a1a815-4229-7bf2-be3b-124ce849b2b2": [
+      {
+        "session_id": "01a1a815-4229-7bf2-be3b-124ce849b2b2"
+      }
+    ],
+    "01a1a817-e278-7fc1-a8f6-895ce4053692": [
+      {
+        "session_id": "01a1a817-e278-7fc1-a8f6-895ce4053692"
+      }
+    ]
+  }
+}

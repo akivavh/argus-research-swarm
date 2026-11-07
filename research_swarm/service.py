@@ -5725,6 +5725,7 @@ class ResearchService:
         allowed = {
             "PATH",
             "PYTHONPATH",
+            "RUST_LOG",
             "RESEARCH_SWARM_ROOT",
             "RESEARCH_SWARM_OWNER_ID",
             "RESEARCH_SWARM_CLIENT_ID",

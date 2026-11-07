@@ -23,7 +23,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Protocol, runtime_checkable
@@ -1853,6 +1853,400 @@ class ProviderReceipt:
             value["assigned_fetch_audit"] = deepcopy(value["assigned_fetch_audit"])
         return value
 
+    @classmethod
+    def from_mapping(cls, payload: Mapping[str, Any]) -> "ProviderReceipt":
+        if not isinstance(payload, Mapping):
+            raise TypeError("provider receipt must be an object")
+        allowed = {item.name for item in fields(cls)}
+        data: dict[str, Any] = {
+            key: value for key, value in payload.items() if key in allowed
+        }
+        names = data.get("tool_names")
+        if names is not None:
+            if not isinstance(names, (list, tuple)):
+                raise TypeError("tool_names must be a sequence")
+            data["tool_names"] = tuple(str(item) for item in names)
+        receipts = data.get("tool_receipts")
+        if receipts is not None:
+            if not isinstance(receipts, (list, tuple)):
+                raise TypeError("tool_receipts must be a sequence")
+            parsed = tuple(
+                dict(item) for item in receipts if isinstance(item, Mapping)
+            )
+            if len(parsed) != len(receipts):
+                raise TypeError("tool_receipts must be objects")
+            data["tool_receipts"] = parsed
+        stops = data.get("cli_stop_reasons")
+        if stops is not None:
+            if not isinstance(stops, (list, tuple)):
+                raise TypeError("cli_stop_reasons must be a sequence")
+            data["cli_stop_reasons"] = tuple(str(item) for item in stops)
+        paths = data.get("provider_artifact_paths")
+        if paths is None:
+            data["provider_artifact_paths"] = {}
+        elif isinstance(paths, Mapping):
+            data["provider_artifact_paths"] = {
+                str(key): str(value) for key, value in paths.items()
+            }
+        else:
+            raise TypeError("provider_artifact_paths must be an object")
+        return cls(**data)
+
+
+_SHA256_HEX = re.compile(r"^[a-f0-9]{64}$")
+_ZERO_SHA256 = "0" * 64
+
+
+def _is_hex_sha256(value: Any) -> bool:
+    return isinstance(value, str) and _SHA256_HEX.fullmatch(value) is not None
+
+
+def _file_inside_archive(path: Path, archive_root: Path) -> Path | None:
+    try:
+        resolved = path.resolve()
+        resolved.relative_to(archive_root)
+    except (OSError, ValueError):
+        return None
+    if not resolved.is_file():
+        return None
+    return resolved
+
+
+def _bytes_inside_archive(path: Path, archive_root: Path) -> bytes | None:
+    """One read of an archive file. Same-bytes pattern as ``read_inventoried_bytes``."""
+
+    inside = _file_inside_archive(path, archive_root)
+    if inside is None:
+        return None
+    try:
+        return inside.read_bytes()
+    except OSError:
+        return None
+
+
+def _require_claimed_hash(raw: bytes, claimed: Any) -> bool:
+    return (
+        _is_hex_sha256(claimed)
+        and claimed != _ZERO_SHA256
+        and _sha256_bytes(raw) == claimed
+    )
+
+
+def _object_from_bytes(raw: bytes) -> dict[str, Any] | None:
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _allowed_tools_for_contract(tool_contract: str) -> frozenset[str]:
+    if tool_contract == TOOL_CONTRACT_WEB:
+        return WEB_TOOLS
+    if tool_contract == TOOL_CONTRACT_ASSIGNED:
+        return ASSIGNED_TOOLS
+    return frozenset()
+
+
+def _journal_retained_artifacts(
+    root: Path, receipt: ProviderReceipt, artifacts: tuple[ProviderArtifact, ...],
+    envelope: ResourceEnvelope,
+) -> tuple[ProviderArtifact, ...]:
+    """Prefer the exact host capture already certified by the run journal.
+
+    Native exports may contain a preview while the interrupted stage already
+    wrote a complete HTTP response. Bind both host events to the same native
+    call before reading retained files. Never fetch or overwrite anything.
+    """
+    from pathlib import PurePosixPath
+    from .archive import RunArchive
+    from .retention import RetainedArtifact
+
+    journal_raw = _bytes_inside_archive(root / "runtime/events.v1.jsonl", root)
+    if journal_raw is None:
+        return artifacts
+
+    def invalid() -> None:
+        raise ProviderError("DURABLE_ARTIFACT_UNVERIFIED", "retained artifact journal proof is invalid")
+
+    archive = RunArchive.from_run_dir(root)
+    if archive.verify_event_chain(raw_bytes=journal_raw):
+        invalid()
+    events = [json.loads(line) for line in journal_raw.splitlines() if line.strip()]
+    calls = [event for event in events if event.get("event_type") == "tool_called"]
+    native_by_id = {artifact.source_id: artifact for artifact in artifacts}
+    recovered: dict[str, ProviderArtifact] = {}
+
+    def retained_bytes(relative: str, digest: str, count: int, directory: str) -> bytes:
+        if (not isinstance(relative, str) or "\x00" in relative
+            or not isinstance(count, int) or isinstance(count, bool) or count < 0):
+            invalid()
+        path = PurePosixPath(relative.replace("\\", "/"))
+        if path.is_absolute() or ".." in path.parts or path.parts[:2] != ("sources", directory):
+            invalid()
+        inside = _file_inside_archive(root.joinpath(*path.parts), root)
+        if inside is None or inside.stat().st_size != count:
+            invalid()
+        raw = _bytes_inside_archive(inside, root)
+        if raw is None or len(raw) != count or not _require_claimed_hash(raw, digest):
+            invalid()
+        return raw
+
+    for event in events:
+        payload = event.get("payload", {})
+        if (event.get("event_type") != "source_retrieved"
+            or not isinstance(payload, Mapping) or payload.get("attempt_id") != receipt.attempt_id):
+            continue
+        metadata = payload.get("artifact")
+        if not isinstance(metadata, Mapping):
+            invalid()
+        if metadata.get("tool_name") != "WebFetch":
+            continue
+        # Older captures without call correlation retain the legacy trace path.
+        if metadata.get("tool_call_id") is None and metadata.get("tool_result_sha256") is None:
+            continue
+        retained = RetainedArtifact(**dict(metadata))
+        if (retained.trace_verified is not True or type(retained.raw_http_response_verified) is not bool
+            or not isinstance(retained.media_type, str) or not retained.media_type
+            or payload.get("source_id") != retained.source_id
+            or not isinstance(retained.raw_byte_count, int) or isinstance(retained.raw_byte_count, bool)
+            or not 0 <= retained.raw_byte_count <= envelope.max_artifact_bytes):
+            invalid()
+        matches = []
+        for called in calls:
+            proof = called.get("payload", {})
+            if (not isinstance(proof, Mapping) or called["sequence"] >= event["sequence"]
+                or proof.get("attempt_id") != receipt.attempt_id
+                or proof.get("session_id") != receipt.session_id
+                or proof.get("trace_sha256") != receipt.trace_sha256
+                or proof.get("call_id") != retained.tool_call_id
+                or proof.get("result_sha256") != retained.tool_result_sha256
+                or proof.get("artifact_sha256") != retained.raw_sha256
+                or proof.get("artifact_payload_kind") != retained.payload_kind
+                or proof.get("raw_http_response_verified") is not retained.raw_http_response_verified):
+                continue
+            native = native_by_id.get(str(proof.get("artifact_source_id")))
+            if (native is None or native.tool_call_id != retained.tool_call_id
+                or native.tool_result_sha256 != retained.tool_result_sha256
+                or native.tool_name != retained.tool_name
+                or native.url != (retained.original_url or retained.url)):
+                continue
+            if not any(all(proof.get(key) == tool.get(key) for key in (
+                "call_id", "arguments_sha256", "result_sha256", "tool_name"
+            )) for tool in receipt.tool_receipts):
+                continue
+            matches.append(native)
+        if len(matches) != 1:
+            invalid()
+        native = matches[0]
+        raw = retained_bytes(retained.raw_path, retained.raw_sha256, retained.raw_byte_count, "raw")
+        retained_bytes(retained.canonical_path, retained.canonical_sha256, retained.canonical_byte_count, "canonical")
+        restored = ProviderArtifact(
+            source_id=native.source_id, url=retained.url, media_type=retained.media_type,
+            raw_bytes=raw, tool_name=retained.tool_name, trace_verified=True,
+            final_url=retained.final_url, payload_kind=retained.payload_kind,
+            raw_http_response_verified=retained.raw_http_response_verified,
+            tool_call_id=retained.tool_call_id, tool_result_sha256=retained.tool_result_sha256,
+        )
+        if native.source_id in recovered and recovered[native.source_id].metadata() != restored.metadata():
+            invalid()
+        recovered[native.source_id] = restored
+    return tuple(recovered.get(artifact.source_id, artifact) for artifact in artifacts)
+
+
+def load_durable_completed_attempt(
+    *,
+    archive_root: Path,
+    run_id: str,
+    attempt_id: str,
+    session_id: str,
+    resource_envelope: ResourceEnvelope | None = None,
+) -> ProviderResult | None:
+    """Adopt a completed provider attempt from archive bytes only.
+
+    Proofs: identity (run/attempt/session), archive scope, model, invocation
+    hashes, stdout/terminal format and digests, original tool contract, and
+    ``end_turn``. Each file is read once; hash and parse use those same bytes
+    (PR142 same-bytes pattern). Retrieved sources require trace artifacts from
+    ``_artifacts_from_trace``. A matching hash-chained host journal can replace
+    a native preview with its already retained full response. Missing or
+    mismatched evidence returns None;
+    this function never invokes the provider. Absolute
+    ``provider_artifact_paths`` are ignored so a copied archive cannot read
+    files outside itself.
+    """
+
+    envelope = resource_envelope or ResourceEnvelope()
+    try:
+        root = archive_root.resolve()
+    except OSError:
+        return None
+    slug = physical_attempt_slug(attempt_id)
+    provider_dir = root / "provider" / slug
+    try:
+        resolved_dir = provider_dir.resolve()
+        resolved_dir.relative_to(root)
+    except (OSError, ValueError):
+        return None
+    if resolved_dir.name != slug or not resolved_dir.is_dir():
+        return None
+    receipt_raw = _bytes_inside_archive(resolved_dir / "receipt.json", root)
+    stdout_raw = _bytes_inside_archive(resolved_dir / "stdout.json", root)
+    terminal_raw = _bytes_inside_archive(resolved_dir / "terminal.json", root)
+    binding_raw = _bytes_inside_archive(resolved_dir / "session-binding.json", root)
+    prompt_raw = _bytes_inside_archive(resolved_dir / "prompt.md", root)
+    schema_raw = _bytes_inside_archive(resolved_dir / "schema.json", root)
+    command_raw = _bytes_inside_archive(resolved_dir / "command.json", root)
+    if None in {
+        receipt_raw,
+        stdout_raw,
+        terminal_raw,
+        binding_raw,
+        prompt_raw,
+        schema_raw,
+        command_raw,
+    }:
+        return None
+    assert receipt_raw is not None
+    assert stdout_raw is not None
+    assert terminal_raw is not None
+    assert binding_raw is not None
+    assert prompt_raw is not None
+    assert schema_raw is not None
+    assert command_raw is not None
+    raw_receipt = _object_from_bytes(receipt_raw)
+    binding = _object_from_bytes(binding_raw)
+    if raw_receipt is None or binding is None:
+        return None
+    if (
+        binding.get("run_id") != run_id
+        or binding.get("attempt_id") != attempt_id
+        or binding.get("session_id") != session_id
+    ):
+        return None
+    try:
+        receipt = ProviderReceipt.from_mapping(raw_receipt)
+    except (TypeError, ValueError, ProviderError):
+        return None
+    if (
+        receipt.session_id != session_id
+        or receipt.attempt_id != attempt_id
+        or receipt.requested_model != REQUESTED_MODEL
+        or receipt.resolved_model != REQUESTED_MODEL
+        or receipt.tool_contract not in TOOL_CONTRACTS
+    ):
+        return None
+    if receipt.physical_attempt_slug not in {None, slug}:
+        return None
+    if "end_turn" not in receipt.cli_stop_reasons:
+        return None
+    if receipt.exit_code != 0:
+        return None
+    if set(receipt.tool_names) - _allowed_tools_for_contract(receipt.tool_contract):
+        return None
+    if receipt.tool_contract == TOOL_CONTRACT_NONE and receipt.tool_receipts:
+        return None
+    hashed = {
+        "prompt_sha256": prompt_raw,
+        "schema_sha256": schema_raw,
+        "command_sha256": command_raw,
+        "stdout_sha256": stdout_raw,
+        "terminal_sha256": terminal_raw,
+    }
+    if receipt.stderr_sha256:
+        stderr_raw = _bytes_inside_archive(resolved_dir / "stderr.txt", root)
+        if stderr_raw is None:
+            return None
+        hashed["stderr_sha256"] = stderr_raw
+    for field_name, raw in hashed.items():
+        if not _require_claimed_hash(raw, getattr(receipt, field_name)):
+            return None
+    terminal = _object_from_bytes(terminal_raw)
+    if terminal is None:
+        return None
+    if terminal.get("state") != "completed" or terminal.get("exit_code") != 0:
+        return None
+    if terminal.get("stdout_sha256") not in {None, receipt.stdout_sha256}:
+        return None
+    if terminal.get("stderr_sha256") not in {None, receipt.stderr_sha256}:
+        return None
+    if terminal.get("trace_sha256") not in {None, receipt.trace_sha256}:
+        return None
+    trace_raw: bytes | None = None
+    if receipt.provider == "grok-cli":
+        preflight_raw = _bytes_inside_archive(resolved_dir / "preflight.json", root)
+        if preflight_raw is None:
+            return None
+        preflight_document = _object_from_bytes(preflight_raw)
+        if preflight_document is None:
+            return None
+        try:
+            verify_grok_provider_preflight_receipt(preflight_document)
+        except ProviderError:
+            return None
+        if (
+            preflight_document.get("sha256") != receipt.preflight_sha256
+            or not _is_hex_sha256(receipt.preflight_sha256)
+            or receipt.preflight_sha256 == _ZERO_SHA256
+        ):
+            return None
+        trace_raw = _bytes_inside_archive(resolved_dir / "trace.tar.gz", root)
+        if trace_raw is None or not _require_claimed_hash(trace_raw, receipt.trace_sha256):
+            return None
+        authorization_raw = _bytes_inside_archive(
+            resolved_dir / "authorization.json", root
+        )
+        if authorization_raw is None:
+            return None
+        authorization = _object_from_bytes(authorization_raw)
+        if authorization is None:
+            return None
+        if authorization.get("session_id") not in {None, session_id}:
+            return None
+        if authorization.get("attempt_id") not in {None, attempt_id}:
+            return None
+        if authorization.get("run_id") not in {None, run_id}:
+            return None
+        if authorization.get("requested_model") not in {None, REQUESTED_MODEL}:
+            return None
+        if authorization.get("tool_contract") not in {None, receipt.tool_contract}:
+            return None
+    elif receipt.trace_sha256 and receipt.trace_sha256 != _ZERO_SHA256:
+        existing_trace = _bytes_inside_archive(resolved_dir / "trace.tar.gz", root)
+        if existing_trace is not None:
+            if not _require_claimed_hash(existing_trace, receipt.trace_sha256):
+                return None
+            trace_raw = existing_trace
+    try:
+        stdout_text = stdout_raw.decode("utf-8")
+        output = WorkerOutput.from_mapping(_parse_worker_output(stdout_text))
+    except (UnicodeDecodeError, ProviderError):
+        return None
+    artifacts: tuple[ProviderArtifact, ...] = ()
+    if trace_raw is not None:
+        try:
+            documents = _read_trace_documents(trace_raw, envelope=envelope)
+            artifacts = tuple(
+                _artifacts_from_trace(
+                    documents,
+                    output,
+                    tool_receipts=receipt.tool_receipts or None,
+                    max_artifact_bytes=envelope.max_artifact_bytes,
+                )
+            )
+            artifacts = _journal_retained_artifacts(root, receipt, artifacts, envelope)
+        except (ProviderError, OSError, ValueError, TypeError, KeyError):
+            return None
+    retrieved = [
+        str(source["source_id"])
+        for source in output.sources
+        if source.get("access_state") == "retrieved" and source.get("source_id")
+    ]
+    owned = {artifact.source_id for artifact in artifacts}
+    if any(source_id not in owned for source_id in retrieved):
+        return None
+    return ProviderResult(output, receipt, artifacts, stdout_text)
+
 
 @dataclass(frozen=True)
 class ProviderResult:
@@ -2606,7 +3000,7 @@ class GrokCLIProvider:
         env: Mapping[str, str],
         reason: str,
     ) -> None:
-        """Best-effort trace export after an ambiguous physical invocation.
+        """Best-effort native evidence after a failed physical invocation.
 
         Exporting a trace is read-only with respect to provider inference and
         cannot duplicate the paid call.  Failure remains explicit and never
@@ -3039,6 +3433,12 @@ class GrokCLIProvider:
                 if readiness is not None:
                     terminal.update(state="mcp_not_ready", mcp_readiness=readiness)
                     _write_once(provider_dir / "terminal.json", _canonical_bytes(terminal))
+                    self._reconcile_after_ambiguous_invocation(
+                        invocation=invocation,
+                        provider_dir=provider_dir,
+                        env=env,
+                        reason="mcp_not_ready",
+                    )
                     raise ProviderError(
                         readiness["code"],
                         "Configured MCP infrastructure was not ready before the model prompt",
@@ -5320,9 +5720,21 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             "request.local_sources and embedded local source documents differ",
         )
     local_source_ids = [str(document["source_id"]) for document in local_documents]
+    root_claim_id = invocation.branch.get("root_claim_id")
+    rooted_claim_instruction = (
+        f"This branch investigates root claim {json.dumps(root_claim_id)}. "
+        "Return at most one root-level claim (parent_claim_id: null), only to "
+        "adjudicate that root. Novel claims must name a parent_claim_id: use "
+        "the root ID or a known/returned parent claim. Keep existing claim IDs "
+        "unchanged; do not repeat unrelated known roots as unparented claims."
+        if root_claim_id else ""
+    )
     execute_now = _empty_end_turn_execute_now_prompt(invocation)
     if execute_now is not None:
-        return execute_now
+        return (
+            rooted_claim_instruction + "\n" + execute_now
+            if rooted_claim_instruction else execute_now
+        )
     fresh = str(invocation.retry_instruction or "")
     fresh_session = invocation.incomplete_retry and fresh.startswith(FRESH_SESSION_TOOL_PREFIXES)
     payload = {
@@ -5406,6 +5818,7 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             "Preserve limitations and contradictory material. The host validates hashes and "
             "constructs the blinded comparison; you do not decide profile qualification.\n"
             "Return only the required JSON object.\n\n"
+            + (rooted_claim_instruction + "\n\n" if rooted_claim_instruction else "")
             + json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2)
         )
     # Operational contract once in the prompt file; security stays in
@@ -5427,6 +5840,8 @@ def _build_prompt(invocation: ProviderInvocation) -> str:
             "Report source hops, access gaps, quote proposals, coverage, and novel branch proposals only.",
             _X_VERIFY_WEB_INSTRUCTION,
         ]
+    if rooted_claim_instruction:
+        prefix_lines.append(rooted_claim_instruction)
     from .lots import BATCHES_SYNTHESIS_BRANCH_ID
 
     if str(invocation.branch.get("branch_id") or "") == BATCHES_SYNTHESIS_BRANCH_ID:
@@ -7803,6 +8218,7 @@ __all__ = [
     "REQUESTED_MODEL",
     "ResourceEnvelope",
     "physical_attempt_slug",
+    "load_durable_completed_attempt",
     "ScriptedProvider",
     "TOOL_CONTRACT_ASSIGNED",
     "TOOL_CONTRACT_NONE",
