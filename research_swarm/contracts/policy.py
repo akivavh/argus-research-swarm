@@ -24,7 +24,7 @@ CAPABILITIES = frozenset(
         "ADVERSARIAL_CHECK",
     }
 )
-MODES = frozenset({"AUTO", "SINGLE", "BATCH", "BATCHES", "PANEL"})
+MODES = frozenset({"AUTO", "SINGLE", "BATCH", "BATCHES", "PANEL", "TEAM"})
 SOCIAL_HOSTS = frozenset(
     {
         "bsky.app",

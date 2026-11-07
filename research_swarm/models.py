@@ -29,12 +29,17 @@ class ResearchMode(StrEnum):
     BATCH = "BATCH"
     BATCHES = "BATCHES"
     PANEL = "PANEL"
+    TEAM = "TEAM"
 
 
 def is_batch_mode(value: ResearchMode | str) -> bool:
     """Poster name is BATCHES; BATCH is the legacy wire name for the same topology."""
 
     return str(value).upper() in {"BATCH", "BATCHES"}
+
+
+def is_team_mode(value: ResearchMode | str) -> bool:
+    return str(value).upper() == "TEAM"
 
 
 class Visibility(StrEnum):

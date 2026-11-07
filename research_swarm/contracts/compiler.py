@@ -1,4 +1,4 @@
-"""Compile a completed dynamic run into frozen SharedResearchContract v1.2.0.
+"""Compile dynamic runs into SharedResearchContract (native TEAM uses v1.3.0).
 
 Budget blocks report observed usage and, for `authorized`, the sealed campaign
 policy's max_physical_sessions when present, else `null` (undeclared).
@@ -19,10 +19,13 @@ from ..controller import (
     bind_discovered_via,
     resolve_registered_source_id,
 )
+from ..archive import RunArchive
+from ..capability_usage import CapabilityAuditError, team_board_snapshot
 from ..prefixed_ids import safe_id
 from ..source_origin import annotate_source_origins
 from .shared_v1 import (
     CONTRACT_VERSION,
+    CONTRACT_V1_3_0,
     SharedResearchContract,
     ledger_event_hash,
 )
@@ -879,6 +882,7 @@ def _frozen_mode(mode: str) -> str:
         "BATCH": "HOMOGENEOUS_BATCHES",
         "BATCHES": "HOMOGENEOUS_BATCHES",
         "PANEL": "ADAPTIVE_PROFESSIONAL_PANEL",
+        "TEAM": "COORDINATED_TEAM",
     }[mode]
 
 
@@ -910,7 +914,7 @@ def _composition_kind(mode: str, *, principal: bool, professional: bool = False)
         return "principal"
     if mode in {"BATCH", "BATCHES"}:
         return "batch"
-    if mode == "PANEL" and professional:
+    if mode in {"PANEL", "TEAM"} and professional:
         return "professional"
     if mode == "PANEL":
         # The frozen contract predates qualified profile provenance. ``scout``
@@ -926,12 +930,12 @@ _NATIVE_COMPILER_SOURCE_SCHEMA = "dynamic-controller-result.v1"
 _NATIVE_COMPILER_TRANSFORM = "dynamic-compiler-v1"
 
 
-def _native_compiler_adapter_audit() -> dict[str, Any]:
+def _native_compiler_adapter_audit(contract_version: str = CONTRACT_VERSION) -> dict[str, Any]:
     """Audit the native compile boundary; do not synthesize a P8 round trip."""
 
     return {
         "source_schema": _NATIVE_COMPILER_SOURCE_SCHEMA,
-        "target_schema": CONTRACT_VERSION,
+        "target_schema": contract_version,
         "transform_version": _NATIVE_COMPILER_TRANSFORM,
         "preserved_fields": [
             "run_id",
@@ -1009,6 +1013,15 @@ def compile_shared_contract(
     root_task_id = f"task:{result.run_id}"
     lane_by_branch = {branch.branch_id: branch.branch_id for branch in result.branches}
     frozen_mode = _frozen_mode(result.route_mode)
+    contract_version = CONTRACT_V1_3_0 if result.route_mode == "TEAM" else CONTRACT_VERSION
+    board = None
+    if result.route_mode == "TEAM":
+        try:
+            board = team_board_snapshot(RunArchive.from_run_dir(artifact_root))
+        except CapabilityAuditError as exc:
+            raise CompilationError(exc.code, str(exc)) from exc
+        if board is None:
+            raise CompilationError("TEAM_BOARD_MISSING", "TEAM publication requires its coverage board")
     composition: list[dict[str, Any]] = []
     lanes: list[dict[str, Any]] = []
     claims_by_branch: dict[str, list[str]] = defaultdict(list)
@@ -1243,6 +1256,9 @@ def compile_shared_contract(
 
     input_artifacts = []
     observed_artifacts: set[tuple[str, str]] = set()
+    if board is not None:
+        input_artifacts.append({"path": board["path"], "sha256": board["sha256"]})
+        observed_artifacts.add((board["path"], board["sha256"]))
     for source in contract_sources:
         artifact = source["artifact_ref"]
         if artifact is None:
@@ -1284,7 +1300,7 @@ def compile_shared_contract(
     decisive = sum(item["disposition"] in {"adopt", "reject"} for item in synthesis_claims)
     confidence = decisive / len(synthesis_claims)
     document = {
-        "schema_version": CONTRACT_VERSION,
+        "schema_version": contract_version,
         "contract_id": f"contract:{result.run_id}",
         "run_id": result.run_id,
         "root_task_id": root_task_id,
@@ -1310,7 +1326,7 @@ def compile_shared_contract(
                 if isinstance(value, str) and value
             ],
             "allowed_source_ids": sorted(source_ids),
-            "source_contract": f"dynamic-worker-output.v1 compiled to {CONTRACT_VERSION}",
+            "source_contract": f"dynamic-worker-output.v1 compiled to {contract_version}",
             "human_override": deepcopy(human_override),
         },
         "router_decision": {
@@ -1372,10 +1388,17 @@ def compile_shared_contract(
             "created_at": result.completed_at or _utc_now(),
             "canonicalization": "RFC8785-like-json-sort-keys-utf8-v1",
             "input_artifacts": input_artifacts,
-            "adapters": [_native_compiler_adapter_audit()],
+            "adapters": [_native_compiler_adapter_audit(contract_version)],
             "warnings": [
                 f"visibility={visibility} is mutable catalog policy outside this sealed contract.",
                 "Native publication compiles the controller result directly; the pinned P8 lane adapter remains an import/export boundary and is not invoked here.",
+                *(
+                    [
+                        "COORDINATED_TEAM is not reproducible run-to-run: coverage-board post order depends on concurrent members. "
+                        f"The retained board contains {board['entry_count']} posts from {board['posting_member_count']} members; posts do not prove board reads."
+                    ]
+                    if board is not None else []
+                ),
                 *([warning] if (warning := _authorized_warning(run_authorized)) else []),
                 *(
                     [

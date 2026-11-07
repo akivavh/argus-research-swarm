@@ -22,7 +22,7 @@ from .models import Capability
 from .service import ResearchService
 
 ClientKind = Literal["CODEX", "CLAUDE", "CURSOR", "CLI", "OTHER"]
-RosterTopology = Literal["SINGLE", "BATCH", "BATCHES", "PANEL"]
+RosterTopology = Literal["SINGLE", "BATCH", "BATCHES", "PANEL", "TEAM"]
 
 
 class SelectingClient(TypedDict):

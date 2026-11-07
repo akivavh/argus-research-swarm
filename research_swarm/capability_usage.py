@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from .archive import RunArchive
+from .archive import ArchiveError, RunArchive, sha256_bytes
 from .source_origin import ORIGIN_CLASSES, NATIVE_TOOL_CALL_ORDER, tool_call_counts
 from .tool_policy import (
     NATIVE_RESEARCH_TOOLS,
@@ -372,11 +372,14 @@ def derive_capability_usage(
         "source_kinds": _source_kinds(result, origin, request),
         "team_topology": {
             "designed": True,
-            "available": False,
+            "available": str(result.get("executed_topology") or effective).upper() == "TEAM",
             "used": False,
         },
         "search_result_urls_seen": search_result_urls_seen(result),
     }
+    board = _mapping(result.get("team_board"))
+    if block["team_topology"]["available"]:
+        block["team_topology"]["used"] = int(board.get("entry_count") or 0) > 0
     if derived_from_events:
         block["derived_from_events"] = True
     from .roster_delivery import derive_roster_delivery
@@ -433,9 +436,34 @@ def _merge_controller_result(archive: RunArchive, result: dict[str, Any]) -> Non
         "provider_receipts",
         "journal_events",
         "request",
+        "executed_topology",
+        "team_board",
     ):
         if key not in result and loaded.get(key) is not None:
             result[key] = loaded[key]
+
+
+def team_board_snapshot(archive: RunArchive) -> dict[str, Any] | None:
+    """Bind observed board posts to their bytes; this does not prove reads."""
+
+    from .team_board_mcp_server import TEAM_BOARD_RELATIVE_PATH, parse_coverage_entries
+
+    try:
+        path = archive._safe_relative(TEAM_BOARD_RELATIVE_PATH)
+        if not path.is_file():
+            return None
+        if any(archive._is_link_or_reparse(item) for item in (path.parent, path)):
+            raise ValueError("board path is a link or reparse point")
+        content = path.read_bytes()
+        rows = parse_coverage_entries(content)
+    except (ArchiveError, OSError, ValueError) as exc:
+        raise CapabilityAuditError("TEAM_BOARD_INVALID", "coverage board cannot be read safely") from exc
+    return {
+        "path": TEAM_BOARD_RELATIVE_PATH,
+        "sha256": sha256_bytes(content),
+        "entry_count": len(rows),
+        "posting_member_count": len({row["member_id"] for row in rows}),
+    }
 
 
 def capability_usage_for_archive(archive: RunArchive) -> dict[str, Any]:
@@ -458,6 +486,8 @@ def capability_usage_for_archive(archive: RunArchive) -> dict[str, Any]:
         "journal_events": iter_archive_events(archive),
     }
     _merge_controller_result(archive, result)
+    if "team_board" not in result and (board := team_board_snapshot(archive)) is not None:
+        result["team_board"] = board
     if result.get("journal_events"):
         # Event journal is the fallback source of truth for old runs.
         pass
@@ -534,7 +564,9 @@ def _used_column(capability: str, calls: int, used_runs: int, authorised_runs: i
     if capability == "branch_proposals":
         return f"{calls} executed ({used_runs} runs)"
     if capability == "TEAM":
-        return "not built"
+        if authorised_runs == 0:
+            return "not built"
+        return f"{used_runs}/{authorised_runs} runs"
     return f"{used_runs}/{authorised_runs} runs"
 
 
@@ -545,7 +577,7 @@ def format_audit_table(rows: Sequence[Mapping[str, Any]]) -> str:
     ]
     for row in rows:
         authorised = f"{row['authorised_runs']}/{row['run_count']}"
-        if row["capability"] == "TEAM":
+        if row["capability"] == "TEAM" and row["authorised_runs"] == 0:
             authorised = f"0/{row['run_count']} (not built)"
         lines.append(
             f"| {row['capability']} | {authorised} | {row['used_column']} |"

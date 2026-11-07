@@ -1,0 +1,310 @@
+{
+  "schema_version": "issue-60-review-cut.v4",
+  "main_base": "3dd2a897d4414aa1772880549b914365bc6627ed",
+  "repair_commit": "99f7aea14a29ca7071f9028395bf2a334d652e06",
+  "merge_head": "3dd2a897d4414aa1772880549b914365bc6627ed",
+  "code_fingerprint_sha256": "31b62047b52c06e11b52c8632fe1d663cbd3e28545b330862b3481ad7814a038",
+  "scope": "Offline TEAM contract publication, current-main integration and strict host-bound trace authorization; no live experiment or publication authorization.",
+  "files": [
+    {
+      "path": "docs/evaluations/issue-60-offline/README.md",
+      "working_tree_sha256": "5bfdadbd0095ef169955339176f7fe0d9435dbed07b17c40c02bf3d90363726e",
+      "working_tree_bytes": 18405,
+      "git_blob_oid": "d2fdbd3fbdefd1358765ea5922a5a24d0f598bff"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/code-review-fingerprint.v2.json",
+      "working_tree_sha256": "3bc655f0616eef87416944a0deaa8db7366052dbab92c30f718395618eca5785",
+      "working_tree_bytes": 2072,
+      "git_blob_oid": "8a2d5f65af9c6bbf03fb94d3df925c9188431375"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/code-review-fingerprint.v3.json",
+      "working_tree_sha256": "adae1acdf2e17a98d2984748a626fb137c348fc8cfa3ec2099fceedc1affe630",
+      "working_tree_bytes": 4309,
+      "git_blob_oid": "64ed3a6455f5f3aaa3e42781aa6e8ebcc7266775"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/code-review-fingerprint.v4.json",
+      "working_tree_sha256": "b7a96a0c2d250dab06acd7f609abecadf004eee1bb8bc71ea55c27413dfd81a2",
+      "working_tree_bytes": 4584,
+      "git_blob_oid": "0b9a63d74ba6921d0debb90feb043e349b50348e"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/code-review-fingerprint.v5.json",
+      "working_tree_sha256": "4bca5b9087a5f475643ab9135492d251a7357ef196b5a4c3e9c0e15611182621",
+      "working_tree_bytes": 4584,
+      "git_blob_oid": "8d2aba0957c38435482236911e53a4e1eb4b8f04"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/code-review-fingerprint.v6.json",
+      "working_tree_sha256": "859069c71ba2f97dc5fef83dbf15d251b4064824746535b2e7edb2ced97e4f39",
+      "working_tree_bytes": 4584,
+      "git_blob_oid": "383ff9372dd797de508f57cc0e2a3f7724f87901"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/final-gate-receipt.json",
+      "working_tree_sha256": "8c79224c06c33030e17c6b6897b3cc9a25beaa0defcd26c5af4e06b32082f818",
+      "working_tree_bytes": 86,
+      "git_blob_oid": "9400e357f4e28c78cad15a5ecb9fe88152802acc"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/gate-receipt.json",
+      "working_tree_sha256": "410197dd9aef008f0e627414337fe4e0f25a75544b5fe2cf192595f57c2047e7",
+      "working_tree_bytes": 298,
+      "git_blob_oid": "536b21bd896ce6cafac606a3ecb17ebc4780e903"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/independent-readback.json",
+      "working_tree_sha256": "e607acfee6115703358264ceb25090b585b4a0ba6e7fe06bbe5887489f5fec1d",
+      "working_tree_bytes": 1025,
+      "git_blob_oid": "0fbf14b857b0c98813adf8f639d4f3020ce1d8bb"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/integration-gate-receipt.json",
+      "working_tree_sha256": "b6689c3816ffe63a8ec194513422100bf20c77e7f35ff783e5cd18e8712be5b2",
+      "working_tree_bytes": 86,
+      "git_blob_oid": "48994cb6c23822be5434b18fba046b6f43694e54"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/integration-main-3dd2a897.json",
+      "working_tree_sha256": "d3e90bd37821f1c0c3499bacbc8f0434473617e426fef2bb8ef68baaf7f72996",
+      "working_tree_bytes": 11146,
+      "git_blob_oid": "628bb80fbe13687a58ba43495902e41e10536482"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/observations.json",
+      "working_tree_sha256": "aeaa70b8c313e307260eaafa7ab4c67bad5ca7d3740e5398802978c573fbd48b",
+      "working_tree_bytes": 5711,
+      "git_blob_oid": "66375c9e1416aacc02988e4a524c71480225f0fe"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/receipt-metadata-red.log",
+      "working_tree_sha256": "d65a0a3bc2c376bc5b134a99d0d81cb2b1a554469ead2b3a3db4f391fc5a6de0",
+      "working_tree_bytes": 2039,
+      "git_blob_oid": "79bf17ef77ab5d6ea74b92f9e876e38017d9c78c"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/review-corrections.json",
+      "working_tree_sha256": "3aa9f0579b8340a2042ab8a1fd9d5d1d941c17c4e265348d17336603dadd4ca1",
+      "working_tree_bytes": 2383,
+      "git_blob_oid": "60af3696aa6b20ba291d8caa43111aa1d7f5f202"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/review-cut.v1.json",
+      "working_tree_sha256": "dbaa9472f4adadb0ca39f5ece8581bfa3ba0c592df401dd6a87fd06f3cd1d161",
+      "working_tree_bytes": 4616,
+      "git_blob_oid": "01e1a0f86803910eb400f046af3feba1e2eff9cc"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/review-cut.v2.json",
+      "working_tree_sha256": "59ebde04f987b10c6f81048ec8bb47d5cfe73fdf952f35290bcc636cfa3f11f1",
+      "working_tree_bytes": 6375,
+      "git_blob_oid": "6381d234af61d0adb64e72e0795c8331406450fa"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/review-cut.v3.json",
+      "working_tree_sha256": "7ab5cd0dbaddf120887da4c85f3f540a087fa6ab9c3fc60a84321b3685981567",
+      "working_tree_bytes": 11003,
+      "git_blob_oid": "33d3b1855fd0610234102937c1393b7505f315d7"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/review2-gate-receipt.json",
+      "working_tree_sha256": "b4428ef88c22b3a99a18b700fcb333d91e423fe6c38f714a985ec9d25f6574f9",
+      "working_tree_bytes": 86,
+      "git_blob_oid": "8d731497a9255d964b9548cf96587da2adbc1f1d"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/trace-auth-binding-gate-receipt.json",
+      "working_tree_sha256": "88ee8b196b232de6466ed0c04b98432435153fa70c557c38f1d27fe1815fb190",
+      "working_tree_bytes": 74,
+      "git_blob_oid": "f85c9fab200b80f624b32b61c26e87031bcf3fba"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/trace-auth-final-gate-receipt.json",
+      "working_tree_sha256": "149df499c3528cfb7cc1a9883c4d99757c98e6f29bf6ce339409572fc0f14c26",
+      "working_tree_bytes": 74,
+      "git_blob_oid": "3cd55fdd5991d0efbe99d2c0256e414460ce2a9c"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/trace-auth-final-inventory.json",
+      "working_tree_sha256": "20145e32e2ef77c4369f4aac50ec500bf40bd37f33657b540fc2e1856b1d6d79",
+      "working_tree_bytes": 766,
+      "git_blob_oid": "93020c87b2abfc49615650e37414a3e51b79b8f3"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/trace-auth-historical-positive.json",
+      "working_tree_sha256": "45b565213589e33be8456a73bed2cf0a3f150ec858703e91c63a03de55582b3c",
+      "working_tree_bytes": 1357,
+      "git_blob_oid": "72c23097a1253d095956a8a7848da27e60878671"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/trace-auth-intermediate-gate-receipt.json",
+      "working_tree_sha256": "8b3fb927dcb700458eb9ee4696d92c32df080b76ac23fdd5a61703998d73045c",
+      "working_tree_bytes": 74,
+      "git_blob_oid": "96d4ef370afa5bf43a184d88aae900a099540ef4"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/trace-auth-intermediate.json",
+      "working_tree_sha256": "1bbd7d24c5c7d5865227d4e3dc1428ebadb4f310b9af764841e86a55e5d2174c",
+      "working_tree_bytes": 712,
+      "git_blob_oid": "42c30b7d1dc7210c639db5020f21fee127f365a1"
+    },
+    {
+      "path": "docs/evaluations/issue-60-offline/trace-authorization-review.json",
+      "working_tree_sha256": "ba7c6762d0668c83cd3ee17c0a53fcc29ebca7df58ba198277faf1b3481b4813",
+      "working_tree_bytes": 5404,
+      "git_blob_oid": "24cd48bb4ccb928082bd0ed64fde9e37f9e438c0"
+    },
+    {
+      "path": "docs/operating-model.md",
+      "working_tree_sha256": "4a7963ec57e4c070ecfc96912dc49952a3e452cff7909b924d9ed3afac887d56",
+      "working_tree_bytes": 56290,
+      "git_blob_oid": "1f6bb2c00176dbcedbb2636820a234a676bf4fdf"
+    },
+    {
+      "path": "research_swarm/capability_usage.py",
+      "working_tree_sha256": "69cf86d933a66d4611fa06f6b73ba1c62477fc27c50a3cb189adfe5e0effce35",
+      "working_tree_bytes": 27862,
+      "git_blob_oid": "440b2cd9a929f73d92c5331c588f81208a9a7b94"
+    },
+    {
+      "path": "research_swarm/capacity_live.py",
+      "working_tree_sha256": "a884c538531c542f87ebe9f546158fa711e0abd342d400cc0e9cf73f9de15ad6",
+      "working_tree_bytes": 23087,
+      "git_blob_oid": "a07a954520b17463990f6dcc2283152c880e67dc"
+    },
+    {
+      "path": "research_swarm/cli.py",
+      "working_tree_sha256": "25a48b113a24f53b39d3f3aaed6dc7f9082b5e091a94f02c91d8936a6d437f2b",
+      "working_tree_bytes": 51909,
+      "git_blob_oid": "fef9ef89c1aaaafe340ff14606f54a4596dd83ee"
+    },
+    {
+      "path": "research_swarm/contracts/compiler.py",
+      "working_tree_sha256": "98944734a190b4e89982a4e00b49310fb0202cf1e3e722eb4921c7c6b9f80528",
+      "working_tree_bytes": 58873,
+      "git_blob_oid": "531610fc0eb4a10e971c10a1d41a86a4baa99abd"
+    },
+    {
+      "path": "research_swarm/contracts/policy.py",
+      "working_tree_sha256": "5b566f37d3133741967c592579e37704c9c8523911d51d235dbbad3f205c37c6",
+      "working_tree_bytes": 18858,
+      "git_blob_oid": "a026209b61785980f8f87c704e1cc93cc06f0e1c"
+    },
+    {
+      "path": "research_swarm/contracts/shared_v1.py",
+      "working_tree_sha256": "dd70223d888617210c53abb14afb9105c19131f9916e475d7eced26654a5de6e",
+      "working_tree_bytes": 2130,
+      "git_blob_oid": "55d7e30aa6177540e99417f60a6f60e28c83c01a"
+    },
+    {
+      "path": "research_swarm/controller.py",
+      "working_tree_sha256": "20b038576bb0b1af0c86a805d08565cc3b9daceee64d18144bb5566b675c4f6e",
+      "working_tree_bytes": 313989,
+      "git_blob_oid": "a3e24977bfd9acda88d3a9bfe71aac16a2331f46"
+    },
+    {
+      "path": "research_swarm/grok_isolation.py",
+      "working_tree_sha256": "4fe93e2a821f33d2faf7cdf2e2a1b505c88c13caccbb3c81d493828820d5db72",
+      "working_tree_bytes": 51946,
+      "git_blob_oid": "a370f36ee47d16567c89708b2e879c4a0384f752"
+    },
+    {
+      "path": "research_swarm/intake.py",
+      "working_tree_sha256": "acf909a007640db02fc422e41299558466fe78d6b9c5341e0fc6a32586c62780",
+      "working_tree_bytes": 20991,
+      "git_blob_oid": "ec1f23d2651e1930e23c71dfac28b303bc5feb90"
+    },
+    {
+      "path": "research_swarm/mcp_server.py",
+      "working_tree_sha256": "a5f142dfdaf51f90f0205cfa7d923e2efaae4b2e7085263d80ce5e531aa2747c",
+      "working_tree_bytes": 20393,
+      "git_blob_oid": "56034af1d37242a197665b78ab6b98c99398fff6"
+    },
+    {
+      "path": "research_swarm/models.py",
+      "working_tree_sha256": "83660c86f6d01898f6d3d08165ff3dbe1b2d247b34c79f7799fab301ec831768",
+      "working_tree_bytes": 52393,
+      "git_blob_oid": "ac7bf3f5b9a898ead313ec8b7086f42718ebd960"
+    },
+    {
+      "path": "research_swarm/provider.py",
+      "working_tree_sha256": "5a4d6bd12c1266c96b801dbf098e693ce9b95e6a22c7de3696e5fda3bf97710b",
+      "working_tree_bytes": 320816,
+      "git_blob_oid": "2a8826bc62dc2f9ba5f618b75b8e84f573e0dfca"
+    },
+    {
+      "path": "research_swarm/roster.py",
+      "working_tree_sha256": "acfa701b97f3edd625b21fdeaea6e10cb65ac63680341e01a27e407f08f428c6",
+      "working_tree_bytes": 22885,
+      "git_blob_oid": "60d8f223da97af7595108a2e119f1948bdcbba44"
+    },
+    {
+      "path": "research_swarm/service.py",
+      "working_tree_sha256": "eef2a9b46e5a8c53a8a57066411960d94f607ca58a9109495fdd9268082f5edc",
+      "working_tree_bytes": 229995,
+      "git_blob_oid": "828305c863d822d89e374830c742c9efe2fda209"
+    },
+    {
+      "path": "research_swarm/shared_research_contract.py",
+      "working_tree_sha256": "27b8ab5d8329c13680409e4d47ba60af6c849a944b8d5e0bddd251eb642afe9a",
+      "working_tree_bytes": 64896,
+      "git_blob_oid": "8d67765d49d270c562737f4cfa11f9d126332fcc"
+    },
+    {
+      "path": "research_swarm/team_board_mcp_server.py",
+      "working_tree_sha256": "b15cf5db7ff93694899414afcdc4d02c77c4cf4f504f5c8a5d39174e211dd2d7",
+      "working_tree_bytes": 10030,
+      "git_blob_oid": "95a64830e588bcedc06e5ecdcbc58f5adab18fa0"
+    },
+    {
+      "path": "schemas/shared-research-contract.v1.3.0.schema.json",
+      "working_tree_sha256": "274b1b311ac48ad942aeda59580496089d315daf2862980932af7a8ee474803b",
+      "working_tree_bytes": 19569,
+      "git_blob_oid": "68f26c9e84d4a76fb5e3e49874a463d294ea9bdc"
+    },
+    {
+      "path": "tests/test_controller_owned_topology_optin.py",
+      "working_tree_sha256": "ed51a2bfd6d67e9a808025cbd98b1521543de8559cea614f4c0182fa447a1306",
+      "working_tree_bytes": 4084,
+      "git_blob_oid": "2b9d8dcdd71266c234a33dde7755bc16729411a8"
+    },
+    {
+      "path": "tests/test_grok_isolation.py",
+      "working_tree_sha256": "caf0f9d5630631484bf4b22ac20a971f0b1b0ceb4cf2e51c14683c26154bbd4a",
+      "working_tree_bytes": 27334,
+      "git_blob_oid": "afba130c2753d464343df912523db01b3a377ced"
+    },
+    {
+      "path": "tests/test_issue_60_contract_publication.py",
+      "working_tree_sha256": "260af25640a4cc925c9ded62a91b72a2dcad6379d7699b71dcc2f4b841730591",
+      "working_tree_bytes": 19234,
+      "git_blob_oid": "f7dbc0dc2490b6a9c625daae4ff50f31c64f7d19"
+    },
+    {
+      "path": "tests/test_issue_60_team_topology.py",
+      "working_tree_sha256": "7232d87f2c3357613b6530c5a80d210eb6271c3d0a458869eaf74c0a83ae1298",
+      "working_tree_bytes": 12276,
+      "git_blob_oid": "e07732a79b1588e55945487770b2e82778e97897"
+    },
+    {
+      "path": "tests/test_issue_60_trace_authorization.py",
+      "working_tree_sha256": "7060797198bc92a254e9b89cc84207ad2f0baa89943daa1b3dc0d695874895ce",
+      "working_tree_bytes": 14090,
+      "git_blob_oid": "89a5f22118cf99e6257c3d98c720352cd882659e"
+    },
+    {
+      "path": "tests/test_roster_contract.py",
+      "working_tree_sha256": "eb37e312cd4e529bef0ef3fa08134380a928a890f00303ab6cc168d1b608c82b",
+      "working_tree_bytes": 11562,
+      "git_blob_oid": "06f5b003aa9f9d8c2fcdbee5d74bfca910b82bf8"
+    },
+    {
+      "path": "tests/test_team_board_mcp_server.py",
+      "working_tree_sha256": "161b2659e8e4a1a22badc6277b5d215ffe1f9e34d1abc715642521e8caed15d2",
+      "working_tree_bytes": 6482,
+      "git_blob_oid": "7a1f8af37a015cbfd880519c78b7f42960bafa84"
+    }
+  ]
+}

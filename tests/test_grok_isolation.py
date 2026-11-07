@@ -195,7 +195,7 @@ class MarketplaceInitRunner(LocalPreflightRunner):
         return super().__call__(command, **kwargs)
 
 
-def context_fixture(tmp_path: Path, inherited_env=None):
+def context_fixture(tmp_path: Path, inherited_env=None, team_board_path=None):
     binary = tmp_path / "grok-fixture.exe"
     binary.write_bytes(FIXTURE_BINARY)
     auth = tmp_path / "auth.json"
@@ -207,6 +207,7 @@ def context_fixture(tmp_path: Path, inherited_env=None):
         auth_path=auth,
         inherited_env=inherited_env or {"PATH": "fixture", "KEEP_ME": "yes"},
         binary_pin=fixture_pin(),
+        team_board_path=team_board_path,
     )
 
 
@@ -240,6 +241,8 @@ def test_prepare_is_process_scoped_immutable_and_does_not_run_grok(tmp_path: Pat
     assert context.env["PAPER_SEARCH_MCP_SCI_HUB"] == "0"
     assert context.env["PAPER_SEARCH_MCP_UNPAYWALL_EMAIL"] == DEFAULT_UNPAYWALL_EMAIL
     assert "[mcp_servers.paper-search-mcp]" in config
+    assert "[mcp_servers.team-board]" not in config
+    assert "TEAM_BOARD_PATH" not in context.env
     assert 'PAPER_SEARCH_MCP_SCI_HUB = "0"' in config
     assert (
         f'PAPER_SEARCH_MCP_UNPAYWALL_EMAIL = "{DEFAULT_UNPAYWALL_EMAIL}"'
@@ -662,3 +665,61 @@ def test_credential_file_is_never_read_or_hashed_into_receipt(
         context, runner=LocalPreflightRunner(context)
     )
     assert receipt["auth_configured"] is True
+
+
+def _team_inspect(context) -> dict[str, Any]:
+    report = deepcopy(sterile_inspect(context))
+    report["mcpServers"].append(
+        {
+            "name": "team-board",
+            "transport": "stdio",
+            "source": {"type": "configToml"},
+            "disabled": False,
+            "compatibilityStatus": "enabled",
+        }
+    )
+    return report
+
+
+def test_team_isolation_seals_board_stdio_mcp(tmp_path: Path) -> None:
+    board = tmp_path / "run" / "runtime" / "team-board.v1.jsonl"
+    board.parent.mkdir(parents=True)
+    context = context_fixture(tmp_path, team_board_path=board)
+    config = (context.home / "config.toml").read_text(encoding="utf-8")
+    assert "[mcp_servers.team-board]" in config
+    assert 'type = "stdio"' in config
+    assert "research_swarm.team_board_mcp_server" in config
+    assert 'TEAM_BOARD_MEMBER_ID = "${TEAM_BOARD_MEMBER_ID}"' in config
+    assert context.env["TEAM_BOARD_PATH"] == str(board.resolve())
+    assert "[mcp_servers.paper-search-mcp]" in config
+
+    receipt = preflight_grok_isolation(
+        context, runner=LocalPreflightRunner(context, inspect=_team_inspect(context))
+    )
+    assert receipt["inventory"]["mcp_server_count"] == 2
+
+
+def test_team_isolation_still_blocks_a_third_mcp(tmp_path: Path) -> None:
+    board = tmp_path / "run" / "runtime" / "team-board.v1.jsonl"
+    board.parent.mkdir(parents=True)
+    context = context_fixture(tmp_path, team_board_path=board)
+    report = _team_inspect(context)
+    report["mcpServers"].append({"name": "foreign"})
+    with pytest.raises(GrokIsolationError) as blocked:
+        preflight_grok_isolation(
+            context, runner=LocalPreflightRunner(context, inspect=report)
+        )
+    assert blocked.value.code == "BLOCKED_PROVIDER_ISOLATION"
+    assert "mcp server remains active" in str(blocked.value).lower()
+
+
+def test_team_board_must_remain_active_when_sealed(tmp_path: Path) -> None:
+    board = tmp_path / "run" / "runtime" / "team-board.v1.jsonl"
+    board.parent.mkdir(parents=True)
+    context = context_fixture(tmp_path, team_board_path=board)
+    with pytest.raises(GrokIsolationError) as blocked:
+        preflight_grok_isolation(
+            context, runner=LocalPreflightRunner(context, inspect=sterile_inspect(context))
+        )
+    assert blocked.value.code == "BLOCKED_PROVIDER_ISOLATION"
+    assert "team-board" in str(blocked.value).lower()

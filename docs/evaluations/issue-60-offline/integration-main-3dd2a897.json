@@ -1,0 +1,163 @@
+{
+  "schema_version": "issue-60-main-integration.v1",
+  "main_commit": "3dd2a897d4414aa1772880549b914365bc6627ed",
+  "repair_commit": "99f7aea14a29ca7071f9028395bf2a334d652e06",
+  "merge_status": "Conflicts resolved; merge remains uncommitted pending integrated review",
+  "resolved_conflicts": {
+    "docs/operating-model.md": "Combine explicit TEAM availability with main search-result and roster-delivery guidance",
+    "research_swarm/controller.py": "Keep host topology/member binding together with main seeds and empty-resume state",
+    "research_swarm/mcp_server.py": "Keep main compact tool description; topology enum still explicitly supports TEAM",
+    "research_swarm/provider.py": "Keep board context and main cancellation/evidence fields; host member env only for resolved TEAM",
+    "research_swarm/service.py": "Preserve checkpoint recovery and terminal persistence, then attach validated board diagnostics",
+    "scripts/shared_research_contract.py": "Preserve main shim; port three version registrations and direct-projection guard to canonical runtime module"
+  },
+  "runtime_module": "research_swarm/shared_research_contract.py",
+  "main_governance_files_identical": [
+    "AGENTS.md",
+    ".grok/config.toml",
+    ".grok/hooks/workflow.json"
+  ],
+  "environment": {
+    "scope": "Worktree-local .venv",
+    "command": "uv sync --locked --extra test",
+    "python": [
+      3,
+      14,
+      7
+    ],
+    "uv_lock_sha256": "8b96a0cae3dd83d7a82cf807836bba79715e188ef1cfd7560b7b80f721f31e6d"
+  },
+  "integration_red_controls": [
+    "Private validator import through main shim raised ImportError; fixture now imports the same canonical validator",
+    "PANEL/BATCHES incorrectly received TEAM_BOARD_MEMBER_ID; two behavioral reds then three runtime controls green"
+  ],
+  "setup_diagnostics": [
+    "Initial runtime fixture used nonexistent _runtime_env; corrected to existing _invocation_env before counting behavior reds",
+    "Initial node comparator altered parameter backslashes; reparsed the same collection output without changing parameter bytes"
+  ],
+  "focused_tests": {
+    "passed": 136,
+    "failed": 0
+  },
+  "mode_resolution_control": "AUTO request plus explicit CLIENT_SELECTED TEAM roster retains requested AUTO and host-resolved TEAM, including version 1.3 read-back",
+  "test_inventory": {
+    "baseline_commit": "3dd2a897d4414aa1772880549b914365bc6627ed",
+    "baseline_cached_nodeids": 1470,
+    "baseline_cache_sha256": "1d235c6682e2c867344ddd6cd36869df0abaa01c251cfccb2e8088448cbf9de6",
+    "integrated_collected_nodeids": 1529,
+    "missing_from_main": [],
+    "added_vs_main": [
+      "tests/test_grok_isolation.py::test_team_board_must_remain_active_when_sealed",
+      "tests/test_grok_isolation.py::test_team_isolation_seals_board_stdio_mcp",
+      "tests/test_grok_isolation.py::test_team_isolation_still_blocks_a_third_mcp",
+      "tests/test_issue_60_contract_publication.py::test_auto_request_keeps_explicit_host_selected_team_roster",
+      "tests/test_issue_60_contract_publication.py::test_direct_public_projection_preserves_legacy_versions[1.0.0]",
+      "tests/test_issue_60_contract_publication.py::test_direct_public_projection_preserves_legacy_versions[1.1.0]",
+      "tests/test_issue_60_contract_publication.py::test_direct_public_projection_preserves_legacy_versions[1.2.0]",
+      "tests/test_issue_60_contract_publication.py::test_direct_public_projection_rejects_valid_team_v1_3",
+      "tests/test_issue_60_contract_publication.py::test_invalid_board_is_preserved_without_proved_posts_or_contract",
+      "tests/test_issue_60_contract_publication.py::test_legacy_topologies_keep_v1_2_default[BATCHES]",
+      "tests/test_issue_60_contract_publication.py::test_legacy_topologies_keep_v1_2_default[PANEL]",
+      "tests/test_issue_60_contract_publication.py::test_legacy_topologies_keep_v1_2_default[SINGLE]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_rejects_rows_the_board_producer_cannot_emit[both_locators]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_rejects_rows_the_board_producer_cannot_emit[finding_list]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_rejects_rows_the_board_producer_cannot_emit[invalid_timestamp]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_rejects_rows_the_board_producer_cannot_emit[member_only]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_rejects_rows_the_board_producer_cannot_emit[missing_finding]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_rejects_rows_the_board_producer_cannot_emit[missing_locator]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_rejects_rows_the_board_producer_cannot_emit[missing_timestamp]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_rejects_rows_the_board_producer_cannot_emit[naive_timestamp]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_rejects_rows_the_board_producer_cannot_emit[next_direction_list]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_rejects_rows_the_board_producer_cannot_emit[numeric_member]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_rejects_rows_the_board_producer_cannot_emit[oversized_finding]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_rejects_rows_the_board_producer_cannot_emit[unknown_field]",
+      "tests/test_issue_60_contract_publication.py::test_snapshot_reuses_the_existing_board_entry_cap",
+      "tests/test_issue_60_contract_publication.py::test_team_board_digest_is_verified_by_existing_validator",
+      "tests/test_issue_60_contract_publication.py::test_team_compiler_rejects_malformed_board",
+      "tests/test_issue_60_contract_publication.py::test_team_compiler_rejects_missing_board",
+      "tests/test_issue_60_contract_publication.py::test_team_compiler_translates_archive_path_rejection",
+      "tests/test_issue_60_contract_publication.py::test_team_contract_binds_board_and_effective_version",
+      "tests/test_issue_60_contract_publication.py::test_team_real_finalization_readback_and_seal",
+      "tests/test_issue_60_contract_publication.py::test_team_receipt_reports_observed_posts_without_asserting_reads",
+      "tests/test_issue_60_contract_publication.py::test_team_subset_preserves_board_and_only_bound_claims",
+      "tests/test_issue_60_contract_publication.py::test_v1_3_does_not_silently_gain_legacy_projection",
+      "tests/test_issue_60_team_topology.py::test_client_selected_team_stamps_host_member_identity",
+      "tests/test_issue_60_team_topology.py::test_intake_accepts_team_and_rejects_unknown",
+      "tests/test_issue_60_team_topology.py::test_non_team_runtime_does_not_receive_board_member_env[BATCHES]",
+      "tests/test_issue_60_team_topology.py::test_non_team_runtime_does_not_receive_board_member_env[PANEL]",
+      "tests/test_issue_60_team_topology.py::test_omitted_topology_never_infers_team",
+      "tests/test_issue_60_team_topology.py::test_panel_capability_usage_stays_unavailable",
+      "tests/test_issue_60_team_topology.py::test_panel_web_command_does_not_allow_team_board",
+      "tests/test_issue_60_team_topology.py::test_sealed_archive_includes_team_board",
+      "tests/test_issue_60_team_topology.py::test_team_board_mcp_is_skipped_on_web_trace_not_foreign",
+      "tests/test_issue_60_team_topology.py::test_team_roster_requires_heterogeneous_members",
+      "tests/test_issue_60_team_topology.py::test_team_runtime_receives_host_stamped_member_env",
+      "tests/test_issue_60_team_topology.py::test_team_web_command_allows_board_and_prompt_marks_untrusted",
+      "tests/test_issue_60_team_topology.py::test_unknown_team_board_tool_stays_foreign",
+      "tests/test_team_board_mcp_server.py::test_host_member_id_env_is_required",
+      "tests/test_team_board_mcp_server.py::test_imperative_text_is_stored_as_untrusted_data",
+      "tests/test_team_board_mcp_server.py::test_post_fails_closed_at_entry_cap",
+      "tests/test_team_board_mcp_server.py::test_post_rejects_claim_shaped_payload",
+      "tests/test_team_board_mcp_server.py::test_post_rejects_multiline_finding",
+      "tests/test_team_board_mcp_server.py::test_post_rejects_oversized_finding",
+      "tests/test_team_board_mcp_server.py::test_post_requires_url_or_source_id",
+      "tests/test_team_board_mcp_server.py::test_read_board_does_not_issue_instructions",
+      "tests/test_team_board_mcp_server.py::test_second_client_reads_first_client_post",
+      "tests/test_team_board_mcp_server.py::test_server_name_is_team_board",
+      "tests/test_team_board_mcp_server.py::test_two_workers_share_the_same_board_file",
+      "tests/test_team_board_mcp_server.py::test_worker_cannot_spoof_host_member_id"
+    ],
+    "collection_exit_code": 0,
+    "normalization": "Normalize only the file prefix before ::; parameter bytes remain unchanged."
+  },
+  "main_assertion_controls": [
+    {
+      "file": "tests/test_controller_owned_topology_optin.py",
+      "main_test_functions": 5,
+      "all_main_assertion_expressions_retained": true
+    },
+    {
+      "file": "tests/test_grok_isolation.py",
+      "main_test_functions": 16,
+      "all_main_assertion_expressions_retained": true
+    },
+    {
+      "file": "tests/test_roster_contract.py",
+      "main_test_functions": 13,
+      "all_main_assertion_expressions_retained": true
+    }
+  ],
+  "packaging": {
+    "wheel_sha256": "a3d800e493c4a7e54dd05b33a8154f1acd73e85589dcf1acda9fec469958ab1f",
+    "wheel_module_and_schema_hashes": {
+      "research_swarm/shared_research_contract.py": "27b8ab5d8329c13680409e4d47ba60af6c849a944b8d5e0bddd251eb642afe9a",
+      "schemas/shared-research-contract.v1.2.0.schema.json": "169f45f01b826fe62d170f131fc073b2055434b001dd8dcb21df861421d39902",
+      "schemas/shared-research-contract.v1.3.0.schema.json": "274b1b311ac48ad942aeda59580496089d315daf2862980932af7a8ee474803b"
+    },
+    "top_level_scripts_module_absent": true,
+    "packaging_mechanism": "existing hatch force-include schemas directory; canonical research_swarm module only",
+    "canonical_module_loaded_from_unpacked_wheel": true,
+    "schema_v1_3_resolves_in_wheel_layout": true,
+    "schema_v1_3_valid": true,
+    "default_version": "shared-research-contract.v1.2.0"
+  },
+  "full_gate": {
+    "passed": true,
+    "at": "2026-11-03T05:33:52.754165Z",
+    "collected": 1529,
+    "shell_exit_code": 0,
+    "gate_output_bytes": 0
+  },
+  "external_provider_calls": 0,
+  "code_fingerprint_sha256": "94ce49527197e7b3b1c7f831e71f69dbbbbc0a9525e7cd42788c4f1819da4475",
+  "code_unchanged_through_gate": true,
+  "independent_review": "pending",
+  "whitespace_readback": {
+    "product_delta_vs_main_clean": true,
+    "cached_merge_delta_has_inherited_main_whitespace": true,
+    "inherited_warning_files": 19,
+    "all_cached_warning_files_git_blobs_equal_main": true,
+    "retained_red_log_has_original_eof_blank": true,
+    "fixtures_or_capture_logs_reformatted": false
+  }
+}

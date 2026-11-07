@@ -1,4 +1,4 @@
-"""Typed facade over the SharedResearchContract validator (v1.0.0 to v1.2.0)."""
+"""Typed facade over SharedResearchContract, including native TEAM v1.3.0."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from .. import shared_research_contract as _frozen
 
 
 CONTRACT_VERSION = _frozen.CONTRACT_VERSION
+CONTRACT_V1_3_0 = _frozen.CONTRACT_V1_3_0
 ContractValidationError = _frozen.ContractValidationError
 canonical_json_bytes = _frozen.canonical_json_bytes
 canonical_sha256 = _frozen.canonical_sha256

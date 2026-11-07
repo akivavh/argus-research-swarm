@@ -1614,7 +1614,7 @@ class ResearchService:
             "observed_backend_model_policy": "grok-4.6-build",
             "model_fallback": False,
             "reasoning_effort": "provider_default",
-            "modes": ["AUTO", "SINGLE", "BATCHES", "PANEL"],
+            "modes": ["AUTO", "SINGLE", "BATCHES", "PANEL", "TEAM"],
             "mode_aliases": {"BATCH": "BATCHES"},
             "capabilities": [
                 "DISCOVERY",
@@ -3984,10 +3984,20 @@ class ResearchService:
                 provider_workspace = (
                     self.root / "provider-runtime" / "workspaces" / run_id
                 )
+                team_board_path = None
+                roster = self.catalog.load_roster(run_id)
+                if isinstance(roster, Mapping) and str(roster.get("topology") or "").upper() == "TEAM":
+                    from .team_board_mcp_server import TEAM_BOARD_RELATIVE_PATH
+
+                    team_board_path = archive.path / TEAM_BOARD_RELATIVE_PATH
+                    team_board_path.parent.mkdir(parents=True, exist_ok=True)
+                    if not team_board_path.exists():
+                        team_board_path.touch()
                 provider = GrokCLIProvider(
                     cwd=provider_workspace,
                     timeout_seconds=None,
                     artifact_fetcher=HostSourceFetcher(),
+                    team_board_path=team_board_path,
                     cancel_requested=cancel_requested,
                     **({"operator_candidate": self._operator_candidate}
                        if self._operator_candidate is not None else {}),
@@ -4066,6 +4076,14 @@ class ResearchService:
             )
             if isinstance(preserved, Mapping):
                 result_dict = {**preserved, **result_dict}
+        observed_board = None
+        if str(result_dict.get("executed_topology") or result_dict.get("route_mode") or "").upper() == "TEAM":
+            from .capability_usage import CapabilityAuditError, team_board_snapshot
+
+            try:
+                observed_board = team_board_snapshot(archive) or {"error": "TEAM_BOARD_MISSING"}
+            except CapabilityAuditError as exc:
+                observed_board = {"error": exc.code}
         from .proposition_identity import apply_proposition_identity
 
         apply_proposition_identity(result_dict)
@@ -4199,6 +4217,8 @@ class ResearchService:
                 run_id, terminal_checkpoint, owner_id=self.owner_id,
                 fencing_token=fencing_token, client_id=self.client_id,
             )
+        if observed_board is not None:
+            result_dict["team_board"] = observed_board
         failed_rows = _failed_branch_rows(result_dict)
         failure_notice = _failed_branch_notice(failed_rows)
         inaccessible_audit_sources = _inaccessible_audit_source_rows(result_dict)
@@ -4556,6 +4576,7 @@ class ResearchService:
                 else {}
             ),
             "capability_usage": capability_usage,
+            **({"team_board": result_dict["team_board"]} if "team_board" in result_dict else {}),
             "context_budget": context_budget,
             "propositions": _receipt_propositions(result_dict),
             **(

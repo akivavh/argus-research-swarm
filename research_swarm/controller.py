@@ -2271,6 +2271,8 @@ class ResearchController:
             contract_retry_code=None if infrastructure_retry else self._contract_retry_code_for(result, attempt),
             retry_instruction=None if infrastructure_retry else retry_instruction,
             prior_research_record=result.prior_research_record,
+            topology=str(result.executed_topology or ""),
+            host_member_id=str(member_id or ""),
             seeded_source_urls=seeded_source_urls,
             empty_end_turn_resume=not infrastructure_retry and self._prior_attempt_is_empty_end_turn(
                 result, attempt
@@ -4952,7 +4954,7 @@ class ResearchController:
                     f"Client-selected roster member {member['member_id']} "
                     f"({member['profile_id']}@{member['profile_version']})."
                 ),
-                why_non_substitutable=non_sub if topology == "PANEL" else None,
+                why_non_substitutable=non_sub if topology in {"PANEL", "TEAM"} else None,
                 origin_event_id=None,
                 idempotency_key=_safe_id(
                     "branch-key", f"{run_id}:roster:{member['member_id']}"
@@ -7756,7 +7758,7 @@ class ResearchController:
         ):
             result.route_decisions.append(record)
             self._emit("route_decided", record)
-        strength = {"SINGLE": 1, "BATCH": 2, "BATCHES": 2, "PANEL": 3}
+        strength = {"SINGLE": 1, "BATCH": 2, "BATCHES": 2, "PANEL": 3, "TEAM": 3}
         if strength[selected] > strength[result.executed_topology]:
             result.executed_topology = selected
         # Once a physical topology has been used, a one-item tail wave cannot

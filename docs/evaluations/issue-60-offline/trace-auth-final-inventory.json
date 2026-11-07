@@ -1,0 +1,19 @@
+{
+  "schema_version": "issue-60-trace-authorization-inventory.v1",
+  "main_base": "3dd2a897d4414aa1772880549b914365bc6627ed",
+  "baseline_cache_sha256": "1d235c6682e2c867344ddd6cd36869df0abaa01c251cfccb2e8088448cbf9de6",
+  "baseline_cases": 1470,
+  "integration_previous_cases": 1529,
+  "intermediate_cases": 1545,
+  "final_collected_cases": 1569,
+  "missing_main": [],
+  "missing_integration_previous": [],
+  "missing_intermediate": [],
+  "added_vs_main": 99,
+  "added_vs_integration_previous": 40,
+  "added_vs_intermediate": 24,
+  "normalization": "Only the file prefix before :: uses slash normalization; parameter IDs retain their bytes.",
+  "binding_previous_cases": 1567,
+  "missing_binding_previous": [],
+  "added_vs_binding_previous": 2
+}

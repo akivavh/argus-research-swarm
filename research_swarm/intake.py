@@ -471,7 +471,7 @@ def validate_research_request(value: Mapping[str, Any] | ResearchRequest) -> Res
     try:
         mode = ResearchMode(str(value.get("mode", ResearchMode.AUTO.value)).upper())
     except ValueError as exc:
-        raise IntakeError("mode must be AUTO, SINGLE, BATCH, BATCHES, or PANEL") from exc
+        raise IntakeError("mode must be AUTO, SINGLE, BATCH, BATCHES, PANEL, or TEAM") from exc
     try:
         visibility = Visibility(str(value.get("visibility", Visibility.SHARED.value)).lower())
     except ValueError as exc:

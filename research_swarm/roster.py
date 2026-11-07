@@ -19,7 +19,7 @@ from .models import HISTORICAL_QUALIFICATION_STATES, RouteValidationError, is_ba
 ROSTER_SCHEMA_V1 = "roster.v1"
 ROSTER_SCHEMA_V2 = "roster.v2"
 ROSTER_SCHEMA_VERSION = ROSTER_SCHEMA_V2
-ROSTER_TOPOLOGIES = frozenset({"SINGLE", "BATCH", "BATCHES", "PANEL"})
+ROSTER_TOPOLOGIES = frozenset({"SINGLE", "BATCH", "BATCHES", "PANEL", "TEAM"})
 ROSTER_CLIENT_KINDS = frozenset(
     {"CODEX", "CLAUDE", "CURSOR", "CLI", "OTHER"}
 )
@@ -352,8 +352,8 @@ def _validate_shared_envelope(normalized: dict[str, Any]) -> None:
         raise RouteValidationError("roster.members must be a non-empty array")
     if topology == "SINGLE" and len(members) != 1:
         raise RouteValidationError("SINGLE roster requires exactly one member")
-    if topology == "PANEL" and len(members) < 2:
-        raise RouteValidationError("PANEL roster requires at least two members")
+    if topology in {"PANEL", "TEAM"} and len(members) < 2:
+        raise RouteValidationError(f"{topology} roster requires at least two members")
     if is_batch_mode(topology) and len(members) < 2:
         raise RouteValidationError(f"{topology} roster requires at least two members")
 
@@ -418,20 +418,20 @@ def _validate_topology_constraints(
         raise RouteValidationError(
             f"{topology} roster requires a single shared profile_id across members"
         )
-    if topology == "PANEL" and len(profile_ids) < 2:
+    if topology in {"PANEL", "TEAM"} and len(profile_ids) < 2:
         raise RouteValidationError(
-            "PANEL roster requires heterogeneous profile_ids (at least two distinct)"
+            f"{topology} roster requires heterogeneous profile_ids (at least two distinct)"
         )
 
     non_sub = normalized.get("panel_non_substitutability_reason")
-    if topology == "PANEL":
+    if topology in {"PANEL", "TEAM"}:
         if not isinstance(non_sub, str) or not non_sub.strip():
             raise RouteValidationError(
-                "PANEL roster requires panel_non_substitutability_reason"
+                f"{topology} roster requires panel_non_substitutability_reason"
             )
     elif non_sub is not None:
         raise RouteValidationError(
-            "panel_non_substitutability_reason is only valid for PANEL topology"
+            "panel_non_substitutability_reason is only valid for PANEL or TEAM topology"
         )
 
 

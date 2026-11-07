@@ -61,7 +61,7 @@ def test_auto_without_roster_is_refused_by_default(service):
 
 
 def test_opt_in_does_not_reach_the_client_selected_topologies(service):
-    for mode in ("SINGLE", "BATCHES", "PANEL"):
+    for mode in ("SINGLE", "BATCHES", "PANEL", "TEAM"):
         with pytest.raises(ServiceError) as excinfo:
             service.start_research(
                 _request(mode=mode),

@@ -43,6 +43,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from .team_board_mcp_server import TEAM_BOARD_MODULE, TEAM_BOARD_SERVER_NAME
+
 
 _VERSION_PATTERN = re.compile(
     r"^grok\s+(?P<version>\S+)\s+\((?P<build>[^)]+)\)"
@@ -145,19 +147,24 @@ def _unpaywall_email(source_env: Mapping[str, str] | None = None) -> str:
     return raw or DEFAULT_UNPAYWALL_EMAIL
 
 
-def _sterile_config_text(*, unpaywall_email: str | None = None) -> str:
-    """Sealed config plus the one allowlisted paper-search stdio server.
+def _sterile_config_text(
+    *,
+    unpaywall_email: str | None = None,
+    team_board_path: str | None = None,
+) -> str:
+    """Sealed config plus allowlisted stdio MCP servers.
 
     Isolation cwd is a temp dir, not the git root, so project ``.grok/config.toml``
     is invisible. The worker only sees this sealed home. Sci-Hub stays ``0``.
     Unpaywall gets a literal email so the legal DOI path is live without
-    relying on Grok interpolating the child environment.
+    relying on Grok interpolating the child environment. TEAM adds a second
+    host-owned board server; PANEL/BATCHES omit it.
     """
 
     python_cmd = Path(sys.executable).resolve().as_posix()
     repo_root = Path(__file__).resolve().parent.parent.as_posix()
     email = _unpaywall_email({"PAPER_SEARCH_MCP_UNPAYWALL_EMAIL": unpaywall_email or ""})
-    return (
+    text = (
         _STERILE_CONFIG
         + "\n"
         + f"[mcp_servers.{PAPER_SEARCH_MCP_SERVER_NAME}]\n"
@@ -176,6 +183,25 @@ def _sterile_config_text(*, unpaywall_email: str | None = None) -> str:
         + 'PAPER_SEARCH_MCP_SCI_HUB = "0"\n'
         + f"PYTHONPATH = {_toml_quoted(repo_root)}\n"
     )
+    if team_board_path:
+        text += (
+            f"\n[mcp_servers.{TEAM_BOARD_SERVER_NAME}]\n"
+            + 'type = "stdio"\n'
+            + f"command = {_toml_quoted(python_cmd)}\n"
+            + "args = ["
+            + ", ".join(
+                (
+                    _toml_quoted("-m"),
+                    _toml_quoted(TEAM_BOARD_MODULE),
+                )
+            )
+            + "]\n"
+            + f"[mcp_servers.{TEAM_BOARD_SERVER_NAME}.env]\n"
+            + f"TEAM_BOARD_PATH = {_toml_quoted(team_board_path)}\n"
+            + 'TEAM_BOARD_MEMBER_ID = "${TEAM_BOARD_MEMBER_ID}"\n'
+            + f"PYTHONPATH = {_toml_quoted(repo_root)}\n"
+        )
+    return text
 
 
 _PROCESS_CONTROLS: dict[str, str] = {
@@ -332,6 +358,7 @@ class GrokIsolationContext:
     binary_pin: GrokBinaryPin
     auth_configured: bool
     env: Mapping[str, str] = field(repr=False, compare=False)
+    allowlisted_mcp_servers: tuple[str, ...] = (PAPER_SEARCH_MCP_SERVER_NAME,)
 
     def child_env(self) -> dict[str, str]:
         return dict(self.env)
@@ -480,6 +507,7 @@ def prepare_isolated_grok(
     auth_path: Path | None,
     inherited_env: Mapping[str, str] | None = None,
     binary_pin: GrokBinaryPin = DEFAULT_GROK_BINARY_PIN,
+    team_board_path: str | os.PathLike[str] | None = None,
 ) -> GrokIsolationContext:
     """Materialize an immutable sterile home and return child-process inputs.
 
@@ -499,7 +527,15 @@ def prepare_isolated_grok(
         )
 
     unpaywall_email = _unpaywall_email(source_env)
-    config_bytes = _sterile_config_text(unpaywall_email=unpaywall_email).encode("utf-8")
+    sealed_board: str | None = None
+    allowlisted = (PAPER_SEARCH_MCP_SERVER_NAME,)
+    if team_board_path is not None:
+        sealed_board = str(Path(team_board_path).expanduser().resolve())
+        allowlisted = (PAPER_SEARCH_MCP_SERVER_NAME, TEAM_BOARD_SERVER_NAME)
+    config_bytes = _sterile_config_text(
+        unpaywall_email=unpaywall_email,
+        team_board_path=sealed_board,
+    ).encode("utf-8")
     _write_once(home / "config.toml", config_bytes)
 
     child_env = {
@@ -515,6 +551,8 @@ def prepare_isolated_grok(
     # A caller cannot re-enable Sci-Hub by inheriting PAPER_SEARCH_MCP_SCI_HUB=1.
     child_env["PAPER_SEARCH_MCP_SCI_HUB"] = "0"
     child_env["PAPER_SEARCH_MCP_UNPAYWALL_EMAIL"] = unpaywall_email
+    if sealed_board is not None:
+        child_env["TEAM_BOARD_PATH"] = sealed_board
     child_env["GROK_HOME"] = str(home)
     # Live discovery/session annotations belong to a leader process, not the
     # sealed home.  A fresh endpoint per prepared context prevents concurrent
@@ -543,6 +581,7 @@ def prepare_isolated_grok(
         binary_pin=binary_pin,
         auth_configured=auth_configured,
         env=child_env,
+        allowlisted_mcp_servers=allowlisted,
     )
 
 
@@ -849,7 +888,8 @@ def _validate_inspect(
     # invalidates a run -- effective activation does.  Same treatment the
     # instruction, skill and hook surfaces above already get.
     mcp_servers = _require_sequence(report.get("mcpServers"), "mcpServers")
-    sealed_paper_search: list[Any] = []
+    expected_mcp = tuple(context.allowlisted_mcp_servers)
+    sealed_mcp: list[Any] = []
     unexpected_active_mcp: list[Any] = []
     inactive_mcp_servers: list[Any] = []
     for row in mcp_servers:
@@ -862,18 +902,21 @@ def _validate_inspect(
             continue
         source = row.get("source")
         from_sealed_config = isinstance(source, dict) and source.get("type") == "configToml"
-        if row.get("name") == PAPER_SEARCH_MCP_SERVER_NAME and from_sealed_config:
-            sealed_paper_search.append(row)
+        if row.get("name") in expected_mcp and from_sealed_config:
+            sealed_mcp.append(row)
             continue
         unexpected_active_mcp.append(row)
     if unexpected_active_mcp:
         raise GrokIsolationError(
             "BLOCKED_PROVIDER_ISOLATION", "an unexpected MCP server remains active"
         )
-    if len(sealed_paper_search) != 1:
+    found_names = [row.get("name") for row in sealed_mcp]
+    if len(sealed_mcp) != len(expected_mcp) or set(found_names) != set(expected_mcp):
+        missing = [name for name in expected_mcp if name not in found_names]
+        label = missing[0] if missing else PAPER_SEARCH_MCP_SERVER_NAME
         raise GrokIsolationError(
             "BLOCKED_PROVIDER_ISOLATION",
-            "the sealed paper-search-mcp server is not active",
+            f"the sealed {label} server is not active",
         )
 
     for field_name, label in (
@@ -968,7 +1011,7 @@ def _validate_inspect(
         "discovered_inactive_plugin_hook_count": inactive_plugin_hook_count,
         "isolated_installed_plugin_count": 0,
         "discovered_agent_count": len(agents),
-        "mcp_server_count": len(sealed_paper_search),
+        "mcp_server_count": len(sealed_mcp),
         "discovered_inactive_mcp_server_count": len(inactive_mcp_servers),
         "lsp_server_count": 0,
         "permission_rule_count": 0,

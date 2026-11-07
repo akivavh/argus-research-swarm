@@ -1,0 +1,22 @@
+{
+  "schema_version": "issue-60-trace-authorization-intermediate.v1",
+  "accepted_for_publication": false,
+  "code_fingerprint_sha256": "a163959de79d9a199e1c3c3b5d5c2d7ab06d8458aab9a757ebfcfdf91b4f2823",
+  "code_files": 25,
+  "initial_red": {
+    "failed": 7,
+    "passed": 5
+  },
+  "focused_tests": {
+    "passed": 190,
+    "failed": 0
+  },
+  "gate": {
+    "passed": true,
+    "at": "2026-11-03T06:03:44.308278Z",
+    "collected": 1545
+  },
+  "code_unchanged_through_gate": true,
+  "remaining_review_requirement": "Bind the archived exact TEAM grant to host receipt, attempt, session and hashes; check resolved topology against sealed isolation context.",
+  "external_provider_calls": 0
+}

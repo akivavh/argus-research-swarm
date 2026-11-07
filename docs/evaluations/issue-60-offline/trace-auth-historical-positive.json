@@ -1,0 +1,29 @@
+{
+  "source_attempt": "attempt-fa5160810ebdde8a0e92a7cd",
+  "copied_files": 9,
+  "input_hashes": {
+    "command.json": "09a0f099ee17fc95f4fe5c3f5ae718ba6a7e25aa32e4c4ca2aeff03eb815b7eb",
+    "receipt.json": "d08545f6e2f1ea98a1f573b4b901abdb0d9c2a3b52afd7ee4e32446fd4ddd7fb",
+    "authorization.json": "975d707a16521fab8c17c003a2313ec364f03fe9432eb7e6cf58e9c7a71fcc9a",
+    "session-binding.json": "3e063808551d8413b63137ffe5f4091dbd625477a5007b1239e320d6c69d1c20",
+    "preflight.json": "7f8c284ea9bb3d4b8255813688b43755a516e46febc35187d8d82c307e49554a",
+    "trace.tar.gz": "323e03a376b0207bdc604851c97550e0c8be2def8115a55b07de84a5f606c518",
+    "terminal.json": "a4a75935476cda2e0cf4ee79d5ae478615c54390875e30f9a248ed5327476a9f",
+    "stdout.json": "3bf097b2696fe194471ff1c4056e0411ef5b3fa15e32fae448e73c3b6cc54f3a",
+    "stderr.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "originals_unchanged": true,
+  "copied_bytes_match": true,
+  "receipt_observed": true,
+  "research_receipts": 30,
+  "tool_names": [
+    "WebFetch",
+    "WebSearch"
+  ],
+  "live_cli_calls": 0,
+  "final_binding_guard_verified": true,
+  "standalone_provider_import_verified": true,
+  "service_loaded_after_provider_import": false,
+  "service_loaded_after_reconcile": true,
+  "final_configuration_guard_verified": true
+}
