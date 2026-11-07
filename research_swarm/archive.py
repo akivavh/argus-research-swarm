@@ -449,17 +449,22 @@ class RunArchive:
                         return line
             return None
 
-    def verify_event_chain(self) -> tuple[str, ...]:
+    def verify_event_chain(self, *, raw_bytes: bytes | None = None) -> tuple[str, ...]:
+        """Validate the on-disk journal or one already captured byte snapshot."""
         errors: list[str] = []
         previous_hash: str | None = None
         expected_sequence = 1
-        if not self.events_path.is_file():
-            return ("runtime/events.v1.jsonl is missing",)
-        for line_number, raw in enumerate(self.events_path.read_bytes().splitlines(), start=1):
+        if raw_bytes is None:
+            if not self.events_path.is_file():
+                return ("runtime/events.v1.jsonl is missing",)
+            raw_bytes = self.events_path.read_bytes()
+        for line_number, raw in enumerate(raw_bytes.splitlines(), start=1):
             if not raw.strip():
                 continue
             try:
                 event = json.loads(raw)
+                if not isinstance(event, dict):
+                    raise TypeError("event must be an object")
                 claimed = event.pop("event_hash")
                 actual = sha256_bytes(canonical_json(event))
                 if claimed != actual:

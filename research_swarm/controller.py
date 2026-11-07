@@ -74,6 +74,7 @@ from .provider import (
     TOOL_CONTRACT_WEB,
     WEB_TOOLS,
     WorkerOutput,
+    load_durable_completed_attempt,
 )
 from .source_origin import (
     DISCOVERY_KINDS,
@@ -1366,6 +1367,11 @@ class ResearchController:
             if result.state == "BLOCKED":
                 self._checkpoint(result)
                 return result
+            # Durable-attempt adoption can retain sources absent from the
+            # checkpoint. Bind citations against that recovered inventory.
+            retained_index = {
+                artifact["source_id"]: artifact for artifact in result.retained_artifacts
+            }
             self._merge_staged_results(
                 result,
                 branch_index,
@@ -1920,6 +1926,8 @@ class ResearchController:
                 if branch.status != "RUNNING":
                     branch.status = "LEASED"
             elif attempt.status == "RUNNING":
+                if self._adopt_durable_disk_attempt(result, branch, attempt):
+                    continue
                 receipt = self.provider.reconcile(
                     attempt.session_id, trace_dir=self._trace_dir()
                 )
@@ -1953,6 +1961,93 @@ class ResearchController:
                 self._emit("branch_stopped", {"branch_id": branch.branch_id, "state": "BLOCKED"})
                 self._emit("run_blocked", result.error)
                 return
+
+    def _adopt_durable_disk_attempt(
+        self,
+        result: ControllerResult,
+        branch: DynamicBranch,
+        attempt: DynamicAttempt,
+    ) -> bool:
+        """Stage a RUNNING attempt whose stdout/terminal/receipt already exist.
+
+        Returns True only after the attempt is terminal from archive bytes.
+        Failures leave the attempt RUNNING so the caller can keep the
+        AMBIGUOUS block. Never calls the provider.
+        """
+
+        if self.retention is None:
+            return False
+        loaded = load_durable_completed_attempt(
+            archive_root=self.retention.root,
+            run_id=result.run_id,
+            attempt_id=attempt.attempt_id,
+            session_id=attempt.session_id,
+            resource_envelope=getattr(self.provider, "resource_envelope", None),
+        )
+        if loaded is None:
+            return False
+        snapshot = {
+            "status": attempt.status,
+            "receipt": deepcopy(attempt.receipt),
+            "outcome": deepcopy(attempt.outcome),
+            "finished_at": attempt.finished_at,
+            "resolved_model": attempt.resolved_model,
+            "trace": deepcopy(attempt.trace),
+            "tool_receipts": attempt.tool_receipts,
+            "provider_receipts": deepcopy(result.provider_receipts),
+            "staged": deepcopy(result.staged_results.get(attempt.attempt_id)),
+            "attempt_output": deepcopy(result.attempt_outputs.get(attempt.attempt_id)),
+            "retained": deepcopy(result.retained_artifacts),
+            "counted": list(result.telemetry.get("budget_counted_attempt_ids") or []),
+            "observed": result.telemetry.get("budget_observed_tokens"),
+            "failed_branches": deepcopy(result.failed_branches),
+            "error": deepcopy(result.error),
+            "journal": deepcopy(result.journal_events),
+        }
+        retained_index = {
+            str(artifact["source_id"]): artifact
+            for artifact in result.retained_artifacts
+            if isinstance(artifact, Mapping) and artifact.get("source_id")
+        }
+        try:
+            self._stage_provider_result(
+                result, branch, attempt, loaded, retained_index
+            )
+            self._note_retrieved_usage(
+                result, loaded, attempt_id=attempt.attempt_id
+            )
+        except (ControllerError, ProviderError, RetentionError):
+            attempt.status = snapshot["status"]
+            attempt.receipt = snapshot["receipt"]
+            attempt.outcome = snapshot["outcome"]
+            attempt.finished_at = snapshot["finished_at"]
+            attempt.resolved_model = snapshot["resolved_model"]
+            attempt.trace = snapshot["trace"]
+            attempt.tool_receipts = snapshot["tool_receipts"]
+            result.provider_receipts[:] = snapshot["provider_receipts"]
+            result.retained_artifacts[:] = snapshot["retained"]
+            result.failed_branches[:] = snapshot["failed_branches"]
+            result.journal_events[:] = snapshot["journal"]
+            result.error = snapshot["error"]
+            if snapshot["staged"] is None:
+                result.staged_results.pop(attempt.attempt_id, None)
+            else:
+                result.staged_results[attempt.attempt_id] = snapshot["staged"]
+            if snapshot["attempt_output"] is None:
+                result.attempt_outputs.pop(attempt.attempt_id, None)
+            else:
+                result.attempt_outputs[attempt.attempt_id] = snapshot["attempt_output"]
+            result.telemetry["budget_counted_attempt_ids"] = snapshot["counted"]
+            if snapshot["observed"] is None:
+                result.telemetry.pop("budget_observed_tokens", None)
+            else:
+                result.telemetry["budget_observed_tokens"] = snapshot["observed"]
+            return False
+        if attempt.status not in {"COMPLETED", "FAILED"}:
+            return False
+        if branch.status != "BLOCKED":
+            branch.status = "RUNNING"
+        return True
 
     def _planned_attempt(
         self, result: ControllerResult, branch: DynamicBranch
