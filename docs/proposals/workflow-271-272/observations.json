@@ -1,0 +1,178 @@
+{
+  "status": "unapplied documentation proposal; not enforcement",
+  "date": "2026-11-03",
+  "reference_commit": "85a178aa1f900596fe10f6f42dd6cd390204f0bf",
+  "source_commands": [
+    "codex --version",
+    "codex --help",
+    "codex debug --help",
+    "codex debug prompt-input --help",
+    "codex debug prompt-input",
+    "claude --version",
+    "claude --help",
+    "grok --version",
+    "grok --help",
+    "grok inspect --help",
+    "grok inspect --json",
+    "gh issue view 271 --json number,title,body,state,comments",
+    "gh issue view 272 --json number,title,body,state,comments"
+  ],
+  "runtime_calls": {
+    "model_requests": 0,
+    "provider_runs": 0,
+    "reviewer_sessions": 0,
+    "trust_mutations": 0,
+    "hook_installations": 0,
+    "governing_files_changed": 0
+  },
+  "versions": {
+    "codex_cli": "0.160.0",
+    "claude_code_cli": "2.1.292",
+    "grok_cli": "1.0.46",
+    "desktop_app": null
+  },
+  "root_instructions": {
+    "worktree_bytes": 16489,
+    "lines": 141,
+    "sha256": "f38cd39b491fef0e14053f7237e34bd10b8573462047fe7caeacb6800df2b370",
+    "normalized_lf_utf8_bytes": 16348,
+    "candidate_normalized_lf_utf8_bytes": 17997,
+    "candidate_lines": 145,
+    "candidate_normalized_lf_sha256": "b153e6e419234f7e8fbf62d8d7196760b292cb704cfa4df9302c743b583af2eb",
+    "candidate_applied": false,
+    "removed_rules": 0,
+    "relocated_rules": 0
+  },
+  "codex_native_render": {
+    "exit_code": 0,
+    "input_items": 6,
+    "full_normalized_root_text_occurrences": 1,
+    "root_marker_occurrences": 1,
+    "token_counts_exposed": false,
+    "after_render": null,
+    "runtime_loading_proved": false,
+    "desktop_loading_proved": false
+  },
+  "codex_selected_config": {
+    "project_doc_max_bytes": 65536,
+    "project_config_present": false,
+    "project_hooks_json_present": false,
+    "user_inline_lifecycle_handler_definitions": 0,
+    "user_hooks_json_present": false,
+    "plugins_and_managed_hooks_inventory_complete": false
+  },
+  "grok_native_discovery": {
+    "projectTrusted": true,
+    "project_instruction_present": true,
+    "project_instruction_sizeBytes": 16489,
+    "project_instruction_approxTokens": 4122,
+    "project_events": [
+      "pre_tool_use",
+      "stop",
+      "stop_cancelled",
+      "subagent_stop"
+    ],
+    "post_tool_use_project_handler_present": false,
+    "project_source_discovered": true,
+    "actual_hook_invocation_proved": false,
+    "after_discovery": null,
+    "config_warning_kinds": [
+      "unknown-field"
+    ]
+  },
+  "claude_selected_config": {
+    "project_settings_present": false,
+    "project_local_settings_present": false,
+    "root_claude_md_present": false,
+    "counted_ancestor_claude_md_present": false,
+    "global_user_claude_md_present": true,
+    "user_hook_events": [
+      "PreToolUse",
+      "SessionStart"
+    ],
+    "effective_agents_loading": null,
+    "builtin_instruction_mode_explicitly_configured": false
+  },
+  "actual_startup_tokens": {
+    "codex_before": null,
+    "codex_after": null,
+    "grok_before": null,
+    "grok_after": null,
+    "claude_before": null,
+    "claude_after": null,
+    "reason": "No native offline actual token counter established; no provider-backed turn authorized. Grok approxTokens is an estimate, not actual startup usage."
+  },
+  "governance_diff": {
+    "path": "governance.proposed.diff",
+    "target_paths": [
+      "AGENTS.md"
+    ],
+    "replacement_count": 8,
+    "applied": false,
+    "human_confirmation_required_before_application": true
+  },
+  "external_sources": {
+    "status": "orientation only; pending existing swarm retention/verification before adoption",
+    "new_swarm_run_started": false
+  },
+  "test_results": {
+    "focused": {
+      "command": "uv run pytest -q tests/test_repo_root.py tests/test_verify_gate.py",
+      "exit_code": 0,
+      "wall_seconds": 6.084,
+      "output": "..............                                                           [100%]\n14 passed in 0.92s",
+      "native_event_dispatch_proved": false
+    },
+    "full_suite": {
+      "command": "uv run pytest -q",
+      "exit_code": 0,
+      "wall_seconds": 353.32,
+      "output": ".....................sssssss.....s...................................... [  4%]\n........................................................................ [  9%]\n........................................................................ [ 14%]\n........................................................................ [ 19%]\n.......s................................................................ [ 24%]\n........................................................................ [ 29%]\n........................................................................ [ 34%]\n........................................................................ [ 39%]\n........................................................................ [ 44%]\n........................................................................ [ 48%]\n........................................................................ [ 53%]\n........................................................................ [ 58%]\n........................................................................ [ 63%]\n........................................................................ [ 68%]\n........................................................................ [ 73%]\n................................................................s....... [ 78%]\n........................................................................ [ 83%]\n........................................................................ [ 88%]\n........................................................................ [ 93%]\n..............................................s.......s................. [ 97%]\n..............................                                           [100%]\n=========================== short test summary info ===========================\nSKIPPED [1] tests\\test_bounded_absence.py:38: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:65: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:77: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:96: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:111: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:130: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:159: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:198: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_dynamic_runtime_store.py:1000: symlink creation is not available\nSKIPPED [1] tests\\test_local_sources.py:317: POSIX paths are case-sensitive\nSKIPPED [1] tests\\test_specialist_profiles.py:540: symlink creation is not available\nSKIPPED [1] tests\\test_specialist_profiles.py:669: symlink creation is not available\n1458 passed, 12 skipped in 351.99s (0:05:51)",
+      "after_final_editorial_edit": true,
+      "native_event_dispatch_proved": false
+    },
+    "native_hook_event_exercises": null,
+    "prior_full_suite": {
+      "command": "uv run pytest -q",
+      "exit_code": 0,
+      "wall_seconds": 339.698,
+      "output": ".....................sssssss.....s...................................... [  4%]\n........................................................................ [  9%]\n........................................................................ [ 14%]\n........................................................................ [ 19%]\n.......s................................................................ [ 24%]\n........................................................................ [ 29%]\n........................................................................ [ 34%]\n........................................................................ [ 39%]\n........................................................................ [ 44%]\n........................................................................ [ 48%]\n........................................................................ [ 53%]\n........................................................................ [ 58%]\n........................................................................ [ 63%]\n........................................................................ [ 68%]\n........................................................................ [ 73%]\n................................................................s....... [ 78%]\n........................................................................ [ 83%]\n........................................................................ [ 88%]\n........................................................................ [ 93%]\n..............................................s.......s................. [ 97%]\n..............................                                           [100%]\n=========================== short test summary info ===========================\nSKIPPED [1] tests\\test_bounded_absence.py:38: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:65: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:77: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:96: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:111: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:130: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:159: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_bounded_absence.py:198: bounded-absence fixture is not in the public tree\nSKIPPED [1] tests\\test_dynamic_runtime_store.py:1000: symlink creation is not available\nSKIPPED [1] tests\\test_local_sources.py:317: POSIX paths are case-sensitive\nSKIPPED [1] tests\\test_specialist_profiles.py:540: symlink creation is not available\nSKIPPED [1] tests\\test_specialist_profiles.py:669: symlink creation is not available\n1458 passed, 12 skipped in 338.27s (0:05:38)",
+      "after_final_editorial_edit": false,
+      "native_event_dispatch_proved": false
+    }
+  },
+  "test_environment": {
+    "sync_command": "uv sync --locked --extra test",
+    "sync_exit_code": 0,
+    "python": "3.14.7",
+    "pytest": "9.1.1",
+    "platform": "Windows",
+    "isolated_worktree_venv": true
+  },
+  "worktree_resolution": {
+    "absolute_principal_checkout_script_targets": true,
+    "exact_cwd_markers_required": true,
+    "git_top_level_search": false,
+    "nested_cwd_falls_back_to_script_checkout": true,
+    "native_nested_cwd_payload_exercised": false,
+    "existing_gate_changed": false
+  },
+  "native_warn_pilot_candidate": {
+    "status": "INERT_PROPOSAL_WITH_OFFLINE_CODE_VALIDATION",
+    "patch": "native-warn-pilot.proposed.diff",
+    "design_and_future_validation": "native-warn-pilot.md",
+    "validation": "native-warn-pilot.validation.json",
+    "surface": "Windows Codex local CLI 0.160.0",
+    "candidate_governance_applied": false,
+    "candidate_python_unit_invocations": 2,
+    "offline_evidence": "native-warn-pilot.offline.json",
+    "native_event_dispatch_proved": false,
+    "unchanged_code_suite_rerun": false,
+    "historical_tests_above_validate_this_candidate": false,
+    "governance_diff_changed": false,
+    "types": "UNCONFIGURED",
+    "issues_complete": false,
+    "entry_compatibility": "native-warn-pilot.compatibility.json",
+    "selected_entry": "Existing npm-native Windows x64 0.160.0, absolute executable path and release hash pinned; app alpha not selected."
+  }
+}

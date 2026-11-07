@@ -1,0 +1,67 @@
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -15,18 +15,20 @@
+ 
+ Rules backed by a Grok or repository mechanism are marked as such. The others are policy of this project: follow them the same way, but do not present them as if the product imposed them.
+ 
++Client scope: `.grok/` permissions, hooks, trust and CLI behavior describe Grok. They do not configure Codex or Claude Code. Project policy applies to every agent that receives these instructions; each client needs its own native integration and runtime evidence before claiming enforcement. Configuration discovery, a parsed file or a manually invoked script does not prove an event ran.
++
+ ### Order and understanding
+ 
+ **R1 · The law sets the order, not the agent.**
+ A broken gate comes first. Later work cannot be verified while the instrument that measures it is unreliable.
+ 
+ **R2 · An untrusted folder silently skips the hooks.**
+-Hooks in `.grok/hooks/` run only when the folder is listed in `~/.grok/trusted_folders.toml` (`grok --trust` or `/hooks-trust`). Without trust they do not fail and they do not warn: they simply do not exist. **Each worktree is a different folder: add it to `trusted_folders.toml` before launching grok in it.** Check `grok inspect --json` that `projectTrusted` is `true` and that the hooks appear with `source: project` before trusting them.
++In Grok, hooks in `.grok/hooks/` run only when the folder is listed in `~/.grok/trusted_folders.toml` (`grok --trust` or `/hooks-trust`). Without trust they do not fail and they do not warn: they simply do not exist. **Each worktree is a different folder: add it to `trusted_folders.toml` before launching grok in it.** Check `grok inspect --json` that `projectTrusted` is `true` and that the hooks appear with `source: project` before trusting them.
+ 
+ **R3 · Work against success criteria, not imperative steps.**
+ Before writing code, say in one sentence what has to be true at the end. If you cannot write it, you do not yet understand the task.
+ 
+-For a large change or one whose scope is doubtful, use **plan mode** (`/plan`): outside `plan.md`, edits **are rejected even under `--yolo`**. That is a real write block, not an intention — the only way in this product to guarantee that code is not touched before the plan is agreed.
++For a large change or one whose scope is doubtful, use the client's native planning/review mode before implementation. Grok documents a gate on edit tools until plan approval, including under always-approve; this does not block shell writes, and shell/MCP permissions remain separate. Do not claim a universal write block or transfer that mechanism to another client without testing its actual write routes.
+ 
+ **R4 · An ambiguous issue → ask before writing.**
+ Picking an interpretation and proceeding produces work that has to be thrown away. Asking costs one turn.
+@@ -48,7 +50,7 @@
+ **R6 · One subagent when the work justifies it.** *(a criterion, not a threshold)*
+ The cases are: research that would read many files, independent tasks in parallel, a review with a fresh perspective, verification before commit, or a side task that would flood the main context. For a quick fix or dependent sequential steps, the main prompt is cheaper.
+ 
+-The hard product rule: **maximum depth is 1**. A subagent cannot launch another; the call fails with a depth error.
++The Grok product boundary described here is **maximum depth 1**: a subagent cannot launch another. Do not assume that another client imposes the same depth limit; follow its actual runtime limits and the task's delegation authority.
+ 
+ **R7 · Write the test first, then make it pass.**
+ A test written after the correction tends to describe what the code does, not what it should do.
+@@ -59,13 +61,13 @@
+ ### Closing
+ 
+ **R9 · The suite decides whether it is finished. Your summary is not evidence.**
+-Mechanism: the `Stop` hook runs `scripts/verify_gate.py`. If the suite is not green it returns `{"decision":"block"}` and the turn does not end. You cannot skip it, and saying "it is ready" does not change what it returns.
++Mechanism in the trusted Grok project: `Stop` registers `scripts/verify_gate.py`. A non-green result emits `{"decision":"block"}` to request continuation. Hook failure, cancellation or the runtime's continuation limit can still end a turn; discovery alone does not show verification ran. Require real suite evidence after the final edit. Codex and Claude Code need separately verified native hooks; `.grok/` does not install them. A summary never substitutes for that evidence.
+ 
+ **R10 · A flaky test is shown fixed by 20 green runs.**
+ `VERIFY_REPEAT=20 python scripts/verify_gate.py`. One green run says nothing about an intermittent test. A flaky test is NOT fixed by marking it `skip` or `xfail`, or by deleting it: the `PreToolUse` hook (`scripts/guard_tests.py`) rejects those edits. Fix the race that causes it.
+ 
+ **R11 · A turn that dies from `max_turns` or `no_progress` does not count as finished.**
+-Those cases fire `StopCancelled`, not `Stop`: **the gate never ran**. It is recorded in `.grok/gate-ceded.jsonl`. If the turn ended that way, the work is not verified — relaunch it.
++In Grok, those cases fire `StopCancelled` instead of a normal completion `Stop`; the configured logger records the matched reasons in `.grok/gate-ceded.jsonl`. Cancellation does not establish completed verification, including when an already-started gate was interrupted. Resume bounded work and obtain the missing suite evidence. Other clients require their own cancellation/verification evidence.
+ 
+ **That is why long work is launched this way.** A high `--max-turns` used as a loop is counterproductive: the higher it is, the more likely the turn dies at the limit instead of finishing — and that ending **skips the gate**. The documented form is the opposite:
+ 
+@@ -96,13 +98,15 @@
+ | Whether the gate ever ceded | `.grok/gate-ceded.jsonl` |
+ | A swarm run | its artifacts, not the report of whoever launched it |
+ 
++For focused work on the existing checkout/gate helpers, use `uv run pytest -q tests/test_repo_root.py tests/test_verify_gate.py`; select tests for the actual changed modules and include newly added tests. Missing or empty mappings are unverified. Focused results must not write `.grok/gate-last.json` or replace the full `uv run pytest -q` run required by `CONTRIBUTING.md` after the final edit. Do not use `VERIFY_ARGS` to turn the full gate into a focused run.
++
+ ## How the gate reads the suite result
+ 
+ Not by pytest's exit code: on this machine pytest exits with an error even when the tests pass, because its temporary-directory cleanup aborts. The gate decides at three levels: the pytest summary; if there is no summary, the progress bar (`.` pass, `s` skip, `F` fail, `E` error) provided it reached 100%; and if it has neither, **it cannot claim the suite passed** and it blocks with the raw output. Not knowing is not the same as green.
+ 
+ ## Git authority (maintainer, 2026-08-28)
+ 
+-What still stops damage is not a sentence in this document. It is the global hook `block-dangerous-git.sh` on `pre_tool_use`: it blocks force-push, a direct push to `main`, and history destruction, and it allows `add` / `commit` / `branch` / `worktree` and `push -u origin feat/...`. That is why merge goes through a PR, not by pushing to `main`.
++The described global hook `block-dangerous-git.sh` on `pre_tool_use` targets force-push, direct pushes to `main`, and history destruction, while allowing ordinary branch/worktree/commit work. It is a machine-level dependency, not supplied by this repository: verify its discovery and actual command coverage in each client before relying on it. The project rule remains merge through a PR and never push directly to `main`.
+ 
+ **What a green suite does not change.** A commit is audited by the diff. A green suite does not mean the work is useful. On 2026-08-27 issue #7 was reported solved in three different turns, with a green suite each time, while BATCHES returned zero claims on real material across four canaries. Each fix was true and none of them was enough.
+ 
