@@ -466,6 +466,9 @@ def test_candidate_bundle_is_canonical_sealed_and_never_professional(tmp_path: P
         "DOMAIN_ADJUDICATION",
         "German law",
         required_tools=("WebSearch", "WebFetch"),
+        # Pin the clock to the fixture's last valid day; the requalification
+        # cutoff would otherwise make this assertion expire with wall time.
+        selection_date="2026-11-13",
     )
     assert selected is not None
     assert "qualification_state" not in selected.snapshot
