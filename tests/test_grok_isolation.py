@@ -290,7 +290,7 @@ def test_sealed_home_names_pythonpath_sealed_and_expected(tmp_path: Path) -> Non
     context = context_fixture(tmp_path)
     config_path = context.home / "config.toml"
     expected = Path(__file__).resolve().parents[1].as_posix()
-    sealed = "D:/sealed-checkout"
+    sealed = "C:/Users/example/sealed-checkout"
     needle = f'PYTHONPATH = "{expected}"'
     text = config_path.read_text(encoding="utf-8")
     assert needle in text
