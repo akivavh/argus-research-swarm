@@ -1,10 +1,10 @@
 """Checkout the hook scripts should measure.
 
-Grok invokes `.grok/hooks/workflow.json` commands by absolute path to the
-principal checkout. A git worktree is a different tree; the hook payload
-carries that cwd. Use it only when it looks like this project
-(`pyproject.toml` and `research_swarm/`); otherwise keep the script's own
-parent, which is today's behaviour.
+Grok invokes `.grok/hooks/workflow.json` commands through
+`$GROK_WORKSPACE_ROOT`, so each checkout or worktree runs its own copy of
+the scripts. The hook payload also carries a cwd. Use it only when it looks
+like this project (`pyproject.toml` and `research_swarm/`); otherwise fall
+back to the script's own parent directory.
 """
 from __future__ import annotations
 
