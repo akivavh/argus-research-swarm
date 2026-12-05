@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hook PreToolUse: impide que un cuerpo de PR cierre un issue.
 
-Akiva autoriza el cierre explícito por CLI tras verificar el issue completo.
+The maintainer authorizes an explicit CLI close after verifying the whole issue.
 Este hook conserva la protección contra cierres accidentales al mergear
 si el título, el cuerpo o el mensaje de commit contienen una de sus nueve
 keywords seguida de una referencia — y no lee la negación: `Does not close #33.`
