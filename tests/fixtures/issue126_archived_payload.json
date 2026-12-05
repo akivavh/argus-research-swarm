@@ -35,7 +35,7 @@
     "context_budget": {
       "warn_threshold": 0.25
     },
-    "deliverable": "Spanish decision brief: one primary recommendation and one fallback; dated tournament evidence and a comparison of at least three plausible complete decks; exact primary 60-card list (quantity, English and verified German name, set code and collector number, inexpensive equivalent printing only if identity/text match), full count checks, dated official legality including exceptions; itemized EUR price receipt with language, condition, variants, source URLs, observation time, freshness and shipping assumptions; game plan and vulnerabilities; practical Cologne Card Con buying checklist and maximum acceptable total. Retain explicit gaps rather than invent prices, availability or certainty. The sealed record must retain the exact list or mark its omission as a material gap.",
+    "deliverable": "Spanish decision brief: one primary recommendation and one fallback; dated tournament evidence and a comparison of at least three plausible complete decks; exact primary 60-card list (quantity, English and verified German name, set code and collector number, inexpensive equivalent printing only if identity/text match), full count checks, dated official legality including exceptions; itemized EUR price receipt with language, condition, variants, source URLs, observation time, freshness and shipping assumptions; game plan and vulnerabilities; practical Example Card Convention buying checklist and maximum acceptable total. Retain explicit gaps rather than invent prices, availability or certainty. The sealed record must retain the exact list or mark its omission as a material gap.",
     "mode": "PANEL",
     "owner_context": [
       {
@@ -48,7 +48,7 @@
       },
       {
         "provenance": "owner_stated",
-        "statement": "Intends to attend Cologne Card Con on 2026-09-06."
+        "statement": "Intends to attend Example Card Convention on 2026-09-06."
       },
       {
         "provenance": "derived_from_session",
@@ -68,7 +68,7 @@
       "https://limitlesstcg.com/tournaments/515",
       "https://limitlesstcg.com/tournaments/515/decklists",
       "https://limitlesstcg.com/tournaments/515/statistics",
-      "https://cologne-card-con.de/"
+      "https://card-convention.example/"
     ],
     "social_scope": [],
     "time_window": null,
@@ -83,7 +83,7 @@
     "branch:roster:challenge": [
       {
         "output": {
-          "summary": "Adversarial check does not rubber-stamp Worlds-winning Dragapult as the uniquely best EUR 50 deck. Limitless Cardmarket aggregates put Hedrick Dragapult at 34.06€ and Cassiraga Alakazam at 28.42€, but those are not German NM baskets, exclude shipping, and do not prove Cologne same-day stock. Labs overall win rate undercuts Dragapult (46.12% on 178 lists; combined Dragapult variants ~42.5% of 797, only 29.37% of the 143 ‘most successful’ lists) versus Alakazam Dudunsparce (53.48% on 54) and Crustle (59.26% on 20). Alakazam is the strongest counter-candidate: 2nd at Worlds, cheaper aggregate, no ACE SPEC. Festival Lead (21.29€ aggregate, 70th, 6 successful lists) is the budget-headroom fallback. Crustle’s 5th/6th finish is not a safe buy: Hero’s Cape 15.33€ plus G-mark Pokégear SVI/186 copies. Ogerpon/Slowking/Clefairy already exceed 50€ on optimistic aggregates. German names, Cardmarket NM listings, and Cologne vendor stock remain unverified.",
+          "summary": "Adversarial check does not rubber-stamp Worlds-winning Dragapult as the uniquely best EUR 50 deck. Limitless Cardmarket aggregates put Hedrick Dragapult at 34.06€ and Cassiraga Alakazam at 28.42€, but those are not German NM baskets, exclude shipping, and do not prove convention same-day stock. Labs overall win rate undercuts Dragapult (46.12% on 178 lists; combined Dragapult variants ~42.5% of 797, only 29.37% of the 143 ‘most successful’ lists) versus Alakazam Dudunsparce (53.48% on 54) and Crustle (59.26% on 20). Alakazam is the strongest counter-candidate: 2nd at Worlds, cheaper aggregate, no ACE SPEC. Festival Lead (21.29€ aggregate, 70th, 6 successful lists) is the budget-headroom fallback. Crustle’s 5th/6th finish is not a safe buy: Hero’s Cape 15.33€ plus G-mark Pokégear SVI/186 copies. Ogerpon/Slowking/Clefairy already exceed 50€ on optimistic aggregates. German names, Cardmarket NM listings, and convention vendor stock remain unverified.",
           "sources": [
             {
               "source_id": "source:seed:1",
@@ -169,9 +169,9 @@
               "source_id": "source:seed:6",
               "parent_source_id": null,
               "kind": "lead",
-              "url": "https://cologne-card-con.de/",
-              "title": "Cologne Card Con",
-              "publisher": "Cologne Card Con",
+              "url": "https://card-convention.example/",
+              "title": "Example Card Convention",
+              "publisher": "Example Card Convention",
               "authority": "primary_publisher",
               "scope": "about_the_world",
               "observed_at": "2026-09-05T15:50:00Z",
@@ -550,12 +550,12 @@
               "content_language": null
             },
             {
-              "source_id": "source:cologne:en",
+              "source_id": "source:convention:en",
               "parent_source_id": "source:seed:6",
               "kind": "echo",
-              "url": "https://cologne-card-con.de/en",
-              "title": "Cologne Card Con /en",
-              "publisher": "Cologne Card Con",
+              "url": "https://card-convention.example/en",
+              "title": "Example Card Convention /en",
+              "publisher": "Example Card Convention",
               "authority": "primary_publisher",
               "scope": "about_the_world",
               "observed_at": "2026-09-05T16:10:00Z",
@@ -566,12 +566,12 @@
               "content_language": "de"
             },
             {
-              "source_id": "source:cologne:aussteller",
+              "source_id": "source:convention:aussteller",
               "parent_source_id": "source:seed:6",
               "kind": "lead",
-              "url": "https://cologne-card-con.de/aussteller",
-              "title": "Cologne Card Con /aussteller",
-              "publisher": "Cologne Card Con",
+              "url": "https://card-convention.example/aussteller",
+              "title": "Example Card Convention /aussteller",
+              "publisher": "Example Card Convention",
               "authority": "primary_publisher",
               "scope": "about_the_world",
               "observed_at": "2026-09-05T16:20:00Z",
@@ -812,7 +812,7 @@
                 "section": "1st Andrew Hedrick"
               },
               "temporal_state": "current_snapshot",
-              "exact_gap": "34.06€ is Limitless Cardmarket trend for the listed printings, not a German-language NM basket and not Cologne stock.",
+              "exact_gap": "34.06€ is Limitless Cardmarket trend for the listed printings, not a German-language NM basket and not convention stock.",
               "actionable_gap": true,
               "source_says": true,
               "evidence_supports": true,
@@ -1088,11 +1088,11 @@
             {
               "claim_id": "c22",
               "parent_claim_id": null,
-              "text": "Cologne Card Con is dated 06.09.2026 at Halle Tor 2, Köln. Exhibitor inventory, hours, Pokémon TCG singles language/condition, and whether a complete 60-card basket can be assembled on-site were not observed.",
+              "text": "Example Card Convention is dated 06.09.2026 at Hall 2, Example City. Exhibitor inventory, hours, Pokémon TCG singles language/condition, and whether a complete 60-card basket can be assembled on-site were not observed.",
               "claim_type": "material",
               "source_id": "source:seed:6",
               "relation": "insufficient",
-              "quote": "Cologne Card Con · 06.09.2026 · Halle Tor 2 · Köln",
+              "quote": "Example Card Convention · 06.09.2026 · Hall 2 · Example City",
               "locator": {
                 "section": "homepage"
               },
@@ -1210,7 +1210,7 @@
                 "source:list:28811"
               ],
               "cause": "Cardmarket Cloudflare wall; Limitless EUR is trend aggregate across languages/conditions.",
-              "exact_action": "Open Cardmarket (or a German vendor) with filters German + NM for every line of Cassiraga 28753, Hedrick 28752, and Andrzejewski 28811; record listing price, language, condition, seller country, shipping to Köln, quantity, and timestamp.",
+              "exact_action": "Open Cardmarket (or a German vendor) with filters German + NM for every line of Cassiraga 28753, Hedrick 28752, and Andrzejewski 28811; record listing price, language, condition, seller country, shipping to Example City, quantity, and timestamp.",
               "decision_change": "If Cassiraga German NM+shipping >50 and Festival Lead ≤50, fallback becomes primary. If both >50, no complete EUR 50 claim survives. If Hedrick ≤50 and Cassiraga is not cheaper, Dragapult can remain a ceiling pick.",
               "actionable": true
             },
@@ -1219,11 +1219,11 @@
               "claim_id": "c22",
               "source_ids": [
                 "source:seed:6",
-                "source:cologne:en",
-                "source:cologne:aussteller"
+                "source:convention:en",
+                "source:convention:aussteller"
               ],
               "cause": "Convention site is a content-thin SPA; no exhibitor or singles inventory.",
-              "exact_action": "On 2026-09-06 at Halle Tor 2, walk vendor tables with the English+set/number checklist and a 50€ cap; do not pre-commit to online shipping for same-day play.",
+              "exact_action": "On 2026-09-06 at Hall 2, walk vendor tables with the English+set/number checklist and a 50€ cap; do not pre-commit to online shipping for same-day play.",
               "decision_change": "Missing German Unfair Stamp, 3x JTG Dunsparce, 4x Poké Pad, or Fez on-site forces Festival Lead or an incomplete deck.",
               "actionable": true
             },
@@ -1310,7 +1310,7 @@
               "item_id": "source:seed:6",
               "state": "processed",
               "reason": "Venue/date only; vendor gap retained.",
-              "url": "https://cologne-card-con.de/",
+              "url": "https://card-convention.example/",
               "observed_at": "2026-09-05T15:50:00Z",
               "origin_source_id": "source:seed:6"
             },
@@ -1469,17 +1469,17 @@
               "observed_at": "2026-09-05T16:20:00Z"
             },
             {
-              "item_id": "https://cologne-card-con.de/en",
+              "item_id": "https://card-convention.example/en",
               "state": "processed",
               "reason": "Echo of homepage one-liner.",
-              "url": "https://cologne-card-con.de/en",
+              "url": "https://card-convention.example/en",
               "observed_at": "2026-09-05T16:10:00Z"
             },
             {
-              "item_id": "https://cologne-card-con.de/aussteller",
+              "item_id": "https://card-convention.example/aussteller",
               "state": "processed",
               "reason": "No exhibitor payload.",
-              "url": "https://cologne-card-con.de/aussteller",
+              "url": "https://card-convention.example/aussteller",
               "observed_at": "2026-09-05T16:20:00Z"
             },
             {
@@ -1549,7 +1549,7 @@
     "branch:roster:market": [
       {
         "output": {
-          "summary": "Worlds 2026 (San Francisco, 28–30 Aug 2026, 797 Masters, TEF–PBL) shows several complete 60-card lists whose Limitless Cardmarket EUR totals sit under EUR 50, but that is only an unfiltered aggregate, not a German-language NM purchasable basket. Hedrick Dragapult 34.06€, Cassiraga Alakazam 28.42€, Heiremans Crustle 36.75€, Andrzejewski Festival Lead 21.29€; Spry Ogerpon 55.02€ and Karjala Slowking 51.65€ already exceed the ceiling as aggregates. ACE SPEC bottlenecks dated 2026-09-05: Unfairer Stempel trend 9.99€ (low 6.50), Geheime Box 9.43€ (low 6.70), Heldenumhang 15.33€ (low 10.00), Gewinn-Energie 4.17€ (low 2.99). Cardmarket HTML listings were Cloudflare-blocked, so German+NM+Germany quantity and shipping were not observed. Cologne Card Con is 06.09.2026 at Halle Tor 2; exhibitor stock was not published. Online orders placed 2026-09-05 cannot be treated as in-hand tomorrow. Conditional ranking on aggregates: Alakazam is the strongest under-50 candidate (2nd place, 53.48% win, cheapest ACE SPEC); Dragapult is the results leader but Unfairer Stempel is ~29% of its 34.06€; Festival Lead is the budget-headroom fallback.",
+          "summary": "Worlds 2026 (San Francisco, 28–30 Aug 2026, 797 Masters, TEF–PBL) shows several complete 60-card lists whose Limitless Cardmarket EUR totals sit under EUR 50, but that is only an unfiltered aggregate, not a German-language NM purchasable basket. Hedrick Dragapult 34.06€, Cassiraga Alakazam 28.42€, Heiremans Crustle 36.75€, Andrzejewski Festival Lead 21.29€; Spry Ogerpon 55.02€ and Karjala Slowking 51.65€ already exceed the ceiling as aggregates. ACE SPEC bottlenecks dated 2026-09-05: Unfairer Stempel trend 9.99€ (low 6.50), Geheime Box 9.43€ (low 6.70), Heldenumhang 15.33€ (low 10.00), Gewinn-Energie 4.17€ (low 2.99). Cardmarket HTML listings were Cloudflare-blocked, so German+NM+Germany quantity and shipping were not observed. Example Card Convention is 06.09.2026 at Hall 2; exhibitor stock was not published. Online orders placed 2026-09-05 cannot be treated as in-hand tomorrow. Conditional ranking on aggregates: Alakazam is the strongest under-50 candidate (2nd place, 53.48% win, cheapest ACE SPEC); Dragapult is the results leader but Unfairer Stempel is ~29% of its 34.06€; Festival Lead is the budget-headroom fallback.",
           "sources": [
             {
               "source_id": "source:seed:1",
@@ -1635,9 +1635,9 @@
               "source_id": "source:seed:6",
               "parent_source_id": null,
               "kind": "material",
-              "url": "https://cologne-card-con.de/",
-              "title": "Cologne Card Con",
-              "publisher": "Cologne Card Con",
+              "url": "https://card-convention.example/",
+              "title": "Example Card Convention",
+              "publisher": "Example Card Convention",
               "authority": "primary_publisher",
               "scope": "about_the_world",
               "observed_at": "2026-09-05T15:50:00Z",
@@ -2224,12 +2224,12 @@
               "content_language": null
             },
             {
-              "source_id": "source:cologne:aussteller",
+              "source_id": "source:convention:aussteller",
               "parent_source_id": "source:seed:6",
               "kind": "lead",
-              "url": "https://cologne-card-con.de/aussteller/",
-              "title": "Cologne Card Con Aussteller",
-              "publisher": "Cologne Card Con",
+              "url": "https://card-convention.example/aussteller/",
+              "title": "Example Card Convention Aussteller",
+              "publisher": "Example Card Convention",
               "authority": "primary_publisher",
               "scope": "about_source_content",
               "observed_at": "2026-09-05T15:52:00Z",
@@ -2746,15 +2746,15 @@
               "limitation_scope": "Does not invalidate the 60-card identities or Worlds results."
             },
             {
-              "claim_id": "claim:cologne-stock-unknown",
+              "claim_id": "claim:convention-stock-unknown",
               "parent_claim_id": null,
-              "text": "Cologne Card Con is dated 06.09.2026, Halle Tor 2, Köln. Exhibitor/singles inventory was not published on the fetched pages. Convention stock tomorrow is unknown.",
+              "text": "Example Card Convention is dated 06.09.2026, Hall 2, Example City. Exhibitor/singles inventory was not published on the fetched pages. Convention stock tomorrow is unknown.",
               "claim_type": "material",
               "source_id": "source:seed:6",
               "relation": "partial",
-              "quote": "Cologne Card Con · 06.09.2026 · Halle Tor 2 · Köln",
+              "quote": "Example Card Convention · 06.09.2026 · Hall 2 · Example City",
               "locator": {
-                "page_title": "Cologne Card Con"
+                "page_title": "Example Card Convention"
               },
               "temporal_state": "current_snapshot",
               "exact_gap": "No dealer list, no Pokémon singles inventory, no advertised ACE SPEC stock.",
@@ -2854,11 +2854,11 @@
               "actionable": true
             },
             {
-              "gap_id": "gap:cologne-stock",
-              "claim_id": "claim:cologne-stock-unknown",
+              "gap_id": "gap:convention-stock",
+              "claim_id": "claim:convention-stock-unknown",
               "source_ids": [
                 "source:seed:6",
-                "source:cologne:aussteller"
+                "source:convention:aussteller"
               ],
               "cause": "Official site fetch returned only the date/venue string; no exhibitor or singles inventory.",
               "exact_action": "Retrieve exhibitor list or on-site vendor inventory pages if published; otherwise mark con stock as unknown and do not promise 2026-09-06 fills.",
@@ -2902,13 +2902,13 @@
             },
             {
               "gap_id": "gap:online-eta",
-              "claim_id": "claim:cologne-stock-unknown",
+              "claim_id": "claim:convention-stock-unknown",
               "source_ids": [
                 "source:cardmarket:unfair"
               ],
               "cause": "No shipping ETA observed; research date is 2026-09-05 and play date is 2026-09-06.",
               "exact_action": "Do not model Cardmarket shipping as arriving 2026-09-06; treat online as post-con restock only.",
-              "decision_change": "Forces the acquisition path to on-site Cologne or already-owned cards (owner has zero).",
+              "decision_change": "Forces the acquisition path to on-site convention or already-owned cards (owner has zero).",
               "actionable": false
             }
           ],
@@ -2973,8 +2973,8 @@
               "state": "processed",
               "reason": "Date and venue confirmed; inventory absent.",
               "surface": "web_fetch",
-              "scope_token": "cologne",
-              "url": "https://cologne-card-con.de/",
+              "scope_token": "convention",
+              "url": "https://card-convention.example/",
               "observed_at": "2026-09-05T15:50:00Z",
               "origin_source_id": "source:seed:6",
               "origin_event_id": null
@@ -3090,7 +3090,7 @@
     "branch:roster:meta": [
       {
         "output": {
-          "summary": "Latest completed major is Worlds 2026 Masters (San Francisco, 28–30 Aug 2026, 797 players, Standard TEF–PBL). RK9 and Limitless both record Andrew Hedrick (Dragapult) beating Diego Cassiraga (Alakazam Dudunsparce). Combined Dragapult was ~42% of the field and took 1st/3rd/4th, but vanilla Dragapult converted only 12.36% with 46.12% match win rate. Alakazam Dudunsparce converted 25.93% at 53.48% WR; Crustle converted 40% at 59.26% WR on n=20; Ogerpon Box’s Limitless EUR aggregate is 55.02€ and already fails the EUR 50 ceiling. Official 2026 Standard (Wayback of Pokémon.com, in-person 10 Apr 2026) drops G-mark cards; H/I/J and later marks are legal, reprints of rotated printings are legal if a current-mark printing exists, and Standard has no bans. Conditional primary: Hedrick’s exact 60 (Limitless EUR 34.06€ aggregate, not a German NM basket). Safer fallback: Cassiraga Alakazam (28.42€ aggregate, better conversion, German Day-2 pilots). German names for the primary 60 are verified via TCGDex DE. Budget remains an aggregate estimate: no language/condition-filtered German listings and Cologne Card Con published no vendor stock.",
+          "summary": "Latest completed major is Worlds 2026 Masters (San Francisco, 28–30 Aug 2026, 797 players, Standard TEF–PBL). RK9 and Limitless both record Andrew Hedrick (Dragapult) beating Diego Cassiraga (Alakazam Dudunsparce). Combined Dragapult was ~42% of the field and took 1st/3rd/4th, but vanilla Dragapult converted only 12.36% with 46.12% match win rate. Alakazam Dudunsparce converted 25.93% at 53.48% WR; Crustle converted 40% at 59.26% WR on n=20; Ogerpon Box’s Limitless EUR aggregate is 55.02€ and already fails the EUR 50 ceiling. Official 2026 Standard (Wayback of Pokémon.com, in-person 10 Apr 2026) drops G-mark cards; H/I/J and later marks are legal, reprints of rotated printings are legal if a current-mark printing exists, and Standard has no bans. Conditional primary: Hedrick’s exact 60 (Limitless EUR 34.06€ aggregate, not a German NM basket). Safer fallback: Cassiraga Alakazam (28.42€ aggregate, better conversion, German Day-2 pilots). German names for the primary 60 are verified via TCGDex DE. Budget remains an aggregate estimate: no language/condition-filtered German listings and Example Card Convention published no vendor stock.",
           "sources": [
             {
               "source_id": "source:seed:1",
@@ -3192,9 +3192,9 @@
               "source_id": "source:seed:6",
               "parent_source_id": null,
               "kind": "lead",
-              "url": "https://cologne-card-con.de/",
-              "title": "Cologne Card Con",
-              "publisher": "Cologne Card Con",
+              "url": "https://card-convention.example/",
+              "title": "Example Card Convention",
+              "publisher": "Example Card Convention",
               "authority": "primary_publisher",
               "scope": "about_the_world",
               "observed_at": "2026-09-05T15:45:00Z",
@@ -3838,7 +3838,7 @@
             {
               "claim_id": "claim:budget:aggregates-only",
               "parent_claim_id": null,
-              "text": "EUR 50 is not verified as a German-language NM purchasable basket. Observed figures are Limitless EUR mass-entry aggregates and TCGDex Cardmarket trend/avg/low. Cardmarket DE listing pages were Cloudflare-blocked. Cologne Card Con published no singles inventory.",
+              "text": "EUR 50 is not verified as a German-language NM purchasable basket. Observed figures are Limitless EUR mass-entry aggregates and TCGDex Cardmarket trend/avg/low. Cardmarket DE listing pages were Cloudflare-blocked. Example Card Convention published no singles inventory.",
               "claim_type": "material",
               "source_id": "source:list:28752",
               "relation": "insufficient",
@@ -3851,7 +3851,7 @@
               "actionable_gap": true,
               "source_says": true,
               "evidence_supports": false,
-              "semantic_rationale": "Constraint requires distinguishing market aggregate vs listing vs purchasable basket. Aggregates cannot confirm tomorrow’s Cologne acquisition.",
+              "semantic_rationale": "Constraint requires distinguishing market aggregate vs listing vs purchasable basket. Aggregates cannot confirm tomorrow’s convention acquisition.",
               "limitation_scope": "Hedrick 34.06€ and Cassiraga 28.42€ only show headroom on aggregates, not a filled German cart."
             },
             {
@@ -3932,13 +3932,13 @@
               "limitation_scope": "Would re-enter if a German NM basket ≤50€ were later observed."
             },
             {
-              "claim_id": "claim:cologne",
+              "claim_id": "claim:convention",
               "parent_claim_id": null,
-              "text": "Cologne Card Con is dated 06.09.2026 at Halle Tor 2, Köln. No vendor, language, or singles checklist was published on the retrieved homepage.",
+              "text": "Example Card Convention is dated 06.09.2026 at Hall 2, Example City. No vendor, language, or singles checklist was published on the retrieved homepage.",
               "claim_type": "context",
               "source_id": "source:seed:6",
               "relation": "insufficient",
-              "quote": "Cologne Card Con · 06.09.2026 · Halle Tor 2 · Köln",
+              "quote": "Example Card Convention · 06.09.2026 · Hall 2 · Example City",
               "locator": {
                 "page": "home"
               },
@@ -3953,7 +3953,7 @@
             {
               "claim_id": "claim:no-later-event",
               "parent_claim_id": "claim:event:worlds2026",
-              "text": "No later completed major Standard event after Worlds (ended 30 Aug 2026) was retrieved before 2026-09-06; Cologne Card Con is not treated as completed.",
+              "text": "No later completed major Standard event after Worlds (ended 30 Aug 2026) was retrieved before 2026-09-06; Example Card Convention is not treated as completed.",
               "claim_type": "context",
               "source_id": "source:seed:6",
               "relation": "not_observed",
@@ -4009,13 +4009,13 @@
               "actionable": true
             },
             {
-              "gap_id": "gap:cologne-vendors",
-              "claim_id": "claim:cologne",
+              "gap_id": "gap:convention-vendors",
+              "claim_id": "claim:convention",
               "source_ids": [
                 "source:seed:6"
               ],
               "cause": "Convention site did not list dealers or singles stock.",
-              "exact_action": "Retrieve Cologne Card Con exhibitor/vendor list and any TCG singles floor announcement for 2026-09-06.",
+              "exact_action": "Retrieve Example Card Convention exhibitor/vendor list and any TCG singles floor announcement for 2026-09-06.",
               "decision_change": "If no German singles vendors are present, online aggregate headroom cannot be spent on-site tomorrow.",
               "actionable": true
             },
@@ -4095,7 +4095,7 @@
               "item_id": "source:seed:6",
               "state": "processed",
               "reason": "Date and venue confirmed; no vendor content to process.",
-              "url": "https://cologne-card-con.de/",
+              "url": "https://card-convention.example/",
               "observed_at": "2026-09-05T15:45:00Z",
               "origin_source_id": "source:seed:6"
             },

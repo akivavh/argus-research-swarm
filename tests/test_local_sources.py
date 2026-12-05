@@ -255,7 +255,7 @@ def test_price_per_month_and_slash_word_are_not_local_paths() -> None:
 @pytest.mark.parametrize(
     "locator",
     [
-        r"C:\Users\akiva\notes.md",
+        r"C:\Users\example\notes.md",
         "/tmp/notes.md",
         "/etc/passwd",
     ],

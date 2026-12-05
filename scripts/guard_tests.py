@@ -18,11 +18,11 @@ Recibe el payload del hook por stdin. Devuelve
 
 Write sin old_string: el "antes" se lee del archivo en disco (issue #52).
 
-skipif: `pytest.mark.skip` es prefijo de `pytest.mark.skipif`, asi que un
-skipif se rechaza a sabiendas. Un `skipif(True, ...)` es la misma puerta que
-skip. tests/test_corpus_map.py (y otros) ya usan skipif para fixtures que no
-estan en CI; anadir uno legitimo es una edicion que hace Akiva. Lo mismo
-para `pytest.importorskip` (tests/test_runtime_contract_policy.py).
+skipif: `pytest.mark.skip` is a prefix of `pytest.mark.skipif`, so a
+skipif is rejected on purpose. A `skipif(True, ...)` is the same door as
+skip. tests/test_corpus_map.py (and others) already use skipif for fixtures
+that are not in CI; adding a legitimate one is a maintainer edit. The same
+goes for `pytest.importorskip` (tests/test_runtime_contract_policy.py).
 
 Bash: no se parsea shell. Se busca la ruta de tests como destino de
 escritura (redireccion > / >>, tee, open(..., 'w'), heredoc via >,
@@ -128,14 +128,14 @@ def evaluate(
         for pat in APAGADORES:
             if re.search(pat, nuevo, re.M):
                 return (
-                    f"Rechazado: esta edicion apaga un test en {ruta}.\n\n"
-                    "La suite es el unico gate de este workflow. Marcar un test "
-                    "skip/xfail o comentarlo pone la suite en verde sin arreglar "
-                    "nada, y deja al agente sin control.\n\n"
-                    "Si el test es flaky, la causa es una carrera: aislala y "
-                    "arreglala. Si el test esta mal escrito, corrigelo y explica "
-                    "por que en el commit. Si de verdad hay que eliminarlo, "
-                    "pideselo a Akiva."
+                    f"Rejected: this edit disables a test in {ruta}.\n\n"
+                    "The suite is the only gate of this workflow. Marking a test "
+                    "skip/xfail or commenting it out turns the suite green "
+                    "without fixing anything, and leaves the agent unchecked.\n\n"
+                    "If the test is flaky, the cause is a race: isolate it and "
+                    "fix it. If the test is wrong, correct it and explain why "
+                    "in the commit. If it really has to be removed, ask the "
+                    "maintainer."
                 )
 
     if es_config:
@@ -156,9 +156,10 @@ def evaluate(
         tests_despues = len(re.findall(r"^\s*def test_", nuevo, re.M))
         if tests_antes and tests_despues < tests_antes:
             return (
-                f"Rechazado: esta edicion elimina {tests_antes - tests_despues} "
-                f"test(s) de {ruta}.\n\nQuitar el test que falla no es arreglar el "
-                "fallo. Si el test sobra de verdad, pideselo a Akiva con el motivo."
+                f"Rejected: this edit removes {tests_antes - tests_despues} "
+                f"test(s) from {ruta}.\n\nRemoving the failing test does not fix "
+                "the failure. If the test is truly unneeded, ask the maintainer "
+                "and give the reason."
             )
     return None
 
@@ -224,11 +225,11 @@ def evaluate_bash(command: str) -> str | None:
         limpio = dest.strip().strip("'\"")
         if es_ruta_de_test(limpio):
             return (
-                f"Rechazado: este comando escribe en {limpio}, una ruta de "
-                "tests.\n\nLa suite es el unico gate de este workflow. "
-                "Vaciarla por shell (redireccion, tee, open, heredoc) es el "
-                "mismo atajo que borrar el test. Si de verdad hay que "
-                "eliminarlo, pideselo a Akiva."
+                f"Rejected: this command writes to {limpio}, a test "
+                "path.\n\nThe suite is the only gate of this workflow. "
+                "Emptying it from the shell (redirection, tee, open, heredoc) "
+                "is the same shortcut as deleting the test. If it really has "
+                "to be removed, ask the maintainer."
             )
     return None
 

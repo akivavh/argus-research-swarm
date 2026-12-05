@@ -10,10 +10,11 @@ Uso desde .grok/config.toml:
     [[hooks.Stop]]
       [[hooks.Stop.hooks]]
       type = "command"
-      command = "python C:/Users/akiva/argus-research-swarm/scripts/verify_gate.py"
+      command = "python \"$GROK_WORKSPACE_ROOT/scripts/verify_gate.py\""
       timeout = 900
 
-El hook lo invoca por ruta absoluta al checkout principal. La suite y el
+El hook lo invoca con la raiz del workspace que Grok inyecta en
+GROK_WORKSPACE_ROOT (cada worktree corre su copia). La suite y el
 recibo se aplican al cwd del payload cuando ese directorio tiene
 pyproject.toml y research_swarm/; si no, a la ubicacion de este script.
 
@@ -29,8 +30,8 @@ Variables:
 
 El recibo `.grok/gate-last.json` incluye `collected`. Si esa cifra baja
 respecto del recibo anterior, el gate bloquea aunque la suite este verde
-(issue #52). Es un tripwire, no un muro: Akiva borra el recibo para aceptar
-una reduccion legitima. El deny cubre Edit/Write/rm del archivo; un `>`
+(issue #52). It is a tripwire, not a wall: the maintainer deletes the
+receipt to accept a legitimate reduction. El deny cubre Edit/Write/rm del archivo; un `>`
 desde shell sobre ese path solo lo ve guard_tests.py.
 """
 from __future__ import annotations
@@ -145,16 +146,17 @@ def razon_encogimiento(previo: int | None, actual: int | None) -> str | None:
         return None
     if actual < previo:
         return (
-            f"La suite recogio {actual} tests; el recibo anterior tenia {previo}. "
-            "Una reduccion no se acepta sola: si es legitima, Akiva borra "
-            ".grok/gate-last.json (esta en .gitignore). Este recibo es un "
-            "tripwire, no un muro — cubre las puertas que nadie enumero."
+            f"The suite collected {actual} tests; the previous receipt had "
+            f"{previo}. A reduction is not accepted on its own: if it is "
+            "legitimate, the maintainer deletes .grok/gate-last.json (it is in "
+            ".gitignore). This receipt is a tripwire, not a wall: it covers "
+            "the doors nobody enumerated."
         )
     return None
 
 
 def collected_baseline(previo: int | None, actual: int | None) -> int | None:
-    """Never lower the stored count; Akiva deletes the receipt to accept a shrink."""
+    """Never lower the stored count; the maintainer deletes the receipt to accept a shrink."""
     if previo is None:
         return actual
     if actual is None:

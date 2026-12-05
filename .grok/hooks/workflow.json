@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_tests.py\"",
+            "command": "python \"$GROK_WORKSPACE_ROOT/scripts/guard_tests.py\"",
             "timeout": 15,
             "statusMessage": "do not disable the gate"
           }
@@ -17,19 +17,19 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_issue_close.py\"",
+            "command": "python \"$GROK_WORKSPACE_ROOT/scripts/guard_issue_close.py\"",
             "timeout": 15,
             "statusMessage": "do not close issues by keyword"
           },
           {
             "type": "command",
-            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_issue_create.py\"",
+            "command": "python \"$GROK_WORKSPACE_ROOT/scripts/guard_issue_create.py\"",
             "timeout": 15,
             "statusMessage": "issue create requires the template"
           },
           {
             "type": "command",
-            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/guard_tests.py\"",
+            "command": "python \"$GROK_WORKSPACE_ROOT/scripts/guard_tests.py\"",
             "timeout": 15,
             "statusMessage": "do not disable the gate from the shell"
           }
@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/verify_gate.py\"",
+            "command": "python \"$GROK_WORKSPACE_ROOT/scripts/verify_gate.py\"",
             "timeout": 1800,
             "statusMessage": "the suite decides"
           }
@@ -53,7 +53,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/verify_gate.py\"",
+            "command": "python \"$GROK_WORKSPACE_ROOT/scripts/verify_gate.py\"",
             "timeout": 1800,
             "statusMessage": "the suite decides"
           }
@@ -66,7 +66,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"C:/Users/akiva/argus-research-swarm/scripts/log_gate_ceded.py\"",
+            "command": "python \"$GROK_WORKSPACE_ROOT/scripts/log_gate_ceded.py\"",
             "timeout": 15,
             "statusMessage": "the gate was ceded"
           }

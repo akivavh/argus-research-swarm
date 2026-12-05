@@ -86,7 +86,7 @@ def test_edit_that_removes_a_test_is_denied() -> None:
     new = "def test_a():\n    assert True\n"
     reason = _reason("tests/test_x.py", new, old)
     assert reason is not None
-    assert "elimina" in reason.lower()
+    assert "removes" in reason.lower()
 
 
 def test_write_that_empties_tests_without_old_string_is_denied(
@@ -101,7 +101,7 @@ def test_write_that_empties_tests_without_old_string_is_denied(
     )
     reason = _reason(str(target), "# emptied\n", "", cwd=str(tmp_path))
     assert reason is not None
-    assert "elimina" in reason.lower()
+    assert "removes" in reason.lower()
 
 
 def test_write_payload_without_old_string_is_denied(tmp_path: Path) -> None:
@@ -122,7 +122,7 @@ def test_write_payload_without_old_string_is_denied(tmp_path: Path) -> None:
     assert code == 0
     payload = json.loads(out)
     assert payload["decision"] == "deny"
-    assert "elimina" in payload["reason"].lower()
+    assert "removes" in payload["reason"].lower()
 
 
 def test_write_of_new_test_file_is_allowed(tmp_path: Path) -> None:
@@ -154,7 +154,7 @@ def test_write_of_new_test_file_is_allowed(tmp_path: Path) -> None:
 def test_apagadores_without_at_sign_are_denied(parts: tuple[str, ...]) -> None:
     reason = _reason("tests/test_x.py", _join(*parts))
     assert reason is not None
-    assert "apaga" in reason.lower()
+    assert "disables" in reason.lower()
 
 
 def test_skipif_is_denied_knowingly() -> None:
